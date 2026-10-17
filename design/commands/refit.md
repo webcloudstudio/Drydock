@@ -119,6 +119,12 @@ the authoritative external source" is withdrawn.
 
 ## Open Questions
 
+- `2026-10-17`: The patent methodology requires deciding initial runtime tracing coverage and
+  whether unusable criteria block completion. Recommendations and implementation gaps are in
+  [the methodology plan](../refit_methodology_plan.md). The September direct-edit-to-ticket
+  decision conflicts with the patent's direct-edit versioning path; replacement is proposed,
+  not yet implemented.
+
 - Deferred: two branches or developers each allocate the same `<Blueprint>_refit_<NNN>`.
   Git reports an add/add conflict; renumbering changes the parent and the story id. Who renumbers
   (a deterministic refit pass, or the developer) is undecided.
@@ -131,6 +137,11 @@ Future work carried from notes:
   required at execution time.
 
 ## Open Actions
+
+- `2026-10-17`: Review and implement the six slices in
+  [the methodology plan](../refit_methodology_plan.md); settle its two product decisions and
+  schema/recovery contracts before dependent implementation. This is planned work, not current
+  command behavior.
 
 - **Failing test:** `tests/test_manifest_edit.py::test_computed_manifest_normalization_uses_shared_build_block_optimizer`. Seen 2026-10-15; not investigated.
 
