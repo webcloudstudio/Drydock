@@ -61,8 +61,9 @@ command surface and Typed Specification contract are unstable and may change bet
 - 2026-10-17: Documentation: `design/refit_methodology_plan.md` maps the Refit patent methodology
   to current Drydock behavior and proposes six delivery slices covering specification versions,
   applied build state, measured impact, criterion supersession, ticket integration and routing.
-  Runtime tracing coverage and unusable-criterion completion policy remain open; runtime behavior
-  is unchanged.
+  The plan defines separate components and language-neutral runtime/persistence adapter
+  boundaries, requires working Python support, and preserves terminal UNFIXABLE handling and
+  bounded build-loop exits. Runtime behavior is unchanged.
 
 - 2026-10-13: `drydock report token <Target>` writes `reports/token.txt`, one row per LLM call
   in start order: start time (UTC), stage, call, model, prompt bytes, estimated prompt tokens, run

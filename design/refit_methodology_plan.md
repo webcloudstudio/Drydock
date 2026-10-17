@@ -10,9 +10,9 @@ This is an engineering interpretation of the methodology, not a patent analysis.
 
 The source defines the workflow and principal invariants sufficiently to plan implementation.
 It does not define runtime tracing coverage, storage schemas, transaction recovery, or every
-state transition. The proposed engineering contracts below fill those gaps. Product decisions
-remain on tracing coverage and the treatment of unusable criteria. Recommendations are not
-recorded as approved decisions or current command behavior.
+state transition. Ed has clarified the direction: language-neutral contracts, a working Python
+implementation, separate components, and preservation of UNFIXABLE as a terminal criterion state.
+The proposed engineering interfaces below implement that direction; they are not current code.
 
 ## Current implementation and required changes
 
@@ -21,7 +21,7 @@ recorded as approved decisions or current command behavior.
 | Tickets | `refit_ticket.py` uses filename identity and chains; `refit.py` also normalizes `changes/TICKET-*` | One conformed ticket model, persistent IDs, request relationships, revisions and lifecycle |
 | Direct edits | `refit.py::_normalize_blueprint_drift` converts drift into tickets | Commit a new Core Specification version with active criteria carried forward (§7) |
 | Acceptance | Empty baseline, current-tree observations, code digests, repair and regression sweeps exist | Separate verification state from `is_existing_behavior`; select the complete applicable set by Core Specification and applied versions (§§3–5) |
-| Completion | `build_run.py` advances `applied_specs` for steps neither failed nor blocked; unusable criteria can be excluded | Advance last passing commit and Applied Version only after governing criteria pass (§5) |
+| Completion | `build_run.py` advances `applied_specs` for steps neither failed nor blocked; terminal criteria leave execution; `status --check` independently requires verified work | Preserve terminal states and bounded termination; advance passing/applied state under the explicit step verification contract (§5) |
 | Build evidence | `build_lineage.py` records attempt commits, file deltas, spec hashes and results | Persistent Blueprint versions, passing baseline, element changes, individual traces and confidence (§8) |
 | Specification evidence | `lineage.py` tracks imported source versions and consumption | Separate Specification Lineage for Core versions and integrated tickets (§7) |
 | Conflict | Ticket text says later ticket governs; no criterion supersession mechanism found | Measured candidate filtering, incompatibility review, persistent SUPERSEDED state (§6) |
@@ -61,13 +61,16 @@ Lineage and the last passing baseline.
    Post-test active Core criteria plus selected and previously built ticket criteria, deduplicated
    by persistent identity. Exclude future unselected changes and superseded criteria. Preserve
    the existing wider regression sweep as additional protection, subject to the same eligibility.
+   UNFIXABLE remains terminal for an unchanged criterion revision and does not re-enter repair.
+   Retain its evidence. Criterion termination is separate from step verdict and process completion.
 8. **Failure recovery.** Preserve failed commits and evidence; restore passing software before
    repair and leave Applied Version unchanged. Use an isolated build worktree or equivalent
    recoverable workspace. Define treatment of untracked outputs, database state and external
    effects explicitly; Git restoration alone cannot restore those resources.
 9. **Trace evidence.** Record each criterion independently, its revision, software commit,
-   observed elements and interactions, and coverage limitations. Python is the recommended first
-   adapter. Include application child processes and instrumented services in coverage design;
+   observed elements and interactions, and coverage limitations. The contract is language-neutral;
+   Python is the first required implementation. Other languages use conforming adapters.
+   Include application child processes and instrumented services in coverage design;
    tracing only the criterion wrapper is insufficient. Missing traces are unknown, not empty.
 10. **Conflicts.** Candidates must be later, same-Core criteria with an intersection among the
     failed criterion's measured radius, candidate radius and current step's changed elements or
@@ -102,17 +105,114 @@ Suggested CLI ownership: `refit` conforms requests and detects source versions; 
 orders steps; `build` owns pretest, execution, traces, conflict handling and applied-state advancement.
 Exact syntax, file formats and exit behavior are deliverables of slice 1. These are proposals.
 
-## Decisions needed
+## Directions confirmed by Ed — 2026-10-17
 
-- **Tracing coverage:** recommend Python first with a runtime adapter contract. Other runtimes
-  must report unsupported coverage and must not claim measured conflict resolution. Full runtime
-  support substantially expands the first release.
-- **Unusable criteria:** recommend incomplete status until repaired or explicitly retired under
-  a recorded operator decision. Current exclusion of UNFIXABLE criteria can yield clean status;
-  retaining that policy requires an explicit account of what remains governing under §§3–5.
+- This is a major rewrite of Refit and its planning, building, acceptance, lineage and foundation
+  integration. Keep explicit processes and subroutines for each component.
+- Provide a generic architecture for all languages. Python must work. Language and library
+  differences belong in adapters, including persistence. This does not imply that every runtime
+  adapter is already implemented or can be delivered without runtime-specific work.
+- Preserve UNFIXABLE as terminal. The earlier recommendation to keep it blocking until repair
+  or operator retirement is withdrawn. Criterion repair has a finite outcome.
+
+## Component architecture
+
+The coordinator sequences typed operations and handles their results. Ticket parsing, trace
+interpretation, persistence generation and conflict decisions live in separate components.
+Existing command modules receive narrow integration calls rather than absorbing the rewrite.
+Choose packaging in slice 1, with one module per cohesive responsibility.
+
+| Component / proposed entry point | Input → output | Responsibility |
+|---|---|---|
+| Intake / `normalize_request` | Text and source → identified, timestamped request | Request identity and revision |
+| Routing / `resolve_cores` | Request, catalog and impact → assignments or unresolved result | Ownership and new-Core handoff |
+| Conformance / `conform_ticket` | One Core assignment → validated ticket and criteria | Ticket structure and model-output validation |
+| Versioning / `record_version` | Committed source and prior version → version record | Direct edits and source identity |
+| Selection / `select_unapplied` | Specification Lineage and Applied Version → required versions | Equivalence and outstanding work |
+| Planning / `plan_steps` | Versions, chronology and contracts → steps | Dependencies, grouping and order |
+| Verification / `verify_criteria` | New/revised criteria and baseline → verification events | Pretest, repair selection and terminal states |
+| Eligibility / `select_governing` | Core, selected/prior work and states → criterion versions | Pure selection without execution |
+| Building / `execute_step` | Committed inputs and baseline → candidate software commit | Existing CLI builder adapter |
+| Execution / `execute_criterion` | Criterion, commit and runtime → result and raw evidence | Process lifecycle, timeout and correlation |
+| Tracing / `normalize_trace` | Adapter evidence → normalized observations and coverage | Runtime evidence conversion |
+| Impact / `compute_impact` | Observations and commit delta → radii and relationships | Set operations and confidence |
+| Conflict filter / `select_conflicts` | Results, order, radii and changes → candidate pairs | Deterministic filtering |
+| Conflict review / `review_conflicts` | Pairs and evidence → validated decisions or unresolved result | Configured CLI model invocation |
+| State transitions / `apply_events` | Prior state and events → next state and permitted actions | Legal transitions and idempotence |
+| Publication / `publish_step` | Verdict and durable evidence → new baseline or incomplete outcome | Applied Version and commit consistency |
+| Recovery / `restore_baseline` | Journal and baseline → restored execution environment | Failed/interrupted attempt recovery |
+| Integration / `integrate_tickets` | Selected tickets and Core → new Core and lineage edges | Ordered append, criterion transfer and logical deletion |
+| Catalog / `project_catalog` | Versions, contracts and impact → routing catalog | Reproducible query view |
+
+Keep model calls, filesystem/Git writes and subprocess execution behind separate adapters.
+Selection, ordering, eligibility, filtering and state reduction are deterministic functions.
+Components exchange versioned records; designated writers own artifact mutation. Avoid a generic
+framework that hides these domain operations.
+
+## Language-neutral adapter contract
+
+Use a versioned process protocol with JSON requests and JSON/JSONL results. An adapter can be
+implemented in any runnable language; the Drydock coordinator can remain Python. Configuration
+selects commands and capabilities. Core logic does not infer capabilities from a language name.
+Execution, tracing, source mapping and persistence are separate capabilities; compose adapters
+instead of requiring one plugin to implement everything.
+
+- **Lifecycle:** describe capabilities, prepare, execute one criterion, collect evidence and
+  clean up. Requests identify run, criterion, revision, software commit, working directory,
+  timeout and resources. Responses separate execution verdict from measurement status.
+- **Evidence:** element identity, source location, operation, interaction target, criterion
+  correlation, runtime/process identity, coverage dimensions and raw evidence references.
+  Report unsupported, partial and complete measurement explicitly, with reasons.
+- **Measurement:** source coverage/runtime probes identify exercised elements; boundary
+  instrumentation observes file/database/network interactions. Correlate child processes and
+  services to the criterion run. OS observations can supplement evidence but do not establish
+  arbitrary function coverage. Missing coverage cannot prove absence of impact.
+- **Capability checks:** preflight validates the selected stack's actual capabilities. Ordinary
+  execution may work with reduced measurement; automated conflict resolution cannot claim
+  evidence unavailable from the adapter. Report the limitation and retain unresolved failures
+  for bounded recovery.
+- **Conformance:** shared fixtures test schemas, correlation, child-process evidence, unsupported
+  dimensions, timeout, cleanup and recovery. A non-Python fixture adapter proves the protocol is
+  independent of Python; it does not establish full production coverage for that language.
+
+OpenTelemetry is a candidate for service correlation and interaction transport, not an assumed
+source of complete code coverage. Its language implementations vary. Python coverage tools also
+need explicit subprocess handling. Select tools after capability experiments; this plan adds no
+dependencies. References: [OpenTelemetry languages](https://opentelemetry.io/docs/languages/),
+[OpenTelemetry traces](https://opentelemetry.io/docs/concepts/signals/traces/), and
+[Coverage.py subprocesses](https://coverage.readthedocs.io/en/7.14.1/subprocess.html).
+
+## Persistence across languages
+
+Define common schema, operation IDs, typed inputs/outputs, nullability, constraints, transaction
+boundaries, errors, migrations and fixture lifecycle. Each language/database adapter implements
+those semantics using its native driver. Existing Python persistence is the first implementation.
+
+Run the same contract fixtures against each implementation, including rollback, constraint errors
+and type conversion. Generated bindings may differ; observable semantics must agree. Diagnose
+unsupported semantics during stack validation. Database access through a shared service can be
+an optional architecture, but is not required for every Target. The JSON process protocol controls
+build/test operations; it does not require application database calls to become subprocess calls.
+
+## Criterion and process termination
+
+`acceptance_status.py` makes UNFIXABLE terminal while the criterion code digest is unchanged.
+An edited revision can be reclassified. `status.py::completion_check` excludes UNFIXABLE from
+outstanding disputed repair while separately requiring executable Manifest work to be verified.
+An unfixable criterion does not itself prove a story or make a build pass.
+
+`drydock_build_loop.sh` bounds attempts with `DRYDOCK_RUNNER_MAX_BUILDS` (default 5). It exits on
+completion and stops unsuccessfully if diagnosis fails, work remains stalled, or the bound is
+exhausted. Preserve these finite exits. SUPERSEDED is a separate terminal reason for an incompatible
+earlier requirement; it is not failed criterion repair.
+
+Specify and test transition tables for criteria, tickets, steps and the outer process separately.
+Terminal criterion results remain visible in the ledger and final reports.
 
 ## Remaining design work
 
+- Finalize component interfaces, runtime capability matrix, adapter conformance fixtures,
+  persistence contracts and state-transition tables before dependent implementation.
 - Finalize Core eligibility for shared artifacts such as `DATABASE.md`, contract schemas, stable
   element IDs across renames, criterion revision chronology and mixed direct-edit/ticket ordering.
 - Define initial-build baseline before any passing commit exists, multi-build storage and selection,
