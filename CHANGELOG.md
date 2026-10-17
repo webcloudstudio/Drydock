@@ -63,7 +63,9 @@ command surface and Typed Specification contract are unstable and may change bet
   applied build state, measured impact, criterion supersession, ticket integration and routing.
   The plan defines separate components and language-neutral runtime/persistence adapter
   boundaries, requires working Python support, and preserves terminal UNFIXABLE handling and
-  bounded build-loop exits. Runtime behavior is unchanged.
+  bounded build-loop exits. It specifies a common language Rigging questionnaire and structured
+  contract, native persistence binding references, and extensible key/value telemetry with
+  explicit measurement coverage. Runtime behavior is unchanged.
 
 - 2026-10-13: `drydock report token <Target>` writes `reports/token.txt`, one row per LLM call
   in start order: start time (UTC), stage, call, model, prompt bytes, estimated prompt tokens, run

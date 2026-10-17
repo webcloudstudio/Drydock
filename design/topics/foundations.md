@@ -113,7 +113,11 @@ the existing Marina_Luna-shaped plan still schedules.
 
 ## Open Actions
 
--
+- `2026-10-17`: Implement the common language Rigging contract proposed in
+  [the Refit methodology plan](../refit_methodology_plan.md): one versioned declaration per
+  language, common execution/measurement/persistence questions, explicit capability and validation
+  status, and referenced native bindings. Separate Python binding details from the shared
+  persistence invariant; non-Python templates remain unverified until conformance tests run.
 
 ## Working Notes
 

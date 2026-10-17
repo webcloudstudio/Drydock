@@ -114,6 +114,9 @@ Exact syntax, file formats and exit behavior are deliverables of slice 1. These 
   adapter is already implemented or can be delivered without runtime-specific work.
 - Preserve UNFIXABLE as terminal. The earlier recommendation to keep it blocking until repair
   or operator retirement is withdrawn. Criterion repair has a finite outcome.
+- Language instructions belong in configurable Rigging language files with a common format and
+  common questions. Retain available telemetry as extensible key/value observations. Non-Python
+  persistence templates may be authored, but their untested status must remain explicit.
 
 ## Component architecture
 
@@ -193,6 +196,85 @@ and type conversion. Generated bindings may differ; observable semantics must ag
 unsupported semantics during stack validation. Database access through a shared service can be
 an optional architecture, but is not required for every Target. The JSON process protocol controls
 build/test operations; it does not require application database calls to become subprocess calls.
+
+## Rigging ownership and common language format
+
+`Rigging/stack/python.md` and `Rigging/stack/go.md` already publish a `Foundation Contract`.
+Extend that boundary. A selected language file is the authoritative entry point for its language
+instructions and adapter references. Shared contracts are referenced rather than copied into
+every language file. This is proposed structure, not a claim that the current parser supports it.
+
+| Location | Owns |
+|---|---|
+| `Rigging/stack/<language>.md` | Language conventions, structured capability answers and binding references |
+| Proposed `Rigging/contracts/language.schema.json` | Common questions, required keys, types and schema version |
+| `Rigging/stack/persistence.md` | Shared persistence semantics and encapsulation invariant |
+| Proposed `Rigging/contracts/measurement.schema.json` | Common evidence envelope and normalized observations |
+| Shipped runtime resources/templates | Executable adapters and language/database bindings referenced by Rigging |
+| `TECHNOLOGY_STACK.md` | Target selection of language/platform files and explicit configuration |
+| `src/drydock/` | Contract validation, adapter dispatch, evidence normalization and methodology |
+| `design/` | Planned boundaries, state machines, decisions and implementation sequence |
+
+Recommended format: one versioned JSON block inside `## Foundation Contract`, with explanatory
+language guidance elsewhere in the same Markdown file. It is the single machine-readable
+declaration; avoid maintaining duplicate bullet and JSON values. Preserve the entire contract
+verbatim during compaction. The schema is common across languages and validated before planning.
+
+Each language file answers these questions explicitly:
+
+| Group | Required questions |
+|---|---|
+| Identity | Which language, contract version, runtime/toolchain versions and operating systems? |
+| Layout | Where are source, tests, dependencies, generated code and executable entry points? |
+| Environment | How are dependencies installed/locked and the environment prepared and checked? |
+| Build | How is software compiled or prepared; what artifacts and failures result? |
+| Acceptance | How is one criterion rendered and executed, and how is the full suite executed? |
+| Lifecycle | How are setup, teardown, timeout, cancellation and child processes handled? |
+| Measurement | Which adapter runs; what elements/interactions can it observe; how are services and child processes correlated? |
+| Source mapping | How do observations resolve to files/functions/sections at the recorded commit? |
+| Persistence | Which bindings implement the shared contract for the selected engines; where are templates, generators and fixtures? |
+| Verification | Which conformance tests were run, against which adapter/toolchain versions, and where is the evidence? |
+| Limitations | Which capabilities are unavailable, partial or untested, and what happens when they are requested? |
+
+Store executable commands as argument vectors with defined substitutions; distinguish them from
+instructional prose. References resolve through packaged/source resource resolution. Target
+overrides use the same schema and are validated against the selected language/platform combination.
+Record the resolved contract and its digest in build evidence. Do not invent missing answers.
+
+Represent capability availability separately from validation: a template can exist while its
+conformance remains untested. Missing measurement limits conclusions; missing required execution
+or persistence capability prevents that operation. An untested template is never labelled verified.
+
+Current implementation gaps: `rigging_contract.py` retains only a small fixed set of fields and
+contains Python-specific import/fixture interpretation. `database_emit.py` copies `db.py`,
+`sqlite.py` and `postgres.py`, and emits Python modules. `persistence.md` mixes its shared invariant
+with Python binding details. Separate those details into the Python binding during implementation;
+retain shared behavior and references in the common contract. Go templates can be drafted and
+schema-checked without claiming execution or semantic conformance until they are tested.
+
+## Telemetry as extensible observations
+
+Interpret the proposed NoSQL approach as a document/key-value evidence model. Start with
+append-only JSONL and derived indexes; a database service is not required. Each event has a small
+stable envelope and an extensible `attributes` object containing the observations available.
+This evidence store is separate from the Target application's persistence implementation.
+
+Proposed envelope: schema version, event ID, run ID, criterion ID/revision, software commit,
+producer/version, event kind and timestamp. Producers may add namespaced attributes without
+requiring a common column for every runtime observation. Preserve raw evidence and provenance.
+Example observation attributes might include `code.file`, `code.function`, `file.target`,
+`file.operation`, `network.peer` or `database.operation`; none is universal or always available.
+
+Each run also records its measurement coverage and errors, including when it emits no observations.
+Normalize recognized attributes for impact queries while retaining unknown attributes. Missing
+keys mean unobserved/unknown, not false, zero, or proof that no interaction occurred. Keep observed
+impact as a lower bound when coverage is partial. Use the evidence available for routing and
+conflict candidates; an absence of overlap under incomplete measurement cannot establish safety.
+Preserve unresolved failures within the existing bounded state machine.
+
+This permits incremental instrumentation: adding a producer or attribute enriches evidence without
+rewriting the workflow or discarding earlier observations. It does not require OpenTelemetry as
+the storage engine or as the only producer.
 
 ## Criterion and process termination
 
