@@ -123,6 +123,39 @@ the existing Marina_Luna-shaped plan still schedules.
 
 ## Open Actions
 
+- 2026-10-19: Language-bundle reliability review (implementation unchanged):
+  - Remove contradictory SQLAlchemy/Alembic requirements from `prompts/analyze.md:157`.
+    Make `database_contract.create_ticket_migration_records` language-aware; it still emits
+    Python/Alembic upgrade/downgrade skeletons. Define existing-store migration, revision,
+    rollback and interrupted-application behavior before relying on Refit database changes.
+  - Validate language/platform compatibility. A direct `foundation_defects` probe accepts
+    Go plus FastAPI without defects. Preflight toolchain, CGO, dependencies and selected engines.
+  - Preserve native AC outcomes through the outer executor. A synthetic `GoResult` with
+    status `skip`, consumed using the documented `assert r.passed`, produces an ordinary
+    failed result (`skipped=False`, `error=None`), losing the native classification.
+    Add lifecycle tests covering unavailable tools, absent/skipped tests, compilation errors,
+    timeout descendants, empty-tree baselines, repair and regression sweeps.
+  - Enforce required persistence inputs before SQL execution. Python `Operation` and Go
+    `Operation` retain input names but not requiredness; omitted delete predicates can produce
+    an unqualified DELETE. Add common Python/Go x SQLite/PostgreSQL conformance fixtures for
+    missing inputs, nulls, text keys, binary values, rollback, constraints and concurrency.
+  - Complete the executable language capability boundary. `PERSISTENCE_LANGUAGES`,
+    `declared_language`, generation dispatch and schema application still encode language
+    choices in core code. Bundles describe execution/measurement in prose; automatic
+    per-criterion code/persistence tracing is not implemented. Resolve and record versioned
+    capabilities, native result semantics, tracing commands and evidence limitations.
+  - Verify foundation ordering end-to-end: Go generation requires an existing root `go.mod`,
+    while deterministic foundation-story synthesis remains unimplemented. Cover fresh builds,
+    resume, schema changes and installed-wheel execution outside the source checkout.
+  - Reconcile shared guidance with native bindings: `go.md` says one module while generation
+    adds a nested module; `persistence.md` describes frozen dataclass results and schema applied
+    once, while Go uses structs and acceptance reapplies schema.
+  Review verification: `test_language_bundles`, `test_database_go`, `test_database_emit`,
+  `test_shipped_database`, and `test_technology_stack`: 72 passed, 2 skipped. Go persistence
+  integration requires cached drivers; PostgreSQL integration requires its explicit DSN.
+  Full suite, installed-wheel and real PostgreSQL verification were not repeated. UAT was
+  neither inspected nor executed. Existing main/Refit application code is identical at review.
+
 - 2026-10-18: Completed language bundles, Go/Python persistence generation, and multiple engine
   selection. Automatic per-criterion code/persistence tracing remains separate Refit work.
 
