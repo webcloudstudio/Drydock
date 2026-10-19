@@ -1,8 +1,9 @@
-<!-- Compacted from Rigging/stack/sqlite.md sha256=ad19188ae834f964d15f3371ee169a53413e6e5f3f4cd30680fddd166d108aee on 2026-09-20 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/stack/sqlite.md sha256=6de5413ac0da7c38796c0a4939695a4a96a79584bf2baab7fa87264742667933 on 2026-10-18 by Rigging maintenance -->
 
 ## Foundation Contract
 
-The published shape of this foundation. Every acceptance criterion writes against these names.
+The published Python binding follows. Go callers use the language-native API in
+`languages/go/go.md`; Go tests run through the existing Blueprint AC container.
 Carried verbatim into `sqlite_compact.md`.
 
 - package: persistence
@@ -10,7 +11,25 @@ Carried verbatim into `sqlite_compact.md`.
 - fixture: db_session
 - fixture_source: persistence/testing.py
 
-**How it is built.** Drydock builds this foundation deterministically. No build agent writes,
+### How is this engine configured and initialized?
+
+For the shipped Python binding, use the standard-library `sqlite3` driver and a file path or
+`sqlite://` DSN. Configuration resolves `DATABASE_URL`, then `DATABASE_PATH`, then `data/app.db`.
+Drydock applies generated `schema.sql` at the DATABASE step and before acceptance runs. Declare
+schema changes in `DATABASE.md`; rebuilding applies idempotent creation statements, not a
+migration of existing tables. The engine owns connections and enables foreign keys.
+
+### How does this engine implement the shared persistence contract?
+
+The shipped Python binding is `Rigging/languages/python/persistence/sqlite.py`, used through `persistence.db` and
+`open_database(dsn)`. Call declared table operations and use `db_session()` for criteria; do not
+import the driver in application code. SQLite does not prove PostgreSQL length/type enforcement.
+Library verification is in `tests/test_shipped_database.py`; verify Target-specific operations
+separately. The Go binding is `languages/go/persistence/sqlite.go`, verified against this engine.
+Use `OpenDatabase(ctx, dsn)` and generated typed methods; `OpenSession(ctx, dsn, ddl)` supplies
+a test store. The Go library is linked as `drydock.local/persistence`. The detailed Python interface follows.
+
+**How the Python binding is built.** Drydock builds this foundation deterministically. No build agent writes,
 edits, or replaces any file listed below.
 
 1. Plan declares the store in `DATABASE.md`: every table, every column, and each access pattern's
@@ -22,7 +41,7 @@ edits, or replaces any file listed below.
 
 | Layer | File | Origin |
 |---|---|---|
-| Library | `persistence/db.py` | shipped `Rigging/database/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
+| Library | `persistence/db.py` | shipped `Rigging/languages/python/persistence/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
 | Engines | `persistence/sqlite.py`, `persistence/postgres.py` | shipped, copied unchanged; the DSN selects one at runtime |
 | Declaration | `persistence/schema.py` | generated from `DATABASE.md`: `SCHEMA` (tables, operations, row dataclasses) and `open_database(dsn)`; contains no SQL |
 | Interface | `persistence/__init__.py` | generated; exports `Database`, `PersistenceError`, `UnknownOperation`, `SCHEMA`, `open_database` |

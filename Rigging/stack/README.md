@@ -10,6 +10,32 @@ These technology files are **shared across all projects** in this specification 
 
 ---
 
+# Language and persistence instruction format
+
+`languages/python/python.md`, `languages/go/go.md`, `sqlite.md` and `postgres.md` use the following common format.
+The only additional header field is `**Type:** language` or `**Type:** persistence-engine`.
+Existing Foundation, Tier and contract fields retain their tooling roles.
+
+Each file answers both mandatory questions for its type as `###` headings inside
+`## Foundation Contract`, so existing compaction preserves the answers verbatim.
+
+| Type | Mandatory question | Required answer |
+|---|---|---|
+| language | How do we execute and measure Acceptance Criteria in this language? | AC format, execution command, criterion identity, result and observed-value reporting, measurement method and limitations. |
+| language | How does this language provide the shared persistence contract? | Library, supported engines, generated files, dependencies, calling/fixture instructions and verification status. |
+| persistence-engine | How is this engine configured and initialized? | Driver dependencies, connection settings, schema initialization and schema-change handling. |
+| persistence-engine | How does this engine implement the shared persistence contract? | Language bindings, calling/fixture instructions, engine differences, limitations and verification status. |
+
+Keep answers concise. State unavailable capabilities explicitly; a proposed binding is not a
+shipped library. An Acceptance Criterion (AC) is an executable check of Blueprint-required behavior.
+Additional interface-library types remain undefined.
+
+Selection requires exactly one language and permits zero or more persistence engines. Python and
+Go ship SQLite and PostgreSQL libraries; runtime DSNs select the engine. The Go SQLite binding
+requires CGO and a C compiler. `languages/README.md` defines the bundle layout.
+
+---
+
 # Catalog
 
 Every file that defines a **foundation** declares it in its header: `**Foundation:** <kind>` plus
@@ -152,7 +178,7 @@ Each rule contains:
 ```markdown
 # Flask Best Practices
 
-Prerequisites: stack/common.md, stack/python.md
+Prerequisites: stack/common.md, languages/python/python.md
 
 ---
 
