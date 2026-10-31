@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from drydock.errors import SpecificationError
+from drydock.refit_records import authored_bytes, digest_matches
 
 BLOCK_TYPES = ("feature", "story", "spike", "ac")
 
@@ -884,7 +885,9 @@ def normalize_build_relevant_spec(text: str) -> str:
 
 def build_relevant_text_sha256(text: str) -> str:
     """Hash normalized spec text in the newline form Plan writes to disk."""
-    normalized = normalize_build_relevant_spec(text)
+    normalized = normalize_build_relevant_spec(
+        authored_bytes(text.encode("utf-8")).decode("utf-8")
+    )
     if normalized and not normalized.endswith("\n"):
         normalized += "\n"
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
@@ -923,8 +926,9 @@ def stale_applied_specs(plan: BuildPlan, blueprint_dir: Path) -> tuple[StaleSpec
                 continue
             stale.append(StaleSpec(rel_path=rel_path, record=record, reason="missing"))
             continue
-        current = hashlib.sha256(source.read_bytes()).hexdigest()
-        if current != record.sha256:
+        data = source.read_bytes()
+        current = hashlib.sha256(data).hexdigest()
+        if not digest_matches(data, record.sha256):
             if record.build_sha256 and build_relevant_sha256(source) == record.build_sha256:
                 continue
             stale.append(

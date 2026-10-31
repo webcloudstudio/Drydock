@@ -2,12 +2,13 @@
 
 A REFIT ticket is ``blueprint/<Blueprint-stem>_refit_<NNN>.md``. The filename is the whole
 identity: the stem names the one Blueprint it amends, and the number fixes its order and its
-parent (``NNN - 1``, or the Blueprint itself for ``001``). The effective specification is the
-Blueprint read together with its chain in order; a later ticket wins a conflict.
+parent (``NNN - 1``, or the Blueprint itself for ``001``). The filename is a label; persistent
+identity lives in ``drydock_*`` metadata and Specification Lineage records. Whether a later
+requirement retires an earlier criterion is decided per criterion, never by ticket order alone.
 
-``add_ticket`` is deterministic. It numbers the ticket, writes it, and appends one Manifest story
-that depends on the previous ticket's story, or on every story implementing the Blueprint for the
-first ticket. It never builds; ``drydock build`` is the only apply step.
+``intake_ticket`` is the canonical writer. It commits the ticket and its records through a
+journaled transaction, verifies criteria from the committed revision, and appends the Manifest
+story only for a READY_TO_BUILD ticket. It never builds; ``drydock build`` is the only apply step.
 """
 
 from __future__ import annotations
@@ -16,9 +17,28 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from drydock.errors import SpecificationError
 from drydock.manifest import DrydockManifest, ManifestNode
+from drydock.refit_records import (
+    PROPOSED,
+    READY_TO_BUILD,
+    authored_bytes,
+    sha256_bytes,
+)
+from drydock.refit_transaction import (
+    Operation,
+    RefitEnv,
+    execute,
+    incomplete_operations,
+    planned_write,
+    recover_operations,
+    target_lock,
+)
+
+if TYPE_CHECKING:
+    from drydock.acceptance import ProgrammaticAcceptance
 
 REFIT_SEPARATOR = "_refit_"
 _REFIT_RE = re.compile(r"^(?P<stem>.+)_refit_(?P<number>\d{3,})\.md$")
@@ -33,6 +53,21 @@ class AddedTicket:
     path: Path
     story_id: str
     depends: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class IntakeResult:
+    """What one ``refit add`` established. ``result`` is created or unchanged."""
+
+    path: Path
+    ticket_id: str
+    request_id: str
+    core_id: str
+    revision: int
+    readiness: str
+    result: str
+    reason: str = ""
+    story_id: str | None = None
 
 
 def ticket_filename(stem: str, number: int) -> str:
@@ -96,7 +131,7 @@ def _split_title(text: str, stem: str, number: int) -> tuple[str, str]:
 def _render_ticket(
     blueprint: str, stem: str, number: int, previous: str | None, title: str, body: str
 ) -> str:
-    supersedes = f"`{blueprint}`" + (f" and `{previous}`" if previous else "")
+    amended = f"`{blueprint}`" + (f" and `{previous}`" if previous else "")
     lines = [
         f"# REFIT: {stem} {number:03d} — {title}",
         "",
@@ -105,7 +140,7 @@ def _render_ticket(
         f"| Blueprint | {blueprint} |",
         f"| Parent | {previous or blueprint} |",
         "",
-        f"This ticket amends {supersedes}. Where they conflict, this ticket governs.",
+        f"This ticket amends {amended}.",
         "",
         body.strip(),
         "",
@@ -113,41 +148,31 @@ def _render_ticket(
     return "\n".join(lines)
 
 
-def add_ticket(
-    target_dir: Path, blueprint: str, text: str, *, today: str | None = None
-) -> AddedTicket:
-    """Write the next REFIT ticket for ``blueprint`` and append its Manifest story."""
-    blueprint_dir = target_dir / "blueprint"
+def _append_story(
+    target_dir: Path, blueprint: str, filename: str, title: str, *, today: str | None = None
+) -> tuple[str, tuple[str, ...]]:
+    """Append a ticket's pending story once, restoring the Manifest if optimization fails."""
     manifest_path = target_dir / "MANIFEST.md"
-    if not text.strip():
-        raise SpecificationError("REFIT ticket text is empty")
-    if not manifest_path.is_file():
-        raise SpecificationError(
-            f"No MANIFEST.md for {target_dir.name}; plan the Target before refitting it.\n"
-            f"  Run: drydock plan {target_dir.name}"
-        )
-    blueprint = _resolve_blueprint(blueprint_dir, blueprint)
+    blueprint_dir = target_dir / "blueprint"
     stem = blueprint[: -len(".md")]
+    number = parse_ticket_name(filename)[1]  # type: ignore[index]
+    story_id = f"{stem.lower()}-refit-{number:03d}"
     manifest = DrydockManifest.load(manifest_path, compatibility=True)
+    if story_id in manifest.by_id():
+        return story_id, tuple(manifest.by_id()[story_id].fields.get("depends", ()) or ())
     before = manifest_path.read_text(encoding="utf-8")
-
     owners = _story_ids_implementing(manifest, blueprint)
     if not owners:
         raise SpecificationError(f"No Manifest story implements {blueprint}")
-
-    chain = ticket_chain(blueprint_dir, stem)
-    number = (parse_ticket_name(chain[-1].name)[1] + 1) if chain else 1
-    previous = chain[-1].name if chain else None
-    if previous is not None:
-        parents = _story_ids_implementing(manifest, previous)
-        if not parents:
-            raise SpecificationError(f"No Manifest story implements {previous}")
-    else:
-        parents = owners
+    # A PROPOSED ticket has no story, so the chain continues from the nearest ticket that does.
+    earlier = [
+        path
+        for path in ticket_chain(blueprint_dir, stem)
+        if parse_ticket_name(path.name)[1] < number  # type: ignore[index]
+        and _story_ids_implementing(manifest, path.name)
+    ]
+    parents = _story_ids_implementing(manifest, earlier[-1].name) if earlier else owners
     depends = tuple(node.block_id for node in parents)
-
-    filename = ticket_filename(stem, number)
-    story_id = f"{stem.lower()}-refit-{number:03d}"
     template = owners[-1]
     stories = [node for node in manifest.blocks if node.block_type == "story"]
     phase = max([node.phase for node in parents] + [1])
@@ -156,14 +181,13 @@ def add_ticket(
         dict.fromkeys([
             *_as_tuple(template.fields.get("context")),
             blueprint,
-            *(p.name for p in chain),
+            *(p.name for p in earlier),
         ])
     )
     inherited = {key: template.fields[key] for key in _INHERITED_FIELDS if template.fields.get(key)}
-    title, body = _split_title(text, stem, number)
+    ticket_text = (blueprint_dir / filename).read_text(encoding="utf-8")
     # A ticket that carries executable AC blocks is held to them, as its Blueprint's story is.
-    acceptance = {"acceptance": "yes"} if "=== AC " in body else {}
-
+    acceptance = {"acceptance": "yes"} if "=== AC " in ticket_text else {}
     manifest.add(
         DrydockManifest.create_node(
             "story",
@@ -180,10 +204,7 @@ def add_ticket(
             implements=(filename,),
             context=context,
             **acceptance,
-            instructions=(
-                f"Implement {filename}. It amends {blueprint} and every earlier ticket in its "
-                "chain; where they conflict, the ticket governs."
-            ),
+            instructions=f"Implement {filename}. It amends {blueprint} and its earlier tickets.",
         )
     )
     manifest.set_metadata(
@@ -191,20 +212,353 @@ def add_ticket(
             len({node.block for node in manifest.blocks if node.block_type == "story"} - {0})
         )
     )
-
-    ticket_path = blueprint_dir / filename
-    ticket_path.write_text(
-        _render_ticket(blueprint, stem, number, previous, title, body),
-        encoding="utf-8",
-        newline="\n",
-    )
     try:
         manifest.save()
         from drydock.manifest_edit import optimize_build_blocks
 
         optimize_build_blocks(manifest_path, pending_only=True)
     except Exception:
-        ticket_path.unlink(missing_ok=True)
         manifest_path.write_text(before, encoding="utf-8", newline="\n")
         raise
+    return story_id, depends
+
+
+def _prepare(target_dir: Path, blueprint: str, text: str) -> tuple[str, str, str, str]:
+    """Validate intake and return (Blueprint name, ticket filename, title, rendered ticket)."""
+    blueprint_dir = target_dir / "blueprint"
+    manifest_path = target_dir / "MANIFEST.md"
+    if not text.strip():
+        raise SpecificationError("REFIT ticket text is empty")
+    if not manifest_path.is_file():
+        raise SpecificationError(
+            f"No MANIFEST.md for {target_dir.name}; plan the Target before refitting it.\n"
+            f"  Run: drydock plan {target_dir.name}"
+        )
+    blueprint = _resolve_blueprint(blueprint_dir, blueprint)
+    stem = blueprint[: -len(".md")]
+    manifest = DrydockManifest.load(manifest_path, compatibility=True)
+    if not _story_ids_implementing(manifest, blueprint):
+        raise SpecificationError(f"No Manifest story implements {blueprint}")
+    chain = ticket_chain(blueprint_dir, stem)
+    number = (parse_ticket_name(chain[-1].name)[1] + 1) if chain else 1  # type: ignore[index]
+    previous = chain[-1].name if chain else None
+    title, body = _split_title(text, stem, number)
+    filename = ticket_filename(stem, number)
+    return (
+        blueprint,
+        filename,
+        title,
+        _render_ticket(blueprint, stem, number, previous, title, body),
+    )
+
+
+def add_ticket(
+    target_dir: Path, blueprint: str, text: str, *, today: str | None = None
+) -> AddedTicket:
+    """Write the next ticket and its story with no versioning; ``intake_ticket`` is the command."""
+    blueprint, filename, title, rendered = _prepare(target_dir, blueprint, text)
+    ticket_path = target_dir / "blueprint" / filename
+    ticket_path.write_text(rendered, encoding="utf-8", newline="\n")
+    try:
+        story_id, depends = _append_story(target_dir, blueprint, filename, title, today=today)
+    except Exception:
+        ticket_path.unlink(missing_ok=True)
+        raise
     return AddedTicket(path=ticket_path, story_id=story_id, depends=depends)
+
+
+def apply_operation_effects(target_dir: Path, operation: Operation) -> None:
+    """Apply an operation's Manifest effect; repeat application is a no-op."""
+    story = operation.payload.get("story")
+    if story:
+        _append_story(target_dir, story["blueprint"], story["filename"], story["title"])
+
+
+def _default_verifier(check: ProgrammaticAcceptance, target_dir: Path) -> str | None:
+    """Classify one criterion with the existing empty-tree baseline; ``None`` is ambiguous."""
+    from drydock.acceptance_status import classify_baseline, observe_empty_baseline
+
+    observations = observe_empty_baseline(
+        (check,), target_dir=target_dir, blueprint_dir=target_dir / "blueprint"
+    )
+    if not observations:
+        return None
+    status = classify_baseline(observations[0], check)
+    return status.status if status else None
+
+
+def verify_ticket(path: Path, target_dir: Path, env: RefitEnv) -> tuple[str, str]:
+    """Return a ticket's readiness and reason; only a verified usable criterion set is READY."""
+    from drydock.acceptance_status import (
+        EXCLUDED_STATUSES,
+        STATUS_VALID,
+        code_digest,
+        read_acceptance_status,
+    )
+    from drydock.proof_integrity import analyze_proof
+    from drydock.specification_lineage import parse_criteria
+
+    text = authored_bytes(path.read_bytes()).decode("utf-8")
+    try:
+        checks = parse_criteria(text, source=path.name)
+    except ValueError as exc:
+        return PROPOSED, f"malformed acceptance criteria: {exc}"
+    if not checks:
+        return PROPOSED, "no acceptance criteria"
+    recorded = read_acceptance_status(target_dir / "evidence")
+    verifier = env.verifier or _default_verifier
+    for check in checks:
+        integrity = analyze_proof(check.code)
+        if not integrity.ok:
+            return PROPOSED, f"{check.check_id} cannot fail: {'; '.join(integrity.reasons)}"
+        status = recorded.get(check.check_id)
+        if status is not None and status.code_sha256 == code_digest(check.code):
+            if status.status in EXCLUDED_STATUSES:
+                return PROPOSED, f"{check.check_id} is {status.status}"
+            if status.status == STATUS_VALID:
+                continue
+        verdict = verifier(check, target_dir)
+        if verdict != STATUS_VALID:
+            return PROPOSED, f"{check.check_id} is not verified usable: {verdict or 'ambiguous'}"
+    return READY_TO_BUILD, "criteria verified"
+
+
+def _ticket_title(path: Path) -> str:
+    text = authored_bytes(path.read_bytes()).decode("utf-8")
+    match = _H1_RE.search(text)
+    heading = match.group(1) if match else path.stem
+    return heading.split(" — ", 1)[1] if " — " in heading else heading
+
+
+def refresh_readiness(
+    target_dir: Path, env: RefitEnv, *, retry_payload: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Verify every committed PROPOSED ticket; READY tickets gain their story. Returns reasons."""
+    from drydock.specification_lineage import DERIVED_SOURCE_KINDS, Registry, _spec_event
+
+    registry = Registry.load(target_dir)
+    reasons: dict[str, str] = {}
+    for request in registry.requests:
+        ticket_id = request["ticket_id"]
+        if request["source_kind"] in DERIVED_SOURCE_KINDS:
+            continue
+        current = registry.readiness.get(ticket_id, {})
+        if current.get("state") == READY_TO_BUILD:
+            continue
+        path = target_dir / registry.paths[ticket_id]
+        if not path.is_file():
+            reasons[ticket_id] = "ticket file is missing"
+            continue
+        state, reason = verify_ticket(path, target_dir, env)
+        reasons[ticket_id] = reason
+        if state != READY_TO_BUILD:
+            continue
+        operation_id = env.new_id()
+        payload: dict[str, object] = dict(retry_payload or {})
+        parsed = parse_ticket_name(path.name)
+        if parsed is not None:
+            payload["story"] = {
+                "blueprint": f"{parsed[0]}.md",
+                "filename": path.name,
+                "title": _ticket_title(path),
+            }
+            payload["evidence_paths"] = ["MANIFEST.md"]
+        execute(
+            target_dir,
+            Operation(
+                operation_id=operation_id,
+                kind="readiness",
+                events=[
+                    _spec_event(
+                        operation_id,
+                        0,
+                        event="readiness",
+                        blueprint_id=ticket_id,
+                        revision=registry.latest(ticket_id)["revision"],  # type: ignore[index]
+                        state=READY_TO_BUILD,
+                        reason=reason,
+                    )
+                ],
+                payload=payload,
+                message=f"Mark {path.name} ready to build",
+            ),
+            env,
+        )
+    return reasons
+
+
+def _intake_result(target_dir: Path, ticket_id: str, result: str, reason: str = "") -> IntakeResult:
+    from drydock.specification_lineage import Registry
+
+    registry = Registry.load(target_dir)
+    request = registry.request_for_ticket(ticket_id)
+    latest = registry.latest(ticket_id)
+    if request is None or latest is None:
+        raise SpecificationError(f"Ticket {ticket_id} has no committed records")
+    path = target_dir / registry.paths[ticket_id]
+    parsed = parse_ticket_name(path.name)
+    story_id = f"{parsed[0].lower()}-refit-{parsed[1]:03d}" if parsed else None
+    readiness = registry.readiness.get(ticket_id, {})
+    return IntakeResult(
+        path=path,
+        ticket_id=ticket_id,
+        request_id=request["request_id"],
+        core_id=request["core_id"],
+        revision=latest["revision"],
+        readiness=readiness.get("state", PROPOSED),
+        result=result,
+        reason=reason or readiness.get("reason", ""),
+        story_id=story_id if readiness.get("state") == READY_TO_BUILD else None,
+    )
+
+
+def intake_ticket(
+    target_dir: Path,
+    blueprint: str,
+    text: str,
+    *,
+    request_id: str | None = None,
+    env: RefitEnv | None = None,
+) -> IntakeResult:
+    """Canonical ticket intake: journal, commit, record, verify, then schedule when READY."""
+    from drydock.refit_records import stamp_identity
+    from drydock.specification_lineage import (
+        Registry,
+        _request_event,
+        _spec_event,
+        revision_fields,
+        sync_registry,
+    )
+    from drydock.target_git import commit_target, is_repo, setup_target
+
+    env = env or RefitEnv()
+    if not is_repo(target_dir):
+        setup_target(target_dir)
+        commit_target(target_dir, "Initialize project workspace", quiet=True)
+    payload_sha = sha256_bytes(text.strip().encode("utf-8"))
+    with target_lock(target_dir):
+        retried = next(
+            (
+                op.payload["ticket_id"]
+                for op in incomplete_operations(target_dir)
+                if op.payload.get("payload_sha256") == payload_sha
+                and op.payload.get("blueprint") == Path(blueprint).name.removesuffix(".md")
+                and (request_id is None or op.payload.get("request_id") == request_id)
+            ),
+            None,
+        )
+        recover_operations(target_dir, env)
+        name = f"{blueprint.removesuffix('.md')}.md"
+        synced = sync_registry(target_dir, env)
+        if name in synced.refused:
+            raise SpecificationError(synced.refused[name])
+        if retried is not None:
+            refresh_readiness(target_dir, env)
+            return _intake_result(target_dir, retried, "unchanged")
+        registry = Registry.load(target_dir)
+        core_file = target_dir / "blueprint" / name
+        blueprint_name, filename, _title, rendered = _prepare(target_dir, blueprint, text)
+        core_path = f"blueprint/{blueprint_name}"
+        core_id = registry.id_at_path(core_path)
+        if core_id is None:
+            raise SpecificationError(f"Blueprint ownership is unresolved: {core_file.name}")
+        earlier = None
+        if request_id is not None:
+            matching = [r for r in registry.requests if r["request_id"] == request_id]
+            existing = next((r for r in matching if r["core_id"] == core_id), None)
+            if existing is not None:
+                if existing["payload_sha256"] != payload_sha:
+                    raise SpecificationError(
+                        f"Request {request_id} already holds different text for {blueprint_name}. "
+                        "A changed request needs a new request ID."
+                    )
+                return _intake_result(target_dir, existing["ticket_id"], "unchanged")
+            earlier = matching[0] if matching else None
+        request_id = request_id or env.new_id()
+        ticket_id = env.new_id()
+        operation_id = env.new_id()
+        stamped = stamp_identity(
+            rendered.encode("utf-8"),
+            {
+                "drydock_blueprint_id": ticket_id,
+                "drydock_core_id": core_id,
+                "drydock_request_id": request_id,
+            },
+        )
+        rel_path = f"blueprint/{filename}"
+        revision = revision_fields(
+            blueprint_id=ticket_id,
+            core_id=core_id,
+            role="ticket",
+            revision=1,
+            parent_revision=None,
+            rel_path=rel_path,
+            data=stamped,
+            request_id=request_id,
+        )
+        execute(
+            target_dir,
+            Operation(
+                operation_id=operation_id,
+                kind="intake",
+                writes={rel_path: planned_write(target_dir, rel_path, stamped)},
+                events=[
+                    _request_event(
+                        operation_id,
+                        0,
+                        request_id=request_id,
+                        ticket_id=ticket_id,
+                        core_id=core_id,
+                        ordinal=registry.next_ordinal(core_id),
+                        received_at=earlier["received_at"] if earlier else env.clock(),
+                        payload_sha256=payload_sha,
+                        text=text,
+                        source_kind="refit-add",
+                        source_ref=rel_path,
+                    ),
+                    _spec_event(operation_id, 1, **revision),
+                    _spec_event(
+                        operation_id,
+                        2,
+                        event="readiness",
+                        blueprint_id=ticket_id,
+                        revision=1,
+                        state=PROPOSED,
+                        reason="revision awaiting verification",
+                    ),
+                ],
+                payload={
+                    "blueprint": blueprint_name.removesuffix(".md"),
+                    "payload_sha256": payload_sha,
+                    "request_id": request_id,
+                    "ticket_id": ticket_id,
+                },
+                message=f"Add {filename}",
+            ),
+            env,
+        )
+        reasons = refresh_readiness(
+            target_dir,
+            env,
+            retry_payload={
+                "blueprint": blueprint_name.removesuffix(".md"),
+                "payload_sha256": payload_sha,
+                "request_id": request_id,
+                "ticket_id": ticket_id,
+            },
+        )
+        return _intake_result(target_dir, ticket_id, "created", reasons.get(ticket_id, ""))
+
+
+__all__ = [
+    "AddedTicket",
+    "IntakeResult",
+    "add_ticket",
+    "apply_operation_effects",
+    "intake_ticket",
+    "parse_ticket_name",
+    "refresh_readiness",
+    "ticket_chain",
+    "ticket_filename",
+    "verify_ticket",
+]

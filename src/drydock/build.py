@@ -34,7 +34,6 @@ import re
 import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from hashlib import sha256
 from pathlib import Path
 
 from drydock import model_config
@@ -50,6 +49,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompt_headers import prompt_header_for_file
+from drydock.refit_records import digest_matches
 from drydock.refit_ticket import parse_ticket_name
 from drydock.source_roles import StagedAsset
 
@@ -255,7 +255,7 @@ def has_fresh_compact(source: Path) -> bool:
         match = _COMPACT_PROVENANCE_SHA_RE.match(first_line)
         if match is None:
             return False
-        return match.group(1) == sha256(source.read_bytes()).hexdigest()
+        return digest_matches(source.read_bytes(), match.group(1))
     except OSError:
         return False
 
@@ -479,7 +479,7 @@ def _compact_is_stale(compact: Path, source: Path) -> bool:
         match = _COMPACT_PROVENANCE_SHA_RE.match(lines[0]) if lines else None
         if match is None or not source.is_file():
             return False
-        return match.group(1) != sha256(source.read_bytes()).hexdigest()
+        return not digest_matches(source.read_bytes(), match.group(1))
     except OSError:
         return False
 
