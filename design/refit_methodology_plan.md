@@ -34,6 +34,10 @@ that source leaves unspecified; they describe intended changes, not existing beh
 6. Do not edit `docs/Drydock_Specification.md`. Record divergence in Memory Files; prepare
    individually reviewable specification edits only if Ed separately requests them. Such edits
    are not prerequisites for implementing the approved engineering plan.
+7. Ed runs one stage per cleared session. End a stage's report with `THIS STAGE IS IMPLEMENTED`
+   only when its completion tests and the wide regression run pass and its work is committed.
+   Otherwise state what remains and do not print that line. Ask Ed before any major decision the
+   plan does not settle. Backwards compatibility is not required.
 
 ## Next-session handoff — approved review decisions
 
@@ -441,6 +445,20 @@ that preserves references without a dependency-selection gate.
 Failures injected across publication/integration must preserve prior passing state and history.
 Completion also requires unchanged Python/Go language workflows and finite lifecycle termination.
 
+### Live Refit test plan
+
+Fake runners do not prove model convergence. Ed runs these against a disposable copy of a built
+Target, outside `uat/`, with a subscription provider. A failure is fixed in `src/drydock/`.
+
+| After stage | Scenario | Pass condition |
+|---|---|---|
+| 1 | `refit add` with verified AC; prose-only ticket; raw file in the ticket directory; direct Blueprint edit | Story only for the READY ticket; PROPOSED has none; raw file conforms into a parsing Manifest; edit creates a revision and no ticket |
+| 2 | Build one ticket, once passing and once with a forced failure | Passing baseline moves only on success; failure leaves it unchanged |
+| 3 | Rerun a ticket with a failing criterion | Independent measurement decides, not the builder |
+| 4 | Two tickets that conflict on one criterion | Conflict stops for review; nothing is silently superseded |
+| 5 | Integrate a built ticket, then rerun Refit and build | No replay; a lagging build catches up |
+| 6 | Change a Core with consumers | Consumers are routed and rebuilt; unrelated work is not |
+
 ## Progress and remaining work
 
 - 2026-10-31: Plan refreshed against merged code and current source; six stages retained. Stage 1
@@ -453,4 +471,5 @@ Completion also requires unchanged Python/Go language workflows and finite lifec
 - 2026-10-31: Stage 1 implemented: `53180cc` records/identity and `09fc64a` intake/bootstrap, then
   the recovery/preflight commit. Limits and one pre-existing conformance defect are under Actions in
   `design/commands/refit.md`.
+- 2026-10-31: Computed-Manifest conformance defect fixed before stage 2; live test plan added.
 - Next: stage 2 only when Ed authorizes it.

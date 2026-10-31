@@ -469,6 +469,7 @@ command surface and Typed Specification contract are unstable and may change bet
   since non-build calls run with tools disabled, and state a no-stray-text rule instead.
 
 ### Fixed
+- `drydock refit`: normalized tickets now conform on a computed Manifest. Refit assigns `type`, `phase` and `block` from the owning story, ignores schedule fields and `ac` blocks from the model, and reruns the pending-only scheduler. Previously the rows failed Manifest parsing.
 
 - 2026-10-31: Pending block optimization no longer leaves a non-contiguous, unparseable computed
   Manifest when a lower block is reset while a later block stays built.

@@ -175,11 +175,51 @@ def test_ticket_metadata_is_not_a_blanket_supersession(target):
     assert "governs" not in str(node.fields["instructions"])
 
 
+def test_conformed_rows_join_a_computed_manifest(target):
+    # The model emits only content, as its prompt instructs, including a stale `ac` block.
+    changes = target / "blueprint/changes"
+    changes.mkdir()
+    (changes / "Raw.md").write_text(
+        f"Amends: DATABASE.md\n\nAdd a column.\n\n{GOOD_AC}", encoding="utf-8"
+    )
+    name = "TICKET-001-Raw.md"
+    rows = (
+        f"=== changes/{name} ===\nx\n=== END changes/{name} ===\n=== MANIFEST_ROWS ===\n"
+        "## story 1: Column\nid: ticket-001-column\nsummary: Add it.\n"
+        f"implements: changes/{name}\ncontext: DATABASE.md\nblock: 99\nstate: pending\n\n"
+        "## ac 1: Column exists (assertion: verify it)\n"
+        "=== END MANIFEST_ROWS ===\n"
+    )
+    result = refit_target(target, runner=lambda *a, **k: FakeRun(text=rows), env=verified())
+    assert result.exit_code() == 0, result
+    manifest = DrydockManifest.load(target / "MANIFEST.md")
+    story = manifest.by_id()["ticket-001-column"]
+    store = manifest.by_id()["store"]
+    assert story.story_type == store.story_type
+    assert story.block > 0 and story.block != 99
+    assert story.depends == ("store",)
+    assert story.fields["acceptance"] == "yes"
+    assert not [node for node in manifest.blocks if node.block_type == "ac"]
+
+    # Conforming the same row again replaces it in place and keeps its schedule.
+    from drydock.refit import _patch_manifest
+
+    block = story.block
+    _patch_manifest(
+        target / "MANIFEST.md",
+        rows.split("=== MANIFEST_ROWS ===\n")[1].split("=== END")[0],
+        amends="DATABASE.md",
+    )
+    again = DrydockManifest.load(target / "MANIFEST.md")
+    assert again.ids().count("ticket-001-column") == 1
+    assert again.by_id()["ticket-001-column"].block == block
+
+
 # ── Both legacy forms converge ───────────────────────────────────────────────
 
 
 def test_existing_refit_and_normalized_forms_bootstrap_without_duplicate_stories(target):
-    # The conform prompt's rows carry no computed type or block, so this form uses a legacy plan.
+    # This form covers a plan without computed blocks.
     manifest = target / "MANIFEST.md"
     manifest.write_text(
         manifest

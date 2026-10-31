@@ -493,7 +493,94 @@ def _find_block_boundaries(text: str, block_id: str) -> tuple[int, int] | None:
     return None
 
 
-def _patch_manifest(manifest_path: Path, new_rows: str) -> None:
+def _schedule_model_row(
+    graph, node, *, owners: Sequence, block: int, number: int, acceptance: bool
+):
+    """Rebuild one model-authored story with module-owned schedule fields.
+
+    The model authors content. Type, phase and block describe the schedule, so a new story takes
+    them from the Blueprint's owning story and an existing story keeps its own.
+    """
+    from drydock.manifest import DrydockManifest
+    from drydock.refit_ticket import _INHERITED_FIELDS
+
+    current = graph.by_id().get(node.block_id)
+    template = current or owners[-1]
+    inherited = {key: template.fields[key] for key in _INHERITED_FIELDS if template.fields.get(key)}
+    owner_ids = [owner.block_id for owner in owners if owner.block_id != node.block_id]
+    content = {
+        key: value
+        for key, value in node.fields.items()
+        if key in {"summary", "created", "implements", "context", "instructions", "origin"}
+    }
+    return DrydockManifest.create_node(
+        "story",
+        node.block_id,
+        node.name,
+        number=current.number if current else number,
+        state="pending",
+        depends=tuple(dict.fromkeys([*owner_ids, *node.depends])),
+        **inherited,
+        phase=str(current.phase if current else max([owner.phase for owner in owners] + [1])),
+        block=str(current.block if current else block),
+        **({"acceptance": "yes"} if acceptance else {}),
+        **content,
+    )
+
+
+def _patch_computed_manifest(
+    manifest_path: Path, graph, blocks: Sequence[str], *, amends: str, acceptance: bool
+) -> None:
+    """Add model rows to a computed Manifest, then rerun its pending-only scheduler."""
+    from drydock.manifest import DrydockManifest
+    from drydock.manifest_edit import optimize_build_blocks
+    from drydock.refit_ticket import _story_ids_implementing
+
+    blueprint = amends.split("#", 1)[0]
+    owners = _story_ids_implementing(graph, blueprint)
+    if not owners:
+        raise SpecificationError(f"No Manifest story implements {blueprint}")
+    # Removing ``blocks:`` defers schedule validation until the module has assigned the schedule.
+    # The retained rows stay in the candidate so model dependencies still resolve against them.
+    story_blocks = [text for text in blocks if text.lstrip().startswith("## story")]
+    new_ids = {match.group(1) for text in story_blocks if (match := _BLOCK_ID_RE.search(text))}
+    retained = ["\n".join(node.lines) for node in graph.blocks if node.block_id not in new_ids]
+    preamble = "\n".join(line for line in graph.preamble if not line.startswith("blocks:"))
+    proposed = DrydockManifest.parse(
+        preamble.rstrip() + "\n\n" + "\n\n".join([*retained, *story_blocks]) + "\n",
+        source=manifest_path,
+        compatibility=True,
+    )
+    proposed_nodes = [node for node in proposed.blocks if node.block_id in new_ids]
+    before = manifest_path.read_text(encoding="utf-8")
+    block = max((node.block for node in graph.blocks if node.block_type == "story"), default=0)
+    number = max((node.number for node in graph.blocks), default=0)
+    for node in proposed_nodes:
+        existing = node.block_id in graph.by_id()
+        if not existing:
+            block += 1
+            number += 1
+        scheduled = _schedule_model_row(
+            graph, node, owners=owners, block=block, number=number, acceptance=acceptance
+        )
+        if existing:
+            graph.replace(node.block_id, scheduled, preserve_verified=True)
+        else:
+            graph.add(scheduled)
+    graph.set_metadata(
+        blocks=str(len({node.block for node in graph.blocks if node.block_type == "story"} - {0}))
+    )
+    try:
+        graph.save()
+        optimize_build_blocks(manifest_path, pending_only=True)
+    except Exception:
+        manifest_path.write_text(before, encoding="utf-8", newline="\n")
+        raise
+
+
+def _patch_manifest(
+    manifest_path: Path, new_rows: str, *, amends: str = "", acceptance: bool = False
+) -> None:
     """Insert or update manifest rows.
 
     Rules:
@@ -501,6 +588,7 @@ def _patch_manifest(manifest_path: Path, new_rows: str) -> None:
     - pending/implemented rows with the same id are replaced.
     - New ids are appended.
     - The applied_specs block is never touched (it is in the preamble, not a ## block).
+    - A computed Manifest takes its schedule from the module, never from the model.
     """
     if not manifest_path.is_file() or not new_rows.strip():
         return
@@ -509,6 +597,11 @@ def _patch_manifest(manifest_path: Path, new_rows: str) -> None:
 
     graph = DrydockManifest.load(manifest_path, compatibility=True)
     new_blocks = _split_manifest_blocks(new_rows)
+    if graph.uses_computed_blocks:
+        _patch_computed_manifest(
+            manifest_path, graph, new_blocks, amends=amends, acceptance=acceptance
+        )
+        return
     replacement_ids: list[str] = []
     for block_text in new_blocks:
         id_match = _BLOCK_ID_RE.search(block_text)
@@ -934,7 +1027,12 @@ def _conform_tickets(
             ticket_text = ticket_content
 
         if manifest_rows:
-            _patch_manifest(manifest_path, manifest_rows)
+            _patch_manifest(
+                manifest_path,
+                manifest_rows,
+                amends=amends,
+                acceptance="=== AC " in ticket_text,
+            )
         set_normalized_ticket_status(ticket_path, "incorporated")
 
         items.append(

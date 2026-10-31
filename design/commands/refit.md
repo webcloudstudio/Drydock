@@ -188,6 +188,7 @@ the authoritative external source" is withdrawn.
 
 ## Questions
 
+- `2026-10-31` · May the ticket directory sit outside the Target? Recommended: treat an outside directory as an inbox whose files are copied into the Target's versioned ticket directory, because identity and recovery require committed source. Closes on Ed's answer.
 - `2026-10-17`: Define runtime adapter capabilities and persistence contracts for the
   language-neutral rewrite in [the methodology plan](../refit_methodology_plan.md). Ed confirmed
   that Python must work, components remain separate, and UNFIXABLE remains terminal. The
@@ -207,10 +208,8 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-10-31` · Defect, not fixed: model-conformed rows for a normalized ticket on a computed
-  Manifest fail parsing. `prompts/refit.md` emits no `type` or `block`, and `_patch_manifest` does
-  not update the `blocks` count (`tests/test_refit_intake.py` uses a legacy plan for this path).
-  Pre-existing. Closes when READY normalized tickets conform on a computed Manifest.
+- `2026-10-31` · *Closed 2026-10-31.* Model-conformed rows on a computed Manifest failed parsing because `type` and `block` are scheduler fields the prompt never asked for. `_patch_computed_manifest` now assigns them from the owning story, ignores model schedule fields and `ac` blocks, then reruns the pending-only scheduler. Fake-runner proof only.
+- `2026-10-31` · `change_ticket_directory` does not yet meet Ed's requirement that tickets may be dropped anywhere: `config.py:change_ticket_directory_for` rejects absolute paths, `planning_session.py:_collect_changes` hardcodes `blueprint/changes`, and `refit.py` writes `changes/` labels into prompts, `implements:` and change context. Closes when a configured directory works through refit and plan, under Ed's answer in Questions.
 - `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration
   records no retirement event, only the existing missing-spec drift. A PROPOSED ticket promoted
   after a later sibling keeps its later-recorded story order. `refit_target` holds the lock during

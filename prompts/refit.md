@@ -1,7 +1,7 @@
 ---
 name: refit
 description: Conform a change ticket to the Drydock typed spec format and generate manifest rows.
-version: 20260630 V1
+version: 20261031 V1
 intent: Read the change ticket and parent spec; normalize the ticket header; generate manifest stories with inherited dependencies.
 command: drydock refit
 output: changes/TICKET-NNN.md, MANIFEST_ROWS
@@ -29,7 +29,7 @@ Emit exactly two artifact blocks and nothing else. No preamble. No explanation. 
 === END changes/{TICKET_FILENAME} ===
 
 === MANIFEST_ROWS ===
-{manifest story and ac blocks}
+{manifest story blocks}
 === END MANIFEST_ROWS ===
 ```
 
@@ -127,8 +127,5 @@ Follow the MANIFEST_CONTRACT rules:
 - `id` must be a stable lowercase slug unique within the manifest.
 - `implements` always references the change ticket path, not the parent spec.
 - `state` is always `pending`.
-- Include child `ac` blocks for each Acceptance Criterion in the ticket.
-
-```markdown
-## ac 1: {AC summary} (assertion: verify {what})
-```
+- Do not emit `type`, `kind`, `phase`, `block`, `stack_mode`, `size`, `budget` or `acceptance`. Drydock computes the schedule.
+- Do not emit `ac` blocks. Acceptance Criteria remain in the ticket.
