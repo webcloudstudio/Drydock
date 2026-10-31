@@ -1356,6 +1356,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
     log_dir = get_workspace() / "logs"
     target_directory = get_target_directory()
     target_dir = require_target_dir(args.Target)
+    from drydock.refit import version_preflight
+
+    version_preflight(target_dir)
     continue_attempts = int(getattr(args, "continue_attempts", 3) or 0)
     if continue_attempts < 0:
         raise UsageError("--continue-attempts must be zero or greater.")
@@ -2366,6 +2369,9 @@ def cmd_build(args: argparse.Namespace) -> int:
     from drydock.project_status import record_status
 
     target_dir = require_target_dir(args.Target)
+    from drydock.refit import version_preflight
+
+    version_preflight(target_dir)
     # Record BUILDING status at entry
     record_status(target_dir, "BUILDING", passed=True, command=f"drydock build {args.Target}")
     from drydock.errors import clear_error_record

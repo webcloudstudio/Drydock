@@ -32,6 +32,7 @@ from drydock.refit_transaction import (
     RefitEnv,
     execute,
     incomplete_operations,
+    load_operations,
     planned_write,
     recover_operations,
     target_lock,
@@ -45,6 +46,7 @@ _REFIT_RE = re.compile(r"^(?P<stem>.+)_refit_(?P<number>\d{3,})\.md$")
 _H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 #: Fields a ticket story inherits from the Blueprint's own story, so the build places it in the
 #: same stack and taxonomy the Blueprint was built with.
+AWAITING_REASON = "revision awaiting verification"
 _INHERITED_FIELDS = ("type", "kind", "stack", "stack_mode", "rules")
 
 
@@ -351,12 +353,12 @@ def refresh_readiness(
             continue
         state, reason = verify_ticket(path, target_dir, env)
         reasons[ticket_id] = reason
-        if state != READY_TO_BUILD:
+        if state != READY_TO_BUILD and current.get("reason") == reason:
             continue
         operation_id = env.new_id()
         payload: dict[str, object] = dict(retry_payload or {})
         parsed = parse_ticket_name(path.name)
-        if parsed is not None:
+        if parsed is not None and state == READY_TO_BUILD:
             payload["story"] = {
                 "blueprint": f"{parsed[0]}.md",
                 "filename": path.name,
@@ -375,12 +377,12 @@ def refresh_readiness(
                         event="readiness",
                         blueprint_id=ticket_id,
                         revision=registry.latest(ticket_id)["revision"],  # type: ignore[index]
-                        state=READY_TO_BUILD,
+                        state=state,
                         reason=reason,
                     )
                 ],
                 payload=payload,
-                message=f"Mark {path.name} ready to build",
+                message=f"Record {path.name} readiness {state}",
             ),
             env,
         )
@@ -410,6 +412,26 @@ def _intake_result(target_dir: Path, ticket_id: str, result: str, reason: str = 
         reason=reason or readiness.get("reason", ""),
         story_id=story_id if readiness.get("state") == READY_TO_BUILD else None,
     )
+
+
+def _unverified_intake(
+    target_dir: Path, blueprint: str, payload_sha: str, request_id: str | None
+) -> str | None:
+    """Find a same-payload intake interrupted after its commit, before any verification ran."""
+    from drydock.specification_lineage import Registry
+
+    registry = Registry.load(target_dir)
+    for operation in load_operations(target_dir):
+        payload = operation.payload
+        if (
+            operation.kind == "intake"
+            and payload.get("payload_sha256") == payload_sha
+            and payload.get("blueprint") == Path(blueprint).name.removesuffix(".md")
+            and request_id in {None, payload.get("request_id")}
+            and registry.readiness.get(payload["ticket_id"], {}).get("reason") == AWAITING_REASON
+        ):
+            return payload["ticket_id"]
+    return None
 
 
 def intake_ticket(
@@ -448,6 +470,7 @@ def intake_ticket(
             None,
         )
         recover_operations(target_dir, env)
+        retried = retried or _unverified_intake(target_dir, blueprint, payload_sha, request_id)
         name = f"{blueprint.removesuffix('.md')}.md"
         synced = sync_registry(target_dir, env)
         if name in synced.refused:
@@ -524,7 +547,7 @@ def intake_ticket(
                         blueprint_id=ticket_id,
                         revision=1,
                         state=PROPOSED,
-                        reason="revision awaiting verification",
+                        reason=AWAITING_REASON,
                     ),
                 ],
                 payload={

@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-10-31 V2 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py` |
+| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py` |
 | Prompts | `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
-| Tests | `tests/test_refit*.py`, `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
+| Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
 | Pending spec | 0 |
 | Pending impl | 3 |
@@ -15,8 +15,8 @@
 ## Intent
 
 Turn a change to a built Target into ordered work the build implements. Every change becomes a
-per-Blueprint REFIT ticket that is itself a Manifest story, so a later ticket can overrule an earlier
-one and Build applies them in chain order. Refit never builds.
+versioned Core revision or a per-Core ticket with persistent identity; a verified ticket becomes a
+Manifest story and Build applies stories in dependency order. Refit never builds.
 
 ## Guardrails
 
@@ -26,36 +26,59 @@ one and Build applies them in chain order. Refit never builds.
 
 ### Current contract
 
-`2026-10-31` · The command still implements filename-based tickets and direct-edit normalization
-as described below. The rewrite is specified in [the implementation plan](../refit_methodology_plan.md)
-and is not implemented. That plan preserves six implementation stages, reuses completed language
-support and `Lifecycle.build`, and gives stage 1 its execution order, records, CLI behavior and
-completion tests. Source records, ticket readiness, build application and criterion supersession
-have separate owners in the proposed implementation. Its passing-publication invariant is a
-planned correction to current applied-state handling; this edit changes no runtime behavior. Implementers read the plan and affected Memory Files, use fake
-runners/private resources, and preserve the prohibition on UAT and protected-specification edits.
+`2026-10-31` · Stage 1 of [the methodology plan](../refit_methodology_plan.md) is implemented.
+Stages 2–6 are not: per-build passing state, measurement, conflict review, integration and routing
+do not exist, and Build still advances `applied_specs` under its existing rule.
+
+- **Authority.** `specification_lineage.py` owns identity and revisions, `refit_ticket.py::intake_ticket`
+  owns ticket intake, `refit_transaction.py` owns the lock and journal, `refit_records.py` owns
+  byte and record formats, and `refit.py` coordinates. `add_ticket` is a story-writing primitive
+  with no versioning and is not the command path.
+- **Preconditions.** Every mutation holds the Target lock, `.git/drydock-refit.lock`, after
+  recovering incomplete operations. `drydock plan` and `drydock build` run `version_preflight`
+  before any model. It is a no-op without a Git repository or Manifest.
+- **Allowed mutations.** Refit stamps `drydock_blueprint_id`, `drydock_core_id` and
+  `drydock_request_id` into front matter, commits owned paths by pathspec and appends to
+  `refit/`. The CLI's post-command checkpoint for `refit` is path-scoped too.
+- **Invariants.** Identity is assigned once and survives renames. Criterion IDs are UUIDv5 of the
+  originating Blueprint ID and local ID. Authored content excludes `MANAGED_FIELDS`, so metadata,
+  `drydock_status`, repeat runs and relocation create no revision. `digest_matches` keeps stamping
+  from staling `applied_specs` or compact provenance. Source commits precede records that cite
+  them. A direct Core edit creates a revision and no ticket. A ticket is READY_TO_BUILD only when
+  every criterion parses, can fail, has no excluded recorded status and verifies VALID against
+  the empty-tree baseline. Ambiguity stays PROPOSED. A PROPOSED ticket has no story. A revised
+  ticket returns to PROPOSED, and preflight refuses its pending story until `refit` re-verifies it.
+- **Failure and recovery.** An ordinary failure before the source commit restores owned writes and
+  deletes the journal. A crash leaves the journal, and the next Refit, plan or build completes it
+  once with its recorded identities. Competing file changes and rewritten source commits stop
+  recovery. An unterminated record is set aside only under an incomplete journal; otherwise it
+  is corruption and history is untouched. After the source commit, the commit is preserved.
+  A stdin retry reuses an interrupted intake until a readiness verdict is recorded; afterward an
+  identical invocation with no ID is a new request.
+- **Direct edit with active tickets.** Refit, plan and build stop with an actionable message and
+  record nothing until stage 5 selection exists. Derived `blueprint-diff` and `blueprint-comment`
+  tickets do not count as attached work.
+- **Proof.** `tests/test_refit_records.py`, `tests/test_refit_intake.py` and
+  `tests/test_refit_recovery.py` use real temporary Git Targets, fake runners and crash injection.
 
 ### Approved implementation handoff
 
-`2026-10-31` · Ed approved the review clarifications in the methodology plan. Subsequent
-changes create new ticket files and scheduled work; exact intake retries reuse identity, while
-changed payload under the same request/Core identity is rejected. Internal conformance/proof
-revisions remain distinct from new requests. Direct Core edits retain the planned version path.
-Retirement is permanent within the adopting lineage; historical lagging builds retain pinned
-requirements. Integration merges selected same-Core tickets, preserves dependency references,
-and adds no dependency-closure gate. New built copies receive new IDs; continued copies retain
-them. Measured one-Core attribution remains KNOWN. Extend the temporary-Target end-to-end test
-at every stage. These decisions describe planned behavior, not delivered runtime changes.
-Next session starts stage 1 in three passing increments: records/identity, canonical
-intake/bootstrap, transaction recovery/preflight.
+`2026-10-31` · Ed approved the clarifications in the methodology plan. Stage 1 delivers its intake,
+retry, direct-edit and build-copy-free parts. Permanent retirement, same-Core integration, build
+IDs and measured attribution remain planned behavior for later stages.
 
 ### Syntax
 
 ```text
 drydock refit <Target> [--model <model>] [--llm-provider <p>]
-drydock refit add <Target> <Blueprint> <File|->
-drydock refit <Target> --add <Blueprint> <File|->
+drydock refit add <Target> <Blueprint> <File|-> [--request-id <UUID>]
+drydock refit <Target> --add <Blueprint> <File|-> [--request-id <UUID>]
 ```
+
+`refit add` reports ticket ID, request ID, Core, revision, readiness and created/unchanged. It
+invents no acceptance. Reusing a request ID for the same Core and text is an idempotent retry,
+changed text is exit 1, and the same ID on another Core is a related ticket with the same receipt
+time and its own per-Core ordinal.
 
 ### Rules
 
@@ -67,14 +90,15 @@ and each Input and Output field's name and caller type (`caller_type`: `str`, `i
 this rule reads an unchanged declaration as unchanged. *Broken:* widening `VARCHAR(12)` marked
 every citing Feature changed.
 
-`2026-09-22` · **A change is a REFIT ticket; its filename is its identity.**
-`blueprint/<Blueprint>_refit_<NNN>.md` names the one Blueprint it amends; the number fixes order and
-parent, so a later ticket overrules an earlier one. Ticket bodies are acceptance criteria in the
-Blueprint's own vocabulary, never narrative.
+`2026-10-31` · **A REFIT filename is a label.** `blueprint/<Blueprint>_refit_<NNN>.md` names its
+Blueprint and chain position; `drydock_*` metadata and records own identity. No ticket text claims
+that a later ticket retires earlier requirements. *Replaces:* the 2026-09-22 filename-identity and
+later-ticket-overrules rule.
 
-`2026-09-22` · **`refit add` is deterministic and never builds.** It resolves an authored Blueprint
-(never a compact or ticket), numbers the ticket, and appends one `pending` story depending on the
-previous ticket's story (or every story implementing the Blueprint for `001`). The story inherits
+`2026-10-31` · **`refit add` never builds and schedules only verified work.** It resolves an authored
+Blueprint (never a compact or ticket), numbers the ticket, commits it, verifies it, and appends one
+`pending` story only when READY_TO_BUILD, depending on the nearest earlier ticket's story (or every
+story implementing the Blueprint). The story inherits
 type, kind, stack, context, and rules, adds the Blueprint and earlier tickets to context, and sets
 `acceptance: yes` when the ticket has `=== AC` blocks. A Blueprint no story implements is rejected.
 
@@ -92,6 +116,9 @@ transaction, including a newly added ticket. This uses the same dependency-front
 (the `change_ticket_directory`, Target-relative) is normalized by one call per ticket with exactly
 one `Amends:` home; Blueprint content is not modified. An unincorporated source ticket is recorded
 in `BLOCKERS.md` as a decision blocker owned by `refit <Target>` and fails the refit.
+`2026-10-31`: raw and normalized tickets are committed and registered before any model call. Only
+READY normalized tickets reach the model, and a failed conformance keeps them committed. Both
+forms record through the same request, revision and readiness events as `refit add`.
 
 `2026-09-22` · **A changed Blueprint resets what consumed it.** `applied_specs` drift resets consumer
 blocks and transitive dependents to `pending`; only already-built work resets. `DATABASE.md`
@@ -103,23 +130,23 @@ committed to the Target repository.
 
 ### Mechanism
 
-1. **Add** (`refit add`) — `add_ticket()` writes `blueprint/<Blueprint>_refit_<NNN>.md`, appends one
-   `pending` story chained to the previous ticket, runs `optimize_build_blocks(pending_only=True)`,
-   and voids rungs above `PLAN REPAIRED`.
-2. **Conform** (`refit`) — each `blueprint/changes/TICKET-*.md` is normalized (`Amends:`,
-   `Depends On:`, `Version:`) by one LLM call and patched into `MANIFEST.md` as story rows; a
-   ticket with no `Amends:` is skipped.
-3. **Reconcile** — `applied_specs` drift resets consumer blocks and transitive dependents.
-4. **Optimize** — pending work is regrouped; started blocks are frozen.
-5. **Report** — one line per ticket and reset, then a `RESULT:` tally.
+1. **Recover** — lock the Target and complete interrupted journals.
+2. **Capture** — normalize raw tickets and Feature comments.
+3. **Sync** — `sync_registry` stamps new sources, records revisions and commits owned inputs.
+4. **Verify** — `refresh_readiness` evaluates committed tickets, records verdicts and appends stories.
+5. **Conform** — each READY pending normalized ticket gets one LLM call for story rows.
+6. **Reconcile** — `applied_specs` drift resets consumer blocks, and changed `DATABASE.md` operations
+   get migration records, except for refused edits.
+7. **Optimize and checkpoint** — pending work is regrouped, then Refit-owned paths are committed.
+8. **Report** — one line per ticket, revision and reset, then a `RESULT:` tally.
 
 ### Exit codes
 
 | Code | Condition |
 |---|---|
-| `0` | All tickets conformed or skipped and no drift blocked; nothing to do. |
-| `1` | A ticket failed to conform, or drift was blocked. |
-| `2` | Usage error, including a missing `refit add` ticket file. |
+| `0` | Intake or version recording succeeded, including a reported PROPOSED ticket or a no-op. It does not mean built or ready. |
+| `1` | Conformance failed, ownership is unresolved, a direct edit was refused, or validation or recovery failed. |
+| `2` | Usage error, including a missing `refit add` ticket file or an invalid `--request-id`. |
 
 ### Spec divergence
 
@@ -132,7 +159,8 @@ committed to the Target repository.
 ## Decisions
 
 ### Three ways in, one ticket form
-`2026-09-22` · `spec:approved` · `impl:unimplemented`
+`2026-09-22` · *Replaced 2026-10-31 by the approved direct-edit version path in the methodology
+plan.* A direct edit is a Core revision and creates no ticket.
 
 Chat (`/ddk-refit`), a direct Blueprint edit, and a CHANGE ticket all produce REFIT tickets through
 the deterministic `add_ticket()`. Chat is implemented. `drydock refit` still writes normalized
@@ -140,7 +168,8 @@ the deterministic `add_ticket()`. Chat is implemented. `drydock refit` still wri
 move to `add_ticket()`.
 
 ### Blueprints are editable; internally they are a table plus a transaction log
-`2026-09-22` · `spec:approved` · `impl:unimplemented`
+`2026-09-22` · *Direct-edit-as-ticket replaced 2026-10-31 by Core revisions in
+`specifications.jsonl`.* Blueprints remain directly editable.
 
 Users edit Blueprints directly. Refit diffs the edit against the Manifest snapshot, records it as
 a REFIT ticket, and advances the snapshot. Internally a Blueprint plus its chain is immutable
@@ -178,10 +207,18 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-10-31` · Defect, not fixed: model-conformed rows for a normalized ticket on a computed
+  Manifest fail parsing. `prompts/refit.md` emits no `type` or `block`, and `_patch_manifest` does
+  not update the `blocks` count (`tests/test_refit_intake.py` uses a legacy plan for this path).
+  Pre-existing. Closes when READY normalized tickets conform on a computed Manifest.
+- `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration
+  records no retirement event, only the existing missing-spec drift. A PROPOSED ticket promoted
+  after a later sibling keeps its later-recorded story order. `refit_target` holds the lock during
+  model calls, so a concurrent intake waits up to 60 seconds and then fails.
 - `2026-10-31` · Plan refresh completed in [the methodology plan](../refit_methodology_plan.md):
   current patent source reconciled, stale language/lifecycle assumptions removed, stage 1
   contracts specified, and conflict prerequisites/publication semantics made explicit. Implement
-  its stages in order. Stage 1 remains unimplemented; stage 2 must distinguish version-aware
+  its stages in order. Stage 1 is implemented; stage 2 must distinguish version-aware
   governing selection from the old `applied_specs` snapshot. Stage 4 must retain prior-pass,
   later-current-pass and changed-element overlap gates, with supersession scoped to builds
   governed by the replacing requirement. Stage 5 must preserve immutable revisions for lagging builds.

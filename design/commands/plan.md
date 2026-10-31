@@ -27,6 +27,8 @@ written.
 
 ### Current contract
 
+`2026-10-31` · Plan runs `refit.version_preflight` before any model, with the same register-or-refuse rules as Build. A replanned Blueprint that loses its metadata keeps its Core identity by path at the next sync and receives a new revision when its authored content changed. Preservation fingerprints ignore machine-owned metadata.
+
 `2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.
 Whitespace-only blanks and blanks between metadata lines do not terminate declarations;
 repair replaces all probe declarations while retaining the original proof and other metadata.

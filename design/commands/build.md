@@ -26,6 +26,8 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-10-31` · Build runs `refit.version_preflight` before status, staging or any model. It recovers interrupted Refit journals, registers uncommitted Core and ticket revisions, and refuses a Core edit with active tickets, an unresolved ticket owner, or a pending story on a ticket that is not READY_TO_BUILD. Applied state is unchanged until Refit stage 2. Stamped identity metadata does not stale `applied_specs` or compact provenance. `plan_graph` block optimization now keeps frozen numbers, numbers work after the frozen blocks already scheduled, and fills unused numbers before them, which fixes the non-contiguous Manifest left when a lower block was reset. A pending block scheduled after a frozen block can still leave a lower gap when an unrelated earlier block has no remaining work.
+
 `2026-10-28` · Repair guidance groups related failures by cause and asks the agent to fix each
 coherent cluster feasible within a call; representative examples diagnose causes, not a one-case
 limit. Independent acceptance, staged corpus, expected values and stall policy remain authoritative.

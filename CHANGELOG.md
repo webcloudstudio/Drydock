@@ -10,6 +10,14 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-10-31: `drydock refit` keeps persistent Specification Lineage. Cores and tickets receive
+  `drydock_blueprint_id`, `drydock_core_id` and `drydock_request_id` front matter, and
+  `<Target>/refit/` holds `requests.jsonl`, `specifications.jsonl`, a derived `catalog.json` and
+  `operations/` journals. Identity survives renames; metadata and relocation create no revision.
+  Source commits precede the records that cite them, under one Target lock with path-scoped
+  commits and crash recovery. `refit add` accepts `--request-id <UUID>`: an identical retry is
+  idempotent and changed text under that identity exits 1.
+
 - 2026-10-31: Documentation: the Refit methodology implementation handoff records approved
   new-ticket intake, permanent retirement, same-Core integration, build identity and measured
   attribution contracts. Stage checkpoints extend end-to-end verification incrementally;
@@ -187,6 +195,15 @@ command surface and Typed Specification contract are unstable and may change bet
   Manifest `draft`/`unbuildable` and exits `1`.
 
 ### Changed
+
+- 2026-10-31: `drydock refit` schedules only verified tickets. A ticket reaches READY_TO_BUILD only
+  when its criteria parse, can fail, carry no terminal status and verify against the empty-tree
+  baseline. Otherwise it stays PROPOSED with no Manifest story, and `refit add` exits 0 and reports
+  that state. Raw and normalized tickets are committed before any model call and share the same
+  records as `refit add`. A direct Blueprint edit now creates a committed Core revision instead of
+  a `blueprint-diff` ticket; with active attached tickets it stops explicitly until integration
+  selection exists. Tickets no longer assert that a later ticket retires earlier requirements.
+  `drydock plan` and `drydock build` register or refuse version inputs before any model runs.
 
 - 2026-10-31: Documentation: `design/refit_methodology_plan.md` defines six implementation
   stages for the Refit rewrite against the merged Python/Go baseline and current methodology
@@ -452,6 +469,11 @@ command surface and Typed Specification contract are unstable and may change bet
   since non-build calls run with tools disabled, and state a no-stray-text rule instead.
 
 ### Fixed
+
+- 2026-10-31: Pending block optimization no longer leaves a non-contiguous, unparseable computed
+  Manifest when a lower block is reset while a later block stays built.
+- 2026-10-31: `drydock refit` reports a checkpoint commit failure instead of hiding it, and no
+  longer commits unrelated Target work.
 
 - 2026-10-28: Source distributions include `model_config.jsonl`, allowing `uv build` and the
   PyPI/TestPyPI publishing scripts to build the wheel from the sdist with its model seed intact.

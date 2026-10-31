@@ -523,8 +523,8 @@ def group_blocks(
     a block owes is not a reason to split it.
 
     ``preserve_existing`` retains every block containing non-pending work as an indivisible
-    dependency barrier. Only wholly pending blocks are regrouped; new numbers fill the lowest
-    unused numbers. The graph remains whole so prerequisites still constrain grouping.
+    dependency barrier. Only wholly pending blocks are regrouped; new numbers follow the
+    retained numbers already scheduled and fill any unused numbers before them. The graph remains whole so prerequisites still constrain grouping.
     """
     if block_size_fn is None:
 
@@ -581,6 +581,7 @@ def group_blocks(
             stamped.extend(members)
             remaining.difference_update(member_ids)
             completed.update(member_ids)
+            next_number = max(next_number, seed.block + 1)
             continue
         current = [seed]
         current_ids = {seed.story_id}
@@ -631,8 +632,8 @@ def group_blocks(
             current_ids.add(candidate.story_id)
             current_size = combined
 
-        # Frozen blocks keep their numbers. New blocks fill the lowest unused numbers, so a reset
-        # earlier block cannot leave the gap the Manifest parser rejects.
+        # Frozen blocks keep their numbers, and work scheduled after one follows it. Work ready
+        # before any frozen block fills the low numbers, so a reset first block leaves no gap.
         while next_number in frozen_numbers:
             next_number += 1
         number = next_number

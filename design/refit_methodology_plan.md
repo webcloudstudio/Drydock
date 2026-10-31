@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-10-31 |
 | Implementation branch | `refit` |
-| Status | Ready to begin stage 1; Refit methodology rewrite is not implemented |
+| Status | Stage 1 implemented; stage 2 is next |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -55,10 +55,9 @@ historical Memory File entries differ.
   rules and record measurement limitations separately. No additional attribution model is needed.
 - Grow one temporary-Target end-to-end scenario across stages rather than waiting until stage 6.
 
-Next implementation session begins stage 1's numbered work below. No methodology rewrite code is
-implemented. Use three passing local increments: records/identity; canonical intake/bootstrap;
-transaction recovery/preflight. Each increment must exercise its delivered behavior. Continue
-through later stages only within the implementation scope authorized by Ed.
+Stage 1 is implemented in three local increments: records/identity, canonical intake/bootstrap
+and transaction recovery/preflight. Next implementation session begins stage 2. Continue through
+later stages only within the implementation scope authorized by Ed.
 
 ## Purpose and scope
 
@@ -451,5 +450,7 @@ Completion also requires unchanged Python/Go language workflows and finite lifec
   the language audit were not rerun by this planning session.
 - 2026-10-31: Review decisions approved and captured in the next-session handoff; no runtime
   changes. Stage 1 remains the next implementation task.
-- Next: implement stage 1 in the work order above, record resulting commits and verification
-  here, then proceed through stages 2–6 within the authorized implementation scope.
+- 2026-10-31: Stage 1 implemented: `53180cc` records/identity and `09fc64a` intake/bootstrap, then
+  the recovery/preflight commit. Limits and one pre-existing conformance defect are under Actions in
+  `design/commands/refit.md`.
+- Next: stage 2 only when Ed authorizes it.

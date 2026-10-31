@@ -26,6 +26,8 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-10-31` · Refit intake reuses `parse_programmatic_acceptance_text`, `analyze_proof`, `acceptance-status.json` and the empty-tree baseline to decide READY_TO_BUILD. A recorded terminal or excluded status for unchanged code blocks readiness. Revision references in `specifications.jsonl` digest Intent, proof and declared prerequisites, unlike `code_sha256`, which binds only code. Per-build selection and append-only execution history remain Refit stage 2.
+
 `2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.
 Whitespace-only blanks and blanks between metadata lines do not terminate declarations;
 repair replaces all probe declarations while retaining the original proof and other metadata.
