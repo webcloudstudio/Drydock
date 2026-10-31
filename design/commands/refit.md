@@ -35,6 +35,20 @@ have separate owners in the proposed implementation. Its passing-publication inv
 planned correction to current applied-state handling; this edit changes no runtime behavior. Implementers read the plan and affected Memory Files, use fake
 runners/private resources, and preserve the prohibition on UAT and protected-specification edits.
 
+### Approved implementation handoff
+
+`2026-10-31` · Ed approved the review clarifications in the methodology plan. Subsequent
+changes create new ticket files and scheduled work; exact intake retries reuse identity, while
+changed payload under the same request/Core identity is rejected. Internal conformance/proof
+revisions remain distinct from new requests. Direct Core edits retain the planned version path.
+Retirement is permanent within the adopting lineage; historical lagging builds retain pinned
+requirements. Integration merges selected same-Core tickets, preserves dependency references,
+and adds no dependency-closure gate. New built copies receive new IDs; continued copies retain
+them. Measured one-Core attribution remains KNOWN. Extend the temporary-Target end-to-end test
+at every stage. These decisions describe planned behavior, not delivered runtime changes.
+Next session starts stage 1 in three passing increments: records/identity, canonical
+intake/bootstrap, transaction recovery/preflight.
+
 ### Syntax
 
 ```text

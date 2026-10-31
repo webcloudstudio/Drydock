@@ -10,6 +10,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-10-31: Documentation: the Refit methodology implementation handoff records approved
+  new-ticket intake, permanent retirement, same-Core integration, build identity and measured
+  attribution contracts. Stage checkpoints extend end-to-end verification incrementally;
+  the runtime rewrite remains unimplemented.
+
 - 2026-10-29: Documentation: three Reddit posts adapt
   `docs/posts/20261029.specdrivendevelopment.md` for r/codex, r/ClaudeCode, and
   r/ClaudeWorkflows. They explain Drydock's software-building workflow, its correction

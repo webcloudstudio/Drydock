@@ -35,6 +35,31 @@ that source leaves unspecified; they describe intended changes, not existing beh
    individually reviewable specification edits only if Ed separately requests them. Such edits
    are not prerequisites for implementing the approved engineering plan.
 
+## Next-session handoff — approved review decisions
+
+Ed confirmed these decisions on 2026-10-31. They govern implementation where older wording or
+historical Memory File entries differ.
+
+- Retired criteria never reactivate in the lineage that retired them, including after their
+  replacement is revised or retired. Integration retains history without resurrecting work.
+  Lagging builds still execute their pinned historical requirements until they adopt that lineage.
+- New behavior and changed behavior use the same intake: a new ticket file becomes new scheduled
+  work after readiness verification. Subsequent changes do not revise an old request in place.
+  Exact retries reuse the existing ticket. Core direct edits retain the separate version path.
+- Integration merges explicitly selected tickets belonging to the same Core. Preserve dependency
+  references; existing build scheduling owns their execution. Do not add a dependency-closure
+  selection gate to integration.
+- A new built copy, including a clone, receives a new build ID and independent applied state.
+  Continuing the existing copy retains its ID. Candidate workspaces remain attempts of that build.
+- Measured attribution is KNOWN for a one-Core build scope; preserve the existing POSSIBLE/HINT
+  rules and record measurement limitations separately. No additional attribution model is needed.
+- Grow one temporary-Target end-to-end scenario across stages rather than waiting until stage 6.
+
+Next implementation session begins stage 1's numbered work below. No methodology rewrite code is
+implemented. Use three passing local increments: records/identity; canonical intake/bootstrap;
+transaction recovery/preflight. Each increment must exercise its delivered behavior. Continue
+through later stages only within the implementation scope authorized by Ed.
+
 ## Purpose and scope
 
 Maintain built software through versioned Core Specifications and attached change tickets.
@@ -86,8 +111,8 @@ post-merge 115-test verification and is not an outstanding blocker.
   multi-Core request into one ticket per Core. Shared request identity imposes no dependency;
   explicit provider/work-reference relationships do impose dependencies (§2.3).
 - Preserve UTC request chronology per Core. Use a durable per-Core ordinal to break equal-time
-  ties, allocated under a Target lock. Keep that ordinal when revising a ticket. An independently
-  introduced requirement is a new request/ticket, not an edit that silently changes precedence.
+  ties, allocated under a Target lock. Keep that ordinal for retries and internal conformance/proof
+  revisions. A subsequent authored change is a new request/ticket, not an edit that silently changes precedence.
 - Criterion identity is distinct from revision, current containing file and execution result.
   Integration transfers ownership without allocating new criterion IDs. A semantic criterion
   revision must invalidate prior verification for that revision, including changed Intent,
@@ -135,8 +160,9 @@ governed acceptance gates; reconcile their selection explicitly rather than bypa
 ### Passing baseline and recovery
 
 A build has a stable ID associated with its application repository/workspace. A second built copy
-gets an independent ID and applied state. Initially `last_passing_commit` is null and applied
-versions are empty. An existing application HEAD is not automatically passing: require an explicit
+gets a new independent ID and applied state, including when created by cloning. Continuing an
+existing copy retains its ID; private candidate workspaces are attempts of that build. Initially
+`last_passing_commit` is null and applied versions are empty. An existing application HEAD is not automatically passing: require an explicit
 verification of the recorded governing set before seeding its baseline. Do not infer passing
 state from `applied_specs`, file existence or a historical aggregate status alone.
 
@@ -176,7 +202,8 @@ criteria and their identities, increment the Core version, retain lineage and ma
 active tickets LOGICAL_DELETE. Historical ticket revisions remain executable for lagging builds.
 A pure integration version is equivalent to its prior Core plus exact integrated ticket revisions;
 a concurrent direct semantic edit is additional unapplied work. Use lineage closure to avoid
-replaying an integration already satisfied by a build. Optional model summarization is deferred;
+replaying an integration already satisfied by a build. Integration preserves dependency references
+for existing build scheduling; it does not require dependency-closed ticket selection. Optional model summarization is deferred;
 deterministic append is required first.
 
 ### Conflict selection and publication
@@ -202,6 +229,8 @@ A supersession event names both exact criterion revisions and the later requirem
 It becomes effective only for a build whose governing version set includes that later requirement.
 A lagging build pinned to the earlier requirements still has its historical governing set; do
 not apply a global retirement flag to every built copy regardless of selected/applied versions.
+Within a lineage that has adopted retirement, it is permanent: revising or retiring the replacing
+criterion never reactivates the earlier criterion. Integration preserves this retirement history.
 
 Review results are provisional until the remaining governing criteria pass on the candidate.
 Record effective SUPERSEDED in the ledger and Build Step only through successful publication.
@@ -249,8 +278,10 @@ stage into tracing, conflict review, integration execution or a persistence-libr
 4. **Request chronology and retry identity.** Accept optional `--request-id <UUID>` on `refit add`.
    Store the first UTC receipt time and locked per-Core ordinal. Reusing an explicit request ID
    with the same Core and same payload returns the existing ticket without another story; with
-   changed payload, append a revision of that ticket without changing order. File imports use
-   source identity plus committed revision as their retry key. Without an explicit ID, persist
+   changed payload, reject the reused identity with exit 1 and require a new request ID.
+   Subsequent changes create new ticket files and new scheduled work after readiness verification.
+   Internal conformance or proof repair can record revisions without introducing a new request.
+   File imports use source identity plus committed revision as their retry key. Without an explicit ID, persist
    an allocated request ID in the operation journal; interrupted resume reuses it. A fresh stdin
    invocation without an ID is a new request, even when its text matches an earlier one. Never
    use content equality alone to merge distinct user requests.
@@ -310,8 +341,8 @@ Stage 1 completion tests:
   independent requests do not gain spurious dependencies. A reference ticket retains its actual
   prerequisite. Equal timestamps retain stable per-Core order; concurrent allocation cannot
   create duplicate IDs or ordinals.
-- Same request/Core/payload is idempotent; changed payload appends one revision; a new explicit
-  request ID with identical text produces distinct work. Interrupted stdin retry uses its journal.
+- Same request/Core/payload is idempotent; changed payload under that identity is rejected;
+  a new explicit request ID with identical text produces distinct work. Interrupted stdin retry uses its journal.
 - Rename preserves Blueprint and criterion identity. Authored changes increment once; metadata,
   repeat runs and file relocation do not. User front matter and previous source blobs survive.
 - Both existing ticket forms migrate through canonical intake without duplicate stories. Missing,
@@ -403,6 +434,11 @@ as missing verification, not passes. Local tests do not establish live model con
 A final end-to-end temporary-repository scenario must demonstrate: request → conformed ticket →
 verified governing set → candidate build → independent measurement → conflict review → passing
 publication → ticket integration, followed by current-build no-replay and lagging-build catch-up.
+Grow this scenario incrementally: stage 1 proves intake → committed revision → pending work;
+stage 2 extends it through passing publication; stages 3–5 add measurement, supersession and
+integration; stage 6 adds routing/consumer propagation. Include permanent retirement after a
+replacement changes, new-ticket scheduling for subsequent changes, and same-Core integration
+that preserves references without a dependency-selection gate.
 Failures injected across publication/integration must preserve prior passing state and history.
 Completion also requires unchanged Python/Go language workflows and finite lifecycle termination.
 
@@ -413,5 +449,7 @@ Completion also requires unchanged Python/Go language workflows and finite lifec
 - Completed prerequisites: revised Python/Go language delivery; merge from `main`; historical
   Manifest optimizer regression passed. Live PostgreSQL and installed-wheel verification from
   the language audit were not rerun by this planning session.
+- 2026-10-31: Review decisions approved and captured in the next-session handoff; no runtime
+  changes. Stage 1 remains the next implementation task.
 - Next: implement stage 1 in the work order above, record resulting commits and verification
   here, then proceed through stages 2–6 within the authorized implementation scope.
