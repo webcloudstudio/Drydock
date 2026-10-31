@@ -59,6 +59,7 @@ from drydock.acceptance_requirements import (
     is_automatic_test_requirement,
     record_requirement_decision,
     requirement_available,
+    unavailable_requirement_detail,
 )
 from drydock.acceptance_status import (
     ERROR_VERDICT_CHANGED,
@@ -108,6 +109,7 @@ from drydock.build_plan import (
     set_applied_specs,
     stale_applied_specs,
 )
+from drydock.build_state import AgentStore, database_owner, persistence_recovery
 from drydock.config import (
     DEFAULT_REPAIR_ATTEMPTS,
     blueprint_dir_for,
@@ -116,7 +118,7 @@ from drydock.config import (
     get_sandbox_mem_limit_mb,
     max_consecutive_stalls,
 )
-from drydock.database_apply import apply_schema
+from drydock.database_apply import apply_schema, premature_artifacts
 from drydock.database_contract import (
     database_operation_fingerprints,
     derived_indexes,
@@ -278,31 +280,39 @@ def _run_valid_criteria(
     """Run the criteria that can measure the product; settle the rest UNVERIFIED unrun.
 
     An excluded criterion still appears in the results, in declaration order, so the story that
-    owns it reports why nothing measured it rather than silently losing a criterion.
+    owns it reports why nothing measured it rather than silently losing a criterion. A selected
+    criterion the executor returned no result for settles UNVERIFIED as not executed: an absent
+    result is never a pass, and a story whose criteria all vanished must not close verified.
     """
-    if not any(check.check_id in excluded for check in checks):
-        return run(checks) if checks else ()
     selected = tuple(check for check in checks if check.check_id not in excluded)
     ran = {result.check_id: result for result in run(selected)} if selected else {}
     results: list[AcceptanceRunResult] = []
     for check in checks:
-        if (entry := excluded.get(check.check_id)) is not None:
-            results.append(
-                AcceptanceRunResult(
-                    check_id=check.check_id,
-                    source=check.source,
-                    intent=check.intent,
-                    passed=False,
-                    return_code=None,
-                    stdout="",
-                    stderr="",
-                    error=f"{EXCLUDED_FAILURE_PREFIX}: {entry.status} {entry.error_code}".strip(),
-                    skipped=True,
-                    binding=check.binding,
-                )
-            )
-        elif (result := ran.get(check.check_id)) is not None:
+        entry = excluded.get(check.check_id)
+        result = ran.get(check.check_id)
+        if entry is None and result is not None:
             results.append(result)
+            continue
+        error = (
+            f"{EXCLUDED_FAILURE_PREFIX}: {entry.status} {entry.error_code}".strip()
+            if entry is not None
+            else f"{UNVERIFIED_FAILURE_PREFIX}: not executed (no result returned)"
+        )
+        results.append(
+            AcceptanceRunResult(
+                check_id=check.check_id,
+                source=check.source,
+                intent=check.intent,
+                intent_lines=check.intent_lines,
+                passed=False,
+                return_code=None,
+                stdout="",
+                stderr="",
+                error=error,
+                skipped=True,
+                binding=check.binding,
+            )
+        )
     return tuple(results)
 
 
@@ -440,6 +450,7 @@ class BuildStepResult:
     evidence_path: Path | None = None
     error: str | None = None
     failure_detail: str = ""
+    recovery: str = ""
     written_files: tuple[str, ...] = ()
     pre_acceptance: tuple[AcceptanceObservation, ...] = ()
     acceptance: tuple[AcceptanceRunResult, ...] = ()
@@ -447,6 +458,7 @@ class BuildStepResult:
     owned_acceptance: tuple[AcceptanceRunResult, ...] = ()
     agent_summary: str = ""
     agent_blockers: str = ""
+    reported_defective_acceptance: tuple[str, ...] = ()
     prompt: str | None = None
     # Why the repair loop stopped short of its budget, and what it spent. Without these the
     # failure report shows a run that ended at call 2 of 4 and no reason for the shortfall.
@@ -1416,6 +1428,8 @@ class AttemptRecord:
     #: still be overturned — by a governed gate, a regression sweep, a dependency gate — and
     #: without this the record reads as a bare contradiction: failed, all criteria green.
     reason: str = ""
+    #: Observations returned by grading; zero means grading was bypassed, not red checks.
+    observed_checks: int | None = None
 
 
 #: Calls a block may spend and still be considered correctly sized: the initial build plus three
@@ -1423,7 +1437,13 @@ class AttemptRecord:
 #: several times, which is a Manifest problem rather than a build problem.
 _SIZING_ADVISORY_CALLS = 4
 
-_REPAIR_FEEDBACK_CAP = 4000
+_REPAIR_FEEDBACK_CAP = 6000
+#: Characters of one check's failing-case inventory; the full list is in its output log.
+_FAILED_CASE_INVENTORY_CAP = 1000
+#: Case headers a conformance runner prints for a failure: the CommonMark ``spec_tests.py``
+#: ``Example N (lines a-b) Section`` form and pytest's ``FAILED path::test`` summary.
+_SPEC_EXAMPLE_RE = re.compile(r"^Example (?P<case>\d+) \(lines \d+-\d+\) (?P<group>.+?)\s*$")
+_PYTEST_FAILED_RE = re.compile(r"^(?:FAILED|ERROR) (?P<group>[^\s:]+)::(?P<case>\S+)")
 
 
 #: Names a block failed by its governed stage gate rather than by a model-authored criterion.
@@ -1464,10 +1484,8 @@ def _is_repairable(error: str | None) -> bool:
     ))
 
 
-# The objective escape hatch. An agent that has run a criterion and concluded the criterion
-# itself cannot pass emits this line; Drydock stops the repair loop on it without interpreting
-# prose. Prose inference (``_DEFECT_CLAIM_TERMS`` below) remains as a fallback for agents that
-# describe the defect without using the token, but the token is the contract.
+# Structured criterion dispute. The claim is retained for recovery, without changing the
+# verdict or repair budget. Prose inference remains a fallback for agents that omit the token.
 _AC_BROKEN_RE = re.compile(r"^\s*AC[_ -]?BROKEN:\s*(?P<ids>.*)$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -1479,8 +1497,7 @@ def _ac_broken_claim(
 
     The token carries a comma-separated id list. Ids that are not currently failing are
     ignored: an agent cannot condemn a criterion that passed. A token with no recognizable id
-    claims every failing check, because an agent that emits it has already concluded no repair
-    pass can succeed — and the claim only ever reaches the existing terminal outcome sooner.
+    claims every failing check. The claim remains advisory and never changes the repair budget.
     """
     if not failed_checks:
         return ()
@@ -1552,22 +1569,28 @@ def _defective_acceptance_claim(
 
     A repair pass cannot rewrite a criterion: staged acceptance assets are restored before
     grading, so a genuinely broken assertion consumes the whole budget and fails identically
-    every time. When the agent both names a failing check and claims it is broken, stop
-    immediately and point the operator at the Blueprint.
-
-    The self-report stays advisory. This path never marks a block verified and never hides an
-    acceptance failure — it only reaches the same terminal outcome sooner and with the right
-    diagnosis. An agent that lies here buys itself an earlier failure, not a pass.
+    every time. A claim that names a failing check is retained for recovery instructions.
+    The self-report stays advisory: it never changes the verdict or repair budget.
     """
     if agent_report is None or not failed_checks:
         return ()
-    words = _normalize_words(" ".join(agent_report))
-    if not words:
-        return ()
-    claim = " ".join(words)
-    if not any(term.replace("-", " ") in claim for term in _DEFECT_CLAIM_TERMS):
-        return ()
-    return tuple(check.check_id for check in failed_checks if _names_check(words, check.check_id))
+    # A defect word in a different sentence or report field can describe the product's
+    # malformed input, rather than the criterion. Require a local statement about a check.
+    clauses = [
+        _normalize_words(clause)
+        for field in agent_report
+        for clause in re.split(r"[.!?;\n]+", field)
+    ]
+    return tuple(
+        check.check_id
+        for check in failed_checks
+        if any(
+            _names_check(words, check.check_id)
+            and any(term.replace("-", " ") in " ".join(words) for term in _DEFECT_CLAIM_TERMS)
+            and bool({"check", "criterion", "criteria", "acceptance", "invocation"} & set(words))
+            for words in clauses
+        )
+    )
 
 
 def _output_tail(result: AcceptanceRunResult, max_lines: int = 6) -> list[str]:
@@ -1579,6 +1602,72 @@ def _output_tail(result: AcceptanceRunResult, max_lines: int = 6) -> list[str]:
     source = result.stdout if result.stdout.strip() else result.stderr
     lines = [line.rstrip() for line in source.splitlines() if line.strip()]
     return lines[-max_lines:]
+
+
+def _failed_cases(result: AcceptanceRunResult) -> tuple[tuple[str, str], ...]:
+    """Return ``(group, case)`` for every failing case the check's runner named, in order.
+
+    A tail shows one failing case out of a corpus; the inventory shows them all, so a repair
+    pass can pick a root-cause cluster without rerunning the corpus to rediscover it. A
+    ``spec_tests.py --track`` header followed by ``fixed!`` reports a pass and is skipped.
+    """
+    lines = f"{result.stdout}\n{result.stderr}".splitlines()
+    cases: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for index, line in enumerate(lines):
+        match = _SPEC_EXAMPLE_RE.match(line) or _PYTEST_FAILED_RE.match(line)
+        if match is None:
+            continue
+        following = next((later.strip() for later in lines[index + 1 :] if later.strip()), "")
+        if following == "fixed!":
+            continue
+        case = (match.group("group"), match.group("case"))
+        if case not in seen:
+            seen.add(case)
+            cases.append(case)
+    return tuple(cases)
+
+
+def _failed_case_lines(result: AcceptanceRunResult) -> list[str]:
+    """Render the failing-case inventory grouped by section, bounded per check."""
+    cases = _failed_cases(result)
+    if not cases:
+        return []
+    groups: dict[str, list[str]] = {}
+    for group, case in cases:
+        groups.setdefault(group, []).append(case)
+    lines = [f"    failing cases ({len(cases)}):"]
+    used = 0
+    shown = 0
+    for group, members in groups.items():
+        line = f"      {group}: {', '.join(members)}"
+        if used + len(line) > _FAILED_CASE_INVENTORY_CAP:
+            break
+        lines.append(line)
+        used += len(line)
+        shown += len(members)
+    if shown < len(cases):
+        lines.append(f"      … (+{len(cases) - shown} more cases in the full output)")
+    return lines
+
+
+def _write_failure_logs(directory: Path, results: Iterable[AcceptanceRunResult]) -> dict[str, Path]:
+    """Write each failed check's complete captured output; return the path per check id.
+
+    The repair prompt carries a bounded excerpt. The full output lets the next pass read every
+    failing case instead of rerunning the declared scope, which for a corpus can outlast the
+    agent's command window. Each pass overwrites the previous pass's logs.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    for result in results:
+        path = directory / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', result.check_id)}.log"
+        body = result.stdout.rstrip()
+        if result.stderr.strip():
+            body += "\n\n--- stderr ---\n" + result.stderr.rstrip()
+        path.write_text(body + "\n", encoding="utf-8")
+        paths[result.check_id] = path
+    return paths
 
 
 def _case_tally(result: AcceptanceRunResult) -> tuple[int, int] | None:
@@ -1703,33 +1792,40 @@ def _quantitative_acceptance_progress(
     return improved
 
 
-def _attempt_acceptance_summary(acceptance: tuple[AcceptanceRunResult, ...]) -> str:
-    """Render one concise, operator-facing ``key=value`` acceptance summary for an LLM call."""
-    passed = sum(1 for result in acceptance if result.passed)
-    skipped = tuple(result for result in acceptance if result.skipped)
-    missed = tuple(result for result in acceptance if not result.passed and not result.skipped)
-    failed = tuple(result for result in missed if result.binding)
-    disputed = tuple(result for result in missed if not result.binding)
-    line = f"    acceptance={passed}/{len(acceptance)}"
-    if failed:
-        line += "  failed=" + _acceptance_failure_details(failed)
-    if skipped:
-        line += "  skipped=" + ",".join(result.check_id for result in skipped)
-    if disputed:
-        line += "  disputed=" + ",".join(result.check_id for result in disputed)
-    return line
-
-
-def _acceptance_failure_details(
-    failed: tuple[AcceptanceRunResult, ...],
+def _attempt_acceptance_summary(
+    acceptance: tuple[AcceptanceRunResult, ...],
+    baseline: Mapping[str, int] | None = None,
+    story_by_check: Mapping[str, PlanBlock] | None = None,
 ) -> str:
-    """Render failed AC ids with ``(passed/total)`` case tallies when available."""
-    details: list[str] = []
-    for result in failed:
-        tally = _case_tally(result)
-        cases = f"({tally[0]}/{tally[1]})" if tally is not None else ""
-        details.append(f"{result.check_id}{cases}")
-    return ",".join(details)
+    """Report checks by owning story; suite cases are never summed across checks."""
+    passed = sum(result.passed for result in acceptance)
+    lines = [f"    status  {passed}/{len(acceptance)} checks passed"]
+    owners: dict[str, list[AcceptanceRunResult]] = {}
+    for result in acceptance:
+        story = (story_by_check or {}).get(result.check_id)
+        owner = story.block_id if story is not None else "unassigned"
+        owners.setdefault(owner, []).append(result)
+    for owner, results in owners.items():
+        lines.append(
+            f"      story={owner}  {sum(r.passed for r in results)}/{len(results)} checks passed"
+        )
+        for result in results:
+            detail = f"        check={result.check_id}  {result.outcome}"
+            tally = _case_tally(result)
+            if tally is not None:
+                detail += f"  cases={tally[0]}/{tally[1]} passed"
+                prior = (baseline or {}).get(result.check_id)
+                if prior is not None:
+                    detail += f"  change={tally[0] - prior:+d}"
+            lines.append(detail)
+    if any(_case_tally(result) is not None for result in acceptance):
+        lines.append("      Case counts are per check; scopes may overlap and are not additive.")
+    return "\n".join(lines)
+
+
+def _passed_case_counts(acceptance: tuple[AcceptanceRunResult, ...]) -> dict[str, int]:
+    """Passing case count per check that reported a tally: the baseline for the next ``+N``."""
+    return {check_id: passed for check_id, passed, _ in _acceptance_case_tallies(acceptance)}
 
 
 def _console_failure_lines(result: AcceptanceRunResult, max_lines: int = 5) -> list[str]:
@@ -1779,6 +1875,38 @@ def _render_regression_detail(
     return "\n".join(lines)
 
 
+def _check_detail_lines(
+    result: AcceptanceRunResult, failure_logs: Mapping[str, Path] | None
+) -> list[str]:
+    """One failed check's assertion, output tail, failing-case inventory, and full-output log."""
+    lines = [f"    assertion: {_assertion_summary(result)}"]
+    # Keep one complete counterexample near the instruction, rather than only the last
+    # diff's tail. The full log and inventory still carry the remaining root-cause clusters.
+    output = result.stdout.splitlines()
+    for index, line in enumerate(output):
+        if _SPEC_EXAMPLE_RE.match(line):
+            end = next(
+                (i for i in range(index + 1, len(output)) if _SPEC_EXAMPLE_RE.match(output[i])),
+                len(output),
+            )
+            excerpt = "\n".join(output[index:end]).strip()
+            if "--- expected HTML" in excerpt and "+++ actual HTML" in excerpt:
+                lines.append("    failing example (input, expected, actual):")
+                lines.extend(f"      {line}" for line in excerpt[:1800].splitlines())
+                if len(excerpt) > 1800:
+                    lines.append("      … (example truncated; read full output)")
+                break
+    tail = _output_tail(result)
+    if tail:
+        lines.append("    output:")
+        lines.extend(f"      {line}" for line in tail)
+    lines.extend(_failed_case_lines(result))
+    log = (failure_logs or {}).get(result.check_id)
+    if log is not None:
+        lines.append(f"    full output: {log}")
+    return lines
+
+
 def _render_repair_feedback(
     unit: BuildUnit,
     failed_checks: tuple[AcceptanceRunResult, ...],
@@ -1786,37 +1914,90 @@ def _render_repair_feedback(
     changed_files: tuple[str, ...],
     story_by_check: dict[str, PlanBlock],
     regressed_checks: tuple[AcceptanceRunResult, ...] = (),
+    failure_logs: Mapping[str, Path] | None = None,
+    case_baseline: Mapping[str, int] | None = None,
 ) -> str:
     """Compose the repair-pass feedback appended as the prompt's recency anchor.
 
     The build directory already holds the previous attempt's partial work; this block
     tells the agent to iterate it toward green, names each failing check with its
-    distilled assertion and output tail, and echoes the agent's own failure note.
-    Content is capped so the repair prompt cannot itself trip the token gate.
+    distilled assertion, output tail, failing-case inventory, and full-output log, and
+    echoes the agent's own failure note. Content is capped so the repair prompt cannot
+    itself trip the token gate.
     """
     lines: list[str] = [
         "## Repair pass",
         "",
-        "A previous build pass wrote partial work into BUILD_DIRECTORY and did not pass",
-        "every deterministic acceptance check. Iterate the existing files in",
-        "BUILD_DIRECTORY to make the checks below pass. Do not restart from scratch, do",
-        "not weaken or remove any declared acceptance assertion, and keep every check",
-        "that already passes green.",
+        "Repair the existing implementation against the measured failures below.",
+        "Keep the specifications and staged assets fixed. Restore regressed behavior first;",
+        "preserve passing behavior while fixing the underlying cause.",
         "",
-        "The diagnostic excerpts below are truncated. Before editing, rerun each failing",
-        "acceptance assertion from its authoritative specification and inspect the complete",
-        "failure output. For a conformance suite, use its section or example filters to",
-        "diagnose coherent root-cause clusters, then rerun the full declared scope. Fix the",
-        "general parser or renderer behavior; do not add example-specific exceptions. Keep",
-        "working through failing examples while the deterministic tally is improving.",
+        "The diagnostic excerpts below are truncated. Read each named `full output` log",
+        "before editing; it is the complete previous deterministic result. If no log is",
+        "available, run the failing check to obtain its diagnostics. Use section or example",
+        "filters to diagnose coherent root-cause clusters, then test the changed behavior",
+        "and its neighbors. Do not add example-specific exceptions.",
+        "Group related failures by underlying cause. Reproduce representative failures and",
+        "trace the failing branches against the governing source rules. Fix each coherent",
+        "cluster you can address in this call, not just one example; avoid example-specific",
+        "patches. Add failing regressions for the causes, then run them and passing neighbors.",
+        "If a regression stays red, revise the edit in this call instead of handing the same",
+        "failed hypothesis to the next pass.",
+        "Report the executed command and before/after result; label unrun checks as unrun.",
+        "",
+        "Drydock runs every declared acceptance check after this call. Do not repeat all",
+        "acceptance suites merely to return a verdict. If you run a suite, wait for completion",
+        "or its declared timeout; silence alone is not evidence of a hang. Report unfinished",
+        "verification accurately. An earlier agent note is advisory; measured results govern.",
         "",
         "If a check below cannot pass however the code is written — the command it runs",
-        "succeeds and the assertion still fails — do not keep repairing. Report it with",
-        "`AC_BROKEN: <check-id>` and explain the contradiction in `FAILURE_DETAIL`. That",
-        "ends the repair budget and sends the criterion back for repair in the Blueprint,",
-        "which is where a broken assertion has to be fixed.",
+        "succeeds and the assertion still fails — report it with `AC_BROKEN: <check-id>`",
+        "and explain the contradiction in `FAILURE_DETAIL`. If the gate requires a capability",
+        "assigned to a later story, name that provider and the conflicting scope; do not silently",
+        "implement future stories or weaken the gate. The report is recorded as",
+        "evidence and stops nothing: the repair budget is spent as for any other failure,",
+        "so keep the code correct and every other check green.",
+        "",
+        "Fixture values are intentional examples selected during Plan. A failure does not",
+        "authorize changing an expected result. Preserve each criterion's intent. Report a",
+        "demonstrated contradiction with the specification with `AC_BROKEN`; do not infer a",
+        "new policy from unfamiliar literals.",
         "",
     ]
+    lines.extend(_criterion_intent_lines(regressed_checks + failed_checks))
+    # The instructions and intent above are kept whole; only the diagnostics below are capped.
+    preserved = len(lines)
+    falling = tuple(
+        result
+        for result in failed_checks
+        if (tally := _case_tally(result)) is not None
+        and (prior := (case_baseline or {}).get(result.check_id)) is not None
+        and tally[0] < prior
+    )
+    if falling:
+        lines.extend(["### Case regressions — restore these first", ""])
+        for result in falling:
+            tally = _case_tally(result)
+            prior = (case_baseline or {})[result.check_id]
+            lines.append(
+                f"- {result.check_id}: {prior} -> {tally[0]} passing cases "
+                f"({tally[0] - prior:+d}); inspect the previous edit before adding behavior."
+            )
+        lines.append("")
+    flat = tuple(
+        result
+        for result in failed_checks
+        if (tally := _case_tally(result)) is not None
+        and (case_baseline or {}).get(result.check_id) == tally[0]
+    )
+    if flat:
+        lines.extend(["### No measured improvement", ""])
+        for result in flat:
+            lines.append(
+                f"- {result.check_id}: passing case count is unchanged. The previous edit has "
+                "not established a repair; test the failing branch before extending that edit."
+            )
+        lines.append("")
     if regressed_checks:
         # A regression outranks this block's own red criteria. The block already had working
         # code for these and deleted or broke it, so the repair is a restoration, not a new
@@ -1832,11 +2013,7 @@ def _render_repair_feedback(
         ])
         for result in regressed_checks:
             lines.append(f"- {result.check_id} ({result.source}): {result.intent.strip()}")
-            lines.append(f"    assertion: {_assertion_summary(result)}")
-            tail = _output_tail(result)
-            if tail:
-                lines.append("    output:")
-                lines.extend(f"      {line}" for line in tail)
+            lines.extend(_check_detail_lines(result, failure_logs))
         lines.append("")
     exhausted = tuple(result for result in failed_checks if _resource_verdict(result))
     if exhausted:
@@ -1856,19 +2033,35 @@ def _render_repair_feedback(
         for result in exhausted:
             lines.append(f"- {result.check_id}: {result.error}")
         lines.append("")
-    if failed_checks:
+    excluded_checks = tuple(
+        result
+        for result in failed_checks
+        if (result.error or "").startswith(EXCLUDED_FAILURE_PREFIX)
+    )
+    actionable_checks = tuple(
+        result
+        for result in failed_checks
+        if not (result.error or "").startswith(EXCLUDED_FAILURE_PREFIX)
+    )
+    if actionable_checks:
         lines.append("### Still failing")
-        for result in failed_checks:
+        for result in actionable_checks:
             story = story_by_check.get(result.check_id)
             owner = f" (story {story.block_id})" if story is not None else ""
             intent = result.intent.strip() or result.check_id
             lines.append(f"- {result.check_id}{owner}: {intent}")
-            lines.append(f"    assertion: {_assertion_summary(result)}")
-            tail = _output_tail(result)
-            if tail:
-                lines.append("    output:")
-                lines.extend(f"      {line}" for line in tail)
+            lines.extend(_check_detail_lines(result, failure_logs))
         lines.append("")
+    if excluded_checks:
+        lines.extend([
+            "### Excluded checks — not executed",
+            f"{len(excluded_checks)} checks were excluded by their recorded acceptance status; "
+            "application edits cannot clear an exclusion.",
+            "In the Target directory, inspect evidence/acceptance-status.json and the block's "
+            "pre-build observation "
+            "for the original cause; exclusions are not failed product assertions.",
+            "",
+        ])
     if agent_report is not None and (agent_report[0] or agent_report[1]):
         lines.append("### Previous agent note")
         if agent_report[0]:
@@ -1883,10 +2076,30 @@ def _render_repair_feedback(
         if len(changed_files) > len(preview):
             lines.append(f"- ... (+{len(changed_files) - len(preview)} more)")
         lines.append("")
-    text = "\n".join(lines).rstrip()
-    if len(text) > _REPAIR_FEEDBACK_CAP:
-        text = text[:_REPAIR_FEEDBACK_CAP].rstrip() + "\n… (feedback truncated)"
-    return text + "\n\n"
+    head = "\n".join(lines[:preserved]).rstrip()
+    body = "\n".join(lines[preserved:]).rstrip()
+    budget = max(_REPAIR_FEEDBACK_CAP - len(head), 0)
+    if len(body) > budget:
+        body = body[:budget].rstrip() + "\n… (feedback truncated)"
+    return f"{head}\n\n{body}".rstrip() + "\n\n"
+
+
+def _criterion_intent_lines(results: tuple[AcceptanceRunResult, ...]) -> list[str]:
+    """Quote each failing criterion's ``Intent:`` declarations exactly as authored.
+
+    The normalized :attr:`intent` joins repeated declarations and falls back to the criterion
+    ID, so it cannot stand in for what the author wrote. A criterion with no declaration is
+    omitted rather than given its ID as an intent.
+    """
+    seen: set[str] = set()
+    lines: list[str] = []
+    for result in results:
+        if result.check_id in seen or not result.intent_lines:
+            continue
+        seen.add(result.check_id)
+        lines.append(f"- {result.check_id}")
+        lines.extend(f"  {line}" for line in result.intent_lines)
+    return ["### Criterion intent", "", *lines, ""] if lines else []
 
 
 def _repair_prompt_assembly(base: PromptAssembly, feedback: str) -> PromptAssembly:
@@ -2126,12 +2339,17 @@ def _write_group_evidence(
         lines.append("")
     # A single pass that stopped for a stated reason still owes the reader that reason — a
     # terminal verdict reached on call 1 is exactly the case an operator will question.
-    if len(attempts) > 1 or any(record.stop_reason for record in attempts):
+    if len(attempts) > 1 or any(
+        record.stop_reason or (record.total_checks and record.observed_checks == 0)
+        for record in attempts
+    ):
         lines.append("## Repair attempts")
         for record in attempts:
             label = "initial build" if record.index == 0 else f"repair {record.index}"
             checks_note = (
-                f"{record.passed_checks}/{record.total_checks} checks"
+                f"checks not executed ({record.total_checks} declared)"
+                if record.total_checks and record.observed_checks == 0
+                else f"{record.passed_checks}/{record.total_checks} checks"
                 if record.total_checks
                 else "no checks"
             )
@@ -2152,10 +2370,14 @@ def _write_group_evidence(
         lines.append("")
     if agent_report is not None and (agent_report[0] or agent_report[1]):
         agent_summary, agent_detail = agent_report
-        lines.append("## Agent self-report (advisory)")
+        authoritative = failure_summary.startswith(_AGENT_REPORTED_PREFIX)
+        lines.append("## Agent self-report" + ("" if authoritative else " (advisory)"))
         lines.append(
-            "The build agent declared a failure. This is advisory only; the programmatic "
-            "acceptance above is the authority for this block's outcome."
+            "The build agent's failure report determined this block's outcome; "
+            "no deterministic acceptance verdict superseded it."
+            if authoritative
+            else "The build agent declared a failure. This report is advisory; "
+            "Drydock's execution and deterministic checks determine the block's outcome."
         )
         if agent_summary:
             lines.append(f"- summary: {agent_summary}")
@@ -2306,6 +2528,14 @@ def _outstanding_blocks(manifest_path: Path) -> tuple[str, ...]:
     )
 
 
+def _generated_only(unit: object) -> bool:
+    """True when every story in ``unit`` implements only DATABASE.md, whose code is generated."""
+    from drydock.plan_verify import implements_of
+
+    steps = getattr(unit, "steps", ())
+    return bool(steps) and all(implements_of(block) == ("DATABASE.md",) for block in steps)
+
+
 def _write_persistence(
     blueprint_dir: Path, build_dir: Path, target_dir: Path, on_text: object
 ) -> tuple[Path, ...]:
@@ -2335,7 +2565,12 @@ def _write_persistence(
     if application is not None:
         if not application.applied:
             raise SpecificationError(f"persistence: {application.detail}")
-        _emit(on_text, f"persistence: {application.detail}")
+        evidence_dir = target_dir / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (evidence_dir / "persistence-verification.json").write_text(
+            application.detail + "\n", encoding="utf-8"
+        )
+        _emit(on_text, "persistence: schema applied and runtime catalog/count probes passed")
     return written + record_derived_indexes(
         derived_indexes(tables, contract), target_dir=target_dir
     )
@@ -2376,6 +2611,11 @@ def build_target(
             f"MANIFEST.md not found: {manifest_path}\n  Run: drydock plan {target}"
         )
 
+    from drydock.technology_stack import require_approved, require_database_connection
+
+    require_approved(target_dir)
+    require_database_connection(target_dir)
+
     # This guard precedes every state, error-record, asset, and reset mutation. Refit is the
     # exclusive reconciliation point for Blueprint drift; no build option may erase its evidence.
     blueprint_dir = blueprint_dir_for(target_dir)
@@ -2389,6 +2629,9 @@ def build_target(
     from drydock.plan_verify import render as render_verify
     from drydock.plan_verify import verify as verify_plan
 
+    # A story with no criterion, or a declared repository operation none calls, is refused here
+    # as well as by Plan: a Manifest approved past Plan's gate (Refit, a hand edit, an older plan)
+    # would otherwise close that story on the builder's word, and 0/0 grades nothing.
     buildability = verify_plan(target, target_dir) if blueprint_dir.is_dir() else None
     if buildability is not None and not buildability.ok:
         raise SpecificationError(
@@ -2481,6 +2724,13 @@ def build_target(
             _emit(on_text, f"staged build assets: {len(staged_assets)}")
         for path in restaged:
             _emit(on_text, f"restored modified build asset: {path}")
+        from drydock.target_environment import seed_python_project
+        from drydock.technology_stack import declared_language
+
+        if declared_language(target_dir) == "python" and seed_python_project(
+            resolved_build_dir, target
+        ):
+            _emit(on_text, "seeded standalone pyproject.toml")
 
     roots = StepRoots(
         target_dir=target_dir,
@@ -2845,21 +3095,14 @@ def build_target(
                 "authorized acceptance prerequisites pending Target provisioning: "
                 + ", ".join(f"{r.kind}={r.name}" for _, r, _ in authorized_missing),
             )
-        if any("DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps):
-            # Plan writes DATABASE.md and the builder writes no persistence code, so the package
-            # is generated before the step runs. A story in the same step that consumes
-            # ``open_database`` is accepted against it; nothing orders stories within a step.
-            for written in _write_persistence(
-                blueprint_dir, resolved_build_dir, target_dir, on_text
-            ):
-                _emit(on_text, f"persistence: wrote {_rel(written, target_dir)}")
-        lineage.begin(unit.block_id, unit.name, unit.steps, assemblies)
+        runtime_schema = None
         pre_acceptance = (
             tuple(
                 AcceptanceObservation(
                     check_id=check.check_id,
                     source=check.source,
                     intent=check.intent,
+                    intent_lines=check.intent_lines,
                     passed=False,
                     return_code=None,
                     stdout="",
@@ -2963,6 +3206,19 @@ def build_target(
             remaining_weak = [check for check in weak_checks if check not in vacuous_checks]
             if remaining_weak:
                 _emit(on_text, "prepassed: " + ", ".join(remaining_weak))
+        persistence_written: tuple[Path, ...] = ()
+        if any("DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps):
+            # Plan writes DATABASE.md and the builder writes no persistence code, so the package
+            # is generated before the step runs. A story in the same step that consumes
+            # ``open_database`` is accepted against it; nothing orders stories within a step.
+            # Generated after the baseline, so DATABASE.md's own criteria are red before the
+            # step that delivers them and can verify it.
+            persistence_written = _write_persistence(
+                blueprint_dir, resolved_build_dir, target_dir, on_text
+            )
+            for written in persistence_written:
+                _emit(on_text, f"persistence: wrote {_rel(written, target_dir)}")
+        lineage.begin(unit.block_id, unit.name, unit.steps, assemblies)
         # Snapshot once before the first attempt so ``changed_files`` reflects everything
         # the block wrote across all passes.
         before_files = _snapshot_files(resolved_build_dir)
@@ -2975,10 +3231,17 @@ def build_target(
         )
         max_attempt = max(0, repair_attempts)
         attempt_records: list[AttemptRecord] = []
+        reported_defective_ids: set[str] = set()
         gate_results: dict[str, GateResult] = {}
         # Consecutive flat passes. Reset by any pass that moves the deterministic acceptance
         # score, so progress/flat/progress/flat never accumulates into a stop.
         consecutive_stalls = 0
+        # The last pass that was actually graded. Progress is measured against it, never against
+        # an ungraded pass, whose empty record would turn real movement into a flat pass.
+        last_measured: AttemptRecord | None = None
+        # Passing cases per check at the last measurement: the base of each ``+N`` on ``status``.
+        case_baseline: dict[str, int] = {}
+        repair_case_baseline: dict[str, int] = {}
         # Loop invariant: each attempt runs one full LLM pass and grades it. A failed pass
         # whose classification is repairable, whose deterministic acceptance score improved,
         # and whose budget remains feeds its diagnostics back and re-runs against the persisted
@@ -2997,7 +3260,51 @@ def build_target(
         feedback_checks: tuple[AcceptanceRunResult, ...] = ()
         seed_feedback: str | None = None
         dependency_overrides: tuple[str, ...] = ()
-        if unit.resume:
+        # A step whose every story implements only DATABASE.md has no code for an agent to
+        # write: the package was generated above. Its criteria are graded directly. A model
+        # call here could only report that it wrote nothing (ReadingList 20261022.231143).
+        generated_only = bool(persistence_written) and _generated_only(unit)
+        if generated_only:
+            acceptance = _run_valid_criteria(
+                checks,
+                excluded,
+                lambda selected: _settle_empty_selections(
+                    run_programmatic_acceptance(
+                        selected,
+                        build_dir=resolved_build_dir,
+                        target_dir=target_dir,
+                        blueprint_dir=blueprint_dir,
+                        strict_target=True,
+                    )
+                ),
+            )
+            failed_checks = tuple(
+                check for check in acceptance if _drives_repair(check) and not check.skipped
+            )
+            if failed_checks:
+                state, status = "closed/failed", "failed"
+                error = "programmatic acceptance failed: " + ", ".join(
+                    check.check_id for check in failed_checks
+                )
+                failure_detail = _render_ac_failure_chain(unit, failed_checks, story_by_check)
+            elif not acceptance:
+                # Nothing graded means nothing verified, and no repair can author a criterion.
+                state, status = "closed/failed", "failed"
+                error = "no acceptance criteria graded"
+                failure_detail = (
+                    f"{unit.block_id} ran no criteria; author them in its Blueprint with "
+                    f"`drydock plan {target}`"
+                )
+            elif _unverified_finding(acceptance, prepassed_ids) is not None:
+                state, status, error, failure_detail = "closed/implemented", "built", None, ""
+            else:
+                state, status, error, failure_detail = "closed/verified", "built", None, ""
+            _emit(
+                on_text,
+                f"generated: {unit.block_id} has no agent work — "
+                f"{len(acceptance) - len(failed_checks)}/{len(acceptance)} criteria pass",
+            )
+        elif unit.resume:
             # A resumed step keeps its prior partial work in the build directory. Re-run its
             # acceptance live so the first pass is seeded with the real, current failure — the
             # same feedback repair passes use — rather than a clean prompt that must rediscover
@@ -3019,6 +3326,7 @@ def build_target(
             resume_failed = tuple(
                 check for check in resume_live if _drives_repair(check) and not check.skipped
             )
+            case_baseline = _passed_case_counts(resume_live)
             if not resume_failed:
                 acceptance = resume_live
                 unexamined_resume = _unverified_finding(resume_live, prepassed_ids) is not None
@@ -3032,7 +3340,14 @@ def build_target(
                 )
             else:
                 seed_feedback = _render_repair_feedback(
-                    unit, resume_failed, None, (), story_by_check
+                    unit,
+                    resume_failed,
+                    None,
+                    (),
+                    story_by_check,
+                    failure_logs=_write_failure_logs(
+                        evidence_dir / "repair" / unit.block_id, resume_failed
+                    ),
                 )
                 feedback_checks = resume_failed
                 _emit(
@@ -3041,8 +3356,9 @@ def build_target(
                 )
         attempt = 0
         while True:
-            if unit.resume and seed_feedback is None:
-                # Resume found the step already green; skip the build and grade what exists.
+            if generated_only or (unit.resume and seed_feedback is None):
+                # Resume found the step already green, or the step is generated: skip the build
+                # and grade what exists.
                 break
             if attempt == 0:
                 active_assembly = (
@@ -3053,16 +3369,21 @@ def build_target(
                 attempt_model = base_model
             else:
                 attempt_model = base_model
+                # A regression the sweep found is Drydock's measurement, not the agent's report,
+                # even when every check the block owns passed.
+                failing = len(feedback_checks) + len(regressed_checks)
                 _emit(
                     on_text,
                     f"repair: attempt {attempt}/{max_attempt} · "
-                    f"{len(feedback_checks) or 'agent-reported'} failing check(s)",
+                    f"{failing or 'agent-reported'} failing check(s)"
+                    + (f" ({len(regressed_checks)} regressed)" if regressed_checks else ""),
                 )
-                # Keep every prior repair instruction in the conversation prefix.  That makes
-                # this pass a strict append, so Claude can resume the block session rather than
-                # starting over from the base prompt and rediscovering the failed work.
+                # Claude resumes the block session, so every prior repair instruction stays in
+                # the conversation prefix and this pass is a strict append. Other providers start
+                # each call fresh: stacking earlier passes would only resend stale tallies and
+                # notes, so the latest feedback replaces them on the base prompt.
                 active_assembly = _repair_prompt_assembly(
-                    active_assembly,
+                    active_assembly if claude_session is not None else prompt_assembly,
                     _render_repair_feedback(
                         unit,
                         feedback_checks,
@@ -3070,6 +3391,11 @@ def build_target(
                         changed_files,
                         story_by_check,
                         regressed_checks,
+                        failure_logs=_write_failure_logs(
+                            evidence_dir / "repair" / unit.block_id,
+                            (*feedback_checks, *regressed_checks),
+                        ),
+                        case_baseline=repair_case_baseline,
                     ),
                 )
             if attempt == 0:
@@ -3093,12 +3419,9 @@ def build_target(
                 f"llm={llm_provider}/{attempt_model or '-'}"
             )
             _emit(on_text, call_line)
-            if feedback_checks:
-                _emit(on_text, "    fixing=" + _acceptance_failure_details(feedback_checks))
-            elif agent_report is not None:
-                _emit(on_text, "    fixing=agent-reported")
             _emit(on_text, f"{_clock()}  calling {llm_provider}/{attempt_model or '-'} …")
             execution_started_at = lineage_now()
+            agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
                 runner_kwargs: dict[str, object] = {
                     "llm": llm_provider,
@@ -3127,21 +3450,33 @@ def build_target(
                             attempt_model,
                         )
                     )
-                result = run(
-                    active_assembly.rendered_text,
-                    resolved_build_dir,
-                    **runner_kwargs,
-                )
+                with agent_store:
+                    if agent_store.environment:
+                        runner_kwargs["environment"] = agent_store.environment
+                        _emit(on_text, "state: agent tests use a fresh disposable SQLite store")
+                    result = run(
+                        active_assembly.rendered_text,
+                        resolved_build_dir,
+                        **runner_kwargs,
+                    )
             except Exception as exc:
                 evidence_path = evidence_dir / f"{unit.block_id}.md"
+                state_fault = not agent_store.ready or bool(agent_store.violation)
+                detail = agent_store.violation or str(exc)
                 write_error_record(
                     target_dir,
                     command="build",
-                    phase="LLM execution",
-                    classification="LLM execution failed",
-                    detail=str(exc),
+                    phase="managed state precheck" if state_fault else "LLM execution",
+                    classification="test store isolation failed"
+                    if state_fault
+                    else "LLM execution failed",
+                    detail=detail,
                     evidence=evidence_path,
-                    recovery=f"Inspect the execution evidence, then run: drydock build {target}",
+                    recovery=(
+                        persistence_recovery(target, database_owner(plan), detail)
+                        if state_fault
+                        else f"Inspect the execution evidence, then run: drydock build {target}"
+                    ),
                     state="Error",
                 )
                 from drydock.quarterdeck_state import refresh_commanders_chair as _refresh_chair
@@ -3196,37 +3531,49 @@ def build_target(
                 stderr=str(getattr(result, "stderr", "") or ""),
                 provider_error=_result_provider_error(result),
             )
+            if agent_store.violation:
+                state, status = "closed/failed", "failed"
+                error, failure_detail = "managed-state violation", agent_store.violation
             # A build agent's self-declared FAILURE is advisory, not authoritative. When the
-            # agent still wrote files and the block carries programmatic acceptance criteria,
+            # block carries programmatic acceptance criteria, including an unchanged tree,
             # the deterministic gate below decides the outcome and produces a measured result.
             # This stops an agent from failing a block whose own acceptance criteria it actually
             # met by editorializing about work that is not this block's definition of done. With
             # no checks to measure, the self-report stands; hard failures (sandbox, token limit,
             # non-zero exit, empty/no output) are not prefixed ``agent-reported failure`` and
             # stay terminal.
+            # An agent that stopped its own verification command said nothing about the code, so
+            # it is graded the same way: skipping acceptance there left the next repair pass with
+            # no failing checks and the stall counter comparing against an unmeasured call
+            # (CommonMark 20261025.023211, call 3).
             agent_report = None
             if (
                 status == "failed"
-                and (error or "").startswith(_AGENT_REPORTED_PREFIX)
-                and changed_files
+                and (error or "").startswith((
+                    _AGENT_REPORTED_PREFIX,
+                    INTERRUPTED_VERIFICATION_PREFIX,
+                ))
                 and checks
             ):
                 agent_report = _parse_agent_failure(summary)
                 _emit(
                     on_text,
-                    "agent self-reported failure (advisory) "
-                    "— deterministic acceptance is authoritative",
+                    (
+                        "agent interrupted its own verification (advisory) "
+                        if (error or "").startswith(INTERRUPTED_VERIFICATION_PREFIX)
+                        else "agent self-reported failure (advisory) "
+                    )
+                    + "— deterministic acceptance is authoritative",
                 )
                 state, status, error, failure_detail = "", "", None, ""
             elif status == "failed" and (error or "").startswith(_AGENT_REPORTED_PREFIX):
-                # A surviving agent-reported failure (no checks, or no files) carries the note
+                # A surviving agent-reported failure without checks carries the note
                 # into the repair feedback so a rerun sees what the agent claimed went wrong.
                 agent_report = _parse_agent_failure(summary)
             # An empty file delta is measured by content hash, so a step that rewrites an
             # already-correct file with identical bytes reports zero changes while having done
             # exactly the right thing. Treating that as terminal skips acceptance entirely,
-            # which also discards the agent's ``AC_BROKEN`` report — the one signal that stops
-            # a repair loop against a criterion no implementation can satisfy. With checks to
+            # which also discards the agent's ``AC_BROKEN`` evidence. With checks to
             # measure, let the deterministic gate decide; with none, an agent that changed
             # nothing has genuinely produced nothing and the failure stands.
             if status == "failed" and error == _NO_FILES_WRITTEN and checks:
@@ -3345,8 +3692,8 @@ def build_target(
                         if unavailable_after_provision and status != "failed":
                             state, status = "closed/failed", "failed"
                             error = "authorized acceptance prerequisite unavailable"
-                            failure_detail = ", ".join(
-                                f"{item.kind}={item.name}" for item in unavailable_after_provision
+                            failure_detail = unavailable_requirement_detail(
+                                checks, unavailable_after_provision, resolved_build_dir
                             )
                         tree_before_acceptance = (
                             _snapshot_files(resolved_build_dir) if status != "failed" else {}
@@ -3551,7 +3898,11 @@ def build_target(
                                 failure_detail = _render_ac_failure_chain(
                                     unit, failed_checks, story_by_check
                                 )
-                        else:
+                        elif status != "failed":
+                            # No missed check verifies the block only when the checks ran. A
+                            # gate that failed before them (an unavailable prerequisite, failed
+                            # provisioning) left nothing measured; erasing it here closed FxRates
+                            # 20261026.011843 block-3 verified with 20 criteria never executed.
                             state, status, error = "closed/verified", "built", None
                             failure_detail = ""
                         # ── Regression sweep ─────────────────────────────────────────────
@@ -3610,8 +3961,12 @@ def build_target(
                         if checks:
                             _emit(
                                 on_text,
-                                _attempt_acceptance_summary(acceptance),
+                                _attempt_acceptance_summary(
+                                    acceptance, case_baseline, story_by_check
+                                ),
                             )
+                            repair_case_baseline = dict(case_baseline)
+                            case_baseline.update(_passed_case_counts(acceptance))
                             if disputed_checks:
                                 # Loud, because silence here would read as coverage the run does
                                 # not have. The criterion ran and missed; what is withheld is the
@@ -3681,7 +4036,32 @@ def build_target(
                     for gate in gate_results.values()
                     if gate.blocks
                 )
-            previous_record = attempt_records[-1] if attempt_records else None
+            runtime_schema = (
+                None
+                if agent_store.violation
+                else apply_schema(resolved_build_dir, verify_only=True)
+            )
+            if early := premature_artifacts(resolved_build_dir):
+                _emit(
+                    on_text,
+                    "persistence: "
+                    + ", ".join(early)
+                    + " written by the agent before the DATABASE step; that step regenerates it",
+                )
+            if runtime_schema is not None:
+                if not runtime_schema.applied:
+                    state, status = "closed/failed", "failed"
+                    error = "persistence verification failed"
+                    failure_detail = runtime_schema.detail
+                else:
+                    (target_dir / "evidence").mkdir(parents=True, exist_ok=True)
+                    (target_dir / "evidence/persistence-verification.json").write_text(
+                        runtime_schema.detail + "\n", encoding="utf-8"
+                    )
+            measured = bool(acceptance or gate_results)
+            if checks and not acceptance:
+                _emit(on_text, f"    status  not measured — {_clip(error or 'not graded', 120)}")
+            previous_record = last_measured
             passed_checks = sum(1 for check in acceptance if check.passed)
             passed_cases, total_cases = _acceptance_case_totals(acceptance)
             executed_check_ids, passed_check_ids, case_tallies = _binding_progress_view(acceptance)
@@ -3689,7 +4069,7 @@ def build_target(
             stalled = (
                 status == "failed"
                 and _is_repairable(error)
-                and bool(acceptance or gate_results)
+                and measured
                 and previous_record is not None
                 and not ac_progress
                 and not quantitative_progress
@@ -3697,8 +4077,10 @@ def build_target(
             # A flat pass is a signal, not always a verdict: one can be noise between two
             # productive passes. A run of them is the verdict, because a model that has stopped
             # moving the score will not start. Every build tolerates one flat pass as noise and
-            # stops on the second consecutive flat pass.
-            consecutive_stalls = consecutive_stalls + 1 if stalled else 0
+            # stops on the second consecutive flat pass. An ungraded pass is neither: it leaves
+            # the count where it was.
+            if measured:
+                consecutive_stalls = consecutive_stalls + 1 if stalled else 0
             stall_budget = max_consecutive_stalls()
             stop_on_stall = stalled and consecutive_stalls >= stall_budget
             # An agent's claim that a criterion is broken is evidence, not a verdict. It used to
@@ -3712,7 +4094,7 @@ def build_target(
                 # The ``AC_BROKEN:`` token is read straight from the agent's response and does
                 # not depend on ``RESULT: FAILED``. An agent that runs a criterion, sees the
                 # tool succeed, and concludes the assertion itself is wrong may well report
-                # SUCCESS — the token still has to stop the loop.
+                # SUCCESS — the token still has to be retained for recovery.
                 defective_ids = _ac_broken_claim(summary, unmet)
                 if not defective_ids:
                     # Fallback for an agent that describes the defect without the token. The
@@ -3727,6 +4109,7 @@ def build_target(
             # tool, exhausted memory or time — no further pass can move any of them, and the ids
             # name exactly what a human has to fix instead.
             if defective_ids:
+                reported_defective_ids.update(defective_ids)
                 sources = sorted({
                     check.source
                     for check in checks
@@ -3734,7 +4117,7 @@ def build_target(
                 })
                 _emit(
                     on_text,
-                    "agent reports defective (recorded, not accepted): "
+                    "    agent reports defective (recorded, not accepted): "
                     + ", ".join(defective_ids)
                     + (f" — in {', '.join(sources)}" if sources else ""),
                 )
@@ -3784,8 +4167,11 @@ def build_target(
                     stop_reason=stop_reason,
                     executed_check_ids=executed_check_ids,
                     reason=_clip(error or "", 160) if status == "failed" else "",
+                    observed_checks=len(acceptance),
                 )
             )
+            if measured:
+                last_measured = attempt_records[-1]
             lineage.record(
                 started_at=execution_started_at,
                 result=result,
@@ -3804,7 +4190,9 @@ def build_target(
                     "failure_detail": failure_detail,
                 },
             )
-            feedback_checks = tuple(check for check in acceptance if _drives_repair(check))
+            # An ungraded pass keeps the last measured failures as the next pass's work queue.
+            if acceptance or not checks:
+                feedback_checks = tuple(check for check in acceptance if _drives_repair(check))
             if (
                 status == "failed"
                 and _is_repairable(error)
@@ -3944,6 +4332,7 @@ def build_target(
                 f"acceptance — consider decomposing this block",
             )
         finding = _failure_finding(status, error, result, acceptance)
+        step_recovery = ""
         if status == "failed":
             failure_state = (
                 "Failed"
@@ -3969,19 +4358,44 @@ def build_target(
                 and (error or "").startswith("programmatic acceptance failed")
                 else None
             )
+            if acceptance_recovery and any(
+                not check.passed and check.check_id in reported_defective_ids
+                for check in acceptance
+            ):
+                acceptance_recovery = (
+                    "The agent disputes failing acceptance criteria; the claim is unverified.\n"
+                    f"Run: drydock plan verify {target}\n"
+                    "  Inspect the criteria and evidence before rebuilding.\n"
+                    f"Run: drydock plan repair {target}\n"
+                    "  Repair confirmed mechanical defects, then verify before rebuilding."
+                )
+            persistence_failure = error in {
+                "persistence verification failed",
+                "managed-state violation",
+            }
+            if persistence_failure:
+                step_recovery = persistence_recovery(target, database_owner(plan), failure_detail)
             write_error_record(
                 target_dir,
                 command="build",
-                phase="build step" if failure_state == "Failed" else "LLM execution",
+                phase=(
+                    "managed state verification"
+                    if persistence_failure
+                    else "build step"
+                    if failure_state == "Failed"
+                    else "LLM execution"
+                ),
                 classification=error or "build failed",
                 detail=failure_detail or finding or "The build block did not complete.",
                 execution_id=execution_id,
                 evidence=evidence_path,
                 recovery=(
-                    acceptance_recovery
+                    step_recovery
+                    or acceptance_recovery
                     or f"Review the evidence, correct the failure, then run: {rebuild_cmd}"
                     if failure_state == "Failed"
-                    else f"Inspect the execution evidence, correct the execution issue, then run: {rebuild_cmd}"
+                    else step_recovery
+                    or f"Inspect the execution evidence, correct the execution issue, then run: {rebuild_cmd}"
                 ),
                 state=failure_state,
             )
@@ -4239,7 +4653,7 @@ def build_target(
                 check for check in acceptance if check.check_id in owned_check_ids
             )
             step_status = status
-            step_state = state
+            step_state = manifest_updates.get(block.block_id, {}).get("state", state)
             step_error = error
             step_failure_detail = failure_detail
             step_result = BuildStepResult(
@@ -4255,6 +4669,7 @@ def build_target(
                 evidence_path=evidence_path,
                 error=step_error,
                 failure_detail=step_failure_detail,
+                recovery=step_recovery,
                 written_files=changed_files,
                 pre_acceptance=pre_acceptance,
                 acceptance=acceptance,
@@ -4262,6 +4677,11 @@ def build_target(
                 owned_acceptance=owned_acceptance,
                 agent_summary=agent_summary,
                 agent_blockers=agent_blockers,
+                reported_defective_acceptance=tuple(
+                    check.check_id
+                    for check in acceptance
+                    if not check.passed and check.check_id in reported_defective_ids
+                ),
                 stop_reason=step_stop_reason,
                 calls_used=len(attempt_records),
                 calls_budget=max_attempt + 1,

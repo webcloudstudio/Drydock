@@ -887,3 +887,647 @@ def test_imports_are_not_judged_without_a_technology_stack(tmp_path):
     result = verify("Demo", _target(tmp_path, FEATURE_Catalog=_WRONG_PACKAGE))
 
     assert result.ok
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        'import os\nos.environ["DATABASE_PATH"] = "new.db"',
+        'from os import environ as env\nenv.update(DATABASE_URL="new.db")',
+        'import os\nos.putenv("DATABASE_PATH", "new.db")',
+        'from persistence.testing import db_session\nwith db_session("new.db") as db:\n    assert db is not None',
+    ],
+)
+def test_acceptance_cannot_replace_the_configured_store(tmp_path, setup):
+    target = _target(
+        tmp_path, **{"FEATURE-Test.md": _RUNNABLE.replace("import json", setup + "\nimport json")}
+    )
+    result = verify("Test", target)
+    assert any(d.kind == "acceptance-store" for d in result.defects)
+
+
+@pytest.mark.parametrize(
+    "launch",
+    [
+        'import subprocess\nsubprocess.run(["sh", "run.sh"])',
+        'from subprocess import check_output\ncheck_output(["fxrates", "serve"])',
+        'import os\nos.system("fxrates load data.csv")',
+    ],
+)
+def test_acceptance_cannot_launch_a_process_against_its_own_transaction(tmp_path, launch):
+    setup = (
+        "from persistence.testing import db_session\n"
+        "with db_session() as db:\n"
+        "    db.rates.upsert(date='2098-01-02', currency='ZZZ', rate='1.5')\n"
+    )
+    target = _target(
+        tmp_path,
+        **{"FEATURE-Test.md": _RUNNABLE.replace("import json", setup + launch + "\nimport json")},
+    )
+    result = verify("Test", target)
+    assert any(
+        d.kind == "acceptance-store" and "launches a process" in d.detail for d in result.defects
+    )
+
+
+def test_a_launched_process_without_the_store_is_not_a_store_defect():
+    from drydock.acceptance_store import store_setup_defects
+
+    assert (
+        store_setup_defects('import subprocess\nsubprocess.run(["sh", "sources/run.sh"])\n') == ()
+    )
+    assert (
+        store_setup_defects(
+            "from persistence.testing import db_session\nfrom app_server.testing import web_client\n"
+            "with db_session() as db:\n    pass\nweb_client().get('/rates/latest')\n"
+        )
+        == ()
+    )
+
+
+def _go_criterion(body: str) -> str:
+    return (
+        "# FEATURE: Go CLI\n\n## Programmatic Acceptance\n\n=== AC usage ===\n"
+        "Intent: Malformed invocations return the usage-error exit status.\n\n"
+        f"{body}\n=== END AC usage ===\n"
+    )
+
+
+def test_go_run_of_the_application_is_a_defect(tmp_path):
+    """CsvStat 20261022.203215: ``go run`` reports exit 2 as 1, so a correct parser failed."""
+    code = (
+        "import subprocess\n\n"
+        'result = subprocess.run(["go", "run", "./cmd/csvstat"], capture_output=True, text=True)\n'
+        "assert result.returncode == 2"
+    )
+    result = verify("Demo", _target(tmp_path, FEATURE_Cli=_go_criterion(code)))
+
+    (defect,) = result.defects
+    assert defect.kind == "go-run"
+    assert "line(s) 3" in defect.detail
+    assert "cli_runner" in defect.detail
+
+
+def test_go_run_as_a_shell_string_is_a_defect(tmp_path):
+    code = (
+        "import subprocess\n\n"
+        'result = subprocess.run("go run ./cmd/csvstat --top 0", shell=True)\n'
+        "assert result.returncode == 2"
+    )
+    result = verify("Demo", _target(tmp_path, FEATURE_Cli=_go_criterion(code)))
+
+    assert [defect.kind for defect in result.defects] == ["go-run"]
+
+
+def test_a_pinned_go_tool_and_the_go_cli_runner_verify_clean(tmp_path):
+    code = (
+        "import subprocess\n"
+        "from drydock_go import cli_runner\n\n"
+        'lint = subprocess.run(["go", "run", "honnef.co/go/tools/cmd/staticcheck@v0.5.1", "./..."])\n'
+        "assert lint.returncode == 0\n"
+        'code, out, err = cli_runner("--top", "0", "data.csv")\n'
+        "assert code == 2, (code, out, err)"
+    )
+    result = verify("Demo", _target(tmp_path, FEATURE_Cli=_go_criterion(code)))
+
+    assert result.ok, result.defects
+
+
+_STORY_MANIFEST = """# MANIFEST: Demo
+state: draft
+
+## story 1: Store
+id: store
+implements: DATABASE.md
+instructions: |
+  Provision the store.
+state: pending
+
+## story 2: Status
+id: status
+implements: FEATURE-Status.md
+depends: store
+instructions: |
+  Build the status command.
+state: pending
+"""
+
+_NO_CRITERIA = "# DATABASE: Demo\n\n## Programmatic Acceptance\n\n- None.\n"
+
+
+def test_a_story_whose_blueprint_carries_no_criterion_is_a_defect(tmp_path):
+    """ReadingList 20261022.231143: `persistence-store` had no criteria and could only fail."""
+    target = _target(tmp_path, **{"DATABASE": _NO_CRITERIA, "FEATURE-Status": _RUNNABLE})
+    (target / "MANIFEST.md").write_text(_STORY_MANIFEST, encoding="utf-8")
+
+    result = verify("Demo", target)
+
+    (defect,) = result.defects
+    assert defect.kind == "criteria-missing"
+    assert defect.filename == "DATABASE.md"
+    assert "story `store`" in defect.detail
+    assert "db_session" in defect.detail
+    assert "1 story Blueprint has no acceptance criteria" in result.summary
+
+
+def test_every_story_with_a_criterion_verifies_clean(tmp_path):
+    target = _target(tmp_path, **{"DATABASE": _RUNNABLE, "FEATURE-Status": _RUNNABLE})
+    (target / "MANIFEST.md").write_text(_STORY_MANIFEST, encoding="utf-8")
+
+    assert verify("Demo", target).ok
+
+
+_FOUNDATION_FIRST_MANIFEST = """# MANIFEST: Demo
+state: draft
+
+## story 1: Foundation
+id: foundation
+type: foundational
+block: 1
+implements: ARCHITECTURE.md
+instructions: |
+  Stand up the application.
+state: pending
+
+## story 2: Store
+id: data_schema
+type: foundational
+block: {database_block}
+implements: DATABASE.md
+depends: foundation
+instructions: |
+  Declare the store.
+state: pending
+"""
+
+_OPENS_PERSISTENCE = """# ARCHITECTURE: Demo
+
+## Programmatic Acceptance
+
+=== AC architecture-boundary ===
+Intent: The generated persistence interface opens the configured database.
+
+from persistence import open_database
+
+db = open_database("")
+assert hasattr(db, "rates")
+=== END AC architecture-boundary ===
+"""
+
+
+def test_a_criterion_importing_persistence_before_the_database_step_is_a_defect(tmp_path):
+    """FxRates 20261024.073528: foundation owned `architecture-boundary`, which needs the package
+    the DATABASE step generates a block later, so its builder hand-wrote `schema.sql`."""
+    target = _target(tmp_path, ARCHITECTURE=_OPENS_PERSISTENCE, DATABASE=_RUNNABLE)
+    (target / "MANIFEST.md").write_text(
+        _FOUNDATION_FIRST_MANIFEST.format(database_block=2), encoding="utf-8"
+    )
+
+    result = verify("Demo", target)
+
+    (defect,) = result.defects
+    assert defect.kind == "persistence-order"
+    assert (defect.filename, defect.check_id) == ("ARCHITECTURE.md", "architecture-boundary")
+    assert "block 2 (story `data_schema`)" in defect.detail
+    assert "story `foundation` builds at block 1" in defect.detail
+
+
+def test_a_criterion_importing_persistence_in_the_database_step_verifies_clean(tmp_path):
+    target = _target(tmp_path, ARCHITECTURE=_OPENS_PERSISTENCE, DATABASE=_RUNNABLE)
+    (target / "MANIFEST.md").write_text(
+        _FOUNDATION_FIRST_MANIFEST.format(database_block=1), encoding="utf-8"
+    )
+
+    assert verify("Demo", target).ok
+
+
+_FILTER_REPORT_MANIFEST = """# MANIFEST: Demo
+state: draft
+
+## story 1: Filters
+id: filters
+type: service
+block: 1
+implements: FEATURE-Filter.md
+provides: report.Filter
+instructions: |
+  Filter records directly.
+state: pending
+
+## story 2: Summary
+id: summary
+type: service
+block: {report_block}
+implements: FEATURE-Report.md
+provides: logtool summary
+depends: filters
+instructions: |
+  Implement the report and verify filtering through its output.
+state: pending
+"""
+
+_EARLY_REPORT_CRITERION = """# FEATURE: Filter
+## Programmatic Acceptance
+=== AC filtered-summary ===
+Intent: Report output applies filtering.
+from drydock_go import cli_runner
+def run(lines, *args):
+    code, out, err = cli_runner(*args, "log.jsonl")
+    assert code == 0
+    print(out, err)
+    return code, out
+code, out = run([], "summary", "--target", "Alpha")
+assert code == 0
+assert "Alpha" in out
+=== END AC filtered-summary ===
+"""
+
+
+def test_report_depending_on_filters_cannot_gate_the_earlier_filter_block(tmp_path):
+    target = _target(
+        tmp_path,
+        **{
+            "FEATURE-Filter": _EARLY_REPORT_CRITERION,
+            "FEATURE-Report": _RUNNABLE,
+        },
+    )
+    (target / "MANIFEST.md").write_text(
+        _FILTER_REPORT_MANIFEST.format(report_block=2),
+        encoding="utf-8",
+    )
+    result = verify("Demo", target)
+    defect = next(item for item in result.defects if item.kind == "acceptance-order")
+    assert result.exit_code() == 1
+    assert (defect.filename, defect.check_id) == ("FEATURE-Filter.md", "filtered-summary")
+    assert "story `summary` at block 2" in defect.detail
+    assert "story `filters` builds at block 1" in defect.detail
+    assert "retain CLI integration coverage" in defect.detail
+
+
+@pytest.mark.parametrize("report_block", [1, 2])
+def test_cli_integration_gate_passes_when_report_is_available(tmp_path, report_block):
+    # Function acceptance remains on the early story; integration coverage moves to the report.
+    target = _target(
+        tmp_path,
+        **{
+            "FEATURE-Filter": _RUNNABLE,
+            "FEATURE-Report": _EARLY_REPORT_CRITERION,
+        },
+    )
+    (target / "MANIFEST.md").write_text(
+        _FILTER_REPORT_MANIFEST.format(report_block=report_block),
+        encoding="utf-8",
+    )
+    assert verify("Demo", target).ok
+
+
+def test_same_block_cli_provider_is_available_to_filter_criteria(tmp_path):
+    target = _target(
+        tmp_path,
+        **{
+            "FEATURE-Filter": _EARLY_REPORT_CRITERION,
+            "FEATURE-Report": _RUNNABLE,
+        },
+    )
+    (target / "MANIFEST.md").write_text(
+        _FILTER_REPORT_MANIFEST.format(report_block=1),
+        encoding="utf-8",
+    )
+    assert verify("Demo", target).ok
+
+
+@pytest.mark.parametrize("replacement", ["not-declared", None])
+def test_unresolved_or_undeclared_cli_calls_do_not_invent_a_dependency(tmp_path, replacement):
+    criterion = _EARLY_REPORT_CRITERION.replace(
+        'run([], "summary",',
+        f"run([], {replacement!r},",
+    )
+    target = _target(
+        tmp_path,
+        **{
+            "FEATURE-Filter": criterion,
+            "FEATURE-Report": _RUNNABLE,
+        },
+    )
+    (target / "MANIFEST.md").write_text(
+        _FILTER_REPORT_MANIFEST.format(report_block=2),
+        encoding="utf-8",
+    )
+    assert not any(item.kind == "acceptance-order" for item in verify("Demo", target).defects)
+
+
+def test_mechanical_repair_preserves_acceptance_ordering_and_coverage(tmp_path):
+    from drydock.plan_repair import repair
+
+    target = _target(
+        tmp_path,
+        **{
+            "FEATURE-Filter": _EARLY_REPORT_CRITERION,
+            "FEATURE-Report": _RUNNABLE,
+        },
+    )
+    manifest = _FILTER_REPORT_MANIFEST.format(report_block=2)
+    (target / "MANIFEST.md").write_text(manifest, encoding="utf-8")
+
+    def no_model(**kwargs):
+        pytest.fail("Ordering requires replanning, not mechanical criterion repair")
+
+    result = repair("Demo", target, runner=no_model)
+    assert not result.files_changed
+    assert len(result.outstanding) == 1
+    assert (target / "blueprint" / "FEATURE-Filter.md").read_text() == _EARLY_REPORT_CRITERION
+    assert (target / "MANIFEST.md").read_text() == manifest
+
+
+def test_a_story_citing_a_file_outside_the_blueprint_has_no_criterion(tmp_path):
+    """A story implementing a Rigging file such as python.md has nothing to grade."""
+    target = _target(tmp_path, **{"FEATURE-Status": _RUNNABLE})
+    (target / "MANIFEST.md").write_text(
+        _STORY_MANIFEST.replace("implements: DATABASE.md", "implements: python.md"),
+        encoding="utf-8",
+    )
+
+    (defect,) = verify("Demo", target).defects
+    assert defect.kind == "criteria-missing"
+    assert defect.filename == "python.md"
+    assert "not a file in blueprint/" in defect.detail
+
+
+def test_a_story_implementing_nothing_has_no_criterion(tmp_path):
+    target = _target(tmp_path, **{"FEATURE-Status": _RUNNABLE})
+    (target / "MANIFEST.md").write_text(
+        _STORY_MANIFEST.replace("implements: DATABASE.md\n", ""), encoding="utf-8"
+    )
+
+    (defect,) = verify("Demo", target).defects
+    assert defect.kind == "criteria-missing"
+    assert defect.filename == "MANIFEST.md"
+    assert "story `store` implements no Blueprint" in defect.detail
+
+
+def test_a_refit_ticket_beneath_the_blueprint_is_counted(tmp_path):
+    """ReadingList's `mark-read-*` stories implemented `changes/` tickets carrying no criterion."""
+    target = _target(tmp_path, **{"DATABASE": _RUNNABLE, "FEATURE-Status": _RUNNABLE})
+    changes = target / "blueprint" / "changes"
+    changes.mkdir()
+    (changes / "TICKET-001.md").write_text(_NO_CRITERIA, encoding="utf-8")
+    (changes / "TICKET-002.md").write_text(_RUNNABLE, encoding="utf-8")
+    manifest = _STORY_MANIFEST + (
+        "\n## story 3: Ticket one\nid: ticket-one\nimplements: changes/TICKET-001.md\n"
+        "state: pending\n\n## story 4: Ticket two\nid: ticket-two\n"
+        "implements: changes/TICKET-002.md\nstate: pending\n"
+    )
+    (target / "MANIFEST.md").write_text(manifest, encoding="utf-8")
+
+    (defect,) = verify("Demo", target).defects
+    assert defect.filename == "changes/TICKET-001.md"
+    assert "story `ticket-one`" in defect.detail
+
+
+def test_plan_repair_leaves_a_missing_criterion_to_plan(tmp_path):
+    from drydock.plan_repair import repair
+
+    target = _target(tmp_path, **{"DATABASE": _NO_CRITERIA, "FEATURE-Status": _RUNNABLE})
+    (target / "MANIFEST.md").write_text(_STORY_MANIFEST, encoding="utf-8")
+
+    def runner(*args, **kwargs):
+        raise AssertionError("no repair call is made for a missing criterion")
+
+    result = repair("Demo", target, runner=runner)
+
+    (item,) = result.items
+    assert item.status == "unrepaired"
+    assert "drydock plan Demo" in item.detail
+
+
+def _database(criteria: str) -> str:
+    from tests.test_database_emit import _DATABASE
+
+    return _DATABASE.replace(
+        "## `tickets`", f"## Programmatic Acceptance\n\n{criteria}\n## `tickets`", 1
+    )
+
+
+_CREATE_CRITERION = """=== AC ticket-create ===
+Intent: A created ticket comes back with its key.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.tickets.create(status="open", title="T")
+    assert created.id
+=== END AC ticket-create ===
+"""
+
+
+def test_a_declared_operation_no_criterion_calls_is_a_defect(tmp_path):
+    """One criterion per repository operation: `tickets.list` ships untested here."""
+    target = _target(
+        tmp_path,
+        **{"DATABASE": _database(_CREATE_CRITERION), "FEATURE-Ticket": _RUNNABLE},
+    )
+
+    result = verify("Demo", target)
+
+    (defect,) = result.defects
+    assert defect.kind == "operation-untested"
+    assert defect.filename == "DATABASE.md"
+    assert "`tickets.list`" in defect.detail
+    assert "db.tickets.list(" in defect.detail
+    assert "1 repository operation no DATABASE.md criterion calls" in result.summary
+
+
+def test_every_declared_operation_called_verifies_clean(tmp_path):
+    listed = _CREATE_CRITERION.replace("ticket-create", "ticket-list").replace(
+        "assert created.id", 'assert [row.id for row in db.tickets.list(status="open")]'
+    )
+    target = _target(
+        tmp_path,
+        **{
+            "DATABASE": _database(_CREATE_CRITERION + "\n" + listed),
+            "FEATURE-Ticket": _RUNNABLE,
+        },
+    )
+
+    assert verify("Demo", target).ok, verify("Demo", target).defects
+
+
+def test_a_go_criterion_calls_the_exported_operation():
+    from drydock.plan_verify import untested_operations
+    from tests.test_database_emit import _DATABASE
+
+    code = 'created, err := db.Tickets.Create(ctx, CreateTicket{Status: "open"})'
+
+    assert untested_operations(_DATABASE, [code]) == ("tickets.list",)
+
+
+def test_a_criterion_calling_an_undeclared_operation_is_a_defect(tmp_path):
+    """FxRates 20261024.145257: `db.rates.get` with no `get` declared raised UnknownOperation."""
+    listed = _CREATE_CRITERION.replace("ticket-create", "ticket-list").replace(
+        "assert created.id",
+        'assert db.tickets.get(id=created.id).status == "open"\n'
+        '    assert [row.id for row in db.tickets.list(status="open")]',
+    )
+    target = _target(
+        tmp_path,
+        **{
+            "DATABASE": _database(_CREATE_CRITERION + "\n" + listed),
+            "FEATURE-Ticket": _RUNNABLE,
+        },
+    )
+
+    result = verify("Demo", target)
+
+    (defect,) = result.defects
+    assert defect.kind == "operation-undeclared"
+    assert (defect.filename, defect.check_id) == ("DATABASE.md", "ticket-list")
+    assert "`tickets.get(...)`" in defect.detail
+    assert "tickets declares create, list" in defect.detail
+
+
+def test_undeclared_operation_calls_reads_both_spellings_and_ignores_other_receivers():
+    from drydock.plan_verify import undeclared_operation_calls
+    from tests.test_database_emit import _DATABASE
+
+    assert undeclared_operation_calls(_DATABASE, 'db.tickets.list(status="open")') == ()
+    assert undeclared_operation_calls(_DATABASE, "row = db.Tickets.Create(ctx, x)") == ()
+    assert undeclared_operation_calls(_DATABASE, "os.path.join('a', 'b')") == ()
+    (reason,) = undeclared_operation_calls(
+        _DATABASE, "db.Tickets.Get(ctx, id)\ndb.Tickets.Get(ctx, 2)"
+    )
+    assert "`Tickets.Get(...)`" in reason
+    assert undeclared_operation_calls("not a contract", "db.tickets.get(id=1)") == ()
+
+
+@pytest.mark.parametrize("args", ["[]", '["--summary", "."]', '("--summary", ".")'])
+def test_go_cli_runner_rejects_a_sequence_as_one_argument(tmp_path, args):
+    code = (
+        f"from drydock_go import cli_runner\ncode, out, err = cli_runner({args})\nassert code == 2"
+    )
+    result = verify("Demo", _target(tmp_path, FEATURE_Cli=_go_criterion(code)))
+    assert [d.kind for d in result.defects] == ["go-cli-args"]
+
+
+def test_go_cli_runner_accepts_unpacked_arguments(tmp_path):
+    code = (
+        "from drydock_go import cli_runner\n"
+        'args = ["--summary", "."]\n'
+        "code, out, err = cli_runner(*args)\nassert code == 0"
+    )
+    assert verify("Demo", _target(tmp_path, FEATURE_Cli=_go_criterion(code))).ok
+
+
+def test_go_package_directory_launch_is_not_runnable(tmp_path):
+    code = (
+        "import subprocess\n"
+        'r = subprocess.run(["./cmd/dupfind", "--summary", "."], capture_output=True)\n'
+        "print(r.stdout, r.stderr)\nassert r.returncode == 0"
+    )
+    from drydock.technology_stack import StackEntry, write
+
+    target = _target(tmp_path, FEATURE_Cli=_go_criterion(code))
+    write(target, [StackEntry("Go", "go.md")])
+    result = verify("Demo", target)
+    assert [d.kind for d in result.defects] == ["go-package-launch"]
+    assert result.exit_code() == 1
+
+
+# DupFind 20261024.183232: a fenced pytest module whose test functions never run.
+_FENCED_FUNCTIONS = """# FEATURE: Size Filter
+
+## Programmatic Acceptance
+
+```python
+def test_zero_byte_file_is_excluded():
+    assert True
+```
+
+## User Acceptance
+
+- None.
+"""
+
+_CALLED_HELPER = """# FEATURE: Helper
+
+## Programmatic Acceptance
+
+=== AC helper-called ===
+Intent: A helper reached from top level runs.
+
+def double(value):
+    return value * 2
+
+
+def check():
+    assert double(2) == 4
+
+
+check()
+=== END AC helper-called ===
+"""
+
+
+def test_a_criterion_whose_functions_never_run_is_a_defect(tmp_path):
+    result = verify("Demo", _target(tmp_path, FEATURE_SizeFilter=_FENCED_FUNCTIONS))
+
+    (defect,) = result.defects
+    assert (defect.check_id, defect.kind) == ("feature-sizefilter-1", "uncalled-function")
+    assert "`test_zero_byte_file_is_excluded`" in defect.detail
+
+
+def test_a_function_reached_from_top_level_is_not_a_defect(tmp_path):
+    result = verify("Demo", _target(tmp_path, FEATURE_Helper=_CALLED_HELPER))
+
+    assert result.defects == ()
+
+
+def test_conflicting_output_rows_fail_cli_verification_before_generation(
+    tmp_path, monkeypatch, capsys
+):
+    from drydock import cli
+    from tests.test_database_emit import _rates_database
+
+    target = _target(tmp_path, DATABASE=_rates_database())
+    monkeypatch.setattr("drydock.config.require_target_dir", lambda _t: target)
+
+    assert cli.cmd_plan_verify("Demo") == 1
+    output = capsys.readouterr().out
+    assert "Conflicting Python row class Rate" in output
+    assert "RatesDeleteOutput" in output
+    assert any(defect.kind == "database-contract" for defect in verify("Demo", target).defects)
+
+    (target / "blueprint/DATABASE.md").write_text(_rates_database("RatesDeleteOutput"))
+    assert cli.cmd_plan_verify("Demo") == 0
+    assert verify("Demo", target).ok
+
+
+def _transport_spec(check_id: str, transport: str) -> str:
+    return f"""# FEATURE: Route
+
+## Programmatic Acceptance
+
+=== AC {check_id} ===
+Intent: The route responds.
+Requires: python-package=fastapi; scope=test
+Requires: python-package={transport}; scope=test
+
+from fastapi.testclient import TestClient
+assert TestClient
+=== END AC {check_id} ===
+"""
+
+
+def test_an_httpx_declaration_beside_httpx2_is_a_test_transport_defect(tmp_path):
+    """FxRates 20261026.153843: the httpx criteria failed block-3 before any criterion ran."""
+    result = verify(
+        "Demo",
+        _target(
+            tmp_path,
+            FEATURE_Currencies=_transport_spec("currencies-present", "httpx2"),
+            FEATURE_History=_transport_spec("history-bounded-points", "httpx"),
+        ),
+    )
+
+    (defect,) = result.defects
+    assert defect.kind == "test-transport"
+    assert (defect.filename, defect.check_id) == ("FEATURE_History.md", "history-bounded-points")

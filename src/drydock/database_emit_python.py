@@ -6,7 +6,7 @@ generated module beside them, so the repository surface a build implements is th
 declared rather than one re-derived from prose.
 
 The generated module contains no SQL. It carries the declared tables, the declared operations, and
-a row dataclass per read; statements are constructed by the driver for the engine in use.
+a row dataclass per read or create; statements are constructed by the driver for the engine in use.
 """
 
 from __future__ import annotations
@@ -16,10 +16,14 @@ from pathlib import Path
 
 from drydock.database_contract import (
     AccessPattern,
+    output_row_defects,
     parse_database_contract,
+    resolve_operation,
     schema_sql,
     sqlite_schema_tables,
 )
+from drydock.database_row_types import row_class_name, row_field_type
+from drydock.errors import SpecificationError
 from drydock.paths import get_database_dir, get_language_dir
 
 #: Copied verbatim into the build. ``schema.py`` is generated beside them.
@@ -42,29 +46,28 @@ _TESTING_MODULE = (get_language_dir("python") / "templates" / "testing.py.tmpl")
 )
 
 
-def _identifier(name: str) -> str:
-    """Turn a DTO name into a class name without inventing one when it is already usable."""
-    cleaned = "".join(part for part in name if part.isalnum() or part == "_")
-    if not cleaned or cleaned[0].isdigit():
-        cleaned = f"Row{cleaned}"
-    return cleaned[0].upper() + cleaned[1:]
+def _row_classes(
+    patterns: tuple[AccessPattern, ...], *, source: str = "DATABASE.md"
+) -> dict[str, tuple[str, str]]:
+    """One dataclass per distinct output, keyed by pattern id.
 
-
-def _row_classes(patterns: tuple[AccessPattern, ...]) -> dict[str, tuple[str, str]]:
-    """One dataclass per distinct read output, keyed by pattern id.
-
-    Two patterns naming the same DTO share one class. Field annotations are emitted as written in
-    the declaration and never evaluated — ``from __future__ import annotations`` keeps them
-    strings — so a declared type this module cannot import is preserved rather than dropped.
+    A create or update returns its declared Output row, as a read does, and a delete returns its
+    Output built from the key it was given. Two patterns naming the same DTO share one class, and
+    a name declared with two different field sets is refused. Field annotations are emitted in
+    Python as mapped by ``row_field_type`` and never evaluated — ``from __future__ import annotations``
+    keeps them strings — so a declared type outside the map is preserved rather than dropped.
     """
+    if defects := output_row_defects(patterns, source=source):
+        raise SpecificationError("; ".join(defects))
     emitted: dict[str, str] = {}
     by_pattern: dict[str, tuple[str, str]] = {}
     for pattern in patterns:
-        if pattern.access != "read" or not pattern.outputs:
+        # Every Kind returns its Output row when one is declared; a count or key otherwise.
+        if not pattern.outputs:
             continue
-        name = _identifier(pattern.output_name or f"{pattern.identifier}Row")
+        name = row_class_name(pattern.output_name or f"{pattern.identifier}Row")
         annotations = "\n".join(
-            f"    {field.name}: {field.type or 'object'}" for field in pattern.outputs
+            f"    {field.name}: {row_field_type(field.type)}" for field in pattern.outputs
         )
         body = f"@dataclass(frozen=True)\nclass {name}:\n{annotations}\n"
         emitted.setdefault(name, body)
@@ -77,7 +80,8 @@ def render_schema_module(text: str, *, source: str = "DATABASE.md") -> str:
     tables = sqlite_schema_tables(text, source=source)
     contract = parse_database_contract(text)
     columns_of = {table.name: table.columns for table in tables}
-    rows = _row_classes(contract.patterns)
+    tables_by_name = {table.name: table for table in tables}
+    rows = _row_classes(contract.patterns, source=source)
 
     classes: list[str] = []
     seen: set[str] = set()
@@ -89,16 +93,19 @@ def render_schema_module(text: str, *, source: str = "DATABASE.md") -> str:
     operations: list[str] = []
     for pattern in contract.patterns:
         for operation in pattern.operations:
-            table, _, verb = operation.partition(".")
+            table, _, name = operation.partition(".")
+            verb = pattern.kind
             declared = tuple(column.name for column in columns_of.get(table, ()))
             inputs = tuple(field.name for field in pattern.inputs)
             row_name = rows.get(pattern.identifier, (None, ""))[0]
             selected: tuple[str, ...] = ()
+            match: tuple[str, ...] = ()
+            if table in tables_by_name:
+                match = resolve_operation(pattern, tables_by_name[table]).match
             if row_name is not None:
-                selected = (
-                    tuple(field.name for field in pattern.outputs if field.name in declared)
-                    or declared
-                )
+                # Validation holds every Output field to a column, so nothing falls back to
+                # the whole table and a wrapper Output cannot build an empty row.
+                selected = tuple(field.name for field in pattern.outputs if field.name in declared)
             operations.append(
                 f"    Operation(\n"
                 f"        identifier={pattern.identifier!r},\n"
@@ -107,7 +114,11 @@ def render_schema_module(text: str, *, source: str = "DATABASE.md") -> str:
                 f"        inputs={inputs!r},\n"
                 f"        row={row_name or None},\n"
                 f"        columns={selected!r},\n"
-                f"    ),"
+                f"        match={match!r},\n"
+                f"        name={name!r},\n"
+                + (f"        compare={pattern.compare!r},\n" if pattern.compare else "")
+                + (f"        order={pattern.order!r},\n" if pattern.order else "")
+                + "    ),"
             )
 
     table_entries = "\n".join(
@@ -173,6 +184,9 @@ def write_python_persistence(blueprint_dir: Path, build_dir: Path) -> tuple[Path
             newline="\n",
         )
         written.append(path)
+    from drydock.database_verification import write_verification
+
+    written.append(write_verification(text, build_dir))
     return tuple(written)
 
 

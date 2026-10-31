@@ -60,6 +60,7 @@ from drydock.gate_policy import (
 )
 from drydock.llm import run_prompt
 from drydock.metadata import get_build_dir
+from drydock.output_format import parse_json_output
 from drydock.prompt_assembly import PromptAssembly
 from drydock.prompts import load_prompt
 from drydock.sea_trials import (
@@ -213,16 +214,9 @@ def _evidence_fact(trial: SeaTrial, target_dir: Path) -> dict[str, object] | Non
 
 
 def _parse_json(text: str) -> dict:
-    body = text.strip()
-    fence = re.search(r"```(?:json)?\s*\n(.*?)\n```", body, re.DOTALL)
-    if fence:
-        body = fence.group(1).strip()
-    start, end = body.find("{"), body.rfind("}")
-    if start < 0 or end < start:
-        raise SpecificationError("score model output contained no JSON object")
     try:
-        payload = json.loads(body[start : end + 1])
-    except json.JSONDecodeError as exc:
+        payload = parse_json_output(text)
+    except ValueError as exc:
         raise SpecificationError(f"score model output is invalid JSON: {exc}") from exc
     if not isinstance(payload, dict):
         raise SpecificationError("score model output must be a JSON object")
@@ -553,6 +547,9 @@ def verify_acs(
     projection of every current Blueprint assertion. A scoped run (``step_id`` names a feature or
     story) verifies only that block's assertions and leaves the board untouched.
     """
+    from drydock.technology_stack import require_database_connection
+
+    require_database_connection(target_dir)
     manifest_path = target_dir / "MANIFEST.md"
     blueprint_dir = target_dir / "blueprint"
     plan = parse_build_plan(manifest_path)
@@ -826,6 +823,52 @@ def _trial_verdict(raw: object, criterion_id: str) -> str:
     return verdict
 
 
+def _graded_trials(
+    text: str, trial_by_id: dict[str, SeaTrial], observations: tuple[TrialObservation, ...]
+) -> tuple[dict, dict[str, str], list[TrialFacts]]:
+    """Read the grader's judgement of every Sea Trial; raise when it cannot be read."""
+    payload = _parse_json(text)
+    model_criteria: dict[str, dict] = {}
+    for item in payload.get("criteria", []):
+        if not isinstance(item, dict) or item.get("id") not in trial_by_id:
+            raise SpecificationError("score release output contains an unknown criterion ID")
+        criterion_id = str(item["id"])
+        if criterion_id in model_criteria:
+            raise SpecificationError(f"score release output duplicates criterion {criterion_id}")
+        model_criteria[criterion_id] = item
+    if set(model_criteria) != set(trial_by_id):
+        raise SpecificationError("score release output must judge every Sea Trial exactly once")
+
+    pinned = {item.criterion_id: item for item in observations if item.pinned}
+    rationales: dict[str, str] = {}
+    trial_facts: list[TrialFacts] = []
+    for criterion_id, trial in trial_by_id.items():
+        item = model_criteria[criterion_id]
+        graded = _trial_verdict(item.get("verdict"), criterion_id)
+        rationales[criterion_id] = str(item.get("rationale", "")).strip()
+        raw_evidence = item.get("evidence", [])
+        citations = (
+            tuple(str(value) for value in raw_evidence) if isinstance(raw_evidence, list) else ()
+        )
+        observed = pinned.get(criterion_id)
+        if observed is not None:
+            citations = (observed.detail,) + citations
+        trial_facts.append(
+            TrialFacts(
+                criterion_id=criterion_id,
+                graded=graded,
+                citations=citations,
+                demonstrated_failure=(
+                    observed.detail if observed is not None and observed.pinned == NOT_MET else ""
+                ),
+                governed_pass=observed is not None and observed.pinned == MET,
+                guardrail=trial.trial_type == "guardrail",
+                criterion=trial.criterion,
+            )
+        )
+    return payload, rationales, trial_facts
+
+
 def score_release(
     target: str,
     target_dir: Path,
@@ -855,6 +898,9 @@ def score_release(
     Writes ``SCORECARD.md`` and ``evidence/score-release.json``. The verdict is ``PASSED``,
     ``FAILED``, or ``ERROR``.
     """
+    from drydock.technology_stack import require_database_connection
+
+    require_database_connection(target_dir)
     sea_path = target_dir / "SEA_TRIALS.md"
     blueprint_dir = target_dir / "blueprint"
     document = load_sea_trials(sea_path)
@@ -925,6 +971,7 @@ def score_release(
             llm=llm_provider,
             model=model or prompt.model,
             command_name="score release",
+            output_format="json",
             parameters={"target": target},
             log_dir=log_dir,
             target=target,
@@ -938,47 +985,14 @@ def score_release(
         shutil.rmtree(probe_root, ignore_errors=True)
     if not result.ok or not result.text.strip():
         raise SpecificationError("score release LLM execution failed or returned no output")
-    payload = _parse_json(result.text)
-
     trial_by_id = {trial.criterion_id: trial for trial in document.trials}
-    model_criteria: dict[str, dict] = {}
-    for item in payload.get("criteria", []):
-        if not isinstance(item, dict) or item.get("id") not in trial_by_id:
-            raise SpecificationError("score release output contains an unknown criterion ID")
-        criterion_id = str(item["id"])
-        if criterion_id in model_criteria:
-            raise SpecificationError(f"score release output duplicates criterion {criterion_id}")
-        model_criteria[criterion_id] = item
-    if set(model_criteria) != set(trial_by_id):
-        raise SpecificationError("score release output must judge every Sea Trial exactly once")
-
-    pinned = {item.criterion_id: item for item in observations if item.pinned}
-    rationales: dict[str, str] = {}
-    trial_facts: list[TrialFacts] = []
-    for criterion_id, trial in trial_by_id.items():
-        item = model_criteria[criterion_id]
-        graded = _trial_verdict(item.get("verdict"), criterion_id)
-        rationales[criterion_id] = str(item.get("rationale", "")).strip()
-        raw_evidence = item.get("evidence", [])
-        citations = (
-            tuple(str(value) for value in raw_evidence) if isinstance(raw_evidence, list) else ()
-        )
-        observed = pinned.get(criterion_id)
-        if observed is not None:
-            citations = (observed.detail,) + citations
-        trial_facts.append(
-            TrialFacts(
-                criterion_id=criterion_id,
-                graded=graded,
-                citations=citations,
-                demonstrated_failure=(
-                    observed.detail if observed is not None and observed.pinned == NOT_MET else ""
-                ),
-                governed_pass=observed is not None and observed.pinned == MET,
-                guardrail=trial.trial_type == "guardrail",
-                criterion=trial.criterion,
-            )
-        )
+    try:
+        payload, rationales, trial_facts = _graded_trials(result.text, trial_by_id, observations)
+    except SpecificationError as exc:
+        # A judgement Drydock cannot read means Drydock could not judge. That is ERROR, recorded
+        # like any verdict, so UAT and the Scorecard never fall back to reading the exit code.
+        kit_faults.append(f"Grader output could not be read: {exc}")
+        payload, rationales, trial_facts = {}, {}, []
 
     outcome = fold(
         RunFacts(

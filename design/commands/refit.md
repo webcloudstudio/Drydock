@@ -1,8 +1,9 @@
-# DESIGN: drydock refit
+# MEMORY: drydock refit
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py` |
 | Prompts | `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
@@ -11,13 +12,17 @@
 | Pending spec | 0 |
 | Pending impl | 3 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Turn a change to a built Target into ordered work the build implements. Every change becomes a
 per-Blueprint REFIT ticket that is itself a Manifest story, so a later ticket can overrule an earlier
 one and Build applies them in chain order. Refit never builds.
+
+## Guardrails
+
+- None.
+
+## Details
 
 ### Syntax
 
@@ -28,6 +33,14 @@ drydock refit <Target> --add <Blueprint> <File|->
 ```
 
 ### Rules
+
+`2026-10-23` · **Only a contract change rebuilds a `DATABASE.md` caller.** An operation's
+fingerprint (`database_operation_fingerprints`) hashes its name, Kind, Match, rows, return shape,
+and each Input and Output field's name and caller type (`caller_type`: `str`, `int`, `float`,
+`bool`, `bytes`). Length, nullability, `Required`, `DEFAULT`, indexes, and SQL are excluded.
+`changed_operation_contracts` also accepts the legacy fingerprint, so a Manifest recorded before
+this rule reads an unchanged declaration as unchanged. *Broken:* widening `VARCHAR(12)` marked
+every citing Feature changed.
 
 `2026-09-22` · **A change is a REFIT ticket; its filename is its identity.**
 `blueprint/<Blueprint>_refit_<NNN>.md` names the one Blueprint it amends; the number fixes order and
@@ -44,14 +57,16 @@ type, kind, stack, context, and rules, adds the Blueprint and earlier tickets to
 screen, or behavior to the owning Blueprint, asks one question when ownership is unclear, and calls
 `refit add`. `drydock init` syncs it into the workspace.
 
-`2026-09-22` · **Refit optimizes pending work without breaking chains.** Shared files count once,
-compact context is preferred, consecutive tickets may share a block. A block with any non-pending
-story is frozen; optimization failure rolls back the transaction, including a newly added ticket.
+`2026-10-26` · **Refit preserves dependency gates when optimizing pending work.** Shared files
+count once and compact context is preferred. Successive tickets depend on one another and therefore
+occupy separate new blocks; only independent ready tickets can share one. A legacy block with any
+non-pending story is frozen, including its pending members. Optimization failure rolls back the
+transaction, including a newly added ticket. This uses the same dependency-frontier grouping as Plan.
 
 `2026-09-12` · **Change tickets are normalized, not applied.** `blueprint/changes/TICKET-*.md`
 (the `change_ticket_directory`, Target-relative) is normalized by one call per ticket with exactly
 one `Amends:` home; Blueprint content is not modified. An unincorporated source ticket is recorded
-in `BLOCKERS.md` and fails the refit.
+in `BLOCKERS.md` as a decision blocker owned by `refit <Target>` and fails the refit.
 
 `2026-09-22` · **A changed Blueprint resets what consumed it.** `applied_specs` drift resets consumer
 blocks and transitive dependents to `pending`; only already-built work resets. `DATABASE.md`
@@ -117,7 +132,7 @@ the authoritative external source" is withdrawn.
 
 *2026-10-15 code state:* `--sources` is absent from the parser; a replan does not yet read REFIT chains.
 
-## Open Questions
+## Questions
 
 - `2026-10-17`: Define runtime adapter capabilities and persistence contracts for the
   language-neutral rewrite in [the methodology plan](../refit_methodology_plan.md). Ed confirmed
@@ -136,7 +151,7 @@ Future work carried from notes:
 - One-time replan of the existing Target after `plan` persists lineage. Operator action; Target name
   required at execution time.
 
-## Open Actions
+## Actions
 
 - `2026-10-17`: Review and implement the six slices in
   [the methodology plan](../refit_methodology_plan.md); finalize component interfaces, adapter

@@ -26,6 +26,7 @@ _MISSING_EXECUTABLE_RE = re.compile(r"FileNotFoundError: .*?['\"]([^/'\"\n]+)['\
 _KNOWN_EXTERNAL_IMPORTS = frozenset({
     "fastapi",
     "httpx",
+    "httpx2",
     "numpy",
     "pandas",
     "playwright",
@@ -55,6 +56,75 @@ def is_automatic_test_requirement(requirement: AcceptanceRequirement) -> bool:
     return requirement.kind == "python-package" and requirement.scope == "test"
 
 
+def _declared_python_packages(check: ProgrammaticAcceptance) -> frozenset[str]:
+    return frozenset(
+        canonicalize_package_name(item.name)
+        for item in check.requirements
+        if item.kind == "python-package"
+    )
+
+
+def transport_conflicts(
+    checks: tuple[ProgrammaticAcceptance, ...],
+) -> tuple[tuple[ProgrammaticAcceptance, str], ...]:
+    """Return criteria declaring `httpx` in a Target whose other criteria declare `httpx2`.
+
+    One Target provisions one FastAPI TestClient transport. Starlette 1.2 and newer use `httpx2`
+    and the selected stack locks it; `httpx` is only for an older selected stack, so a plan that
+    declares both has one wrong declaration, and it is the `httpx` one. Left in place, the build
+    marks the `httpx` criteria pending provisioning that never happens and fails the block before
+    any criterion runs (FxRates 20261026.153843).
+    """
+    users = sum(1 for check in checks if "httpx2" in _declared_python_packages(check))
+    if not users:
+        return ()
+    return tuple(
+        (
+            check,
+            f"declares `python-package=httpx` while {users} "
+            f"{'criterion' if users == 1 else 'criteria'} in this Target declare `httpx2`, the "
+            "Starlette 1.2+ TestClient transport; one Target provisions one transport, so "
+            "replace the declaration with `Requires: python-package=httpx2; scope=test`",
+        )
+        for check in checks
+        if "httpx" in _declared_python_packages(check)
+    )
+
+
+def unavailable_requirement_detail(
+    checks: tuple[ProgrammaticAcceptance, ...],
+    unavailable: list[AcceptanceRequirement],
+    build_dir: Path,
+) -> str:
+    """Name each prerequisite still missing after provisioning, its criteria, and any alternative.
+
+    The bare `kind=name` list this replaces let diagnosis read `httpx2` in the lockfile and
+    `httpx` in the failure as "the Target installed the wrong package" when the criterion
+    declared the wrong one.
+    """
+    installed = _target_python_packages(str(build_dir.resolve()))
+    lines = []
+    for requirement in dict.fromkeys(unavailable):
+        owners = ", ".join(
+            f"{check.source}#{check.check_id}"
+            for check in checks
+            if requirement in check.requirements
+        )
+        line = (
+            f"{requirement.kind}={requirement.name}; scope={requirement.scope}; declared by "
+            f"{owners or 'no criterion'}; absent from the Target environment after provisioning"
+        )
+        wanted = canonicalize_package_name(requirement.name)
+        alternative = {"httpx": "httpx2", "httpx2": "httpx"}.get(wanted)
+        if requirement.kind == "python-package" and alternative in installed:
+            line += (
+                f"; the Target provides `{alternative}`, the alternative TestClient transport — "
+                "correct the criterion declaration to match the Target"
+            )
+        lines.append(line)
+    return "\n".join(lines)
+
+
 @cache
 def _distribution_map() -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Return installed import-to-distribution metadata once per process."""
@@ -69,7 +139,9 @@ def _distribution_imports() -> frozenset[str]:
     return frozenset(name for name, _packages in _distribution_map())
 
 
-def visible_external_usage(code: str) -> tuple[tuple[str, str], ...]:
+def visible_external_usage(
+    code: str, *, testclient_transport: str = "httpx2"
+) -> tuple[tuple[str, str], ...]:
     """Return visible third-party imports and literal subprocess executables."""
     try:
         tree = ast.parse(code)
@@ -89,7 +161,7 @@ def visible_external_usage(code: str) -> tuple[tuple[str, str], ...]:
             if module in distribution_imports or module in _KNOWN_EXTERNAL_IMPORTS:
                 usage.append(("python-package", module))
             if node.module in {"fastapi.testclient", "starlette.testclient"}:
-                usage.append(("python-package", "httpx"))
+                usage.append(("python-package", testclient_transport))
         if not isinstance(node, ast.Call) or not node.args:
             continue
         function = node.func
@@ -128,7 +200,12 @@ def undeclared_external_usage(check: ProgrammaticAcceptance) -> tuple[tuple[str,
     }
     missing = []
     distributions = dict(_distribution_map())
-    for kind, name in visible_external_usage(check.code):
+    transport = (
+        "httpx"
+        if ("python-package", "httpx") in declared and ("python-package", "httpx2") not in declared
+        else "httpx2"
+    )
+    for kind, name in visible_external_usage(check.code, testclient_transport=transport):
         normalized = canonicalize_package_name(name) if kind == "python-package" else name
         aliases = {normalized}
         if kind == "python-package":
@@ -156,7 +233,8 @@ def recommend_external_declarations(checks: tuple[ProgrammaticAcceptance, ...]) 
     """
     return tuple(
         f"{check.source} [{check.check_id}] uses undeclared {kind}={name}; "
-        f"consider declaring it in Rigging or TECHNOLOGY_STACK.md"
+        f"no per-criterion Requires declaration; project selection in Rigging or "
+        "TECHNOLOGY_STACK.md is separate"
         for check in checks
         for kind, name in undeclared_external_usage(check)
     )

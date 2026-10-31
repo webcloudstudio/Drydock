@@ -12,13 +12,15 @@ import time
 import traceback
 from collections import Counter
 from contextlib import nullcontext, redirect_stdout
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import NoReturn
 
 from drydock import __copyright__, __version__
 from drydock.config import DEFAULT_REPAIR_ATTEMPTS, LLM_PROVIDERS, settable_config_keys
 from drydock.errors import DrydockError, RecordedError, UsageError
+from drydock.lifecycle import DEFAULT_DIAGNOSE_ATTEMPTS, DEFAULT_MAX_BUILD_PASSES
 from drydock.stubs import not_implemented
 
 logger = logging.getLogger(__name__)
@@ -115,9 +117,9 @@ def _stream_build_summary(text: str) -> None:
     elif text.startswith((
         "  story=",
         "  gates=",
-        "    fixing=",
         "    result=",
-        "    acceptance=",
+        "    status  ",
+        "    agent reports defective",
         "  STOP ",
         "WARNING:",
         "git:",
@@ -133,9 +135,9 @@ def _stream_status_only(text: str) -> None:
     that JSON into the console. Codex command events are preserved in the raw LLM
     artifact; they are implementation evidence rather than scoring progress.
     """
-    if text.startswith(("  $ ", "  -> exit ")):
-        return
-    if text.startswith(_STREAM_STATUS_PREFIXES):
+    # Unlike the general renderer, this filter must not accept indentation or
+    # punctuation: JSON deltas can start with either, even halfway through a value.
+    if text.startswith(("AUTO-COMPACT:", "  [running] ", "[workspace] ", "[output] ")):
         _stream_stdout(text)
 
 
@@ -273,6 +275,7 @@ def _extract_global_overrides(
     if argv is None:
         return None, {
             "model": None,
+            "plan_override_model": None,
             "llm_provider": None,
             "effort": None,
             "debug": False,
@@ -285,6 +288,7 @@ def _extract_global_overrides(
     cleaned: list[str] = []
     overrides: dict[str, str | bool | None] = {
         "model": None,
+        "plan_override_model": None,
         "llm_provider": None,
         "effort": None,
         "debug": False,
@@ -320,6 +324,15 @@ def _extract_global_overrides(
                 raise UsageError("argument --model: expected one argument")
             overrides["model"] = argv[index + 1]
             index += 2
+            continue
+        if option == "--plan-override-model":
+            if separator:
+                overrides["plan_override_model"], consumed = inline, 1
+            elif index + 1 < len(argv):
+                overrides["plan_override_model"], consumed = argv[index + 1], 2
+            else:
+                raise UsageError("argument --plan-override-model: expected one argument")
+            index += consumed
             continue
         if token == "--llm-provider":
             if index + 1 >= len(argv):
@@ -370,11 +383,16 @@ def _extract_global_overrides(
 
 
 def cmd_config_show(_args: argparse.Namespace) -> int:
-    from drydock.config import config_show
+    from drydock.config import allowed_model_rows, config_show
 
     rows = config_show()
     for display_key, value, source in rows:
         print(f"  {display_key:<30} {value}  ({source})")
+    models = allowed_model_rows()
+    if models:
+        print("\n  Allowed models")
+    for provider, names, source in models:
+        print(f"  {provider:<30} {names}  ({source})")
     return 0
 
 
@@ -620,8 +638,8 @@ def _uat_resume_selection(args: argparse.Namespace, uat_root: Path) -> tuple[str
 def cmd_uat(args: argparse.Namespace) -> int:
     """Run known project fixtures through an isolated unattended lifecycle."""
     from drydock.config import get_effort, get_model, get_workspace
-    from drydock.uat import make_streaming_runner, render_summary, run_uat
-    from drydock.uat_console import StepConsole
+    from drydock.uat import make_streaming_runner, run_uat
+    from drydock.uat_console import StepConsole, render_result
 
     workspace = get_workspace().resolve()
     uat_root = args.uat_root.resolve() if args.uat_root is not None else workspace / "uat"
@@ -645,6 +663,7 @@ def cmd_uat(args: argparse.Namespace) -> int:
     from drydock.uat_git import checkpoint_kit_repositories, ensure_kit_repositories
 
     ensure_kit_repositories(kits)
+    results = ()
     try:
         if report:
             return _uat_report(kits)
@@ -670,6 +689,7 @@ def cmd_uat(args: argparse.Namespace) -> int:
             model=get_model(getattr(args, "model", None)),
             provider=_llm_provider(args),
             effort=get_effort(getattr(args, "effort", None)),
+            plan_model=args.plan_override_model,
             max_build_passes=args.max_build_passes,
             repair_attempts=repair_attempts,
             runner=make_streaming_runner(step_console),
@@ -680,19 +700,22 @@ def cmd_uat(args: argparse.Namespace) -> int:
         )
         if not args.quiet:
             print()
-            print(render_summary(results, uat_root))
+            for result in results:
+                print(
+                    f"{result.target}: {result.elapsed_ms / 1000:.1f}s | "
+                    f"{result.build_passes} build pass(es) | {result.usage['calls']} LLM call(s)"
+                )
         passed = sum(result.status == "passed" for result in results)
         print(f"UAT: {passed}/{len(results)} kit(s) passed")
-        # A passing kit can still owe a manual test. Print it after the tally, where it survives
-        # --quiet: a prohibition nobody was told about is a prohibition nobody checks.
-        for result in results:
-            for attestation in result.attestations:
-                print(f"  MANUAL TEST REQUIRED: {result.fixture}: {attestation}")
         for result in results:
             print(f"Report: {Path(result.output_dir) / 'README.md'}")
         return 0 if passed == len(results) else 1
     finally:
         checkpoint_kit_repositories(kits)
+        for result in results:
+            sys.stdout.flush()
+            stream = sys.stderr if result.status != "passed" else sys.stdout
+            print(render_result(result, stream=stream), file=stream, flush=True)
 
 
 def _sync_workspace_skills(workspace: Path) -> None:
@@ -804,30 +827,14 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
     exclude_files = [Path(f) for f in (args.exclude_file or [])]
     include_dirs = [Path(d) for d in (args.include_dir or [])]
 
-    # Rigging is Drydock's own tree and has no Target. --all is a standalone refresh of its
-    # stale compacts; a Target, when given, adds that Blueprint's scope on top.
-    no_target = args.Target is None
-    scoped_without_target = (
-        bool(include_files or include_dirs or args.include_rigging) and no_target
-    )
+    # Every CLI run refreshes shipped Rigging. A Target adds its Blueprint scope;
+    # without one, cwd only anchors explicit paths and is never scanned.
+    scoped_without_target = args.Target is None
     if scoped_without_target:
-        # No Target: anchor on cwd. The Blueprint scan is suppressed, so --all and the
-        # explicit paths are the only sources.
         spec_dir = Path.cwd()
-        label = (
-            "Drydock Rigging"
-            if args.include_rigging and not (include_files or include_dirs)
-            else str(spec_dir)
-        )
+        label = "Drydock Rigging" if not (include_files or include_dirs) else str(spec_dir)
         compact_target = ""
     else:
-        if no_target:
-            print(
-                "error: <Target> is required unless --all, --include-file, "
-                "or --include-dir is provided.",
-                file=sys.stderr,
-            )
-            return 2
         target_dir = require_target_dir(args.Target)
         spec_dir = blueprint_dir_for(target_dir)
         label = args.Target
@@ -860,7 +867,7 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
     result = compact(
         label,
         spec_dir,
-        include_rigging=args.include_rigging,
+        include_rigging=True,
         force=args.force,
         include_files=include_files or None,
         exclude_files=exclude_files or None,
@@ -1213,8 +1220,13 @@ def _fail_standing_plan(target: str, target_dir: Path, result) -> None:
 
 
 def _settle_plan_state(target_dir: Path, *, buildable: bool) -> None:
-    """Mark the Manifest approved only when the Blueprint it builds passes ``plan verify``."""
+    """Mark the Manifest approved only when the Blueprint it builds passes ``plan verify``.
+
+    A buildable verdict also retires the plan-verify error it supersedes, so status does not keep
+    reporting a failure the repair has just disproved. Any other command's error is kept.
+    """
     from drydock.build_plan import set_plan_state
+    from drydock.errors import clear_error_record, read_error_record
     from drydock.metadata import set_sub_state
 
     manifest = target_dir / "MANIFEST.md"
@@ -1222,6 +1234,10 @@ def _settle_plan_state(target_dir: Path, *, buildable: bool) -> None:
         return
     set_plan_state(manifest, "approved" if buildable else "draft")
     set_sub_state(target_dir, "approved" if buildable else "unbuildable")
+    record = read_error_record(target_dir)
+    if buildable and record is not None and record.command == "plan":
+        if record.phase == "plan verify":
+            clear_error_record(target_dir)
 
 
 def cmd_plan_repair(args: argparse.Namespace, target: str) -> int:
@@ -1300,6 +1316,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         # LLM response text, which for a full-rewrite plan can be very large.
         if text.startswith("[plan-score]"):
             print(text.removeprefix("[plan-score]"), end="", flush=True)
+        elif text.startswith("[output] artifacts repaired:"):
+            print(text, end="", flush=True)
         elif getattr(args, "debug", False) and text.startswith("[plan]"):
             print(text, end="")
 
@@ -1379,9 +1397,26 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"Elapsed: {_elapsed_text(time.monotonic() - plan_started)}")
     print(f"Review: {result.quarterdeck_dir}")
     _print_override_summary(getattr(result, "waivers", ()))
+    if result.warnings:
+        print()
+        print("Planning warnings:")
+        for warning in result.warnings:
+            print(f"  - {warning}")
+    unbuildable = getattr(result, "unbuildable", "")
+    if unbuildable:
+        # Written, not buildable: the Manifest stays draft and Build refuses it. The exit is 0
+        # because the plan was written; verification names the applicable repair scope.
+        print()
+        print("⚠  Plan written but not buildable — the Manifest is draft and Build refuses it.")
+        print(unbuildable.rstrip())
+        print("Next step: follow the recovery command(s) in the verification result above.")
     if not getattr(args, "debug", False):
         record_status(
-            target_dir, "PLAN CREATED", passed=True, command=f"drydock plan {args.Target}"
+            target_dir,
+            "PLAN CREATED",
+            passed=True,
+            detail="unbuildable: follow verification recovery" if unbuildable else "",
+            command=f"drydock plan {args.Target}",
         )
         return 0
     if result.conformed_files:
@@ -1396,29 +1431,19 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"Authored {len(result.authored_files)} Blueprint spec file(s):")
         for path in result.authored_files:
             print(f"  {path.relative_to(result.target_dir)}")
-    # A removed criterion changed the Blueprint the author is about to review, so it is
-    # reported above the graph rather than buried in the advisory list below it.
-    from drydock.planning_session import ACCEPTANCE_REMOVED_MARKER
-
-    removed = [w for w in result.warnings if ACCEPTANCE_REMOVED_MARKER in w]
-    if removed:
-        print()
-        print(f"⚠  Acceptance criteria removed ({len(removed)}):")
-        for warning in removed:
-            print(f"  - {warning}")
-        print("   These could never pass. Re-author them if the behavior still needs a gate.")
     print()
     _print_plan_blocks(result.plan)
     _print_plan_summary(result.plan)
-    remaining = [w for w in result.warnings if ACCEPTANCE_REMOVED_MARKER not in w]
-    if remaining:
-        print()
-        print("Planning warnings:")
-        for warning in remaining:
-            print(f"  - {warning}")
     print()
-    print("Next step: review the manifest build tree in the Planning Session.")
-    record_status(target_dir, "PLAN CREATED", passed=True, command=f"drydock plan {args.Target}")
+    if not unbuildable:
+        print("Next step: review the manifest build tree in the Planning Session.")
+    record_status(
+        target_dir,
+        "PLAN CREATED",
+        passed=True,
+        detail="unbuildable: follow verification recovery" if unbuildable else "",
+        command=f"drydock plan {args.Target}",
+    )
     return 0
 
 
@@ -1898,6 +1923,56 @@ def _resolve_latest_target(targets_root: Path) -> Path:
     return min(updated, key=lambda item: (-item[1], item[0].name.casefold(), item[0].name))[0]
 
 
+def cmd_run_builder(args: argparse.Namespace) -> int:
+    """Start or continue one Target's build lifecycle in place, through to a complete build."""
+    from drydock.blockers import render_banner
+    from drydock.config import get_effort, get_model, get_target_directory
+    from drydock.lifecycle import BuildRun, Policy, SourceInput, builder_env, render_outcome
+    from drydock.uat import make_streaming_runner
+    from drydock.uat_console import StepConsole
+
+    if args.max_build_passes < 1:
+        raise UsageError("--max-build-passes must be at least 1")
+    if args.repair_attempts is not None and args.repair_attempts < 0:
+        raise UsageError("--repair-attempts must be zero or greater")
+    if args.diagnose_attempts < 0:
+        raise UsageError("--diagnose-attempts must be zero or greater")
+    inputs = [
+        SourceInput.parse(value, directory=kind == "dir") for kind, value in args.inputs or ()
+    ]
+    _apply_bound_overrides(args)
+    policy = Policy(
+        repair_attempts=_resolved_repair_attempts(args),
+        max_build_passes=args.max_build_passes,
+        diagnose_attempts=args.diagnose_attempts,
+        plan_model=args.plan_override_model,
+    )
+    env = builder_env(
+        get_model(getattr(args, "model", None)),
+        _llm_provider(args),
+        get_effort(getattr(args, "effort", None)),
+    )
+
+    def show_blockers(blockers) -> None:
+        print(render_banner(blockers, args.Target, _blockers_recovery(blockers)), flush=True)
+
+    step_console = StepConsole(sys.stdout)
+    outcome = BuildRun(
+        args.Target,
+        get_target_directory() / args.Target,
+        policy,
+        runner=make_streaming_runner(step_console),
+        env=env,
+        inputs=inputs,
+        ask=_ask_how_to_proceed if _is_terminal() else None,
+        on_blocker=show_blockers,
+    ).execute()
+    sys.stdout.flush()
+    stream = sys.stdout if outcome.exit_code == 0 else sys.stderr
+    print("\n" + render_outcome(outcome, args.Target, stream=stream), file=stream, flush=True)
+    return outcome.exit_code
+
+
 def cmd_run_quarterdeck(args: argparse.Namespace) -> int:
     from drydock import quarterdeck_run as _qd
     from drydock.config import get_quarterdeck_port, get_target_directory
@@ -2070,6 +2145,13 @@ def cmd_status_blueprint_target(blueprint: str, target: str) -> int:
     except Exception:
         pass
     _render_status(result)
+    from drydock.blockers import read_blockers, render_banner
+
+    blockers = read_blockers(target_dir)
+    if blockers is not None:
+        # Printed last, so the block and its recovery are the final lines the operator reads.
+        print()
+        print(render_banner(blockers, target, _blockers_recovery(blockers)))
     record_activity("status", blueprint, target)
     return 0
 
@@ -2105,6 +2187,13 @@ def cmd_status_ready(target: str) -> int:
 
     target_dir = get_target_directory() / target
     _resolve_check_target(target)
+    from drydock.blockers import BLOCKERS_FILENAME, read_blockers
+
+    blockers = read_blockers(target_dir)
+    if blockers is not None:
+        # A recorded block outranks buildable work: the loop ends here, and the one line says why.
+        print(f"BLOCKED: {target}  ({blockers.line()}; see {BLOCKERS_FILENAME})")
+        return 1
     state, reason = execution_state(target_dir)
     ready = state == "buildable"
     if ready:
@@ -2281,12 +2370,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     build_dir = Path(args.build_dir).expanduser().resolve() if args.build_dir else None
     log_dir = get_workspace() / "logs"
 
-    # Failures are collected here and rendered once at the end of the run, after the result
-    # line, so the last thing on screen is the diagnosis rather than a mid-stream banner the
-    # remaining step output scrolls away. The per-block progress and Definition of Done are
-    # streamed by build_target itself; report only harvests the failures for that closing block.
-    failures: list[BuildStepResult] = []
-    _fatal_shown: set[str] = set()
+    # Stream progress here; select failure representatives from the complete result so
+    # a later story owning the failing criterion can replace an earlier sibling.
     _reported_units: set[str] = set()
     _build_unit_ids: dict[str, str] = {}
     debug = bool(getattr(args, "debug", False))
@@ -2307,13 +2392,10 @@ def cmd_build(args: argparse.Namespace) -> int:
                 else ""
             )
             print()
-            print(f"  {outcome}  {kind}={unit_id}  state={step.state}{reference}{elapsed}")
-        if step.status == "failed":
-            # Stories in one block share a single execution: report it once.
-            fatal_key = step.execution_id or f"{step.block_id}:{step.error}"
-            if fatal_key not in _fatal_shown:
-                _fatal_shown.add(fatal_key)
-                failures.append(step)
+            state_label = f"  state={step.state}" if kind == "story" else ""
+            print(f"  {outcome}  {kind}={unit_id}{state_label}{reference}{elapsed}")
+        if _build_unit_ids.get(step.block_id, step.block_id) != step.block_id:
+            print(f"    story={step.block_id}  state={step.state}")
 
     build_started = time.monotonic()
     print(f"Build: {args.Target}")
@@ -2415,8 +2497,16 @@ def cmd_build(args: argparse.Namespace) -> int:
         f"{label}: {len(result.built())} built, {len(result.failed())} failed, "
         f"{len(result.steps) - len(result.built()) - len(result.failed())} unchanged"
     )
-    print(f"elapsed: {_elapsed_text(time.monotonic() - build_started)}")
-    if result.stalled():
+    elapsed = _elapsed_text(time.monotonic() - build_started)
+    print(f"elapsed: {elapsed}")
+    from drydock.llm import fatal_stop
+
+    if result.stalled() and (stop := fatal_stop()) is not None:
+        # Not a stall: the provider failed fatally and no block could be sent. BLOCKERS.md and
+        # its banner follow and carry the cause and the recovery.
+        print()
+        print(f"BUILD STOPPED — {stop.kind}; {len(result.stalled_blocks)} block(s) outstanding.")
+    elif result.stalled():
         # A stalled run used to be indistinguishable from a finished Target. Name the outstanding
         # work and fail, so an unattended driver stops here instead of reporting success.
         print()
@@ -2445,7 +2535,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(
             _render_build_failures(
                 args.Target,
-                failures or result.failed(),
+                _failure_representatives(result.failed()),
                 hint=BUILD_FAILURE_HINT,
                 story_recovery=story_recovery,
             )
@@ -2473,7 +2563,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 f"build failed for {args.Target}: {len(result.failed())} step(s)",
                 tuple(
                     f"{step.block_id} — {step.state}" + (f": {step.error}" if step.error else "")
-                    for step in (failures or result.failed())
+                    for step in _failure_representatives(result.failed())
                 ),
             )
             record_status(
@@ -2507,6 +2597,21 @@ def cmd_build(args: argparse.Namespace) -> int:
             )
     elif exit_code == 0:
         record_status(target_dir, "BUILT", passed=True, command=f"drydock build {args.Target}")
+        from drydock.status import execution_state
+
+        state, reason = execution_state(target_dir)
+        if state == "complete" and not result.dry_run:
+            # The milestone closes the run in green, as a blocker closes it in red.
+            from drydock import console
+
+            print()
+            print(
+                console.box(
+                    f"BUILD COMPLETE: {args.Target}",
+                    [reason, f"{len(result.built())} built this run, elapsed {elapsed}"],
+                    tone=console.GREEN,
+                )
+            )
     return exit_code
 
 
@@ -3507,9 +3612,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_uat.add_argument(
         "--max-build-passes",
         type=int,
-        default=25,
+        default=DEFAULT_MAX_BUILD_PASSES,
         metavar="<n>",
-        help="Maximum build passes per initial or refit stage (default: 25).",
+        help=f"Maximum build passes per initial or refit stage (default: {DEFAULT_MAX_BUILD_PASSES}).",
     )
     p_uat.add_argument(
         "--repair-attempts",
@@ -3524,6 +3629,13 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_bound_arguments(p_uat)
+    p_uat.add_argument(
+        "--plan-override-model",
+        dest="plan_override_model",
+        default=None,
+        metavar="<model>",
+        help="Model for every 'drydock plan' step; every other step uses --model.",
+    )
     p_uat.add_argument(
         "--quiet",
         action="store_true",
@@ -3617,7 +3729,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock report help             — list ReportName | Command | Description\n"
             "drydock report <name> <Target>  — write one report\n"
             "drydock report --all            — write every report for every Target\n"
-            "drydock report --all <Target>   — write every report for one Target"
+            "drydock report --all <Target>   — write every report for one Target\n"
+            "drydock report uat_report       — print passed UAT runs: Drydock LLM calls,\n"
+            "                                  tokens by type, tool calls, LLM time\n"
+            "drydock report uat_summary      — print 30-day UAT passes by Claude and Codex"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -3775,18 +3890,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="<Target>",
         help=(
-            "Blueprint target name. Optional when --all, --include-file, "
-            "or --include-dir is provided."
+            "Optional Blueprint target name. Shipped Rigging is always refreshed; "
+            "a Target adds its Blueprint files."
         ),
     )
     p_rig_c.add_argument(
         "--all",
         dest="include_rigging",
         action="store_true",
-        help=(
-            "Refresh stale compacts in Drydock's own Rigging tree. "
-            "Runs without a <Target>; with one, adds to that Blueprint's scope."
-        ),
+        help=("Refresh stale compacts in Drydock's own Rigging tree (already enabled by default)."),
     )
     p_rig_c.add_argument(
         "--force", action="store_true", help="Ignore the freshness gate and recompact everything."
@@ -3833,14 +3945,20 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock plan <Target>          — create the Blueprint specs and MANIFEST.md\n"
             "drydock plan verify <Target>   — report acceptance criteria that cannot run\n"
             "                                   (deterministic, read-only, no LLM call)\n"
-            "drydock plan repair <Target>   — one LLM pass making those criteria runnable\n\n"
-            "verify is free and repair is not, so the intended workflow pays for repair only\n"
-            "when it is needed:\n"
-            "    drydock plan verify <Target> || drydock plan repair <Target>"
+            "drydock plan repair <Target>   — one LLM pass repairing mechanical criteria defects\n\n"
+            "Run plan verify first and follow its recovery commands. Mechanical faults use\n"
+            "plan repair; source-authoring and dependency faults require plan."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_llm_override_flags(p_plan)
+    p_plan.add_argument(
+        "--plan-override-model",
+        dest="plan_override_model",
+        default=None,
+        metavar="<model>",
+        help="Model for this plan; overrides --model and the configured default.",
+    )
     p_plan.add_argument(
         "--lineage-model",
         default=None,
@@ -4030,6 +4148,75 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="HOST",
         help="Host to bind to (default: 127.0.0.1).",
     )
+    p_run_builder = run_sub.add_parser(
+        "builder",
+        help="Start or continue a Target's build lifecycle, through to a complete build.",
+        description=(
+            "Run the build lifecycle in place: init, import, analyze, plan, plan verification,\n"
+            "and the build loop, skipping every stage the Target has already established.\n"
+            "Each run is journaled to <Target>/logs/runs/<run-id>/RUN.jsonl."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_run_builder.add_argument("Target", metavar="<Target>")
+    p_run_builder.add_argument(
+        "--infile",
+        dest="inputs",
+        action="append",
+        type=lambda value: ("file", value),
+        default=None,
+        metavar="[<format>=]<file>",
+        help="Import this file when the Target has no sources (repeatable; default format auto).",
+    )
+    p_run_builder.add_argument(
+        "--indir",
+        dest="inputs",
+        action="append",
+        type=lambda value: ("dir", value),
+        default=None,
+        metavar="[<format>=]<dir>",
+        help=(
+            "Import this directory when the Target has no sources (repeatable; default format "
+            "markdown). Imports run in command-line order."
+        ),
+    )
+    p_run_builder.add_argument(
+        "--max-build-passes",
+        type=int,
+        default=DEFAULT_MAX_BUILD_PASSES,
+        metavar="<n>",
+        help=f"Maximum build passes (default: {DEFAULT_MAX_BUILD_PASSES}).",
+    )
+    p_run_builder.add_argument(
+        "--repair-attempts",
+        dest="repair_attempts",
+        type=int,
+        default=None,
+        metavar="<n>",
+        help=(
+            "Repairs one build block may spend "
+            f"(default: {DEFAULT_REPAIR_ATTEMPTS}, or 'drydock config set repair_attempts <n>')."
+        ),
+    )
+    p_run_builder.add_argument(
+        "--diagnose-attempts",
+        dest="diagnose_attempts",
+        type=int,
+        default=DEFAULT_DIAGNOSE_ATTEMPTS,
+        metavar="<n>",
+        help=(
+            "Times unfinished work is repaired with 'drydock diagnose --apply' "
+            f"(default: {DEFAULT_DIAGNOSE_ATTEMPTS}; 0 disables)."
+        ),
+    )
+    _add_bound_arguments(p_run_builder)
+    p_run_builder.add_argument(
+        "--plan-override-model",
+        dest="plan_override_model",
+        default=None,
+        metavar="<model>",
+        help="Model for every 'drydock plan' step; every other step uses --model.",
+    )
 
     # ── import ────────────────────────────────────────────────────────────────
     p_import = sub.add_parser("import", help="Reverse-engineer a project into a Blueprint.")
@@ -4101,6 +4288,23 @@ def _dispatch_status(args: argparse.Namespace) -> int:
         raise UsageError("Usage: drydock status [<Target>] [--check | --ready]")
 
 
+def cmd_report_uat_runs(*, summary: bool = False) -> int:
+    """Print the selected read-only workspace UAT report."""
+    from drydock.config import get_workspace
+    from drydock.report_uat_runs import render_uat_report, render_uat_summary, successful_runs
+
+    uat_root = get_workspace() / "uat"
+    if not uat_root.is_dir():
+        print(f"error: no UAT kits found under {uat_root}", file=sys.stderr)
+        return 1
+    lines = (
+        render_uat_summary(uat_root) if summary else render_uat_report(successful_runs(uat_root))
+    )
+    for line in lines:
+        print(line)
+    return 0
+
+
 def _dispatch_report(args: argparse.Namespace) -> int:
     from drydock.config import get_workspace, require_target_dir
     from drydock.report import REPORT_TYPES, ReportContext, report_help, write_reports
@@ -4109,6 +4313,10 @@ def _dispatch_report(args: argparse.Namespace) -> int:
     if not args.all and (tokens == ["help"] or not tokens):
         print(report_help())
         return 0
+    if not args.all and tokens == ["uat_report"]:
+        return cmd_report_uat_runs()
+    if not args.all and tokens == ["uat_summary"]:
+        return cmd_report_uat_runs(summary=True)
     if args.all and len(tokens) <= 1:
         name, target = "--all", tokens[0] if tokens else ""
     elif not args.all and len(tokens) == 2 and tokens[0] in {item.name for item in REPORT_TYPES}:
@@ -4116,7 +4324,8 @@ def _dispatch_report(args: argparse.Namespace) -> int:
     else:
         raise UsageError(
             "Usage: drydock report help | drydock report <name> <Target> | "
-            "drydock report --all [<Target>]"
+            "drydock report --all [<Target>] | drydock report uat_report | "
+            "drydock report uat_summary"
         )
     if target and (target in {".", ".."} or Path(target).name != target):
         raise UsageError("Report Target must be a name under the configured targets directory")
@@ -4527,6 +4736,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         sub = getattr(args, "run_command", None)
         if sub == "quarterdeck":
             return cmd_run_quarterdeck(args)
+        if sub == "builder":
+            return cmd_run_builder(args)
         else:
             parser.parse_args(["run", "--help"])
             return 0
@@ -4741,16 +4952,47 @@ def _failure_assertion(check) -> str:
 
 
 def _failure_exception(check) -> str:
-    """Return the final exception line captured from a failed acceptance run."""
-    lines = [line.strip() for line in (check.stderr or "").splitlines() if line.strip()]
+    """Return the final exception line captured from a failed acceptance run.
+
+    A class need not end in ``Error`` or ``Exception``: a traceback's last line is unindented
+    ``<dotted.Class>: message``, as in ``persistence.db.UnknownOperation: ...``.
+    """
+    lines = [line for line in (check.stderr or "").splitlines() if line.strip()]
     return next(
         (
-            line
+            line.strip()
             for line in reversed(lines)
-            if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception)\b", line)
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception)\b", line.strip())
+            or re.match(r"^(?:[A-Za-z_]\w*\.)*[A-Z]\w*: ", line)
         ),
         "(exception not captured)",
     )
+
+
+def _is_assertion_miss(check) -> bool:
+    """True when a check ran to completion and its own ``assert`` failed.
+
+    That is a verdict about the product, not a crash: its traceback restates the assertion and
+    adds nothing. Any other exception, or a classified error (timeout, malformed snippet), is
+    diagnostic and keeps the full rendering.
+    """
+    return not check.error and _failure_exception(check).startswith("AssertionError")
+
+
+def _assertion_miss_lines(check) -> list[str]:
+    """Render a failed assertion as an acceptance result: id, case tally, intent, source."""
+    from drydock.acceptance import case_tally
+
+    head = f"      AC FAILED  {check.check_id}"
+    if (tally := case_tally(check.stdout, check.stderr)) is not None:
+        head += f"  {tally[0]}/{tally[1]} passed ({tally[1] - tally[0]} failed)"
+    else:
+        head += f"  {_failure_assertion(check)}"
+    return [
+        head,
+        f"        Intent: {check.intent or check.check_id}",
+        f"        Source: {check.source}",
+    ]
 
 
 def _failure_stop_lines(step) -> list[str]:
@@ -4776,12 +5018,12 @@ def _failure_stop_lines(step) -> list[str]:
 
 def _failure_progress_lines(step) -> list[str]:
     """Show measured acceptance movement, including suite-level tallies when available."""
-    checks = step.owned_acceptance or step.acceptance
+    checks = step.acceptance or step.owned_acceptance
     quarantined = getattr(step, "quarantined_acceptance", ())
     if not checks:
         return _quarantine_lines(quarantined)
     baseline = {
-        check.check_id: check for check in (step.owned_pre_acceptance or step.pre_acceptance)
+        check.check_id: check for check in (step.pre_acceptance or step.owned_pre_acceptance)
     }
     final_passed = sum(1 for check in checks if check.passed)
     baseline_passed = sum(
@@ -4835,7 +5077,9 @@ _BLUEPRINT_REPAIR_SIGNALS = (
 
 
 def _requests_blueprint_repair(step) -> bool:
-    """True when the agent reported that the specification, not the product, is at fault."""
+    """True when the agent disputes failing criteria; this is not an independent verdict."""
+    if getattr(step, "reported_defective_acceptance", ()):
+        return True
     text = f"{getattr(step, 'agent_blockers', '') or ''} {getattr(step, 'agent_summary', '') or ''}"
     return any(signal in text.lower() for signal in _BLUEPRINT_REPAIR_SIGNALS)
 
@@ -4848,25 +5092,44 @@ def _acceptance_recovery_lines(
     A story that fails acceptance is left ``closed/failed``, which is selectable: a plain
     ``drydock build <Target>`` continues the build and resumes that story in place.
 
-    When the agent reported that the criterion is at fault, rebuilding is the wrong move and
-    costs a full pass to learn nothing — the agent already refused to change correct code. The
-    repair route is offered first in that case, because it is the only one with write authority
-    over ``blueprint/``.
+    A retained criterion dispute calls for inspection before another build. The claim is
+    advisory: plan verification confirms mechanical defects, and plan repair may correct those
+    defects without granting the builder write authority over ``blueprint/``.
     """
-    lines: list[str] = []
     if blueprint_repair:
-        lines += [
-            f"{indent}The agent reports the acceptance criteria are at fault, not the code.",
+        return [
+            f"{indent}The agent disputes failing acceptance criteria; the claim is unverified.",
             f"{indent}Run: drydock plan verify {target}",
-            f"{indent}  to confirm which criteria cannot run, then:",
+            f"{indent}  Inspect the criteria and evidence before rebuilding.",
             f"{indent}Run: drydock plan repair {target}",
-            f"{indent}  to repair them in one pass. Rebuilding first repeats the same failure.",
+            f"{indent}  Repair confirmed mechanical defects, then verify before rebuilding.",
         ]
-    return lines + [
+    return [
         f"{indent}Run: drydock build {target}",
         f"{indent}  to continue the build. This story resumes where it left off and is",
         f"{indent}  retried against the checks it failed.",
     ]
+
+
+def _failure_representatives(steps):
+    """Report each execution through its failing criterion's owner when available."""
+    groups = {}
+    for step in steps:
+        key = step.execution_id or step.container_block_id or step.block_id
+        previous = groups.get(key)
+        owns_failure = any(
+            not check.passed and not check.skipped and check.binding
+            for check in step.owned_acceptance
+        )
+        if previous is None or (
+            owns_failure
+            and not any(
+                not check.passed and not check.skipped and check.binding
+                for check in previous.owned_acceptance
+            )
+        ):
+            groups[key] = step
+    return list(groups.values())
 
 
 def _render_build_failures(
@@ -4905,12 +5168,14 @@ def _render_build_failures(
         lines.extend(_failure_stop_lines(step))
         lines.extend(_failure_progress_lines(step))
         failed_checks = tuple(
-            check for check in (step.owned_acceptance or step.acceptance) if not check.passed
+            check for check in (step.acceptance or step.owned_acceptance) if not check.passed
         )
         if failed_checks:
-            lines.append("    Assertion")
-            lines.append("      Acceptance checks:")
+            lines.append("    Acceptance checks:")
             for check in failed_checks:
+                if _is_assertion_miss(check):
+                    lines.extend(_assertion_miss_lines(check))
+                    continue
                 lines += [
                     f"      Acceptance: {check.check_id}",
                     f"      Intent: {check.intent or check.check_id}",
@@ -4931,11 +5196,14 @@ def _render_build_failures(
                 if tally is not None:
                     lines.append(f"      Result tally: {tally[0]} passed, {tally[1]} failed")
             lines.append("    Recovery")
-            lines.extend(
-                _acceptance_recovery_lines(
-                    target, indent="      ", blueprint_repair=_requests_blueprint_repair(step)
+            if getattr(step, "recovery", ""):
+                lines.extend(f"      {line}" for line in step.recovery.splitlines())
+            else:
+                lines.extend(
+                    _acceptance_recovery_lines(
+                        target, indent="      ", blueprint_repair=_requests_blueprint_repair(step)
+                    )
                 )
-            )
         if step.agent_blockers:
             lines += [
                 "    agent blockers:",
@@ -4954,11 +5222,16 @@ def _render_build_failures(
         if step.evidence_path is not None:
             lines.append(f"    evidence: {step.evidence_path}")
     acceptance_failed = any(
-        any(not check.passed for check in (step.owned_acceptance or step.acceptance))
+        any(not check.passed for check in (step.acceptance or step.owned_acceptance))
         for step in steps
     )
     lines += ["", "  Next"]
-    if acceptance_failed:
+    state_recovery = next(
+        (getattr(step, "recovery", "") for step in steps if getattr(step, "recovery", "")), ""
+    )
+    if state_recovery:
+        lines.extend(f"    {line}" for line in state_recovery.splitlines())
+    elif acceptance_failed:
         lines += _acceptance_recovery_lines(
             target,
             indent="    ",
@@ -4978,7 +5251,7 @@ def _render_build_failures(
 
 
 def _render_recorded_error(record, *, target: str | None = None) -> str:
-    """Format a post-LLM failure for the terminal: the diagnostic itself, not just a filename."""
+    """Format a recorded failure for the terminal: the diagnostic, not just a filename."""
     width = 72
     border = "=" * width
     indent = "  "
@@ -5018,6 +5291,8 @@ def _render_recorded_error(record, *, target: str | None = None) -> str:
         if plan_challenge_failed
         else f"POST-LLM FAILURE  ·  {record.command}  ·  {record.classification}"
     )
+    if record.phase == "import precheck":
+        heading = f"PRECHECK FAILURE  ·  {record.command}  ·  {record.classification}"
     lines = [border, heading, border, ""]
     if plan_challenge_failed:
         lines += [indent + f"Classification: {record.classification}", ""]
@@ -5097,6 +5372,329 @@ def _render_plan_deferred(result, *, target: str) -> str:
     return "\n".join(lines)
 
 
+# ``status`` is how a block is read, and ``status --ready`` exits 1 on one. ``run`` starts the
+# QuarterDeck, whose Commander's Chair shows the block in place of its overview. ``uat`` drives
+# fresh run workspaces; a block inside a sealed run is that run's evidence, never a gate.
+_STOP_GATE_EXEMPT = frozenset({"uat", "status", "run"})
+
+#: Set by the parent of an owner rerun to the owner it launched, so the child runs as that owner
+#: without asking again.
+_OWNER_RERUN_ENV = "DRYDOCK_OWNER_RERUN"
+
+
+@dataclass
+class _OwnerRun:
+    """An owner admitted past its own ``BLOCKERS.md``: the file as it stood when admitted."""
+
+    target_dir: Path
+    text: str
+    owner: str
+    source: str
+    errors_mtime: float | None
+
+
+_owner_run: _OwnerRun | None = None
+
+
+def _stop_target_dir(args: argparse.Namespace) -> Path | None:
+    command = getattr(args, "command", None) or ""
+    if command in _STOP_GATE_EXEMPT:
+        return None
+    if command == "plan":
+        # ``plan`` carries sub-verbs in its operand slot.
+        try:
+            _sub_verb, target = _parse_plan_args(args)
+        except UsageError:
+            return None
+    else:
+        target = _log_target(args)
+    if not target:
+        return None
+    from drydock.config import get_target_directory
+
+    target_dir = get_target_directory() / target
+    return target_dir if target_dir.is_dir() else None
+
+
+def _owner_identity(args: argparse.Namespace, target: str) -> str:
+    """The verb, sub-verb, and Target of an invocation; options are not part of it."""
+    if getattr(args, "command", None) == "plan":
+        sub_verb, _target = _parse_plan_args(args)
+        parts = ["plan", sub_verb]
+    else:
+        parts = _command_log_name(args).split()
+        for token in getattr(args, "args", None) or []:
+            if token == target:
+                break
+            if token in _LOG_TARGET_SUBVERBS:
+                parts.append(token)
+    return " ".join(part for part in (*parts, target) if part)
+
+
+def _invocation_source(argv: list[str] | None) -> str:
+    import shlex
+
+    tokens = argv if argv is not None else sys.argv[1:]
+    return "drydock " + shlex.join(str(token) for token in tokens)
+
+
+def _blockers_recovery(blockers) -> str:
+    """Recovery lines for the environmental blockers, for the owner's provider."""
+    from drydock.llm import recovery_for
+
+    tokens = blockers.rerun_tokens()
+
+    def option(name: str) -> str | None:
+        for index, token in enumerate(tokens):
+            if token == name and index + 1 < len(tokens):
+                return tokens[index + 1]
+            if token.startswith(name + "="):
+                return token.split("=", 1)[1]
+        return None
+
+    try:
+        from drydock.config import get_model
+        from drydock.llm import resolve_provider
+
+        provider = resolve_provider(option("--llm-provider"), get_model(option("--model")))
+    except Exception:
+        provider = ""
+    lines = [
+        recovery_for(item.blocker_class, provider)
+        for item in blockers.environmental()
+        if item.blocker_class
+    ]
+    return "\n".join(dict.fromkeys(line for line in lines if line))
+
+
+def _is_terminal() -> bool:
+    return sys.stdin.isatty() and sys.__stdout__ is not None and sys.__stdout__.isatty()
+
+
+def _ask_how_to_proceed(target_dir: Path, blockers) -> bool:
+    """Ask per blocker; write typed text into its Commander Resolution. ``False`` on ``q``."""
+    from dataclasses import replace
+
+    from drydock.blockers import write_blockers
+
+    updated = []
+    for item in blockers.blockers:
+        print()
+        print(f"{item.blocker_id}: {item.title}")
+        if item.resolution:
+            print(f"  Current resolution: {item.resolution}")
+        try:
+            answer = input("How should we proceed? ").strip()
+        except EOFError:
+            answer = ""
+        if answer.lower() == "q":
+            return False
+        updated.append(replace(item, resolution=answer) if answer else item)
+    if tuple(updated) != blockers.blockers:
+        write_blockers(target_dir, replace(blockers, blockers=tuple(updated)))
+    return True
+
+
+def _run_owner(blockers) -> int:
+    """Rerun the owner in a child process that is admitted as the owner without asking."""
+    import subprocess
+
+    env = {**os.environ, _OWNER_RERUN_ENV: blockers.owner}
+    print(f"Rerunning the owner: {blockers.source}")
+    return subprocess.run(
+        [sys.executable, "-m", "drydock", *blockers.rerun_tokens()], env=env, check=False
+    ).returncode
+
+
+def _admit_owner(target_dir: Path, blockers) -> None:
+    """Let the owner run past its file, leading its prompts with any Commander Resolution."""
+    global _owner_run
+    from drydock.blockers import blockers_path, primary_instruction
+    from drydock.errors import errors_path
+    from drydock.llm import set_primary_instruction
+
+    errors = errors_path(target_dir)
+    _owner_run = _OwnerRun(
+        target_dir,
+        blockers_path(target_dir).read_text(encoding="utf-8"),
+        blockers.owner,
+        blockers.source,
+        errors.stat().st_mtime if errors.is_file() else None,
+    )
+    set_primary_instruction(primary_instruction(blockers))
+
+
+def _process_stop_gate(args: argparse.Namespace) -> bool | int:
+    """Whether this invocation may run, given the Target's ``BLOCKERS.md``.
+
+    ``True`` runs it and ``False`` refuses it (exit ``1``). An integer is the exit code of an
+    owner rerun that failed, which ends this invocation too.
+    """
+    global _owner_run
+    _owner_run = None
+    target_dir = _stop_target_dir(args)
+    if target_dir is None:
+        return True
+    from drydock.blockers import batch_may_run_owner, read_blockers, render_refusal
+
+    blockers = read_blockers(target_dir)
+    if blockers is None:
+        return True
+    requested = _owner_identity(args, target_dir.name)
+    is_owner = bool(blockers.owner) and requested == blockers.owner
+    if is_owner and os.environ.get(_OWNER_RERUN_ENV) == blockers.owner:
+        _admit_owner(target_dir, blockers)
+        return True
+    if (
+        args.command == "plan"
+        and getattr(args, "override", False)
+        and blockers.owner_verb == "analyze"
+        and blockers.blockers
+        and not blockers.environmental()
+    ):
+        # An analysis decision is waived by ``plan --override``, which records the waiver.
+        return True
+    command, recovery = f"drydock {args.command}", _blockers_recovery(blockers)
+    if not _is_terminal():
+        if is_owner and batch_may_run_owner(blockers):
+            print(f"{target_dir.name} is blocked by its own {blockers.owner}; rerunning it.")
+            _admit_owner(target_dir, blockers)
+            return True
+        print(render_refusal(target_dir, command, recovery, stream=sys.stderr), file=sys.stderr)
+        return False
+    print(render_refusal(target_dir, command, recovery))
+    if not _ask_how_to_proceed(target_dir, blockers):
+        return False
+    blockers = read_blockers(target_dir) or blockers
+    if is_owner:
+        _admit_owner(target_dir, blockers)
+        return True
+    returncode = _run_owner(blockers)
+    if returncode != 0:
+        return returncode or 1
+    if (remaining := read_blockers(target_dir)) is not None:
+        from drydock.blockers import render_banner
+
+        print(render_banner(remaining, target_dir.name, _blockers_recovery(remaining)))
+        return False
+    return True
+
+
+def _settle_owner_run(exit_code: int) -> None:
+    """After an admitted owner ends without a fatal failure, settle its ``BLOCKERS.md``.
+
+    Success archives the file it was admitted past and deletes it, unless the owner rewrote it.
+    An ordinary failure clears the environmental blockers and records the failure in
+    ``ERRORS.md``; the owner's decision blockers stay.
+    """
+    run = _owner_run
+    if run is None:
+        return
+    from drydock.blockers import (
+        archive_blockers,
+        blockers_path,
+        clear_blockers,
+        clear_environmental,
+    )
+    from drydock.llm import fatal_stop
+
+    if fatal_stop() is not None:
+        return
+    path = blockers_path(run.target_dir)
+    try:
+        current = path.read_text(encoding="utf-8") if path.is_file() else None
+    except OSError:
+        return
+    if exit_code == 0:
+        archive_blockers(run.target_dir, run.text, archived_on=date.today().isoformat())
+        if current == run.text:
+            clear_blockers(run.target_dir)
+        return
+    clear_environmental(run.target_dir)
+    from drydock.errors import errors_path, write_error_record
+
+    errors = errors_path(run.target_dir)
+    if errors.is_file() and errors.stat().st_mtime != run.errors_mtime:
+        return
+    write_error_record(
+        run.target_dir,
+        command=run.source,
+        phase="owner rerun",
+        classification=f"{run.owner} failed",
+        detail=f"{run.owner} exited {exit_code} after it was admitted past BLOCKERS.md.",
+        recovery=f"Fix the failure reported above, then rerun: {run.source}",
+    )
+
+
+def _declare_process_stop(args: argparse.Namespace, argv: list[str] | None) -> bool:
+    """Record a fatal provider failure from this invocation as an environmental blocker."""
+    from drydock.llm import fatal_stop
+
+    stop = fatal_stop()
+    if stop is None:
+        return False
+    sys.stdout.flush()
+    target_dir = _stop_target_dir(args)
+    if target_dir is None:
+        print(f"Error: {stop.kind}: {stop.message}", file=sys.stderr, flush=True)
+        return True
+    from dataclasses import replace
+
+    from drydock.blockers import (
+        Blockers,
+        environmental_blocker,
+        now_utc,
+        read_blockers,
+        render_banner,
+        summary_for,
+        write_blockers,
+    )
+
+    owner = _owner_identity(args, target_dir.name)
+    declared = now_utc()
+    blocker = environmental_blocker(stop.kind, stop.message, declared=declared)
+    existing = read_blockers(target_dir)
+    if existing is not None and existing.owner and existing.owner != owner:
+        # Only ``plan --override`` runs past another owner's file; that file keeps its owner.
+        from drydock.errors import write_error_record
+
+        write_error_record(
+            target_dir,
+            command=_invocation_source(argv),
+            phase="provider",
+            classification=stop.kind,
+            detail=stop.message,
+            recovery=stop.recovery(),
+            execution_id=stop.execution_id,
+        )
+        print(f"error: {stop.kind}: {stop.message}", file=sys.stderr)
+        return True
+    attempts = 1
+    decisions: tuple = ()
+    if existing is not None:
+        decisions = existing.decisions()
+        if any(item.blocker_class == stop.kind for item in existing.environmental()):
+            attempts = existing.attempts + 1
+    recorded = Blockers(
+        summary=summary_for(stop.kind),
+        target=target_dir.name,
+        source=_invocation_source(argv),
+        owner=owner,
+        declared=declared,
+        execution=stop.execution_id,
+        attempts=attempts,
+        blockers=(blocker, *decisions),
+    )
+    write_blockers(target_dir, recorded)
+    recorded = read_blockers(target_dir) or replace(recorded)
+    print(
+        render_banner(recorded, target_dir.name, stop.recovery(), stream=sys.stderr),
+        file=sys.stderr,
+    )
+    print(f"Error: {target_dir.name}: {stop.kind}: {stop.message}", file=sys.stderr, flush=True)
+    return True
+
+
 def _standoff_diagnosis(
     args,
     argv: list[str] | None,
@@ -5110,6 +5708,11 @@ def _standoff_diagnosis(
     Advisory only: any failure here is swallowed so the original error and exit code stand.
     """
     if getattr(args, "command", None) == "report":
+        return
+    from drydock.llm import fatal_stop
+
+    if fatal_stop() is not None:
+        # The provider just failed fatally; a diagnosis call would hit the same wall.
         return
     try:
         from drydock.config import get_diagnose_enabled, get_model, get_workspace
@@ -5434,6 +6037,22 @@ def main(argv: list[str] | None = None) -> None:
             args.debug = bool(getattr(args, "debug", False) or value)
         elif getattr(args, key, None) is None:
             setattr(args, key, value)
+    plan_model = getattr(args, "plan_override_model", None)
+    if plan_model:
+        # Plan-stage only: ``drydock plan`` runs on it, and ``drydock uat`` and ``drydock run
+        # builder`` hand it to their plan steps. Any other command would silently ignore it.
+        lifecycle_driver = args.command == "uat" or (
+            args.command == "run" and getattr(args, "run_command", None) == "builder"
+        )
+        if args.command != "plan" and not lifecycle_driver:
+            print(
+                "error: --plan-override-model applies only to drydock plan, drydock uat, and "
+                "drydock run builder",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if args.command == "plan":
+            args.model = plan_model
     glyphs = getattr(args, "glyphs", None)
     if glyphs is None and getattr(args, "ascii", None) is not None:
         glyphs = "ascii" if args.ascii else "emoji"
@@ -5497,26 +6116,36 @@ def main(argv: list[str] | None = None) -> None:
             if not _is_machine_readable_query(args):
                 print(f"Drydock {__version__}  {__copyright__}")
             try:
-                _prepare_target_repository(args)
-                exit_code = _dispatch(args, parser)
-                _commit_target_repository(args)
+                admitted = _process_stop_gate(args)
+                if admitted is True:
+                    _prepare_target_repository(args)
+                    exit_code = _dispatch(args, parser)
+                    _commit_target_repository(args)
+                else:
+                    exit_code = 1 if admitted is False else admitted
             except UsageError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 exit_code = 2
             except RecordedError as exc:
-                print(
-                    _render_recorded_error(exc.record, target=getattr(args, "Target", None)),
-                    file=sys.stderr,
-                )
+                from drydock.llm import fatal_stop
+
+                if fatal_stop() is None:
+                    print(
+                        _render_recorded_error(exc.record, target=getattr(args, "Target", None)),
+                        file=sys.stderr,
+                    )
                 exit_code = 1
                 deterministic_validation = (
-                    exc.record.phase == "post-output validation"
+                    exc.record.phase in {"post-output validation", "import precheck"}
                     or "validation failed" in exc.record.classification.lower()
                 )
-                if not deterministic_validation:
+                if not deterministic_validation and fatal_stop() is None:
                     _standoff_diagnosis(args, argv, record=exc.record)
             except DrydockError as exc:
-                print(f"error: {exc}", file=sys.stderr)
+                from drydock.llm import fatal_stop
+
+                if fatal_stop() is None:
+                    print(f"error: {exc}", file=sys.stderr)
                 if debug:
                     from drydock.manifest import ManifestError
 
@@ -5534,6 +6163,12 @@ def main(argv: list[str] | None = None) -> None:
                 exit_code = 1
                 _standoff_diagnosis(args, argv, exc=exc)
 
+            if _declare_process_stop(args, argv):
+                exit_code = exit_code or 1
+            try:
+                _settle_owner_run(exit_code)
+            except Exception:
+                logger.exception("owner rerun settlement failed")
             if not inherited_transcript:
                 # Child processes need the inherited transcript only while the top-level
                 # command runs. Clear it before recording that top-level command itself.

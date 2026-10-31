@@ -759,6 +759,19 @@ class TestParseOutput:
         assert "discovery-gaps-ac.json" in spikes
         assert "discovery-guardrails.json" in spikes
 
+    def test_narration_before_the_first_block_is_discarded_and_reported(self):
+        stray = []
+        output = (
+            "I'll produce the analysis from the injected sources and job block. "
+            "No tool calls are needed for this step.\n\n" + _VALID_LLM_OUTPUT
+        )
+
+        analysis, *_ = _parse_output(output, on_stray=stray.append)
+
+        assert "Blueprint Analysis" in analysis
+        assert [item.where for item in stray] == ["before the first artifact block"]
+        assert stray[0].text.startswith("I'll produce the analysis")
+
     def test_summary_fields_parsed(self):
         _, _, _, _, _, _, summary, _, _ = _parse_output(_VALID_LLM_OUTPUT_WITH_SPIKES)
         assert summary.get("stories") == "5"
@@ -1235,6 +1248,37 @@ class TestAnalyze:
         assert result.ok is False
         assert not errors_path.exists()
 
+    def test_reply_without_artifacts_is_retried_once_with_the_reason(self, tmp_path):
+        target_dir = _target(tmp_path, **{"COMPASS.md": "compass"})
+        prompts: list[str] = []
+        replies = iter([FakeRun(text="Which form do you want the artifacts in?"), FakeRun()])
+
+        def runner(prompt, *a, **k):
+            prompts.append(prompt)
+            return next(replies)
+
+        result = analyze("MyTarget", target_dir, runner=runner)
+
+        assert result.ok
+        assert len(prompts) == 2
+        assert prompts[1].startswith(prompts[0])
+        assert "Which form do you want the artifacts in?" in prompts[1][len(prompts[0]) :]
+        assert result.analysis_path.exists()
+
+    def test_second_reply_without_artifacts_fails_the_run(self, tmp_path):
+        target_dir = _target(tmp_path, **{"COMPASS.md": "compass"})
+        prompts: list[str] = []
+
+        def runner(prompt, *a, **k):
+            prompts.append(prompt)
+            return FakeRun(text="Which form do you want the artifacts in?")
+
+        result = analyze("MyTarget", target_dir, runner=runner)
+
+        assert not result.ok
+        assert len(prompts) == 2
+        assert "Text appeared outside delimited artifact blocks" in (result.error or "")
+
     def test_writes_all_core_artifacts(self, tmp_path):
         target_dir = _target(tmp_path, **{"COMPASS.md": "compass"})
         result = analyze("MyTarget", target_dir, runner=lambda *a, **k: FakeRun())
@@ -1401,6 +1445,11 @@ Pattern: unwanted""",
         blockers = (target_dir / "BLOCKERS.md").read_text(encoding="utf-8")
         assert "blocker-sea-trials" in blockers
         assert "is missing Criterion" in blockers
+        # Drydock writes the standard file: analyze owns it and raises a decision.
+        from drydock.blockers import parse_blockers
+
+        assert parse_blockers(blockers).owner == f"analyze {target_dir.name}"
+        assert "- kind: decision\n\n### Question\n" in blockers
         assert not (target_dir / "SOUNDINGS.md").exists()
 
     def test_withheld_source_content_is_warned(self, tmp_path):
@@ -1794,23 +1843,6 @@ Which representative workload defines the measurement?
         assert "The product purpose is missing." in analysis
         assert "_Not provided._" in analysis
 
-    def test_legacy_blocker_is_archived_verbatim_when_cleared(self, tmp_path):
-        target_dir = _target(tmp_path, **{"COMPASS.md": "compass"})
-        legacy = "# Blockers\n\nCommander chose local-only processing.\n"
-        (target_dir / "BLOCKERS.md").write_text(legacy, encoding="utf-8")
-        questionnaires = target_dir / "QuarterDeck" / "questionnaires"
-        questionnaires.mkdir(parents=True)
-        (questionnaires / "discovery-stack.json").write_text(
-            json.dumps({"questions": [{"id": "stack_components", "answer": "python.md"}]}),
-            encoding="utf-8",
-        )
-
-        result = analyze("MyTarget", target_dir, runner=lambda *a, **k: FakeRun())
-
-        analysis = result.analysis_path.read_text(encoding="utf-8")
-        assert "### Prior Blockers" in analysis
-        assert legacy.strip() in analysis
-
     def test_placeholder_blockers_block_not_written(self, tmp_path):
         # FIX-10: a placeholder block must not create a file (its existence would falsely halt
         # plan create) and must remove any stale file.
@@ -1825,7 +1857,9 @@ Which representative workload defines the measurement?
     def test_blockers_md_injected_in_prompt(self, tmp_path):
         target_dir = _target(tmp_path, **{"COMPASS.md": "compass"})
         (target_dir / "BLOCKERS.md").write_text(
-            "# Blockers\n\n- Name is missing.\n", encoding="utf-8"
+            "# Blockers: Name\n- owner: analyze MyTarget\n\n## blocker-001: Name\n"
+            "- kind: decision\n### Question\nName is missing.\n### Commander Resolution\n",
+            encoding="utf-8",
         )
         received_prompts = []
 

@@ -1,14 +1,13 @@
-"""``DATABASE.md`` as a cumulative declaration rather than a write-once document.
+"""``DATABASE.md`` seeding, merging, and compaction for planning.
 
-Every other Blueprint is authored once and frozen.  The persistence declaration is not: a Feature
-generated in the fifth batch may need a table, or a column on a table declared in the first.  A
-model handed the whole document and asked to produce the whole document paraphrases it, and the
-declaration shrinks with every pass.  So the model never restates what is already held — it emits
-only what is new, and this module appends it.
+A planning run authors the persistence declaration once, in its own Stage 2 batch, and freezes
+it. Drydock seeds that batch from the Rigging template and every table the imported source
+already declared, then merges the seed back into what the model wrote: a model asked to render
+an input specification paraphrases it, and a declaration that loses a source table leaves Build
+implementing a schema no Blueprint describes.
 
 The merge is append-only by construction.  A table already declared keeps its columns, their order,
-and their prose; a column already declared is never retyped or removed.  That makes a lossy model
-pass incapable of deleting a declaration, which is the failure this module exists to prevent.
+and their prose; a column already declared is never retyped or removed.
 
 Table declarations use the form :func:`drydock.database_contract.sqlite_schema_tables` reads — a
 top-level ``## `table_name``` heading over a ``| Field | Type | Notes |`` table.
@@ -19,11 +18,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from drydock.database_contract import sqlite_schema_tables
+from drydock.database_contract import operation_surface, sqlite_schema_tables
 from drydock.errors import SpecificationError
 
-#: The one Blueprint a planning run keeps open for the whole of Stage 2.
+#: The persistence declaration Blueprint.
 DATABASE_BLOCK = "DATABASE.md"
+
+#: The frozen declaration as later Stage 2 batches read it.
+DATABASE_COMPACT_BLOCK = "DATABASE_compact.md"
+
+_COMMENT_RE = re.compile(r"[ \t]*<!--.*?-->[ \t]*\n?", re.DOTALL)
 
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 _TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -263,6 +267,47 @@ def _merge_access_patterns(base: str, addition: str) -> str:
     head = base[: span[1]].rstrip("\n")
     tail = base[span[1] :].lstrip("\n")
     return head + "\n\n" + "\n\n".join(fresh) + ("\n\n" + tail if tail else "\n")
+
+
+def compact_declaration(text: str) -> str:
+    """The declaration without its authoring guidance: comments and examples removed.
+
+    Every table, access pattern, and field is kept verbatim, so a citation written against the
+    compact form matches the declaration Build reads. The generated ``## Operation Surface``
+    follows, stating per table which rows each call reaches and what it returns.
+    """
+    compact = _COMMENT_RE.sub("", _EXAMPLE_RE.sub("", text))
+    compact = re.sub(r"\n{3,}", "\n\n", compact).strip() + "\n"
+    surface = operation_surface(compact)
+    return f"{compact}\n{surface}" if surface else compact
+
+
+def merge_seeded_schema(authored: str, seed: str) -> str:
+    """Restore omitted source declarations and refuse changes to their column contracts."""
+    merged = merge_schema(authored, seed)
+    required = sqlite_schema_tables(seed)
+    actual = {table.name: table for table in sqlite_schema_tables(merged)}
+    for table in required:
+        columns = {column.name: column for column in actual[table.name].columns}
+        for column in table.columns:
+            if columns[column.name] != column:
+                raise SpecificationError(
+                    f"DATABASE.md: {table.name}.{column.name} changes its seeded type or "
+                    "constraints; preserve the source declaration"
+                )
+        missing = [item for item in table.constraints if item not in actual[table.name].constraints]
+        if missing:
+            # Keep source constraints even when the model omits their bullets.
+            section = next(item for item in table_sections(merged) if item.name == table.name)
+            bullets = "\n".join(f"- {item.kind} ({', '.join(item.columns)})" for item in missing)
+            merged = (
+                merged[: section.end].rstrip("\n")
+                + "\n\n"
+                + bullets
+                + "\n\n"
+                + merged[section.end :]
+            )
+    return merged
 
 
 def strip_examples(template: str) -> str:

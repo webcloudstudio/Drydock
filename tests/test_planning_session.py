@@ -49,18 +49,21 @@ from drydock.planning_session import (
 def _pa(*intents: str) -> str:
     """Render a canonical Programmatic Acceptance body.
 
-    Each intent becomes one ``### check-N`` heading plus a fenced ``python``
-    assertion block — the format the build engine executes and the plan gate
-    counts. One intent yields one counted check.
+    Each intent becomes one ``=== AC check-N ===`` block — the authored format
+    the build engine executes and the plan gate counts. One intent yields one
+    counted check.
     """
     blocks = []
     for index, intent in enumerate(intents, start=1):
-        blocks.append(f"### check-{index}\n{intent}\n\n```python\nassert True\n```")
+        blocks.append(
+            f"=== AC check-{index} ===\nIntent: {intent}\n\nassert True\n"
+            f"=== END AC check-{index} ==="
+        )
     return "\n\n".join(blocks)
 
 
 def _pa_code(*snippets: str) -> str:
-    """Like ``_pa`` but each fenced block holds a caller-supplied assertion line,
+    """Like ``_pa`` but each block holds a caller-supplied assertion line,
     so route paths appear inside the section for test-driven route coverage.
 
     The binding line matters: every check runs as its own script, so a snippet that read an
@@ -70,7 +73,10 @@ def _pa_code(*snippets: str) -> str:
     blocks = []
     for index, code in enumerate(snippets, start=1):
         body = f"from app import client\n{code}"
-        blocks.append(f"### check-{index}\nRoute acceptance {index}.\n\n```python\n{body}\n```")
+        blocks.append(
+            f"=== AC check-{index} ===\nIntent: Route acceptance {index}.\n\n{body}\n"
+            f"=== END AC check-{index} ==="
+        )
     return "\n\n".join(blocks)
 
 
@@ -95,39 +101,18 @@ def test_default_feedback_heading_is_plan_compass(tmp_path):
     assert ensure_feedback_file(tmp_path) == "# Plan Compass\n"
 
 
-def test_database_acceptance_is_replaced_by_drydock_invariants():
-    blocks = {
-        "DATABASE.md": """# DATABASE: Example
+def test_a_private_in_memory_database_criterion_is_a_store_defect():
+    """The defect the deleted DATABASE.md normalizer guarded against is now refused directly."""
+    from drydock.acceptance_store import store_setup_defects
 
-## `settings`
+    code = (
+        "import sqlite3\n"
+        'conn = sqlite3.connect(":memory:")\n'
+        'assert conn.execute("SELECT name FROM sqlite_master").fetchall()\n'
+    )
 
-| Field | Type |
-|---|---|
-| key | TEXT PK |
-
-## Programmatic Acceptance
-
-=== AC impossible-fresh-db ===
-import sqlite3
-conn = sqlite3.connect(\":memory:\")
-assert conn.execute(\"SELECT name FROM sqlite_master\").fetchall()
-=== END AC impossible-fresh-db ===
-
-## User Acceptance
-
-- None.
-
-## Guardrails
-
-- None.
-"""
-    }
-
-    ps._normalize_database_acceptance(blocks)
-
-    assert "impossible-fresh-db" not in blocks["DATABASE.md"]
-    assert "Drydock validates declared SQLite schema construction" in blocks["DATABASE.md"]
-    assert "## User Acceptance" in blocks["DATABASE.md"]
+    assert any("in-memory database" in reason for reason in store_setup_defects(code))
+    assert store_setup_defects("import sqlite3\nsqlite3.connect('data/app.db')\n") == ()
 
 
 def test_plan_prompt_declares_strict_artifact_contract():
@@ -145,10 +130,12 @@ def test_plan_prompt_declares_strict_artifact_contract():
     assert "The response is processed by a deterministic parser." in prompt
     assert "Now the Manifest." in prompt
     # Shape conformance is a checker, not an instruction: the prompt no longer asks the model to
-    # audit its own delimiters, block completeness, or topological consistency. Drydock measures
+    # compute the schedule or claim validation success. Drydock measures
     # all of it against the declared output contract after the response.
-    assert "Do not audit your own output for delimiter balance" in prompt
+    assert "Review the authored relationships" in prompt
     assert "Before responding, verify:" not in prompt
+    assert "Finish and close `TOPOLOGY.md` before opening `DECISIONS.json`." in prompt
+    assert "two opening lines and two closing lines" in prompt
 
 
 def test_stage_one_prompt_includes_read_only_built_work_ledger(tmp_path):
@@ -261,15 +248,17 @@ Project type: `cli`
 """
 
 # The canonical Programmatic Acceptance body for the shared spec fixture: two
-# ``### check-N`` + fenced ``python`` blocks — the format the build engine runs
-# and the plan gate counts. Named so tests can swap it for `- None.` variants.
+# ``=== AC check-N ===`` blocks — the authored format the build engine runs and
+# the plan gate counts. Named so tests can swap it for `- None.` variants.
 _SPEC_HEADER_PA_BODY = (
-    "### check-1\n"
-    "The {name} route responds with HTTP 200.\n\n"
-    "```python\nassert True\n```\n\n"
-    "### check-2\n"
-    "The {name} handler returns the documented payload keys.\n\n"
-    "```python\nassert True\n```"
+    "=== AC check-1 ===\n"
+    "Intent: The {name} route responds with HTTP 200.\n\n"
+    "assert True\n"
+    "=== END AC check-1 ===\n\n"
+    "=== AC check-2 ===\n"
+    "Intent: The {name} handler returns the documented payload keys.\n\n"
+    "assert True\n"
+    "=== END AC check-2 ==="
 )
 
 _SPEC_HEADER = (
@@ -298,6 +287,39 @@ _SPEC_HEADER = (
 - None.
 """
 )
+
+
+def _select_sqlite(target_dir: Path) -> None:
+    """Approve Python with SQLite, so DATABASE.md criteria may import ``persistence``."""
+    from drydock.technology_stack import StackEntry, write
+
+    write(
+        target_dir,
+        [StackEntry("Python", "python.md"), StackEntry("SQLite", "sqlite.md")],
+        approved="2026-10-19",
+    )
+
+
+def _operation_criteria(text: str, *verbs: str) -> str:
+    """Replace a DATABASE.md fixture's criteria with one calling each ``settings`` operation."""
+    body = "".join(
+        f"=== AC settings-{verb} ===\n"
+        f"Intent: The settings {verb} operation answers.\n\n"
+        "from persistence.testing import db_session\n\n"
+        "with db_session() as db:\n"
+        f"    result = db.settings.{verb}(key='k')\n"
+        "    print(result)\n"
+        f"=== END AC settings-{verb} ===\n\n"
+        for verb in verbs
+    )
+    head, tail = text.split("## Programmatic Acceptance\n\n", 1)
+    return (
+        head
+        + "## Programmatic Acceptance\n\n"
+        + body
+        + "## User Acceptance"
+        + (tail.split("## User Acceptance", 1)[1])
+    )
 
 
 def _manifest(story_state: str = "pending", implements: str = "FEATURE-Status.md") -> str:
@@ -686,6 +708,25 @@ def test_strict_blocks_keep_ac_containers_inside_their_blueprint():
     assert "=== AC login-1 ===" in blocks["STORY-Login.md"]
 
 
+@pytest.mark.parametrize("closer", ["=== END AC ===", "=== END AC"])
+def test_bare_ac_close_reaches_criterion_validation_without_losing_the_artifact(closer):
+    from drydock.acceptance import parse_delimited_acceptance
+
+    body = (
+        "# DATABASE: Rates\n\n## Programmatic Acceptance\n\n"
+        f"=== AC roundtrip ===\nIntent: Store a rate.\n\nassert True\n{closer}\n\n"
+        "## Guardrails\n\nKeep the supplied files read-only."
+    )
+    output = f"=== BEGIN ARTIFACT DATABASE.md ===\n{body}\n=== END ARTIFACT ===\n"
+    blocks = _parse_strict_blocks(output, FakeRun(text=output))
+
+    assert blocks == {"DATABASE.md": body}
+    assert ps._unpaired_artifact_names(output, blocks) == frozenset()
+    # Envelope parsing preserves the malformed proof; it does not silently validate it.
+    with pytest.raises(ValueError, match="never closed"):
+        parse_delimited_acceptance(blocks["DATABASE.md"], source="DATABASE.md")
+
+
 def _make_target(tmp_path: Path, *, analysis: str | None = _ANALYSIS) -> Path:
     target_dir = tmp_path / "Example"
     sources = target_dir / "blueprint" / "sources"
@@ -702,6 +743,9 @@ def _make_target(tmp_path: Path, *, analysis: str | None = _ANALYSIS) -> Path:
         }),
         encoding="utf-8",
     )
+    from drydock.technology_stack import StackEntry, write
+
+    write(target_dir, [StackEntry("Python", "python.md")], approved="2026-10-19")
     return target_dir
 
 
@@ -722,6 +766,91 @@ def _mark_built(target_dir: Path, *spec_names: str, manifest: str | None = None)
         )
     lines[header_at:header_at] = [*records, ""]
     (target_dir / "MANIFEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("error_type", [ImportError, ModuleNotFoundError])
+def test_plan_import_precheck_fails_before_runner_or_plan_rewrite(
+    tmp_path, monkeypatch, error_type
+):
+    import builtins
+
+    target_dir = _make_target(tmp_path)
+    manifest = target_dir / "MANIFEST.md"
+    manifest.write_text("existing plan must survive\n", encoding="utf-8")
+    real_import = builtins.__import__
+
+    def broken_import(name, *args, **kwargs):
+        if name == "drydock.plan_verify":
+            raise error_type("cannot import name 'transport_conflicts'")
+        return real_import(name, *args, **kwargs)
+
+    def forbidden_runner(*args, **kwargs):
+        pytest.fail("an import precheck failure must not call a model")
+
+    monkeypatch.setattr(builtins, "__import__", broken_import)
+    with pytest.raises(RecordedError, match="internal planning import failed") as raised:
+        create_plan("Example", "Example", tmp_path, runner=forbidden_runner)
+
+    record = raised.value.record
+    assert record.phase == "import precheck"
+    assert record.execution_id == ""
+    assert f"{error_type.__name__}: cannot import name" in record.detail
+    assert "fresh process: drydock plan Example" in record.recovery
+    assert "model artifact" not in record.recovery
+    assert manifest.read_text(encoding="utf-8") == "existing plan must survive\n"
+    assert "internal planning import failed" in (target_dir / "ERRORS.md").read_text()
+
+
+@pytest.mark.parametrize("repair_first", [False, True])
+def test_plan_import_failure_during_validation_stops_artifact_repair(
+    tmp_path, monkeypatch, repair_first
+):
+    target_dir = _make_target(tmp_path)
+    calls = []
+
+    def runner(*args, **kwargs):
+        calls.append(kwargs)
+        assert len(calls) <= (2 if repair_first else 1)
+        return FakeRun(
+            text=_llm_output()
+            if len(calls) == 1
+            else _feature_block().replace("# FEATURE: Status", "# FEATURE: Revised Status")
+        )
+
+    def broken_validation(*args, **kwargs):
+        if repair_first and len(calls) == 1:
+            raise SpecificationError("FEATURE-Status.md needs repair")
+        raise ImportError("cannot import name 'transport_conflicts' for FEATURE-Status.md")
+
+    monkeypatch.setattr(ps, "_validate_plan_output", broken_validation)
+    with pytest.raises(RecordedError, match="internal planning import failed") as raised:
+        create_plan("Example", "Example", tmp_path, runner=runner, allow_diagnostic_recovery=True)
+
+    record = raised.value.record
+    assert len(calls) == (2 if repair_first else 1)
+    assert record.phase == "post-output validation"
+    assert record.execution_id == "exec-fake"
+    assert "ImportError: cannot import name" in record.detail
+    assert "fresh process" in record.recovery
+    assert "model artifact" not in record.recovery
+    assert not (target_dir / "MANIFEST.md").exists()
+
+
+def test_plan_import_failure_during_terminal_verification_preserves_plan(tmp_path, monkeypatch):
+    from drydock import plan_verify
+
+    target_dir = _make_target(tmp_path)
+
+    def broken_verify(*args, **kwargs):
+        raise ModuleNotFoundError("No module named 'validator_dependency'")
+
+    monkeypatch.setattr(plan_verify, "verify", broken_verify)
+    with pytest.raises(RecordedError, match="internal planning import failed") as raised:
+        create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()))
+
+    assert "ModuleNotFoundError: No module named" in raised.value.record.detail
+    assert (target_dir / "MANIFEST.md").is_file()
+    assert (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
 
 
 def test_authors_specs_compass_and_manifest(tmp_path):
@@ -945,7 +1074,7 @@ def test_reuse_mode_preserves_existing_spec_bodies_and_plans_from_them(tmp_path)
     result = create_plan("Example", "Example", tmp_path, runner=runner, on_text=progress.append)
 
     assert result.plan.state == "draft"
-    assert progress[0].startswith(
+    assert next(line for line in progress if line.startswith("[plan] mode=")).startswith(
         "[plan] mode=reuse-manifest-first prompt=plan_reuse existing_specs=2 imported_sources=1"
     )
     assert "reuse-mode: preserving existing Blueprint specs" in "".join(progress)
@@ -1087,17 +1216,15 @@ def test_conform_still_nonconformant_response_warns_and_preserves(tmp_path):
     )
     block = f"=== FEATURE-Status.md ===\n{still_empty}\n=== END FEATURE-Status.md ===\n"
 
-    # A spec that carries no criteria after a failed conform pass no longer stops the plan.
-    # Counting criteria measured the wrong artifact: a story pushed to reach a count authors
-    # criteria it has no oracle for, and each one is a fresh chance to predict an expected value
-    # wrongly. Coverage is graded through the project's suite, not counted here.
+    # A story whose spec still carries no criterion after a failed conform pass fails the plan.
     del target_dir
-    create_plan(
-        "Example",
-        "Example",
-        tmp_path,
-        runner=_conform_runner(block),
-    )
+    with pytest.raises(RecordedError, match="plan output validation failed"):
+        create_plan(
+            "Example",
+            "Example",
+            tmp_path,
+            runner=_conform_runner(block),
+        )
 
     # Original imported content is left intact when conform fails to author acceptance.
     assert "Verify status prints the build state." in feature.read_text(encoding="utf-8")
@@ -1107,16 +1234,17 @@ def test_no_conform_flag_skips_conform_pass(tmp_path):
     target_dir, feature = _seed_conform_target(tmp_path, feature_text=_FEATURE_EMPTY_ACCEPTANCE)
     seen: list[str] = []
 
-    # Conform is suppressed, so the surface-declaring spec keeps its bare `- None.` acceptance.
-    # The plan still completes: no gate counts criteria.
+    # Conform is suppressed, so the surface-declaring spec keeps its bare `- None.` acceptance,
+    # and the story it implements has no criterion: the plan fails.
     del target_dir
-    create_plan(
-        "Example",
-        "Example",
-        tmp_path,
-        conform=False,
-        runner=_conform_runner("unused", seen=seen),
-    )
+    with pytest.raises(RecordedError, match="plan output validation failed"):
+        create_plan(
+            "Example",
+            "Example",
+            tmp_path,
+            conform=False,
+            runner=_conform_runner("unused", seen=seen),
+        )
 
     assert seen == []  # conform pass suppressed
     # No conform pass ran, so no assertions were authored into the spec.
@@ -1183,7 +1311,7 @@ def test_full_rewrite_mode_reports_prompt_and_inventory(tmp_path):
         "Example", "Example", tmp_path, runner=_fake(_llm_output()), on_text=progress.append
     )
 
-    assert progress[0].startswith(
+    assert next(line for line in progress if line.startswith("[plan] mode=")).startswith(
         "[plan] mode=full-rewrite prompt=plan_create existing_specs=0 imported_sources=1"
     )
 
@@ -1218,7 +1346,7 @@ def test_speckit_source_selects_speckit_prompt(tmp_path):
         "Example", "Example", tmp_path, runner=_fake(text), on_text=progress.append
     )
 
-    assert progress[0].startswith(
+    assert next(line for line in progress if line.startswith("[plan] mode=")).startswith(
         "[plan] mode=speckit-translate prompt=plan_create_speckit "
         "existing_specs=0 imported_sources=3"
     )
@@ -1324,6 +1452,7 @@ def test_replan_prunes_applied_spec_when_authoritative_spec_changes(tmp_path):
 
 def test_plan_references_build_time_compacts_without_generating_them(tmp_path):
     target_dir = _make_target(tmp_path)
+    _select_sqlite(target_dir)
     # A persistence Blueprint declares its tables; an empty one fails the plan integrity check.
     db = _SPEC_HEADER.format(ftype="DATABASE", name="Example Data", ac="None.").replace(
         "## Programmatic Acceptance",
@@ -1332,6 +1461,7 @@ def test_plan_references_build_time_compacts_without_generating_them(tmp_path):
         "## Programmatic Acceptance",
         1,
     )
+    db = _operation_criteria(db, "get")
     # The declaration names FEATURE-Status.md as the owner of FEATURE-X-001, so it cites it.
     status = _SPEC_HEADER.format(
         ftype="FEATURE", name="Status", ac="Status command exits successfully."
@@ -1610,22 +1740,19 @@ def test_blockers_file_precedes_stack_questionnaire_gate(tmp_path):
         create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()))
 
 
-def test_absent_technology_stack_does_not_block_planning(tmp_path):
-    """An undecided stack is planning input, not a gate. Nothing here may raise."""
+@pytest.mark.parametrize("entries", [None, [], [technology_stack.StackEntry("Go", "go.md")]])
+def test_missing_invalid_or_unapproved_stack_blocks_before_runner(tmp_path, entries):
     target_dir = _make_target(tmp_path)
-    (target_dir / "QuarterDeck" / "questionnaires" / "discovery-stack.json").unlink()
-    assert not (target_dir / technology_stack.FILENAME).exists()
+    if entries is None:
+        (target_dir / technology_stack.FILENAME).unlink()
+    else:
+        technology_stack.write(target_dir, entries)
 
-    create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()))
-    assert (target_dir / "MANIFEST.md").is_file()
+    def runner(*args, **kwargs):
+        pytest.fail("Invalid or unapproved stack reached LLM")
 
-
-def test_empty_technology_stack_does_not_block_planning(tmp_path):
-    target_dir = _make_target(tmp_path)
-    technology_stack.write(target_dir, [])
-
-    create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()))
-    assert (target_dir / "MANIFEST.md").is_file()
+    with pytest.raises(SpecificationError, match="language|approval"):
+        create_plan("Example", "Example", tmp_path, runner=runner)
 
 
 def test_technology_stack_is_injected_into_the_plan_prompt(tmp_path):
@@ -1633,10 +1760,12 @@ def test_technology_stack_is_injected_into_the_plan_prompt(tmp_path):
     technology_stack.write(
         target_dir,
         [
+            technology_stack.StackEntry("Python", "python.md"),
             technology_stack.StackEntry("FastAPI", "fastapi.md"),
             technology_stack.StackEntry("marina-library", None, "Internal."),
         ],
     )
+    technology_stack.approve(target_dir)
     captured = {}
 
     def runner(*args, **kwargs):
@@ -2525,19 +2654,18 @@ def test_story_without_manifest_acceptance_uses_blueprint_acceptance(tmp_path):
     assert not [block for block in result.plan.blocks if block.block_type == "ac"]
 
 
-def test_missing_programmatic_acceptance_is_not_fatal(tmp_path):
-    """A programmatic-surface spec with bare `- None.` acceptance writes the plan anyway.
+@pytest.mark.parametrize(
+    "none_line",
+    ["- None.", "- None. Visual-only surface; behavior covered by its backing feature."],
+)
+def test_a_story_whose_blueprint_carries_no_criterion_is_refused(tmp_path, none_line):
+    """Every story closes on its own evidence, so a story with no criterion fails the plan.
 
-    This was a hard emission gate: a story declaring a surface had to carry at least two
-    criteria. It is deleted because quantity is not a gate. Forcing a story to reach a count
-    makes the model author criteria it has no oracle for, and each invented criterion is a fresh
-    chance to predict an expected value wrongly — which is where the observed acceptance
-    failures came from, not from stories that carried too few. Coverage is graded through the
-    project's own test suite at the Sea Trials level.
+    Quantity is still not a gate; presence is. A justified ``- None.`` is no exemption.
     """
     _make_target(tmp_path)
-    bare = _SPEC_HEADER.replace(_SPEC_HEADER_PA_BODY, "- None.")
-    arch = bare.format(ftype="ARCHITECTURE", name="Example", ac="None.")
+    bare = _SPEC_HEADER.replace(_SPEC_HEADER_PA_BODY, none_line)
+    arch = _SPEC_HEADER.format(ftype="ARCHITECTURE", name="Example", ac="None.")
     feature = bare.format(ftype="FEATURE", name="Status", ac="Status command exits successfully.")
     out = (
         f"=== ARCHITECTURE.md ===\n{arch}\n=== END ARCHITECTURE.md ===\n"
@@ -2545,43 +2673,23 @@ def test_missing_programmatic_acceptance_is_not_fatal(tmp_path):
         f"=== MANIFEST.md ===\n{_manifest()}\n=== END MANIFEST.md ===\n"
     )
 
-    result = create_plan("Example", "Example", tmp_path, runner=_fake(out))
+    with pytest.raises(RecordedError) as raised:
+        create_plan("Example", "Example", tmp_path, runner=_fake(out))
 
-    assert (tmp_path / "Example" / "blueprint" / "FEATURE-Status.md").is_file()
-    assert not any("Programmatic Acceptance criteria" in issue for issue in result.warnings)
-
-
-def test_inline_justified_none_acceptance_does_not_warn(tmp_path):
-    _make_target(tmp_path)
-    justified = _SPEC_HEADER.replace(
-        _SPEC_HEADER_PA_BODY,
-        "- None. Visual-only surface; behavior covered by its backing feature.",
+    assert "story `story-status` implements FEATURE-Status.md, which declares no" in (
+        raised.value.record.detail
     )
-    arch = justified.format(ftype="ARCHITECTURE", name="Example", ac="None.")
-    feature = justified.format(
-        ftype="FEATURE", name="Status", ac="Status command exits successfully."
-    )
-    out = (
-        f"=== ARCHITECTURE.md ===\n{arch}\n=== END ARCHITECTURE.md ===\n"
-        f"=== FEATURE-Status.md ===\n{feature}\n=== END FEATURE-Status.md ===\n"
-        f"=== MANIFEST.md ===\n{_manifest()}\n=== END MANIFEST.md ===\n"
-    )
-
-    result = create_plan("Example", "Example", tmp_path, runner=_fake(out))
-
-    assert not any("Programmatic Acceptance criteria" in w for w in result.warnings)
 
 
 def test_single_suite_driving_check_satisfies_surface_gate(tmp_path):
     # A conformance test suite supplied to the Blueprint is verified by one check that
     # shells out to the staged harness — the strongest test-driven acceptance a story can
-    # carry. That single fenced check must clear the several-assertions minimum instead of
+    # carry. That single check must clear the several-assertions minimum instead of
     # tripping it; requiring a second fabricated assertion is the bug this guards against.
     _make_target(tmp_path)
     suite_check = (
-        "### harness-smoke\n"
-        "The staged conformance harness runs one selected example.\n\n"
-        "```python\n"
+        "=== AC harness-smoke ===\n"
+        "Intent: The staged conformance harness runs one selected example.\n\n"
         "import subprocess, sys\n"
         "result = subprocess.run(\n"
         '    [sys.executable, "sources/spec_tests.py", "--number", "1"],\n'
@@ -2589,7 +2697,7 @@ def test_single_suite_driving_check_satisfies_surface_gate(tmp_path):
         "    text=True,\n"
         ")\n"
         "assert result.returncode == 0\n"
-        "```"
+        "=== END AC harness-smoke ==="
     )
     spec = _SPEC_HEADER.replace(_SPEC_HEADER_PA_BODY, suite_check)
     arch = spec.format(ftype="ARCHITECTURE", name="Example", ac="None.")
@@ -2606,15 +2714,39 @@ def test_single_suite_driving_check_satisfies_surface_gate(tmp_path):
     assert not any("Programmatic Acceptance criteria" in w for w in result.warnings)
 
 
-def test_fenced_python_acceptance_counts_toward_surface_gate(tmp_path):
-    # Regression: the plan gate must count canonical ``### check-id`` + fenced
-    # ``python`` blocks — the format the build engine executes and the model
-    # emits — not legacy ``- assert`` bullets. Two fenced checks clear the gate.
+def test_delimited_acceptance_counts_toward_surface_gate(tmp_path):
+    # Regression: the plan gate must count ``=== AC <id> ===`` blocks — the format
+    # the build engine executes and the model emits — not legacy ``- assert``
+    # bullets. Two delimited checks clear the gate.
     target_dir = _make_target(tmp_path)
     result = create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()))
     assert not any("Programmatic Acceptance criteria" in w for w in result.warnings)
     arch_text = (target_dir / "blueprint" / "ARCHITECTURE.md").read_text(encoding="utf-8")
-    assert "```python" in arch_text
+    assert "=== AC check-1 ===" in arch_text
+
+
+def test_fenced_or_uncalled_criteria_are_returned_for_artifact_repair(tmp_path):
+    # DupFind 20261024.183232: repair wrote a fenced pytest module whose functions never ran.
+    from drydock.planning_session import CriteriaDefect, _validate_plan_output
+
+    fenced = (
+        "# FEATURE: Status\n\n## Programmatic Acceptance\n\n"
+        "```python\ndef test_status():\n    assert True\n```\n\n"
+        "## User Acceptance\n\n- None.\n"
+    )
+    manifest = _manifest()
+    blocks = {
+        "ARCHITECTURE.md": _SPEC_HEADER.format(ftype="ARCHITECTURE", name="Example", ac="None."),
+        "FEATURE-Status.md": fenced,
+        "MANIFEST.md": manifest,
+    }
+
+    with pytest.raises(CriteriaDefect) as raised:
+        _validate_plan_output(dict(blocks), tmp_path, FakeRun(text=_llm_output(manifest)))
+
+    kinds = [(kind, item.source) for kind, item in raised.value.defects]
+    assert ("fenced-criteria", "FEATURE-Status.md") in kinds
+    assert ("uncalled-function", "FEATURE-Status.md") in kinds
 
 
 def test_acceptance_status_counts_criteria_in_both_grammars_but_never_bullets():
@@ -2818,21 +2950,28 @@ def test_missing_required_block_explains_required_response_contract(tmp_path):
     )
 
 
-def test_leading_preamble_is_reported_without_diagnostic_recovery(tmp_path):
+def test_leading_preamble_is_discarded_and_reported(tmp_path):
     target_dir = _make_target(tmp_path)
     out = "Blueprint already contains all required specs, so I'm emitting MANIFEST.md.\n\n"
     out += _llm_output()
+    progress = []
 
-    with pytest.raises(RecordedError) as excinfo:
-        create_plan("Example", "Example", tmp_path, runner=_fake(out))
+    create_plan("Example", "Example", tmp_path, runner=_fake(out), on_text=progress.append)
 
-    _assert_recorded_error(
-        excinfo,
-        target_dir,
-        classification="model artifact contract failed",
-        detail='before ARCHITECTURE.md: "Blueprint already contains',
-    )
-    assert not (target_dir / "MANIFEST.md").exists()
+    assert (target_dir / "MANIFEST.md").exists()
+    assert (
+        "[plan] stray text before ARCHITECTURE.md discarded: "
+        '"Blueprint already contains all required specs, so I\'m emitting MANIFEST.md."\n'
+    ) in progress
+
+
+def test_stray_text_beside_an_unclosed_artifact_still_raises():
+    from drydock.planning_session import OutsideArtifactTextError, _parse_strict_blocks
+
+    with pytest.raises(OutsideArtifactTextError):
+        _parse_strict_blocks(
+            "Here is the plan.\n=== A.md ===\nalpha\n", FakeRun(text="", execution_id="x")
+        )
 
 
 def test_preamble_containing_delimiter_fragment_still_refuses(tmp_path):
@@ -2945,24 +3084,23 @@ def test_well_formed_output_passes_the_delimiter_check(tmp_path):
     assert (target_dir / "MANIFEST.md").exists()
 
 
-def test_transition_text_between_blocks_is_reported_without_recovery(tmp_path):
+def test_transition_text_between_blocks_is_discarded_and_reported(tmp_path):
     target_dir = _make_target(tmp_path)
     output = _llm_output().replace(
         "=== MANIFEST.md ===\n",
         "Continuing with the remaining files next.\n=== MANIFEST.md ===\n",
         1,
     )
+    progress = []
 
-    with pytest.raises(RecordedError) as excinfo:
-        create_plan("Example", "Example", tmp_path, runner=_fake(output))
+    create_plan("Example", "Example", tmp_path, runner=_fake(output), on_text=progress.append)
 
-    _assert_recorded_error(
-        excinfo,
-        target_dir,
-        classification="model artifact contract failed",
-        detail="Continuing with the remaining files next.",
+    assert (target_dir / "MANIFEST.md").exists()
+    assert any(
+        "stray text between FEATURE-Status.md and MANIFEST.md discarded: "
+        '"Continuing with the remaining files next."' in line
+        for line in progress
     )
-    assert not (target_dir / "MANIFEST.md").exists()
 
 
 def _artifact_waiver_runner(plan_output: str, decision_output: str):
@@ -2983,7 +3121,7 @@ def test_trivial_outside_text_is_written_only_after_diagnostic_approval(tmp_path
     target_dir = _make_target(tmp_path)
     output = _llm_output().replace(
         "=== MANIFEST.md ===\n",
-        "Now the Manifest.\n\n=== MANIFEST.md ===\n",
+        "- Now the Manifest.\n\n=== MANIFEST.md ===\n",
         1,
     )
     runner = _artifact_waiver_runner(
@@ -3004,15 +3142,15 @@ def test_trivial_outside_text_is_written_only_after_diagnostic_approval(tmp_path
 
     assert (target_dir / "MANIFEST.md").exists()
     assert result.waiver_execution_id == "waiver-exec"
-    assert any("diagnostic approval removed 17 outside character(s)" in w for w in result.warnings)
+    assert any("diagnostic approval removed 19 outside character(s)" in w for w in result.warnings)
     assert any(
-        'between FEATURE-Status.md and MANIFEST.md: "Now the Manifest."' in w
+        'between FEATURE-Status.md and MANIFEST.md: "- Now the Manifest."' in w
         for w in result.warnings
     )
     assert any("requesting diagnostic approval" in line for line in progress)
     assert len(runner.calls) == 2
     waiver_prompt, waiver_kwargs = runner.calls[1]
-    assert 'TEXT_JSON: "Now the Manifest."' in waiver_prompt
+    assert 'TEXT_JSON: "- Now the Manifest."' in waiver_prompt
     assert "STRUCTURE_VALID: true" in waiver_prompt
     assert "PLAN_VALID: true" in waiver_prompt
     assert waiver_kwargs["parameters"]["decision"] == "artifact-waiver"
@@ -3022,7 +3160,7 @@ def test_rejected_outside_text_writes_no_artifacts_and_spends_one_diagnostic(tmp
     target_dir = _make_target(tmp_path)
     output = _llm_output().replace(
         "=== MANIFEST.md ===\n",
-        "The Manifest omits two unresolved stories.\n=== MANIFEST.md ===\n",
+        "- The Manifest omits two unresolved stories.\n=== MANIFEST.md ===\n",
         1,
     )
     runner = _artifact_waiver_runner(
@@ -3053,7 +3191,7 @@ def test_outside_text_over_100_characters_is_not_submitted_for_waiver(tmp_path):
     target_dir = _make_target(tmp_path)
     output = _llm_output().replace(
         "=== MANIFEST.md ===\n",
-        ("x" * 101) + "\n=== MANIFEST.md ===\n",
+        "- " + ("x" * 99) + "\n=== MANIFEST.md ===\n",
         1,
     )
     calls = []
@@ -3081,10 +3219,146 @@ def test_outside_text_over_100_characters_is_not_submitted_for_waiver(tmp_path):
     assert not (target_dir / "MANIFEST.md").exists()
 
 
+@pytest.mark.parametrize("resumed", [False, True])
+def test_envelope_revision_keeps_entire_draft_and_required_context(resumed):
+    from drydock.prompt_assembly import PromptAssembly
+
+    original = PromptAssembly.single_prompt("SOURCE AUTHORITY\n")
+    draft = (
+        "=== BEGIN ARTIFACT TOPOLOGY.md ===\n"
+        + "instructions: Preserve this existing design.\n" * 120
+        + "=== BEGIN ARTIFACT DECISIONS.json ===\n[]\n"
+    )
+    assembly = ps._artifact_retry_assembly(
+        original,
+        reply=draft,
+        unattended=True,
+        resumed=resumed,
+        defect="TOPOLOGY.md: missing closing artifact marker",
+    )
+    text = assembly.rendered_text
+    assert draft.strip() in text  # A long draft must not use the prose-reply truncation limit.
+    assert text.count(draft.strip()) == 1
+    assert ("SOURCE AUTHORITY" in text) is not resumed
+    assert "retain valid content and extend or revise incomplete or incorrect content" in text
+    assert "Return both complete updated artifacts" in text
+
+
 _PROSE_REPLY = (
     "I can't produce the Stage 1 planning output as requested, because the stack contract "
     "conflicts with itself. Tell me which reading to take, or say to proceed."
 )
+
+
+_BROKEN_STAGE_ONE = (
+    "=== BEGIN ARTIFACT TOPOLOGY.md ===\n## Declarations\n"
+    "## story foundation\nimplements: ARCHITECTURE.md\n"
+    "=== BEGIN ARTIFACT DECISIONS.json ===\n[]\n"
+)
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("closed", ["neither", "topology", "decisions"])
+def test_malformed_stage_one_is_resubmitted_once_with_exact_defects(tmp_path, provider, closed):
+    target_dir = _make_target(tmp_path)
+    calls = []
+    broken = _BROKEN_STAGE_ONE
+    if closed == "topology":
+        broken = broken.replace(
+            "=== BEGIN ARTIFACT DECISIONS.json ===",
+            "=== END ARTIFACT ===\n=== BEGIN ARTIFACT DECISIONS.json ===",
+        )
+    elif closed == "decisions":
+        broken += "=== END ARTIFACT ===\n"
+    replies = [broken, _llm_output()]
+    progress = []
+
+    def runner(prompt, working_directory, **kwargs):
+        calls.append((prompt, kwargs))
+        return FakeRun(text=replies.pop(0), execution_id=f"exec-{len(calls)}")
+
+    create_plan(
+        "Example",
+        "Example",
+        tmp_path,
+        runner=runner,
+        llm_provider=provider,
+        on_text=progress.append,
+    )
+
+    assert len(calls) == 2
+    prompt, kwargs = calls[1]
+    assert kwargs["sub_command"] == "topology retry"
+    assert kwargs["parameters"]["initial_execution_id"] == "exec-1"
+    assert broken.strip() in prompt
+    for name in ("TOPOLOGY.md", "DECISIONS.json"):
+        if (closed, name) not in (("topology", "TOPOLOGY.md"), ("decisions", "DECISIONS.json")):
+            assert f"{name}: missing closing artifact marker" in prompt
+    assert "complete replacement" in prompt
+    assert "Use the previous reply below as the working draft" in prompt
+    assert "retain valid content and extend or revise incomplete or incorrect content" in prompt
+    assert "Do not merely append closing markers" in prompt
+    assert "Do not restart planning from scratch" in prompt
+    assert "Return both complete updated artifacts" in prompt
+    assert any("malformed Stage 1 envelopes" in line for line in progress)
+    assert (target_dir / "MANIFEST.md").exists()
+    if provider == "claude":
+        assert kwargs["claude_resume_session_id"] == calls[0][1]["claude_session_id"]
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        (_BROKEN_STAGE_ONE, _BROKEN_STAGE_ONE),
+        (_PROSE_REPLY, _BROKEN_STAGE_ONE),
+        (_BROKEN_STAGE_ONE, _PROSE_REPLY),
+    ],
+)
+def test_stage_one_correction_budget_is_shared_across_response_faults(tmp_path, first, second):
+    target_dir = _make_target(tmp_path)
+    calls = []
+    replies = [first, second]
+
+    def runner(prompt, working_directory, **kwargs):
+        calls.append(kwargs)
+        return FakeRun(text=replies.pop(0), execution_id=f"exec-{len(calls)}")
+
+    with pytest.raises(RecordedError) as caught:
+        create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(calls) == 2
+    assert caught.value.record.classification == "model artifact contract failed"
+    assert caught.value.record.execution_id == "exec-2"
+    assert not (target_dir / "MANIFEST.md").exists()
+    assert not (target_dir / "blueprint" / "ARCHITECTURE.md").exists()
+
+
+@pytest.mark.parametrize("failure", ["failed", "empty", "exception"])
+def test_stage_one_retry_provider_failure_keeps_the_retry_cause(tmp_path, failure):
+    target_dir = _make_target(tmp_path)
+    calls = []
+
+    def runner(prompt, working_directory, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return FakeRun(text=_BROKEN_STAGE_ONE, execution_id="exec-1")
+        if failure == "exception":
+            raise RuntimeError("provider connection failed")
+        return FakeRun(
+            ok=failure != "failed",
+            stderr="provider connection failed" if failure == "failed" else "",
+            execution_id="exec-2",
+        )
+
+    with pytest.raises(RecordedError) as caught:
+        create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(calls) == 2
+    assert caught.value.record.classification == "LLM execution failed"
+    assert (
+        "empty topology retry response" if failure == "empty" else "provider connection failed"
+    ) in caught.value.record.detail
+    assert not (target_dir / "MANIFEST.md").exists()
 
 
 def test_a_prose_only_reply_is_asked_once_more_and_the_retry_is_planned(tmp_path):
@@ -3219,27 +3493,21 @@ def test_transition_text_between_write_calls_is_rejected(tmp_path):
     assert not (target_dir / "MANIFEST.md").exists()
 
 
-def test_conflicting_duplicate_artifact_block_refuses_without_writes(tmp_path):
+def test_later_artifact_draft_replaces_the_first_before_validation(tmp_path):
     target_dir = _make_target(tmp_path)
     arch = _SPEC_HEADER.format(ftype="ARCHITECTURE", name="Example", ac="None.")
-    other = _SPEC_HEADER.format(ftype="ARCHITECTURE", name="Example", ac="Something else.")
+    other = arch.replace("Example", "Revised Example")
     out = (
         f"=== ARCHITECTURE.md ===\n{arch}\n=== END ARCHITECTURE.md ===\n"
         f"=== ARCHITECTURE.md ===\n{other}\n=== END ARCHITECTURE.md ===\n"
         f"=== MANIFEST.md ===\n{_manifest(implements='ARCHITECTURE.md')}\n=== END MANIFEST.md ===\n"
     )
 
-    with pytest.raises(RecordedError) as excinfo:
-        create_plan("Example", "Example", tmp_path, runner=_fake(out))
-    _assert_recorded_error(
-        excinfo,
-        target_dir,
-        classification="model artifact contract failed",
-        detail="Duplicate artifact block with conflicting content: ARCHITECTURE.md",
-    )
+    create_plan("Example", "Example", tmp_path, runner=_fake(out))
 
-    assert not (target_dir / "MANIFEST.md").exists()
-    assert not (target_dir / "blueprint" / "ARCHITECTURE.md").exists()
+    assert (target_dir / "MANIFEST.md").exists()
+    written = (target_dir / "blueprint" / "ARCHITECTURE.md").read_text()
+    assert "Revised Example" in written
 
 
 def test_identical_duplicate_artifact_block_is_accepted(tmp_path):
@@ -3728,7 +3996,12 @@ def test_zone_a_reports_an_unresolvable_declared_stack_file(tmp_path):
     """TECHNOLOGY_STACK.md declares which stack is used; Zone A opens the Rigging files."""
     target_dir = _make_target(tmp_path)
     technology_stack.write(
-        target_dir, [technology_stack.StackEntry("Ghost", "ghost.md", "Technologies")]
+        target_dir,
+        [
+            technology_stack.StackEntry("Python", "python.md"),
+            technology_stack.StackEntry("Ghost", "ghost.md", "Technologies"),
+        ],
+        approved="2026-10-19",
     )
     runner = _fake(_llm_output())
 
@@ -3865,9 +4138,7 @@ def test_uncovered_analyzed_story_is_repaired_at_stage_1(tmp_path):
         "implements:   FEATURE-Status.md",
         "implements:   FEATURE-Status.md\ncovers:       STATUS-001",
     )
-    repaired = uncovered.replace(
-        "implements:   ARCHITECTURE.md", "implements:   ARCHITECTURE.md\ncovers:       ARCH-001"
-    )
+    repaired = uncovered.replace("covers:       STATUS-001", "covers:       STATUS-001, ARCH-001")
     runner = _sequence_runner(_topology_output(uncovered), _declaration_block(repaired))
 
     result = create_plan("Example", "Example", tmp_path, runner=runner)
@@ -3876,7 +4147,7 @@ def test_uncovered_analyzed_story_is_repaired_at_stage_1(tmp_path):
     assert "Plan Topology Repair" in runner.calls[1]
     assert "not delivered by any Manifest story: ARCH-001" in runner.calls[1]
     assert (target_dir / "MANIFEST.md").is_file()
-    assert result.plan.by_id()["story-foundation"].fields["covers"] == ("ARCH-001",)
+    assert result.plan.by_id()["story-status"].fields["covers"] == ("STATUS-001", "ARCH-001")
 
 
 # Regression shape from Marina_Haiku 20260913.042433: one story lists two files, and the second
@@ -3970,9 +4241,7 @@ def test_a_coverage_only_repair_carries_no_split_rules(tmp_path):
         "implements:   FEATURE-Status.md",
         "implements:   FEATURE-Status.md\ncovers:       STATUS-001",
     )
-    repaired = uncovered.replace(
-        "implements:   ARCHITECTURE.md", "implements:   ARCHITECTURE.md\ncovers:       ARCH-001"
-    )
+    repaired = uncovered.replace("covers:       STATUS-001", "covers:       STATUS-001, ARCH-001")
     runner = _sequence_runner(_topology_output(uncovered), _declaration_block(repaired))
 
     create_plan("Example", "Example", tmp_path, runner=runner)
@@ -3996,7 +4265,7 @@ def test_a_rejected_stage_two_pass_leaves_none_of_its_artifacts_behind(tmp_path)
         create_plan("Example", "Example", tmp_path, runner=runner, on_text=progress.append)
 
     assert "specs:     1 / 2  accepted" in excinfo.value.record.detail
-    assert "Rejected: FEATURE-Ghost.md is not declared by the frozen topology" in "".join(progress)
+    assert "FEATURE-Ghost.md is not declared by the frozen topology" in "".join(progress)
     assert not (target_dir / "MANIFEST.md").is_file()
 
 
@@ -4005,9 +4274,7 @@ def test_stage_1_coverage_repair_is_skipped_when_the_declaration_covers_every_st
     covered = _TOPOLOGY_DECLARATION.replace(
         "implements:   FEATURE-Status.md",
         "implements:   FEATURE-Status.md\ncovers:       STATUS-001",
-    ).replace(
-        "implements:   ARCHITECTURE.md", "implements:   ARCHITECTURE.md\ncovers:       ARCH-001"
-    )
+    ).replace("covers:       STATUS-001", "covers:       STATUS-001, ARCH-001")
     runner = _sequence_runner(_topology_output(covered))
 
     create_plan("Example", "Example", tmp_path, runner=runner)
@@ -4345,6 +4612,80 @@ def test_a_malformed_stage_two_batch_retries_the_same_blueprint_tranche(tmp_path
     assert (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
 
 
+def test_stage_two_uses_the_final_update_in_the_same_response(tmp_path):
+    target_dir = _make_target(tmp_path)
+    update = (
+        "=== BEGIN ARTIFACT FEATURE-Status.md ===\ninvalid initial draft\n=== END ARTIFACT ===\n"
+        "Wait, re-emitting the corrected file.\n" + _feature_block()
+    )
+    runner = _sequence_runner(_short_output(), update)
+
+    create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(runner.calls) == 2
+    written = (target_dir / "blueprint" / "FEATURE-Status.md").read_text()
+    assert "invalid initial draft" not in written
+    assert "Status command exits successfully." in written
+
+
+def test_malformed_batch_retry_preserves_the_named_parser_defect(tmp_path):
+    _make_target(tmp_path)
+    malformed = "=== FEATURE-Status.md ===\n=== BROKEN.md ===\ntruncated"
+    runner = _sequence_runner(_short_output(), malformed, _feature_block())
+
+    create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(runner.calls) == 3
+    assert "Delimiter pairing mismatch: FEATURE-Status.md" in runner.calls[2]
+    assert "BROKEN.md" in runner.calls[2]
+
+
+def test_a_truncated_final_update_is_retried_instead_of_using_the_old_draft(tmp_path):
+    target_dir = _make_target(tmp_path)
+    update = _feature_block() + "=== BEGIN ARTIFACT FEATURE-Status.md ===\nunfinished"
+    runner = _sequence_runner(_short_output(), update, _feature_block())
+
+    create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(runner.calls) == 3
+    assert "unfinished" not in (target_dir / "blueprint" / "FEATURE-Status.md").read_text()
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("malformed_first", [False, True])
+def test_stage_two_provider_stop_never_becomes_a_generation_stall(
+    tmp_path, raises, malformed_first
+):
+    from drydock.llm import FatalStop, _record_fatal_stop
+
+    target_dir = _make_target(tmp_path)
+    calls = []
+    progress = []
+
+    def runner(prompt, *args, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return FakeRun(text=_short_output())
+        if malformed_first and len(calls) == 2:
+            return FakeRun(text="=== FEATURE-Status.md ===\n# FEATURE: truncated")
+        _record_fatal_stop(
+            FatalStop(
+                "provider rate limit", "session limit; resets 20:10", "claude", "plan", "quota"
+            )
+        )
+        if raises:
+            raise RuntimeError("provider unavailable")
+        return FakeRun(ok=False, text="session limit; resets 20:10", execution_id="quota")
+
+    with pytest.raises(SpecificationError, match="session limit; resets 20:10"):
+        create_plan("Example", "Example", tmp_path, runner=runner, on_text=progress.append)
+
+    assert len(calls) == (3 if malformed_first else 2)
+    assert not any("empty or failed model response" in line for line in progress)
+    assert not (target_dir / "ERRORS.md").exists()
+    assert not (target_dir / "MANIFEST.md").exists()
+
+
 def test_a_redundant_final_end_delimiter_preserves_completed_continuation_artifacts(tmp_path):
     target_dir = _make_target(tmp_path)
     redundant_end = _feature_block() + "=== END FEATURE-Status.md ===\n"
@@ -4416,17 +4757,12 @@ def test_claude_blueprint_batches_do_not_carry_prior_batch_outputs():
     from drydock.llm import ClaudePromptSession
     from drydock.prompt_assembly import PromptAssembly
 
-    declared = (
-        PlannedStory(story_id="database", implements="DATABASE.md"),
-        *(PlannedStory(story_id=f"story-{n}", implements=f"FEATURE-{n}.md") for n in range(1, 7)),
+    declared = tuple(
+        PlannedStory(story_id=f"story-{n}", implements=f"FEATURE-{n}.md") for n in range(1, 7)
     )
     topology = "Six frozen stories."
-    database = "# DATABASE: Example\n\n## `items`\n"
-    blocks = {"TOPOLOGY.md": topology, "DATABASE.md": database}
-    initial_text = (
-        f"=== TOPOLOGY.md ===\n{topology}\n=== END TOPOLOGY.md ===\n"
-        f"=== DATABASE.md ===\n{database}\n=== END DATABASE.md ===\n"
-    )
+    blocks = {"TOPOLOGY.md": topology}
+    initial_text = f"=== TOPOLOGY.md ===\n{topology}\n=== END TOPOLOGY.md ===\n"
     prior_body = "# FEATURE: One\nPRIOR_BATCH_OUTPUT_MARKER"
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -4467,11 +4803,730 @@ def test_claude_blueprint_batches_do_not_carry_prior_batch_outputs():
     assert all("claude_resume_session_id" not in kwargs for _, kwargs in calls)
     assert "ORIGINAL_CONTEXT_MARKER" in first_prompt and "ORIGINAL_CONTEXT_MARKER" in second_prompt
     assert "# Frozen Stage 1 Output" in second_prompt
-    assert 'filename="DATABASE.md"' in second_prompt
-    assert "## `items`" in second_prompt
     assert "PRIOR_BATCH_OUTPUT_MARKER" not in second_prompt
     assert "Accepted (5)" in second_prompt
     assert abs(len(second_prompt) - len(first_prompt)) < 1_000
+
+
+def test_a_batch_that_writes_access_patterns_as_one_table_is_refused_at_that_batch():
+    """LayersTesting ``20261021.034029``: batch 1 wrote ``## Access Patterns`` as one table of
+    operations and was accepted. The defect surfaced only after every later batch, and three
+    repairs from the bare defect text never restored the section shape. The batch that writes an
+    unparseable declaration is refused whole, since its Features cite what the declaration failed
+    to hold, and is asked again with the reason."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+        PlannedStory(story_id="story-2", implements="FEATURE-2.md"),
+    )
+    flat = (
+        "# DATABASE: X\n\n## Access Patterns\n\n"
+        "| Pattern | Owner | Access | Repository operation | Compatibility |\n"
+        "|---|---|---|---|---|\n"
+        "| `FEATURE-X-001` | FEATURE-1.md | read | `settings.get` | unchanged |\n\n"
+        "## `settings`\n\n| Field | Type | Notes |\n|---|---|---|\n| key | TEXT PK | |\n"
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        if len(prompts) == 1:
+            emitted = {"DATABASE.md": flat}
+        elif len(prompts) == 2:
+            emitted = {"DATABASE.md": _DATABASE}
+        else:
+            emitted = {"FEATURE-1.md": "# FEATURE: 1", "FEATURE-2.md": "# FEATURE: 2"}
+        response = "".join(
+            f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ===\n"
+            for name, body in emitted.items()
+        )
+        return FakeRun(text=response, execution_id=f"exec-{len(prompts)}")
+
+    progress: list[str] = []
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Three frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nThree frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert len(prompts) == 3
+    assert "Accepted (0)" in prompts[1]
+    defective = prompts[1].split("Defective (1)")[1]
+    assert "database -> DATABASE.md" in defective
+    assert "### <FEATURE-DOMAIN-NNN> — <Operation>" in defective
+    assert any(
+        line.startswith("[plan-score]") and "Retrying (2 left): DATABASE.md does not parse" in line
+        for line in progress
+    )
+    assert result.score.is_complete
+    assert result.blocks["DATABASE.md"] == _DATABASE.strip()
+
+
+def test_a_rejected_declaration_is_returned_to_the_retry_for_correction():
+    """FxRates ``20261024.140521``: each retry got only the defect text, re-authored DATABASE.md
+    from scratch, and traded one contract fault for another until the attempts ran out."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+    )
+    rejected = (
+        "# DATABASE: X\n\n## Access Patterns\n\n"
+        "### FEATURE-X-001 — Read a setting\n\n| Field | Value |\n|---|---|\n"
+        "| Owner | FEATURE-1.md |\n| Access | read |\n"
+        "| Repository operation | `settings.get` |\n| Compatibility | unchanged |\n\n"
+        "## Schemas\n\n## `settings`\n\n| Field | Type |\n|---|---|\n"
+        "| key | TEXT PK |\n| sentinel_column | TEXT |\n"
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        emitted = (
+            {"DATABASE.md": rejected}
+            if len(prompts) == 1
+            else {"DATABASE.md": _DATABASE}
+            if len(prompts) == 2
+            else {"FEATURE-1.md": _OWNER}
+        )
+        response = "".join(
+            f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ===\n"
+            for name, body in emitted.items()
+        )
+        return FakeRun(text=response, execution_id=f"exec-{len(prompts)}")
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert len(prompts) == 3
+    assert "sentinel_column" not in prompts[0]
+    assert "sentinel_column" in prompts[1]
+    assert "your rejected draft" in prompts[1]
+    assert "Your rejected DATABASE.md is attached" in prompts[1].split("## Ledger")[-1]
+    assert "sentinel_column" not in prompts[2]
+    assert result.score.is_complete
+
+
+def test_a_schema_fault_is_rejected_with_the_draft_s_other_defects():
+    """FxRates ``20261024.143213``: the seed merge raised on the composite PK alone, hiding the
+    synonym the same draft held until a later pass."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+    )
+
+    def pattern(ident: str, operation: str, kind: str = "") -> str:
+        kind_row = f"| Kind | {kind} |\n" if kind else ""
+        return (
+            f"### {ident} — Read\n\n| Field | Value |\n|---|---|\n"
+            "| Owner | FEATURE-1.md |\n| Access | read |\n"
+            f"| Repository operation | `{operation}` |\n{kind_row}| Compatibility | unchanged |\n\n"
+            "Input: In\n\n| Field | Type | Required |\n|---|---|---|\n| key | str | yes |\n\n"
+            "Output: Row\n\n| Field | Type |\n|---|---|\n| key | str |\n| value | str |\n\n"
+        )
+
+    rejected = (
+        "# DATABASE: X\n\n## Access Patterns\n\n"
+        + pattern("FEATURE-X-001", "settings.list")
+        + pattern("FEATURE-X-002", "settings.by_key", kind="list")
+        + "## Schemas\n\n## `settings`\n\n| Field | Type |\n|---|---|\n"
+        "| key | TEXT PK |\n| value | TEXT PK |\n"
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        body = rejected if len(prompts) == 1 else _DATABASE
+        if len(prompts) > 2:
+            return FakeRun(
+                text=f"=== BEGIN ARTIFACT FEATURE-1.md ===\n{_OWNER}\n=== END ARTIFACT ===\n",
+                execution_id=f"exec-{len(prompts)}",
+            )
+        return FakeRun(
+            text=f"=== BEGIN ARTIFACT DATABASE.md ===\n{body}\n=== END ARTIFACT ===\n",
+            execution_id=f"exec-{len(prompts)}",
+        )
+
+    ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    ledger = prompts[1].split("## Ledger")[-1]
+    defective = ledger.split("Defective (")[1].split("Previous attempt rejected")[0]
+    assert defective.count("settings declares 2 PK columns") == 1
+    assert "FEATURE-X-002 `settings.by_key` runs exactly what FEATURE-X-001 runs" in defective
+
+
+def test_a_stall_detail_names_its_rejection_before_what_is_missing():
+    assert ps._rejection_lines(
+        "DATABASE.md does not parse: DATABASE.md: a; b — keep; DATABASE.md: c"
+    ) == ("DATABASE.md does not parse: DATABASE.md: a; b — keep", "DATABASE.md: c")
+    assert ps._rejection_lines("") == ()
+
+
+def test_a_refused_seeded_declaration_is_retried_alone_and_holds_back_its_features():
+    """LayersTesting ``20261021.213934``: batch 4 wrote access patterns without their heading or
+    any table, and the ledger dropped the defect because the seed was never in a tranche. The
+    declaration is now its own batch, so its defect is listed and no Feature is authored before
+    it parses."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+    )
+    seed = "# DATABASE: X\n\n## Access Patterns\n\n## Schemas\n"
+    headingless = (
+        "### FEATURE-X-001 — Read a setting\n\n| Field | Value |\n|---|---|\n"
+        "| Owner | FEATURE-1.md |\n| Access | read |\n"
+        "| Repository operation | `settings.get` |\n| Compatibility | unchanged |\n"
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        emitted = (
+            {"DATABASE.md": headingless}
+            if len(prompts) == 1
+            else {"DATABASE.md": _DATABASE}
+            if len(prompts) == 2
+            else {"FEATURE-1.md": _OWNER}
+        )
+        response = "".join(
+            f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ===\n"
+            for name, body in emitted.items()
+        )
+        return FakeRun(text=response, execution_id=f"exec-{len(prompts)}")
+
+    progress: list[str] = []
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories.", "DATABASE.md": seed},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert len(prompts) == 3
+    assert 'filename="DATABASE.md"' in prompts[0]
+    ledger = prompts[1].split("## Ledger")[-1]
+    assert "Accepted (0)" in ledger
+    current = ledger.split("Current batch (1)")[1].split("Deferred")[0]
+    assert "database -> DATABASE.md" in current
+    assert "story-1" not in current
+    assert "database -> DATABASE.md" in ledger.split("Defective (1)")[1]
+    assert "Previous attempt rejected — DATABASE.md does not parse" in ledger
+    assert any("[plan-score]" in line and "DATABASE.md does not parse" in line for line in progress)
+    assert result.score.is_complete
+    assert "FEATURE-X-001" in result.blocks["DATABASE.md"]
+
+
+def test_a_batch_answered_with_questions_is_retried_with_the_reason():
+    """LayersTesting ``20261021.173113``: Haiku answered three Stage 2 batches with questions and
+    no artifacts. Each retry was byte-identical to the call that failed, drew the same answer, and
+    plan stalled at 16 / 31 Blueprints. The retry now names the refusal and shows it on the
+    console; an accepted batch clears it."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+        PlannedStory(story_id="story-2", implements="FEATURE-2.md"),
+    )
+    prompts: list[str] = []
+    replies = [
+        "Tell me whether the checks should use cli_runner or a subprocess.",
+        "=== BEGIN ARTIFACT FEATURE-1.md ===\n# FEATURE: 1\n=== END ARTIFACT ===\n",
+        "=== BEGIN ARTIFACT FEATURE-2.md ===\n# FEATURE: 2\n=== END ARTIFACT ===\n",
+    ]
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(text=replies[len(prompts) - 1], execution_id=f"exec-{len(prompts)}")
+
+    progress: list[str] = []
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert result.score.is_complete
+    assert len(prompts) == 3
+    assert "Previous attempt rejected" not in prompts[0]
+    assert "Previous attempt rejected — the response held no artifact blocks" in prompts[1]
+    assert "cli_runner or a subprocess" in prompts[1]
+    assert "## Questions" in prompts[1].split("## Ledger")[-1]
+    assert "Previous attempt rejected" not in prompts[2]
+    assert any(
+        line.startswith('[plan-score][plan] response without artifacts: "Tell me whether')
+        for line in progress
+    )
+
+
+def test_a_batch_answered_without_artifacts_keeps_its_batch_and_appends_correction():
+    """DrydockStats refusal recovery adds instructions without shrinking the work queue."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = tuple(
+        PlannedStory(story_id=f"story-{n}", implements=f"FEATURE-{n}.md") for n in range(1, 8)
+    )
+    prompts: list[str] = []
+
+    def emit(*numbers: int) -> str:
+        return "".join(
+            f"=== BEGIN ARTIFACT FEATURE-{n}.md ===\n# FEATURE: {n}\n=== END ARTIFACT ===\n"
+            for n in numbers
+        )
+
+    replies = [
+        "I can't produce this batch. If you want me to proceed, reply.",
+        emit(1),
+        emit(2, 3, 4, 5, 6),
+        emit(7),
+    ]
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(text=replies[len(prompts) - 1], execution_id=f"exec-{len(prompts)}")
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Seven frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nSeven frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert result.score.is_complete
+    assert len(prompts) == 4
+    assert "Current batch (5)" in prompts[0]
+    assert "Current batch (5)" in prompts[1]
+    first_batch = "\n".join(f"  story-{n} -> FEATURE-{n}.md" for n in range(1, 6))
+    assert first_batch in prompts[0] and first_batch in prompts[1]
+    assert "## Instruction-failure correction" not in prompts[0]
+    assert "## Instruction-failure correction" in prompts[1]
+    assert "Prior execution or inspection of the future application is not" in prompts[1]
+    assert "Supplied helper contracts establish their staging and invocation" in prompts[1]
+    assert "The Current batch is now one Blueprint" not in prompts[1]
+    assert all(prompt.startswith("CONTEXT\n") for prompt in prompts)
+    # Partial progress keeps the accepted file and requests the next normal batch.
+    assert "Current batch (5)" in prompts[2]
+    assert "Accepted (1)" in prompts[2]
+    assert "story-2 -> FEATURE-2.md" in prompts[2]
+    assert "Previous attempt rejected" not in prompts[2]
+    assert "## Instruction-failure correction" not in prompts[2]
+    assert "Current batch (1)" in prompts[3]  # Only one outstanding file remains.
+
+
+def test_repeated_instruction_failures_keep_the_batch_and_exhaust_the_allowance():
+    from types import SimpleNamespace
+
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = tuple(
+        PlannedStory(story_id=f"story-{n}", implements=f"FEATURE-{n}.md") for n in range(1, 8)
+    )
+    prompts: list[str] = []
+    progress: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return SimpleNamespace(
+            ok=True,
+            text="I must execute the future application before I can author its criteria.",
+            execution_id=f"exec-{len(prompts)}",
+            artifacts=SimpleNamespace(output_file=Path(f"/tmp/refusal-{len(prompts)}.txt")),
+        )
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Seven frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nSeven frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("UNCHANGED CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+    assert len(prompts) == result.passes == 3
+    assert not result.score.is_complete
+    assert all("Current batch (5)" in prompt for prompt in prompts)
+    assert all(prompt.startswith("UNCHANGED CONTEXT\n") for prompt in prompts)
+    assert "Instruction failure 1 of 3; execution exec-1" in prompts[1]
+    assert "Instruction failure 2 of 3; execution exec-2" in prompts[2]
+    assert prompts[2].count("## Instruction-failure correction") == 1
+    assert "Instruction failure 3 of 3" in result.last_rejection
+    assert "must execute the future application" in result.last_rejection
+    assert any("Retries exhausted: instruction failure 3/3" in line for line in progress)
+    assert any("rejected response: /tmp/refusal-3.txt" in line for line in progress)
+
+
+def _blocked_block(blueprint: str, error_type: str, cited: str) -> str:
+    return (
+        "=== BEGIN ARTIFACT BLUEPRINT_BLOCKED.txt ===\n"
+        f"Blueprint: {blueprint}\nError type: {error_type}\nCited input: {cited}\n"
+        "Details:\n- The cited input does not settle it.\n"
+        "Required action:\n- Decide it.\n=== END ARTIFACT ===\n"
+    )
+
+
+def test_a_refuted_block_is_answered_in_the_next_batch_and_the_rest_is_kept():
+    """LayersTesting ``20261022.121722``: batch 27 said the sources were absent; they were in
+    the prompt. A reported block is checked against the batch's own context, the authored
+    Blueprints beside it are accepted, and the next batch reads the refutation."""
+    from drydock.prompt_assembly import PromptAssembly, PromptPart
+
+    declared = (
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+        PlannedStory(story_id="story-2", implements="FEATURE-2.md"),
+    )
+    context = PromptAssembly(
+        parts=(
+            PromptPart(
+                "sources/INSTRUCTIONS.md",
+                "CONTEXT\n",
+                kind="file",
+                path=Path("/t/blueprint/sources/INSTRUCTIONS.md"),
+            ),
+        )
+    )
+    replies = [
+        "=== BEGIN ARTIFACT FEATURE-1.md ===\n# FEATURE: 1\n=== END ARTIFACT ===\n"
+        + _blocked_block("FEATURE-2.md", "missing-input", "sources/INSTRUCTIONS.md"),
+        "=== BEGIN ARTIFACT FEATURE-2.md ===\n# FEATURE: 2\n=== END ARTIFACT ===\n",
+    ]
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(text=replies[len(prompts) - 1], execution_id=f"exec-{len(prompts)}")
+
+    progress: list[str] = []
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=context,
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert result.score.is_complete
+    assert result.blocked == ()
+    ledger = prompts[1].split("## Ledger")[-1]
+    assert "Prior run error type: missing-input" in ledger
+    assert "Drydock check: refuted — `sources/INSTRUCTIONS.md` is in this context" in ledger
+    assert "Previous attempt rejected" not in ledger
+    assert any(
+        line.startswith("[plan-score][plan] blocked: FEATURE-2.md · missing-input")
+        and "refuted" in line
+        for line in progress
+    )
+
+
+def test_a_standing_block_is_retried_with_its_details_and_reported_when_retries_run_out():
+    """A block is not a stop: each retry carries the prior error, without shrinking the batch.
+    Only when the allowance runs out does the standing block leave the loop for the caller."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+        PlannedStory(story_id="story-2", implements="FEATURE-2.md"),
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(
+            text=_blocked_block("FEATURE-1.md", "conflict", "COMPASS.md"),
+            execution_id=f"exec-{len(prompts)}",
+        )
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert len(prompts) == 3
+    assert "Current batch (2)" in prompts[1]
+    assert "Prior run error type: conflict" in prompts[1]
+    assert "- FEATURE-1.md · conflict · cited COMPASS.md" in prompts[1]
+    assert "The cited input does not settle it." in prompts[1]
+    assert [entry.blueprint for entry in result.blocked] == ["FEATURE-1.md"]
+    assert "blocked 1 Current batch Blueprint(s)" in result.last_rejection
+
+
+def test_a_prose_refusal_is_fed_back_as_an_unstructured_refusal():
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (PlannedStory(story_id="story-1", implements="FEATURE-1.md"),)
+    replies = [
+        "I can't emit this. Say the word and I'll emit it.",
+        "=== BEGIN ARTIFACT FEATURE-1.md ===\n# FEATURE: 1\n=== END ARTIFACT ===\n",
+    ]
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(text=replies[len(prompts) - 1], execution_id=f"exec-{len(prompts)}")
+
+    ps._continue_short_plan(
+        {"TOPOLOGY.md": "One frozen story."},
+        blocks_text="=== TOPOLOGY.md ===\nOne frozen story.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="claude",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    ledger = prompts[1].split("## Ledger")[-1]
+    assert "Prior run error type: unstructured-refusal" in ledger
+    assert "Your prose reply: \"I can't emit this. Say the word" in ledger
+    assert "`BLUEPRINT_BLOCKED.txt`" in ledger
+
+
+def test_plan_continue_prompt_defines_the_blocked_blueprint_report():
+    from drydock.prompts import load_prompt
+
+    prompt = load_prompt("plan_continue").body
+
+    assert "=== BEGIN ARTIFACT BLUEPRINT_BLOCKED.txt ===" in prompt
+    assert "Error type: {missing-input|conflict|insufficient-specification|other}" in prompt
+    assert "Prior run error type" in prompt
+
+
+def test_plan_continue_prompt_routes_questions_into_the_blueprint():
+    from drydock.prompts import load_prompt
+
+    prompt = load_prompt("plan_continue").body
+
+    assert "nobody answers questions during planning" in prompt
+    assert "`## Questions`" in prompt
+
+
+def test_the_seeded_persistence_declaration_survives_into_the_first_blueprint_batch():
+    """LayersTesting ``20261021.034029``: the seed was judged against the Stage 1 response, which
+    never opened it, read as a truncated artifact, and dropped. Batch 1 then wrote the declaration
+    from scratch, so a source-declared table would have been paraphrased or lost."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+    )
+    seed = "# DATABASE: X\n\n## `seeded_table`\n\n| Field | Type | Notes |\n|---|---|---|\n| key | TEXT PK | |\n"
+    authored = (
+        _DATABASE
+        + "\n"
+        + _ACCESS_PATTERNS
+        .replace("## Access Patterns\n\n", "")
+        .replace("FEATURE-X-001", "FEATURE-X-002")
+        .replace("`settings.get`", "`seeded_table.get`")
+    )
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        name, body = ("DATABASE.md", authored) if len(prompts) == 1 else ("FEATURE-1.md", "# F: 1")
+        return FakeRun(
+            text=f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ===\n",
+            execution_id=f"exec-{len(prompts)}",
+        )
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Two frozen stories.", "DATABASE.md": seed},
+        blocks_text="=== TOPOLOGY.md ===\nTwo frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert "## `seeded_table`" in prompts[0]
+    assert "## `seeded_table`" in result.blocks["DATABASE.md"]
+    assert "## `settings`" in result.blocks["DATABASE.md"]
+    assert result.score.is_complete
+
+
+def test_the_persistence_declaration_is_one_batch_and_later_batches_cite_its_compact_form():
+    """LayersTesting ``20261021.231950``: the seeded declaration sat outside every Current batch
+    as a conditional aside, under an instruction to emit "nothing else". No batch added the
+    update and delete operations its Features needed, and Haiku refused ``FEATURE-TxnAmend.md``
+    three times rather than cite an undeclared operation. ``DATABASE.md`` is now authored alone,
+    in one step, frozen, and supplied to later batches as ``DATABASE_compact.md``."""
+    from drydock.prompt_assembly import PromptAssembly
+
+    declared = (
+        PlannedStory(story_id="story-1", implements="FEATURE-1.md"),
+        PlannedStory(story_id="database", implements="DATABASE.md"),
+        PlannedStory(story_id="story-2", implements="FEATURE-2.md"),
+        PlannedStory(story_id="story-3", implements="FEATURE-3.md"),
+    )
+    seed = "# DATABASE: X\n\n<!-- SEED_GUIDANCE_MARKER -->\n\n## Access Patterns\n\n## Schemas\n"
+    authored = _DATABASE.replace("## Access Patterns\n\n", "## Access Patterns\n\n<!-- note -->\n")
+    responses = {
+        1: {"DATABASE.md": authored},
+        2: {"DATABASE.md": authored + "\n## `extra`\n", "FEATURE-1.md": "# FEATURE: 1"},
+        3: {f"FEATURE-{n}.md": f"# FEATURE: {n}" for n in range(1, 4)},
+    }
+    prompts: list[str] = []
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        response = "".join(
+            f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ===\n"
+            for name, body in responses[len(prompts)].items()
+        )
+        return FakeRun(text=response, execution_id=f"exec-{len(prompts)}")
+
+    progress: list[str] = []
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Four frozen stories.", "DATABASE.md": seed},
+        blocks_text="=== TOPOLOGY.md ===\nFour frozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=declared,
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    def current(prompt: str) -> str:
+        return prompt.split("## Ledger")[-1].split("Current batch")[1].split("Deferred")[0]
+
+    assert len(prompts) == 3
+    assert "database -> DATABASE.md" in current(prompts[0])
+    assert "FEATURE-1.md" not in current(prompts[0])
+    assert "SEED_GUIDANCE_MARKER" in prompts[0]
+    assert "story-1 -> FEATURE-1.md" in current(prompts[1])
+    assert "DATABASE.md" not in current(prompts[1])
+    assert "SEED_GUIDANCE_MARKER" not in prompts[1]
+    assert 'filename="DATABASE_compact.md"' in prompts[2]
+    assert "<!-- note -->" not in prompts[2]
+    assert "### FEATURE-X-001" in prompts[2]
+    assert any(
+        "DATABASE.md is already accepted and this pass changed it" in line for line in progress
+    )
+    assert result.score.is_complete
+    assert result.blocks["DATABASE.md"] == authored.strip()
+
+
+def test_a_block_the_response_never_opened_is_not_called_truncated():
+    text = (
+        "=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n=== BEGIN ARTIFACT B.md ===\ncut"
+    )
+
+    damaged = ps._unpaired_artifact_names(text, {"A.md": "body", "B.md": "cut", "SEED.md": "x"})
+
+    assert damaged == frozenset({"B.md"})
 
 
 def test_continuation_stops_when_no_progress_and_reports_the_score(tmp_path):
@@ -4490,6 +5545,46 @@ def test_continuation_stops_when_no_progress_and_reports_the_score(tmp_path):
     # All-or-nothing survives: a stall writes nothing.
     assert not (target_dir / "MANIFEST.md").is_file()
     assert not (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
+
+
+def test_a_product_block_standing_after_retries_defers_to_the_commander(tmp_path):
+    target_dir = _make_target(tmp_path)
+    runner = _sequence_runner(
+        _short_output(),
+        "=== BEGIN ARTIFACT BLUEPRINT_BLOCKED.txt ===\n"
+        "Blueprint: FEATURE-Status.md\nError type: conflict\nCited input: COMPASS.md\n"
+        "Details:\n- COMPASS.md requires exit 1 where the source requires exit 2.\n"
+        "Required action:\n- Choose the exit status.\n=== END ARTIFACT ===\n",
+    )
+
+    result = create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert isinstance(result, PlanDeferredResult)
+    assert "Blueprint: FEATURE-Status.md" in result.detail
+    assert "Choose the exit status." in result.error_record.recovery
+    assert not (target_dir / "MANIFEST.md").is_file()
+
+
+def test_a_standing_missing_input_block_is_named_in_the_stall_record(tmp_path):
+    target_dir = _make_target(tmp_path)
+    runner = _sequence_runner(
+        _short_output(),
+        "=== BEGIN ARTIFACT BLUEPRINT_BLOCKED.txt ===\n"
+        "Blueprint: FEATURE-Status.md\nError type: missing-input\n"
+        "Cited input: sources/GRADER.md\nDetails:\n- The grader is not supplied.\n"
+        "=== END ARTIFACT ===\n",
+    )
+
+    with pytest.raises(RecordedError) as excinfo:
+        create_plan("Example", "Example", tmp_path, runner=runner)
+
+    detail = excinfo.value.record.detail
+    assert excinfo.value.record.classification == "plan generation stalled"
+    assert "last rejection: the response blocked 1 Current batch Blueprint(s)" in detail
+    assert "- FEATURE-Status.md · missing-input · cited sources/GRADER.md" in detail
+    # FxRates 20261024.140521: the capped detail cut the rejection after the missing list.
+    assert detail.index("last rejection:") < detail.index("blocked:") < detail.index("topology:")
+    assert not (target_dir / "MANIFEST.md").is_file()
 
 
 def test_continuation_stops_at_the_attempt_cap(tmp_path):
@@ -4611,10 +5706,33 @@ def test_override_waives_the_required_decision_and_reports_it(tmp_path):
     assert "override: true" in (target_dir / "METADATA.md").read_text(encoding="utf-8")
 
 
-def test_override_does_not_waive_a_blocked_analysis(tmp_path):
-    """A blockers file is a verdict about the sources, not a question awaiting an answer."""
+def test_override_waives_an_analysis_decision_blocker_and_reports_it(tmp_path):
     target_dir = _make_target(tmp_path)
-    (target_dir / "BLOCKERS.md").write_text("- The sources contradict each other.\n", "utf-8")
+    (target_dir / "METADATA.md").write_text("# METADATA\n\nname: Example\n", encoding="utf-8")
+    (target_dir / "BLOCKERS.md").write_text(
+        "# Blockers: Contradiction\n- owner: analyze Example\n\n"
+        "## blocker-001: Sources contradict\n- kind: decision\n### Question\nWhich wins?\n"
+        "### Commander Resolution\n",
+        "utf-8",
+    )
+
+    result = create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()), override=True)
+
+    assert (target_dir / "MANIFEST.md").is_file()
+    assert ("analysis-blocker", "blocker-001: Sources contradict") in [
+        (w.kind, w.subject) for w in result.waivers
+    ]
+
+
+def test_override_does_not_waive_a_non_analysis_blocker(tmp_path):
+    """Only an analysis decision is waivable; any other blocker is not a question for --override."""
+    target_dir = _make_target(tmp_path)
+    (target_dir / "BLOCKERS.md").write_text(
+        "# Blockers: Rate Limit Hit\n- owner: build Example\n\n"
+        "## blocker-001: Provider usage limit\n- kind: environmental\n"
+        "- class: provider rate limit\n- auto-continue: no\n### Error\nlimit\n",
+        "utf-8",
+    )
 
     with pytest.raises(SpecificationError) as excinfo:
         create_plan("Example", "Example", tmp_path, runner=_fake(_llm_output()), override=True)
@@ -4687,10 +5805,14 @@ def _authoring_contract_blueprint_example() -> str:
     from drydock.paths import get_prompts_root
 
     contract = (get_prompts_root() / "BLUEPRINTS_CONTRACT.md").read_text(encoding="utf-8")
-    fences = re.findall(r"^```(?:markdown)?\n(.*?)^```", contract, re.MULTILINE | re.DOTALL)
-    examples = [fence for fence in fences if "=== AC " in fence]
-    assert examples, "the authoring contract no longer carries a worked === AC === example"
-    return max(examples, key=len)
+    fences = re.findall(r"^```markdown\n(.*?)^```[ \t]*$", contract, re.MULTILINE | re.DOTALL)
+    examples = [
+        fence
+        for fence in fences
+        if fence.lstrip().startswith("## Programmatic Acceptance\n") and "=== AC " in fence
+    ]
+    assert len(examples) == 1, "the contract must carry one standalone worked acceptance example"
+    return examples[0]
 
 
 def test_the_authoring_contract_example_parses_as_one_artifact():
@@ -5510,16 +6632,14 @@ def test_a_coverage_repair_wrapped_in_an_xml_envelope_is_still_read(tmp_path):
         "implements:   FEATURE-Status.md",
         "implements:   FEATURE-Status.md\ncovers:       STATUS-001",
     )
-    repaired = uncovered.replace(
-        "implements:   ARCHITECTURE.md", "implements:   ARCHITECTURE.md\ncovers:       ARCH-001"
-    )
+    repaired = uncovered.replace("covers:       STATUS-001", "covers:       STATUS-001, ARCH-001")
     envelope = f"<TOPOLOGY.md>\n{repaired}\n</TOPOLOGY.md>\n"
     runner = _sequence_runner(_topology_output(uncovered), envelope)
 
     result = create_plan("Example", "Example", tmp_path, runner=runner)
 
     assert (target_dir / "MANIFEST.md").is_file()
-    assert result.plan.by_id()["story-foundation"].fields["covers"] == ("ARCH-001",)
+    assert result.plan.by_id()["story-status"].fields["covers"] == ("STATUS-001", "ARCH-001")
 
 
 def test_a_coverage_repair_prefaced_by_prose_is_still_read(tmp_path):
@@ -5529,16 +6649,14 @@ def test_a_coverage_repair_prefaced_by_prose_is_still_read(tmp_path):
         "implements:   FEATURE-Status.md",
         "implements:   FEATURE-Status.md\ncovers:       STATUS-001",
     )
-    repaired = uncovered.replace(
-        "implements:   ARCHITECTURE.md", "implements:   ARCHITECTURE.md\ncovers:       ARCH-001"
-    )
+    repaired = uncovered.replace("covers:       STATUS-001", "covers:       STATUS-001, ARCH-001")
     reply = "I corrected the missing coverage.\n\n" + _declaration_block(repaired)
     runner = _sequence_runner(_topology_output(uncovered), reply)
 
     result = create_plan("Example", "Example", tmp_path, runner=runner)
 
     assert (target_dir / "MANIFEST.md").is_file()
-    assert result.plan.by_id()["story-foundation"].fields["covers"] == ("ARCH-001",)
+    assert result.plan.by_id()["story-status"].fields["covers"] == ("STATUS-001", "ARCH-001")
 
 
 def test_the_repair_prompt_states_the_grammar_and_demonstrates_no_other(tmp_path):
@@ -5868,7 +6986,7 @@ def test_the_authoring_contract_example_supplies_the_variables_it_documents():
     assert staged_asset_env_defects(suite_checks, {"tests/run_suite.py": asset}) == ()
 
 
-def test_stage_two_ledger_keeps_the_persistence_declaration_open_for_append():
+def test_stage_two_ledger_names_the_persistence_declaration_as_its_own_batch():
     # Every other Blueprint is frozen once accepted. This one is not: a Feature authored in a
     # later batch may need a table, or a column on a table declared batches ago.
     stories = (
@@ -5891,15 +7009,19 @@ def test_stage_two_ledger_keeps_the_persistence_declaration_open_for_append():
             implements="FEATURE-ITEMS.md",
         ),
     )
-    blocks = {"TOPOLOGY.md": "complete", "DATABASE.md": "# DATABASE: X\n"}
+    due = ps._render_ledger(score_plan(stories, {"TOPOLOGY.md": "complete"}))
 
-    ledger = ps._render_ledger(score_plan(stories, blocks))
+    current = due.split("Current batch (1)")[1].split("Deferred")[0]
+    assert "story-1 -> DATABASE.md" in current
+    assert "authored once, complete, and then frozen" in current
+    assert "FEATURE-ITEMS.md" not in current
 
-    assert "Open (DATABASE.md)" in ledger
-    assert "Accepted (0)" in ledger
-    assert "only the additions" in ledger
-    frozen_block = ledger.split("Open (DATABASE.md)")[0]
-    assert "DATABASE.md" not in frozen_block
+    held = ps._render_ledger(
+        score_plan(stories, {"TOPOLOGY.md": "complete", "DATABASE.md": "# DATABASE: X\n"})
+    )
+    assert "DATABASE.md" in held.split("Accepted (1)")[1].split("Current batch")[0]
+    assert "story-2 -> FEATURE-ITEMS.md" in held.split("Current batch (1)")[1]
+    assert "Open (" not in held
 
 
 def test_the_persistence_declaration_is_seeded_from_the_template_and_the_imported_source(tmp_path):
@@ -6012,6 +7134,7 @@ def test_a_persistence_declaration_build_cannot_parse_is_a_database_defect():
     assert [kind for kind, _ in defects] == ["database-contract-invalid"]
     assert defects[0][1].source == "DATABASE.md"
     assert "## Access Patterns has no named operation" in defects[0][1].reason
+    assert "### <FEATURE-DOMAIN-NNN> — <Operation>" in defects[0][1].reason
 
 
 def test_every_incomplete_access_pattern_is_reported_in_one_pass():
@@ -6549,18 +7672,20 @@ def test_an_unknown_owner_is_left_to_the_repair_loop():
     assert ps._normalize_database_interfaces(blocks) == ()
 
 
-def test_a_plan_build_cannot_execute_is_written_as_draft_and_fails(tmp_path):
+def test_a_plan_build_cannot_execute_is_written_as_draft_and_reported(tmp_path):
     """The Marina_Luna false positive: a plan with criteria that cannot run reported
-    ``PLAN CREATED`` pass and ``approved``. The terminal gate keeps the paid-for artifacts for
-    ``drydock plan repair`` but leaves the Manifest draft and fails the command."""
+    ``approved``. The terminal check keeps the paid-for artifacts for ``drydock plan repair``,
+    leaves the Manifest draft so Build refuses it, and returns the report rather than failing,
+    so ``drydock plan verify <T> || drydock plan repair <T>`` follows (FxRates
+    ``20261024.015228`` halted on the failure before its own repair stage)."""
     from drydock.build_plan import parse_build_plan
     from drydock.metadata import get_sub_state
-    from drydock.planning_session import PlanNotBuildable
 
     target_dir = _make_target(tmp_path)
     (target_dir / "METADATA.md").write_text("name: Example\nbuild_sub_state: \n", encoding="utf-8")
     broken = _llm_output().replace(
-        "### check-1\nThe Status route responds with HTTP 200.\n\n```python\nassert True\n```",
+        "=== AC check-1 ===\nIntent: The Status route responds with HTTP 200.\n\nassert True\n"
+        "=== END AC check-1 ===",
         '=== AC status-open ===\nIntent: Never closed.\n\nsample = """\n',
         1,
     )
@@ -6576,9 +7701,11 @@ def test_a_plan_build_cannot_execute_is_written_as_draft_and_fails(tmp_path):
         calls.append("call")
         return FakeRun(text=broken if len(calls) == 1 else feature)
 
-    with pytest.raises(PlanNotBuildable, match="cannot be built as written"):
-        create_plan("Example", "Example", tmp_path, runner=runner, allow_diagnostic_recovery=True)
+    result = create_plan(
+        "Example", "Example", tmp_path, runner=runner, allow_diagnostic_recovery=True
+    )
 
+    assert "status-open" in result.unbuildable
     assert len(calls) > 1  # the criterion reached the repair loop before the plan was failed
 
     assert (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
@@ -6729,3 +7856,332 @@ def test_schedule_full_implementation_wins_over_compact_context(tmp_path, isolat
         for text in ("A specification\n", "B implementation " * 400, "rule " * 2000)
     )
     assert computation.blocks[0].size_tokens == expected
+
+
+@pytest.mark.parametrize("bad_first", [False, True])
+def test_complete_plan_preserves_seed_and_freezes_crud_contract(tmp_path, bad_first):
+    from drydock.database_contract import parse_database_contract, sqlite_schema_tables
+    from drydock.plan_verify import verify
+
+    target = _make_target(tmp_path)
+    _select_sqlite(target)
+    seed = "## `settings`\n\n| Field | Type | Notes |\n|---|---|---|\n| key | TEXT PK | |\n| value | TEXT | |\n\n- UNIQUE (key, value)\n"
+    (target / "blueprint/sources/DATABASE.md").write_text(seed)
+    declaration = """## story foundation
+summary: Initialize Python.
+type: foundational
+kind: capability
+phase: 1
+implements: ARCHITECTURE.md
+stack: python.md
+acceptance: yes
+
+## story database
+summary: Provide settings persistence.
+type: foundational
+kind: capability
+phase: 1
+implements: DATABASE.md
+stack: sqlite.md
+depends: foundation
+acceptance: yes
+
+## story status
+summary: Build the status command with settings CRUD.
+type: service
+kind: capability
+phase: 2
+implements: FEATURE-Status.md
+depends: database
+acceptance: yes
+"""
+    patterns = []
+    citations = []
+    for index, verb in enumerate(("get", "list", "create", "update", "delete"), 1):
+        access = "read" if verb in {"get", "list"} else "write"
+        identifier = f"FEATURE-X-{index:03}"
+        patterns.append(
+            _ACCESS_PATTERNS
+            .split("## Access Patterns\n\n", 1)[1]
+            .replace("FEATURE-X-001", identifier)
+            .replace("FEATURE-Example.md", "FEATURE-Status.md")
+            .replace("settings.get", f"settings.{verb}")
+            .replace("| Access | read |", f"| Access | {access} |")
+        )
+        if verb == "update":
+            # An update matches the key and sets at least one other column.
+            patterns[-1] = patterns[-1].replace(
+                "| key | str | yes |\n", "| key | str | yes |\n| value | str | no |\n", 1
+            )
+        citations.append(
+            f"- `{identifier}` — {access}: {verb} setting - supplies: `key` - returns: `key`"
+        )
+    database = _SPEC_HEADER.format(ftype="DATABASE", name="Example", ac="None.")
+    database = database.replace(
+        "## Programmatic Acceptance",
+        "## Access Patterns\n\n"
+        + "\n".join(patterns)
+        + "## `settings`\n\n| Field | Type | Notes |\n|---|---|---|\n| key | TEXT PK | |\n\n"
+        + "## Programmatic Acceptance",
+    )
+    database = _operation_criteria(database, "get", "list", "create", "update", "delete")
+    feature = _feature_block().replace(
+        "## Programmatic Acceptance",
+        "## Database Interface\n\n" + "\n".join(citations) + "\n\n## Programmatic Acceptance",
+    )
+
+    def block(body):
+        return f"=== BEGIN ARTIFACT DATABASE.md ===\n{body}\n=== END ARTIFACT ===\n"
+
+    replies = [_declaration_block(declaration)]
+    if bad_first:
+        replies.append(block(database.replace("| key | TEXT PK |", "| key | INTEGER PK |")))
+    replies.extend([block(database), _arch_block() + feature])
+    runner = _sequence_runner(*replies)
+
+    result = create_plan("Example", "Example", tmp_path, runner=runner)
+
+    assert len(runner.calls) == len(replies)
+    assert {name for item in result.plan.blocks for name in item.fields.get("implements", ())} == {
+        "ARCHITECTURE.md",
+        "DATABASE.md",
+        "FEATURE-Status.md",
+    }
+    saved = (target / "blueprint/DATABASE.md").read_text()
+    table = sqlite_schema_tables(saved)[0]
+    assert [column.name for column in table.columns] == ["key", "value"]
+    assert table.constraints[0].columns == ("key", "value")
+    assert len(parse_database_contract(saved).patterns) == 5
+    assert verify("Example", target).ok
+    assert "DATABASE_compact.md" in runner.calls[-1]
+    if bad_first:
+        assert "changes its seeded type or constraints" in runner.calls[2]
+
+
+def test_an_emitted_database_whose_criteria_skip_an_operation_is_refused():
+    """Plan's Stage 2 gate: every declared repository operation is called by a criterion."""
+    from drydock.planning_session import _untested_operation_defects
+    from tests.test_plan_verify import _CREATE_CRITERION, _database
+
+    (defect,) = _untested_operation_defects({"DATABASE.md": _database(_CREATE_CRITERION)})
+
+    assert defect.source == "DATABASE.md"
+    assert defect.check_id == "tickets.list"
+    assert "db.tickets.list(" in defect.reason
+    assert _untested_operation_defects({"FEATURE-Status.md": "# FEATURE: Status\n"}) == ()
+
+
+def test_an_emitted_criterion_calling_an_undeclared_operation_is_refused():
+    """Plan's Stage 2 gate: a criterion calls only operations DATABASE.md declares."""
+    from drydock.planning_session import _undeclared_operation_defects
+    from tests.test_plan_verify import _CREATE_CRITERION, _database
+
+    feature = "# FEATURE: Status\n\n## Programmatic Acceptance\n\n" + _CREATE_CRITERION.replace(
+        "assert created.id", "assert db.tickets.get(id=created.id)"
+    )
+    blocks = {"DATABASE.md": _database(_CREATE_CRITERION), "FEATURE-Status.md": feature}
+
+    (defect,) = _undeclared_operation_defects(blocks)
+
+    assert (defect.source, defect.check_id) == ("FEATURE-Status.md", "ticket-create")
+    assert "`tickets.get(...)`" in defect.reason
+    assert _undeclared_operation_defects({"FEATURE-Status.md": feature}) == ()
+
+
+@pytest.mark.parametrize("partial_progress", [False, True])
+def test_damaged_continuation_names_the_artifact_in_progress_and_retry(partial_progress):
+    from drydock.prompt_assembly import PromptAssembly
+
+    prompts = []
+    progress = []
+    first = "=== BEGIN ARTIFACT FEATURE-X.md ===\n# FEATURE: X\n"
+    declared = [PlannedStory(story_id="story-x", implements="FEATURE-X.md")]
+    if partial_progress:
+        first = "=== BEGIN ARTIFACT FEATURE-Y.md ===\n# FEATURE: Y\n=== END ARTIFACT ===\n" + first
+        declared.insert(0, PlannedStory(story_id="story-y", implements="FEATURE-Y.md"))
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        return FakeRun(
+            text=first
+            if len(prompts) == 1
+            else ("=== BEGIN ARTIFACT FEATURE-X.md ===\n# FEATURE: X\n=== END ARTIFACT ===\n"),
+            execution_id=f"exec-{len(prompts)}",
+        )
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "Frozen stories."},
+        blocks_text="=== TOPOLOGY.md ===\nFrozen stories.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=tuple(declared),
+        target="Example",
+        target_dir=Path("Example"),
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=progress.append,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+    assert result.score.is_complete
+    assert len(prompts) == 2
+    assert (
+        "Previous attempt rejected — FEATURE-X.md: incomplete or nested artifact envelope"
+        in prompts[1]
+    )
+    assert "ending with `=== END ARTIFACT ===`" in prompts[1]
+    assert any(
+        line.startswith("[plan-score]") and "FEATURE-X.md: incomplete or nested" in line
+        for line in progress
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "kind"),
+    [
+        (
+            "import subprocess\nr = subprocess.run(['go', 'run', './cmd/dupfind'])\nassert r.returncode == 2",
+            "go-run",
+        ),
+        (
+            "from drydock_go import cli_runner\ncode, out, err = cli_runner([])\nassert code == 2",
+            "go-cli-args",
+        ),
+        (
+            "import subprocess\nr = subprocess.run(['./cmd/dupfind'])\nassert r.returncode == 0",
+            "go-package-launch",
+        ),
+    ],
+)
+def test_go_cli_defects_enter_the_artifact_repair_gate(tmp_path, code, kind):
+    from drydock.planning_session import CriteriaDefect, _validate_plan_output
+
+    technology_stack.write(tmp_path, [technology_stack.StackEntry("Go", "go.md")])
+    blueprint_dir = tmp_path / "blueprint"
+    blueprint_dir.mkdir()
+    manifest = _manifest()
+    blocks = {
+        "ARCHITECTURE.md": _SPEC_HEADER.format(ftype="ARCHITECTURE", name="Example", ac="None."),
+        "FEATURE-Status.md": (
+            "# FEATURE: Status\n\n## Programmatic Acceptance\n\n"
+            "=== AC usage ===\nIntent: Usage errors exit 2.\n" + code + "\n=== END AC usage ===\n"
+        ),
+        "MANIFEST.md": manifest,
+    }
+    with pytest.raises(CriteriaDefect) as raised:
+        _validate_plan_output(dict(blocks), blueprint_dir, FakeRun(text=_llm_output(manifest)))
+    assert [(k, d.source, d.check_id) for k, d in raised.value.defects] == [
+        (kind, "FEATURE-Status.md", "usage")
+    ]
+    # Exhausted repairs still preserve paid-for artifacts for the final buildability gate.
+    plan, _ = _validate_plan_output(
+        dict(blocks), blueprint_dir, FakeRun(text=_llm_output(manifest)), enforce_criteria=False
+    )
+    assert plan.blocks
+
+
+def test_refused_batch_names_retry_or_exhaustion() -> None:
+    """A refused batch says whether a retry follows; an operator reads bare "Rejected" as fatal."""
+    assert ps._refused_batch("bad", 0, 3) == "Retrying (2 left): bad"
+    assert ps._refused_batch("bad", 1, 3) == "Retrying (1 left): bad"
+    assert ps._refused_batch("bad", 2, 3) == "Retries exhausted: bad"
+
+
+def test_a_close_written_inside_a_body_names_the_truncated_artifact():
+    """FxRates 20261024.183153: an AC closed with the artifact token lost the Blueprint's tail."""
+    text = (
+        "=== BEGIN ARTIFACT FEATURE-Load.md ===\n## Programmatic Acceptance\n\n"
+        "=== AC load-atomic ===\nassert True\n=== END ARTIFACT ===\n\n"
+        "## Guardrails\n\n- Validate the entire file before the first write.\n"
+        "=== END ARTIFACT ===\n"
+        "=== BEGIN ARTIFACT FEATURE-Fetch.md ===\nbody\n=== END ARTIFACT ===\n"
+    )
+    blocks = {
+        "FEATURE-Load.md": "## Programmatic Acceptance\n\n=== AC load-atomic ===\nassert True\n",
+        "FEATURE-Fetch.md": "body\n",
+    }
+
+    assert ps._unpaired_artifact_names(text, blocks) == frozenset({"FEATURE-Load.md"})
+
+
+def test_a_repeated_close_with_nothing_between_damages_nothing():
+    text = "=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n\n=== END ARTIFACT ===\n"
+
+    assert ps._unpaired_artifact_names(text, {"A.md": "body"}) == frozenset()
+
+
+def test_conflicting_row_contract_returns_to_database_authoring_before_freeze(tmp_path):
+    from drydock.database_emit_python import render_schema_module
+    from drydock.prompt_assembly import PromptAssembly
+    from tests.test_database_emit import _rates_database
+
+    prompts: list[str] = []
+    corrected = _rates_database("RatesDeleteOutput")
+
+    def runner(prompt_text, *_args, **_kwargs):
+        prompts.append(prompt_text)
+        body = _rates_database() if len(prompts) == 1 else corrected
+        return FakeRun(
+            text=f"=== BEGIN ARTIFACT DATABASE.md ===\n{body}\n=== END ARTIFACT ===\n",
+            execution_id=f"exec-{len(prompts)}",
+        )
+
+    result = ps._continue_short_plan(
+        {"TOPOLOGY.md": "One frozen database story."},
+        blocks_text="=== TOPOLOGY.md ===\nOne frozen database story.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=(PlannedStory(story_id="database", implements="DATABASE.md"),),
+        target="Rates",
+        target_dir=tmp_path,
+        llm_provider="codex",
+        model=None,
+        log_dir=None,
+        runner=runner,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+
+    assert len(prompts) == 2
+    assert "Conflicting Python row class Rate" in prompts[1]
+    assert "RatesDeleteOutput" in prompts[1]
+    assert "Your rejected DATABASE.md is attached" in prompts[1]
+    assert result.score.is_complete
+    assert result.blocks["DATABASE.md"] == corrected.strip()
+    assert "class RatesDeleteOutput:" in render_schema_module(result.blocks["DATABASE.md"])
+
+
+def test_schedule_supplies_guidance_metadata_without_a_spurious_foundation(
+    tmp_path, isolated_config
+):
+    blueprint = tmp_path / "blueprint"
+    blueprint.mkdir()
+    (blueprint / "FEATURE-Release.md").write_text("# FEATURE: Release\n")
+    computation = ps._compute_schedule(
+        [
+            PlannedStory(
+                story_id="release",
+                story_type="service",
+                implements="FEATURE-Release.md",
+                stack=("common.md",),
+            )
+        ],
+        blueprint_dir=blueprint,
+        emitted_files={},
+    )
+    assert not computation.fatal
+    assert "unfounded-stack" not in {defect.code for defect in computation.warnings}
+    assert computation.stories[0].stack_mode == "consumer"
+
+
+def test_weak_initial_status_does_not_claim_whole_criterion_passes():
+    blocks = {
+        "FEATURE-Example.md": _criterion(
+            "assert before.status_code in (200, 404)\nassert after.status_code == 200"
+        )
+    }
+    reason = ps._weak_acceptance_defects(blocks)[0].reason
+    assert "assertion alone" in reason
+    assert "entire criterion" in reason
+    assert "this passes against an application" not in reason

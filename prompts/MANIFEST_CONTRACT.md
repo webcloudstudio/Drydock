@@ -1,7 +1,7 @@
 ---
 name: Manifest Contract
 description: Contract governing the format, story types, field semantics, lifecycle states, block grouping, and execution rules for `MANIFEST.md` — the single generated executable build plan for a Drydock Target.
-version: 20260801 V14
+version: 20261026 V16
 ---
 
 ## Overview
@@ -49,12 +49,12 @@ The Manifest is a list of stories. A `type` field is the only variation.
 | Type | Contains | Runs |
 |---|---|---|
 | `foundational` | Foundation and scaffolding | Early; work depends on it |
-| `service` | Everything that does work | Reorderable |
+| `service` | Everything that does work | After its prerequisites |
 | `feature` | Acceptance criteria plus assembly and intent; no implementation instructions | After its members |
 
 Foundational work is structure and scaffolding. Standing up S3 and proving the connection is
 architecture. Everything S3 subsequently does is a service. Everything that is not architecture is
-a service, and services are reorderable because they carry no structural debt. Much of what source
+a service. Services may be reordered only when their declared prerequisites permit it. Much of what source
 material labels architecture is service work: the web server and the database are foundation; a
 voice service interpreter is a service wearing an architecture filename.
 
@@ -76,7 +76,7 @@ A feature is a story that depends on its member stories, carries acceptance crit
 assembly and intent instructions instead of implementation instructions. Same node, same execution
 path, different content shape. When its member stories complete, the feature story runs and is made
 to pass like any other story, so integration testing is a real build step rather than an implicit
-hope. A feature story is preferably placed in the same block as its members.
+hope. A feature story runs in a later block after its members have passed their gates.
 
 ### Story
 
@@ -149,9 +149,16 @@ The model authors relationships, the actual topology (the story dependency graph
 topology (phases), and Programmatic Acceptance. Drydock verifies all of it, groups blocks, orders
 the work, and serializes the Manifest.
 
-The model never sorts, never checks its own consistency, and never reasons about a position in an
-order it has not computed. It states what each story requires and provides; Drydock does the rest.
+The model declares and reviews what each story requires and provides, including source-required
+processing order and prerequisites exercised by acceptance. It does not compute the schedule.
+Drydock validates the declaration and computes order and grouping.
 Contradictions become a deterministic error with a precise message instead of a shape failure.
+
+Use the same exact interface name in a provider's `provides:` and its consumer's `consumes:`.
+When an interface has a provider in this plan, the consumer has a direct or transitive `depends:`
+path to a provider. External inputs without a provider remain legal. A shared executable alone
+does not declare the processing stages behind it; preserve their input/output contracts and
+source-required dependency edges. File order is not a dependency.
 
 `drydock plan create` therefore does not emit this file. It emits a flat `TOPOLOGY.md` declaration
 carrying the Model-authored fields below — one `## story <id>` heading per governed specification,
@@ -197,26 +204,20 @@ contract and has no internal order — a service and a screen are ranked against
 `depends:` alone. A file or story with no `**Tier:**` belongs to tier 6, which is how a service
 stays free to land either side of the interface tier.
 
-Each foundation is its own story. Ordering the tiers forbids nothing: two tiers may legally share
-a block, and what keeps them apart is that they share no context, so the packer finds no saving
-in merging them. The tiers state what is built into what; `depends:` enforces it.
+Each foundation is its own story. Tiers describe responsibility; declared dependencies
+establish delivery gates between blocks.
 
 ### Blocks
 
-A **block** is a set of stories optimized for context: sized to amortize fixed stack-file cost
-across one build run, never crossing stacks. Blocks are an optimization output, not a taxonomy. UI
-stories group together whether or not they belong to the same Agile feature. Context economy comes
-from blocks, not from feature grouping.
+A **block** groups independent ready stories to share stack and context files in one agent call.
+Drydock computes the groups from the declared graph and measured assembled prompt cost.
 
-Blocks are ephemeral, Manifest-only, regenerated every run, and computed by Drydock:
-
-- **Hard:** one topology type per block; never cross a phase boundary; never violate the edges
-- **Objective:** amortize stack-file cost across the most stories that still fit one build pass
-
-The mechanism behind the no-cross-stack guardrail is stack creep from Rigging. Mixing topology types
-in one block forces every stack file each type needs into the block, so it pays for context neither
-half uses and the build agent reads instructions for work it is not doing. This is the reason story
-types exist: they are the block-partition key.
+- Stories share a topology type, phase, and screen/non-screen work kind.
+- Every known prerequisite belongs to an earlier block; selecting a story does not make its
+  dependents ready inside the same block.
+- Compatible stories share the union of their stack and context files, counted once, within
+  configured token limits and minimum savings. Criterion count does not bound a block.
+- A started block keeps its members and number for resume; only wholly pending work is regrouped.
 
 ### Builder and consumer mode
 
@@ -238,8 +239,9 @@ builder-when-it-should-be-consumer merely costs tokens.
 
 Acceptance lives in one place per audience:
 
-- **Programmatic Acceptance** — executable assertions carrying pass/fail state. Lives in
-  `MANIFEST.md`. Not human-readable, not human-editable, regenerated wholly by every plan run.
+- **Programmatic Acceptance** — executable assertions authored in each owning Blueprint's
+  `## Programmatic Acceptance` section. The Manifest references that Blueprint with `implements:`
+  and declares `acceptance: yes`; execution evidence carries the measured results.
 - **User Acceptance** — human-readable intent. Lives in the Blueprint specification.
 
 The discriminator for every other fact is the same question: **does the fact describe the artifact
@@ -248,9 +250,9 @@ or the schedule?**
 | Fact | Home | Why |
 |---|---|---|
 | `Provides`, `Consumes`, `Depends On` | Blueprint header | Describe the file — what it offers and requires |
-| Story `type` | Manifest | Computed, machine-focused |
+| Story `type` | Topology, projected into Manifest | Authored responsibility |
 | `Phase` | Manifest | Describes when the file is built, not the file |
-| Programmatic Acceptance | Manifest | Machine-focused; nobody should hand-edit it |
+| Programmatic Acceptance | Owning Blueprint | Executable checks authored with the behavior |
 | User Acceptance, `## Questions` | Blueprint | Human intent |
 
 Durability is not a discriminator: the Blueprint does not survive a replan. Only the `## Questions`

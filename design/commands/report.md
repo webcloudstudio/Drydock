@@ -1,21 +1,26 @@
-# DESIGN: drydock report
+# MEMORY: drydock report
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Present existing Target state and evidence through a common, named report interface. |
 | Route | report |
-| Modules | `report.py`, `report_render.py`, `llm_report.py`, `build_report.py` |
+| Modules | `report.py`, `report_render.py`, `llm_report.py`, `build_report.py`, `report_uat_runs.py` |
 | Prompts | — |
 | Tests | `tests/test_report*.py`, `tests/test_llm_report.py` |
 | Topics | — |
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Present existing Target state and evidence through a common, named report interface.
+
+## Guardrails
+
+- None.
+
+## Details
 
 ### Syntax
 
@@ -23,10 +28,12 @@ Present existing Target state and evidence through a common, named report interf
 drydock report help
 drydock report <name> <Target>
 drydock report --all [<Target>]
+drydock report uat_report
+drydock report uat_summary
 ```
 
 Names, in registry order: `status`, `manifest`, `run`, `build`, `history`, `llm`, `token`,
-`scores`.
+`scores`. Workspace reports, listed after them in `report help`: `uat_summary`, `uat_report`.
 
 ### Rules
 
@@ -55,6 +62,31 @@ stage, call, model, prompt bytes, estimated prompt tokens, run time, and status.
 failed and incomplete calls, since a failed call still spent the prompt. Cost when broken: the
 largest prompts and slowest calls hide inside per-stage roll-ups.
 
+`2026-10-20` · **`report uat_report` compares only passed UAT runs, reads only, and prints.** It lists
+every `<workspace>/uat/<Kit>/runs/<run-id>/result.json` whose `status` is `passed`, newest first,
+keyed by Project (kit directory), Date (run id), and Model (`environment.model`), in three tables:
+Drydock LLM calls — Stories (Manifest story nodes), Build (`build` `attempt` 0), Repair (`build`
+`attempt` > 0, `diagnose`), Plan (synthesis, continuation, lineage), Plan Rep (plan
+artifact/declaration/coverage repair passes, `plan repair`), Other, Calls; Tokens — fresh input,
+cache read, output, total, with cache writes omitted because Codex does not report them; Tool
+calls and time — Shell, Edit, Other from raw transcripts, normalized across providers, and LLM
+minutes summed over every execution, resumes included. Run wall-clock is omitted because a resume overwrites command
+times. It covers the workspace, takes no Target, writes no `reports/` file, and is outside `--all`.
+Exits `1` when `<workspace>/uat` is absent. *Broken:* failed runs skew the comparison, or
+a report write invalidates published kit evidence.
+
+`2026-10-23` · **`report uat_summary` prints a 30-day passed-kit matrix.** The first line is
+`# 30 Day UAT Summary Report`; every table line starts with `#`. Sorted kit directories form
+rows, with fixed Claude and Codex columns. A cell is `Y` when any `passed` receipt for that
+`environment.provider` completed in the inclusive UTC interval `[now - 30 days, now]`; it is
+blank otherwise. `environment.finished_at` supplies completion time; receipts without it use
+`run_id` (or the run directory name) as a UTC timestamp. Invalid dates, malformed receipts,
+other providers, and future runs do not qualify. Later failures do not erase a qualifying pass.
+Files such as `README.md` are excluded. Only result receipts are read, with no transcript scans,
+UAT execution, or writes. Like `uat_report`, it takes no Target, is excluded from `--all`, and
+exits `1` when the UAT root is absent. Cost when broken: stale or failed runs appear as recent
+passes, or a summary changes the evidence it describes.
+
 ### Mechanism
 
 1. Resolve one initialized Target or enumerate every initialized Target under the workspace.
@@ -72,17 +104,17 @@ largest prompts and slowest calls hide inside per-stage roll-ups.
 
 ### Spec divergence
 
-- The specification does not document `drydock report`.
+- —
 
 ## Decisions
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

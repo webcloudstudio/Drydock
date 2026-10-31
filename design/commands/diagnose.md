@@ -1,8 +1,9 @@
-# DESIGN: drydock diagnose
+# MEMORY: drydock diagnose
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Explain why the latest run stopped, separate a real defect from retry exhaustion, and hand back a repair-grade Incident Report plus applyable amendments. |
 | Route | diagnose |
 | Modules | `diagnose_command.py`, `diagnose.py`, `diagnose_evidence.py`, `diagnose_report.py`, `diagnose_apply.py`, `diagnose_repair.py`, `diagnose_ladder.py`, `diagnose_console.py`, `diagnose_html.py`, `ac_repair.py` |
 | Prompts | `diagnose_report.md`, `diagnose_ac_repair.md`, `diagnose.md` (inline post-failure) |
@@ -11,14 +12,38 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Explain why the latest run stopped, separate a real defect from retry exhaustion, and hand back a
 repair-grade Incident Report plus applyable amendments. The report must be complete enough for
 another agent to repair from alone. It is the operator-invoked superset of the inline
 post-failure diagnosis in `diagnose.py`.
+
+## Guardrails
+
+- None.
+
+## Details
+
+### Current contract
+
+| Concern | Contract |
+|---|---|
+| Authority | Approved intent and current command/topic contracts; preserved evidence establishes observed facts. |
+| Preconditions | Assistant performs assumptions review before conclusions or authorized edits. |
+| Mutations | Default investigation plus ledger; implementation only within Ed's explicit repair authorization. |
+| Invariants | Distinguish proved defects, allowed behavior and uncertainty; memory/prompt presence is not enforcement. |
+| Recovery | Deterministic resource failures retain owner-specific recovery and do not spend a model call to invent another action. |
+| Proof | Failure classification/recovery tests and regression evidence falsifying the proposed cause. |
+
+Historical dated entries follow; where behavior has changed, this current contract and the
+newest dated entry describe the implemented behavior. See [stabilization](../topics/stabilization.md).
+
+`2026-10-26` · Managed-state violation, persistence verification failure and disposable-store
+precheck failure have deterministic owner recovery and bypass standoff model diagnosis.
+The UAT diagnostic prompt includes an assistant-owned Assumptions Review; explicit repair scope
+is honored without a second permission round. Unrecognized provenance or other static uncertainty
+alone is neither a proved defect nor evidence of an unclean run.
 
 ### Syntax
 
@@ -35,6 +60,8 @@ drydock diagnose [<Target>] [--run <stamp>] [--apply | --no-apply]
 `<Target>` defaults to the last active Target.
 
 ### Rules
+
+`2026-10-19` · Acceptance repair includes the selected language compact in its specification-only context. Missing language resources raise a resource error. Breaking this rule repairs criteria against the wrong runtime.
 
 `2026-08-30` · **Free facts first, then exactly one diagnosis call.** The milestone ladder (`INIT`,
 `ANALYZE`, `PLAN`, `BUILD`, `SCORE`; `pass`, `fail`, or `[--] not run`) prints before anything is
@@ -107,13 +134,16 @@ loop `build || diagnose --apply` ends early on a stalled Target.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
--
+- `2026-10-22` · A test whose stubbed command raised reached the crash diagnosis in
+  `diagnose.py`, which started a real `claude/sonnet` call from pytest
+  (`tests/test_cli.py` plan-override test, before its stub was fixed). Tests must never reach a
+  provider: disable crash diagnosis under pytest or behind an injectable runner.
 
 ## Working Notes
 

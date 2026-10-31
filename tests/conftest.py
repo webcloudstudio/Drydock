@@ -26,6 +26,16 @@ def _isolate_console_env():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_fatal_stop():
+    """A fatal provider failure ends one process's LLM work; here that process is the suite."""
+    from drydock.llm import reset_fatal_stop
+
+    reset_fatal_stop()
+    yield
+    reset_fatal_stop()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_model_config(tmp_path_factory: pytest.TempPathFactory, monkeypatch):
     """Point every test at a private copy of the packaged ``model_config.jsonl``.
 
@@ -45,6 +55,10 @@ def _isolate_model_config(tmp_path_factory: pytest.TempPathFactory, monkeypatch)
         row = json.loads(line)
         if row.get("kind") == "model":
             row["bytes_per_token"] = 4.0
+        # Allowed models are the operator's account, not test input; tests that check them
+        # load the seed's lists themselves.
+        for name in ("catalog", "models", "aliases"):
+            row.pop(name, None)
         rows.append(json.dumps(row))
     path = tmp_path_factory.mktemp("model_config") / "model_config.jsonl"
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -128,6 +142,7 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "DRYDOCK_MODEL",
         "LLM_PROVIDER",
         "QUARTERDECK_PORT",
+        "POSTGRES_DSN",
     ):
         monkeypatch.delenv(key, raising=False)
 

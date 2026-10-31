@@ -81,6 +81,45 @@ _INTERFACE = """# FEATURE: Order
 """
 
 
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "### FEATURE-CLI-Load-001 — Create order",
+        "### FEATURE-ORDER-01 — Create order",
+        "### FEATURE-ORDER-001 - Create order",
+        "### Create order",
+    ],
+)
+def test_invalid_operation_headings_name_the_bad_heading_and_required_grammar(heading):
+    text = _DATABASE.replace("### FEATURE-ORDER-001 — Create order", heading)
+
+    defects = database_contract_defects(text, source="Draft.md")
+
+    assert len(defects) == 1
+    assert f"Draft.md: invalid access-pattern heading(s): `{heading}`" in defects[0]
+    assert "uppercase letters" in defects[0]
+    assert "three-digit number" in defects[0]
+    assert "literal em dash" in defects[0]
+    assert "no named operation" not in defects[0]
+    # A valid sibling must not let a malformed operation disappear from the contract.
+    with pytest.raises(SpecificationError, match="invalid access-pattern heading"):
+        parse_database_contract(text)
+
+
+def test_all_invalid_operation_headings_are_reported_in_one_retry():
+    text = _DATABASE.replace("FEATURE-ORDER-001", "FEATURE-CLI-Load-001").replace(
+        "FEATURE-ORDER-002", "FEATURE-API-Health-002"
+    )
+    message = "\n".join(database_contract_defects(text))
+    assert "FEATURE-CLI-Load-001" in message
+    assert "FEATURE-API-Health-002" in message
+
+
+def test_a_flat_operation_table_still_reports_the_missing_heading_form():
+    text = "## Access Patterns\n\n| Operation | Owner |\n| rates.list | FEATURE-Rates.md |\n"
+    assert "no named operation" in database_contract_defects(text)[0]
+
+
 _SQLITE_SCHEMA = """# DATABASE: Registry
 
 ## `settings`
@@ -541,6 +580,24 @@ def test_a_single_column_composite_constraint_is_refused():
         sqlite_schema_tables(single)
 
 
+def test_a_table_without_a_pk_column_is_refused():
+    keyless = _COLUMN_GRAMMAR.replace(
+        "| id | INTEGER PK | |\n| name |", "| id | INTEGER | |\n| name |"
+    )
+
+    with pytest.raises(SpecificationError, match="projects declares 0 PK columns"):
+        sqlite_schema_tables(keyless)
+
+
+def test_a_table_with_two_pk_columns_is_refused():
+    composite = _COLUMN_GRAMMAR.replace(
+        "| name | VARCHAR(80) NOT NULL UNIQUE |", "| name | VARCHAR(80) PK NOT NULL |"
+    )
+
+    with pytest.raises(SpecificationError, match=r"projects declares 2 PK columns \(id, name\)"):
+        sqlite_schema_tables(composite)
+
+
 def test_one_access_pattern_declares_one_repository_operation():
     paired = _DATABASE.replace("| `orders.create` |", "| `orders.create`, `orders.update` |")
 
@@ -551,7 +608,7 @@ def test_one_access_pattern_declares_one_repository_operation():
 def test_a_verb_outside_the_closed_set_is_refused():
     invented = _DATABASE.replace("| `orders.create` |", "| `orders.archive` |")
 
-    with pytest.raises(SpecificationError, match="get, list, create, update, delete"):
+    with pytest.raises(SpecificationError, match="get, list, create, update, upsert, delete"):
         parse_database_contract(invented)
 
 
@@ -739,3 +796,299 @@ def test_dtos_are_not_invented_for_an_undeclared_table():
 
     assert "FEATURE-GITHUB-001" not in completed
     assert "requires Input and Output tables" in "".join(database_contract_defects(derived))
+
+
+_READING_LIST = """# DATABASE: ReadingList
+
+## Access Patterns
+
+### FEATURE-BOOK-001 — List books
+
+| Field | Value |
+|---|---|
+| Owner | FEATURE-BookList.md |
+| Access | read |
+| Repository operation | `books.list` |
+| Compatibility | unchanged |
+
+Input: BookListQuery
+
+| Field | Type | Notes |
+|---|---|---|
+| (none) | — | No input. |
+
+Output: Book
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER | |
+| title | TEXT | |
+
+### FEATURE-BOOK-002 — Delete a book
+
+| Field | Value |
+|---|---|
+| Owner | FEATURE-BookRemove.md |
+| Access | write |
+| Repository operation | `books.delete` |
+| Compatibility | unchanged |
+
+Input: BookDelete
+
+| Field | Type | Notes |
+|---|---|---|
+| book_id | INTEGER | Identifier of the book to remove. |
+
+Output: Removal
+
+| Field | Type | Notes |
+|---|---|---|
+| book_id | INTEGER | |
+
+## `books`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | |
+| title | TEXT NOT NULL | |
+"""
+
+
+def test_an_input_field_that_is_not_a_column_of_its_table_is_a_defect():
+    # ReadingList 20261022.180908: `book_id` was bound as a column of `books(id)`, and SQLite read
+    # `"book_id" = ?` as a string comparison, so every delete removed nothing.
+    defects = database_contract_defects(_READING_LIST)
+
+    assert len(defects) == 1
+    assert (
+        "FEATURE-BOOK-002 Input field `book_id` is not a column of `books` (id, title)"
+        in (defects[0])
+    )
+    assert database_contract_defects(_READING_LIST.replace("| book_id |", "| id |")) == ()
+
+
+def test_a_list_output_that_wraps_its_rows_is_a_defect():
+    # ReadingList 20261023.200606: `books.list` declared Output `BookList { books: list[Book] }`;
+    # the repository built one BookList per record from columns it does not have.
+    wrapped = _READING_LIST.replace("| book_id |", "| id |").replace(
+        "Output: Book\n\n| Field | Type | Notes |\n|---|---|---|\n| id | INTEGER | |\n"
+        "| title | TEXT | |\n",
+        "Output: BookList\n\n| Field | Type | Notes |\n|---|---|---|\n| books | list[Book] | |\n",
+    )
+    defects = database_contract_defects(wrapped)
+
+    assert len(defects) == 1
+    assert (
+        "FEATURE-BOOK-001 Output field `books` is not a column of `books` (id, title)"
+        in (defects[0])
+    )
+    assert "never a collection of rows" in defects[0]
+
+
+def test_an_update_output_names_only_columns():
+    # An update returns its Output row read back by key, so a count field names no column.
+    updated = (
+        _READING_LIST
+        .replace(
+            "| book_id | INTEGER | Identifier of the book to remove. |",
+            "| id | INTEGER | |\n| title | TEXT | |",
+        )
+        .replace("| book_id |", "| id |")
+        .replace("`books.delete`", "`books.update`")
+    )
+    defects = database_contract_defects(
+        updated.replace("| id | INTEGER | |\n\n## `books`", "| removed | INTEGER | |\n\n## `books`")
+    )
+
+    assert len(defects) == 1
+    assert "FEATURE-BOOK-002 Output field `removed` is not a column of `books`" in defects[0]
+    assert database_contract_defects(updated) == ()
+
+
+def test_a_delete_output_names_only_its_input_key():
+    # ReadingList 20261023.200606: `books.delete` returned the affected-row count, so a criterion
+    # reading `deleted.id` failed on an int. A delete Output is built from the key it was given.
+    renamed = _READING_LIST.replace("| book_id |", "| id |", 1)
+    defects = database_contract_defects(renamed.replace("| book_id |", "| removed |"))
+
+    assert len(defects) == 1
+    assert "FEATURE-BOOK-002 Output field `removed` is not an Input field (id)" in defects[0]
+    assert database_contract_defects(renamed.replace("| book_id |", "| id |")) == ()
+
+
+def test_a_bare_dto_label_is_refused_not_named_by_its_table_header():
+    # FxRates 20261024.070101: a bare `Output:` read the `| Field | Type |` header on the next
+    # line as its name, so every pattern shared class `FieldType` and delete raised on build.
+    bare = _DATABASE.replace("Output: Order\n", "Output:\n", 1)
+
+    with pytest.raises(SpecificationError, match=r"FEATURE-ORDER-001 names no DTO after `Output:`"):
+        parse_database_contract(bare)
+    defects = database_contract_defects(bare.replace("Input: FindOrder\n", "Input: \n"))
+    assert len(defects) == 2
+    assert "FEATURE-ORDER-002 names no DTO after `Input:`" in defects[1]
+    assert derive_missing_dtos(bare)[1] == ()
+
+
+def test_inline_dto_fields_are_refused_with_the_table_grammar():
+    # FxRates 20261024.162029: `Input: `order_id: UUID`` declared a DTO with no fields, so the
+    # only defect reported was a Match field "not an Input field", and three passes repeated it.
+    inline = _DATABASE.replace("Input: FindOrder\n", "Input: `order_id: UUID`\n", 1).replace(
+        "Output: Order\n\n| Field | Type |\n|---|---|\n| id | UUID |\n| status | "
+        "OrderStatus |\n\n### FEATURE-ORDER-002",
+        "Output: `id: UUID`\n\n### FEATURE-ORDER-002",
+        1,
+    )
+    defects = database_contract_defects(inline)
+
+    assert len(defects) == 2
+    assert "FEATURE-ORDER-001 lists fields on the `Output:` line" in defects[0]
+    assert "FEATURE-ORDER-002 lists fields on the `Input:` line" in defects[1]
+    assert "followed by a `| Field | Type |` table" in defects[1]
+    assert database_contract_defects(_DATABASE) == ()
+
+
+def test_a_placeholder_input_row_declares_no_field():
+    contract = parse_database_contract(_READING_LIST)
+
+    assert contract.by_id()["FEATURE-BOOK-001"].inputs == ()
+    uses = parse_database_interface(
+        "## Database Interface\n\n"
+        "- `FEATURE-BOOK-001` — read: books.list - supplies: (none) - returns: `id`\n"
+    )
+    assert uses[0].supplies == ()
+
+
+def test_fxrates_database_retry_shapes_stay_rejected_until_the_contract_is_valid():
+    # Self-contained replay of 20261025.184822's list/stats, heading, and PK faults.
+    operation = """### FEATURE-RATE-001 — List stored rates
+
+| Field | Value |
+|---|---|
+| Owner | FEATURE-Rates.md |
+| Access | read |
+| Repository operation | `rates.list` |
+| Kind | list |
+| Compatibility | data |
+
+Input: RateQuery
+
+| Field | Type |
+|---|---|
+
+Output: Rate
+
+| Field | Type |
+|---|---|
+| date | TEXT |
+| currency | TEXT |
+| rate | TEXT |
+
+"""
+    schema = """## `rates`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | |
+| date | TEXT NOT NULL | |
+| currency | TEXT NOT NULL | |
+| rate | TEXT NOT NULL | |
+
+- UNIQUE (date, currency)
+"""
+    valid = "## Access Patterns\n\n" + operation + schema
+    assert database_contract_defects(valid) == ()
+
+    missing_key = valid.replace("| id | INTEGER PK | |\n", "")
+    assert "rates declares 0 PK columns" in "\n".join(database_contract_defects(missing_key))
+
+    mixed_case = valid.replace("FEATURE-RATE-001", "FEATURE-CLI-Load-001")
+    assert "FEATURE-CLI-Load-001" in "\n".join(database_contract_defects(mixed_case))
+    assert "uppercase letters" in "\n".join(database_contract_defects(mixed_case))
+
+    stats = operation.replace("FEATURE-RATE-001", "FEATURE-RATE-002").replace(
+        "`rates.list`", "`rates.stats`"
+    )
+    duplicate = "## Access Patterns\n\n" + operation + stats + schema
+    assert "runs exactly what FEATURE-RATE-001 runs" in "\n".join(
+        database_contract_defects(duplicate)
+    )
+    assert database_contract_defects(valid) == ()
+
+
+def test_output_names_have_one_shape_before_database_admission():
+    from tests.test_database_emit import _rates_database
+
+    (defect,) = database_contract_defects(_rates_database())
+
+    assert "Conflicting Python row class Rate" in defect
+    assert "FEATURE-RATES-004 (`rates.delete`)" in defect
+    assert "FEATURE-RATES-001 (`rates.get`)" in defect
+    assert "(date: str, currency: str)" in defect
+    assert "(date: str, currency: str, rate: str)" in defect
+    assert "RatesDeleteOutput" in defect
+    assert "preserve its fields" in defect
+    assert database_contract_defects(_rates_database("RatesDeleteOutput")) == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "fields", "conflict"),
+    [
+        ("Order", (("id", "UUID"), ("status", "OrderStatus")), False),
+        ("Order", (("id", "UUID"),), True),
+        ("Order", (("id", "str"), ("status", "OrderStatus")), True),
+        ("Order", (("status", "OrderStatus"), ("id", "UUID")), True),
+        ("O-rder", (("id", "UUID"),), True),
+        ("order", (("id", "UUID"),), True),
+        ("OrderIdentity", (("id", "UUID"),), False),
+    ],
+)
+def test_output_registry_checks_normalized_names_field_types_and_order(name, fields, conflict):
+    from dataclasses import replace
+
+    from drydock.database_contract import Field, output_row_defects
+
+    first, second = parse_database_contract(_DATABASE).patterns
+    second = replace(
+        second, output_name=name, outputs=tuple(Field(field, kind) for field, kind in fields)
+    )
+
+    assert bool(output_row_defects((first, second))) is conflict
+
+
+def test_output_registry_accepts_equivalent_emitted_field_types():
+    from dataclasses import replace
+
+    from drydock.database_contract import Field, output_row_defects
+
+    first, second = parse_database_contract(_DATABASE).patterns
+    first = replace(first, outputs=(Field("id", "INTEGER"), Field("status", "VARCHAR(20)")))
+    second = replace(second, outputs=(Field("id", "int"), Field("status", "str")))
+
+    assert output_row_defects((first, second)) == ()
+
+
+def test_output_conflicts_are_reported_beside_unreadable_schema_and_pattern_faults():
+    from tests.test_database_emit import _rates_database
+
+    text = (
+        _rates_database()
+        .replace(
+            "## Schemas",
+            """### FEATURE-RATES-005 — Incomplete
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | read |
+| Repository operation | `rates.other` |
+| Kind | list |
+| Compatibility | unchanged |
+
+## Schemas""",
+        )
+        .replace("| id | INTEGER PK |", "| id | UNKNOWN PK |")
+    )
+    defects = database_contract_defects(text)
+
+    assert any("Conflicting Python row class Rate" in defect for defect in defects)
+    assert any("FEATURE-RATES-005" in defect for defect in defects)

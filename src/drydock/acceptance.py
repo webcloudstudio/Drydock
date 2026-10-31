@@ -6,6 +6,7 @@ import ast
 import builtins
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -228,6 +229,10 @@ def case_tally(stdout: str, stderr: str) -> tuple[int, int] | None:
     failed`` line is read directly. Shared by the build loop and ``score ac`` so a check that
     selected zero cases from its corpus is classified identically by both: neither can prove the
     story broken or correct, so it is not a failure.
+
+    The total is the cases the check selected. A scoped suite reports the cases its section filter
+    left out as ``skip`` against the whole corpus (``pass=248 fail=38 skip=369 total=655``); those
+    are not the story's cases, so they leave the denominator (286, not 655).
     """
     if (match := _PROGRESS_TALLY_RE.search(stderr or "")) is not None:
         counts = dict(
@@ -235,9 +240,10 @@ def case_tally(stdout: str, stderr: str) -> tuple[int, int] | None:
             for name, _, number in (pair.partition("=") for pair in match.group("counts").split())
         )
         if "pass" in counts:
-            total = counts.get(
-                "total",
-                sum(counts[name] for name in ("pass", "fail", "error", "skip") if name in counts),
+            total = (
+                counts["total"] - counts.get("skip", 0)
+                if "total" in counts
+                else sum(counts[name] for name in ("pass", "fail", "error") if name in counts)
             )
             if total >= counts["pass"]:
                 return counts["pass"], total
@@ -683,8 +689,8 @@ class ProgrammaticAcceptance:
     #: Literal flag(s) that make a staged corpus-selection runner list or count the cases its
     #: selector matched, with no candidate present, from this criterion's ``Probe:`` declaration.
     probe: str = ""
-    #: How to read the probe's stdout: ``lines`` (one case per non-blank line) or ``summary`` (the
-    #: count is parsed from the trailing non-blank line), from ``Probe Count:``.
+    #: How to read stdout: ``lines`` (one case per line), ``summary`` (trailing-line count),
+    #: or ``json`` (array element count), from ``Probe Count:``.
     probe_count: str = ""
     #: Where the source material states this criterion's expected value, from its ``Cite:``
     #: declaration: ``sources/<file>:<line>`` or ``sources/<file>:<start>-<end>``.
@@ -692,6 +698,14 @@ class ProgrammaticAcceptance:
     #: The cited lines, resolved under the Blueprint's ``sources/`` when the criterion was parsed
     #: from a file. ``None`` when nothing is cited or the citation does not resolve.
     cited_text: str | None = None
+    #: Each ``Intent:`` declaration line exactly as authored, in order. :attr:`intent` is the
+    #: normalized join with a criterion-ID fallback; repair prompts quote these lines instead.
+    intent_lines: tuple[str, ...] = ()
+
+    @property
+    def declares_intent(self) -> bool:
+        """True when the author wrote at least one nonblank ``Intent:`` declaration."""
+        return any(_INTENT_VALUE_RE.match(line) for line in self.intent_lines)
 
     @property
     def timeout_seconds(self) -> int:
@@ -751,6 +765,8 @@ class AcceptanceRunResult:
     #: Whether a miss here is evidence about the product. False when the criterion re-typed its
     #: expected value rather than deriving it; see :attr:`ProgrammaticAcceptance.binding`.
     binding: bool = True
+    #: The criterion's ``Intent:`` lines verbatim; see :attr:`ProgrammaticAcceptance.intent_lines`.
+    intent_lines: tuple[str, ...] = ()
 
     @property
     def outcome(self) -> str:
@@ -784,6 +800,8 @@ class AcceptanceObservation:
     skipped: bool = False
     integrity_ok: bool = True
     integrity_reasons: tuple[str, ...] = ()
+    #: The criterion's ``Intent:`` lines verbatim; see :attr:`ProgrammaticAcceptance.intent_lines`.
+    intent_lines: tuple[str, ...] = ()
 
     @property
     def outcome(self) -> str:
@@ -810,7 +828,7 @@ class AcceptanceObservation:
 
 @dataclass(frozen=True)
 class OutcomeTally:
-    """Counts of the three assertion outcomes, plus the defect attribution they imply."""
+    """Observed outcomes; a failing assertion alone does not adjudicate defect ownership."""
 
     passed: int = 0
     failed: int = 0
@@ -821,14 +839,9 @@ class OutcomeTally:
         return self.passed + self.failed + self.unverified
 
     @property
-    def product_defects(self) -> int:
-        """Assertions that reached the code under test and found it wrong."""
-        return self.failed
-
-    @property
-    def harness_defects(self) -> int:
-        """Assertions that never reached the code under test."""
-        return self.unverified
+    def defect_ownership_undetermined(self) -> int:
+        """Failed and unverified checks whose cause still requires diagnosis."""
+        return self.failed + self.unverified
 
     def to_dict(self) -> dict[str, int]:
         return {
@@ -836,8 +849,7 @@ class OutcomeTally:
             "failed": self.failed,
             "unverified": self.unverified,
             "total": self.total,
-            "product_defects": self.product_defects,
-            "harness_defects": self.harness_defects,
+            "defect_ownership_undetermined": self.defect_ownership_undetermined,
         }
 
 
@@ -955,6 +967,9 @@ def _requirements_from_values(
     return tuple(requirements)
 
 
+#: An ``Intent:`` declaration whose value is not blank.
+_INTENT_VALUE_RE = re.compile(r"^\s*intent\s*:\s*\S", re.IGNORECASE)
+
 #: Metadata keys recognized inside an AC block. The set is closed on purpose: an unrecognized
 #: ``Key: value`` line ends the metadata run and begins the code, so an annotated assignment such
 #: as ``result: int = 5`` on the first code line cannot be mistaken for a declaration.
@@ -971,6 +986,23 @@ _AC_META_KEYS = frozenset({
 })
 
 
+def split_acceptance_declarations(body: str) -> tuple[str, str]:
+    """Split after the last leading declaration, retaining every character in both parts."""
+    lines = body.splitlines(keepends=True)
+    index = 0
+    while index < len(lines):
+        cursor = index
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        if cursor >= len(lines):
+            break
+        match = AC_META_RE.match(lines[cursor].rstrip("\r\n"))
+        if match is None or match.group("key").strip().lower() not in _AC_META_KEYS:
+            break
+        index = cursor + 1
+    return "".join(lines[:index]), "".join(lines[index:])
+
+
 def _parse_ac_block(body: str, *, check_id: str, source: str) -> ProgrammaticAcceptance:
     """Split one AC block into its declarations and its verbatim proof body.
 
@@ -982,30 +1014,19 @@ def _parse_ac_block(body: str, *, check_id: str, source: str) -> ProgrammaticAcc
     ``Suite: full`` and ``Gate: story-id`` are themselves valid Python annotations — and were
     reported as snippets reading undefined globals named after their own directives.
     """
-    lines = body.splitlines()
-    # The slice begins at the end of the opening marker's text, so the first element is that
-    # line's terminator rather than content. Dropping it keeps the metadata run at the top.
-    if lines and not lines[0].strip():
-        lines = lines[1:]
+    declarations, proof = split_acceptance_declarations(body)
     meta: dict[str, list[str]] = {}
-    index = 0
-    # Blank lines are consumed only when a declaration still follows them; the code must keep
-    # any blank line that precedes its first statement, so the cursor advances to the declaration
-    # rather than past the blanks.
-    while index < len(lines):
-        cursor = index
-        while cursor < len(lines) and not lines[cursor].strip():
-            cursor += 1
-        if cursor >= len(lines):
-            break
-        match = AC_META_RE.match(lines[cursor])
-        if match is None or match.group("key").strip().lower() not in _AC_META_KEYS:
-            break
-        meta.setdefault(match.group("key").strip().lower(), []).append(match.group("value"))
-        index = cursor + 1
-    # The proof body is whatever follows, character for character. Only the trailing blank lines
-    # the author left before the end marker are dropped.
-    code = "\n".join(lines[index:]).strip("\n")
+    intent_lines: list[str] = []
+    for line in declarations.splitlines():
+        if not line.strip():
+            continue
+        match = AC_META_RE.match(line)
+        assert match is not None
+        key = match.group("key").strip().lower()
+        meta.setdefault(key, []).append(match.group("value"))
+        if key == "intent":
+            intent_lines.append(line)
+    code = "\n".join(proof.splitlines()).strip("\n")
     intent = " ".join(value.strip() for value in meta.get("intent", ()) if value.strip())
     suite = " ".join(meta.get("suite", ())).strip().lower()
     sea_trials = tuple(
@@ -1017,6 +1038,7 @@ def _parse_ac_block(body: str, *, check_id: str, source: str) -> ProgrammaticAcc
         check_id=check_id,
         source=source,
         intent=intent or check_id,
+        intent_lines=tuple(intent_lines),
         code=code,
         sea_trials=sea_trials,
         full_suite=suite in {"full", "scoped"},
@@ -1039,8 +1061,20 @@ def resolve_citation(cite: str, blueprint_dir: Path) -> str | None:
 
     A citation names one line or an inclusive range of lines of a file under the Blueprint's
     ``sources/``. Anything outside ``sources/``, or past the end of the file, does not resolve.
+    A criterion may cite several ranges, one ``Cite:`` line each; the parser joins them with a
+    space. Every one must resolve, and the cited text is their concatenation.
     """
-    match = _CITE_RE.match(cite.strip())
+    texts = [
+        _resolve_one_citation(part, blueprint_dir)
+        for part in re.split(r"\s+(?=sources/)", cite.strip())
+    ]
+    if any(text is None for text in texts):
+        return None
+    return "".join(texts)
+
+
+def _resolve_one_citation(cite: str, blueprint_dir: Path) -> str | None:
+    match = _CITE_RE.match(cite)
     if match is None:
         return None
     sources = (blueprint_dir / "sources").resolve()
@@ -1064,7 +1098,9 @@ def citation_defect(check: ProgrammaticAcceptance, blueprint_dir: Path) -> str |
     """Return why a criterion's ``Cite:`` does not support it, or ``None`` when it does.
 
     A citation exists to make a literal derived, so one that resolves to nothing, or to lines
-    containing none of the criterion's expected literals, is a plan defect rather than a no-op.
+    containing none of its re-typed expectations when there are any, is a plan defect.
+    Already-binding status codes and plain text need no literal derivation; their citations
+    still have to resolve, but this check does not judge semantic support for those values.
     """
     if not check.cite:
         return None
@@ -1075,7 +1111,7 @@ def citation_defect(check: ProgrammaticAcceptance, blueprint_dir: Path) -> str |
             "cite sources/<file>:<line> or sources/<file>:<start>-<end>"
         )
     literals = retyped_expectations(check.code)
-    if not any(value in text for value in literals):
+    if literals and not any(value in text for value in literals):
         return (
             f"Cite: {check.cite} contains none of this criterion's expected literals verbatim; "
             "cite the lines that state the expected value"
@@ -1271,15 +1307,16 @@ def parse_delimited_acceptance(text: str, *, source: str) -> tuple[ProgrammaticA
     return tuple(checks)
 
 
-#: A string expectation an author cannot mis-escape: an identifier-shaped ASCII token. ``"string"``,
-#: ``"integer"``, ``"application/json"``, and ``"POST"`` are read off a declared interface and carry
-#: nothing to escape. Markup, whitespace, backslashes, quotes, and control characters are excluded:
-#: each has to be escaped correctly twice — once building the input, once stating the expectation —
-#: and that is the assertion class that fails independently of the product.
+#: A string expectation an author cannot mis-escape: printable ASCII text, lines, and tabs. A
+#: deterministic known answer — a CSV report, a status line, a quoted message — is the point of a
+#: criterion, not a re-typed value. A backslash is the one character whose meaning depends on
+#: how many layers have escaped it (a Windows path, a TOML literal), so it is excluded except in
+#: ``\"``, an escaped quote, which every layer reads alike. A carriage return is excluded because
+#: CRLF against LF is an escaping decision. Revised 2026-10-21 from identifier-shaped tokens only;
+#: LayersTesting ``20261021.195808`` demoted seven known-answer criteria to non-binding.
 #:
-#: ``\Z`` rather than ``$``: ``$`` also matches before a trailing newline, which would admit exactly
-#: the rendered-output literals this is meant to exclude.
-_CONTRACT_TOKEN_RE = re.compile(r"[A-Za-z0-9_./+-]*\Z")
+#: ``\Z`` rather than ``$``: ``$`` also matches before a trailing newline.
+_PLAIN_TEXT_RE = re.compile(r'(?:[\t\n\x20-\x5b\x5d-\x7e]|\\")*\Z')
 
 #: The path prefix that marks a staged, externally authored asset. A criterion whose verdict is
 #: such a runner's exit status did not invent its oracle.
@@ -1330,7 +1367,7 @@ def _invokes_staged_asset(code: str) -> bool:
 
 def _is_escapable(value: str) -> bool:
     """True when stating this literal requires escaping decisions that can disagree."""
-    return not value.isascii() or not _CONTRACT_TOKEN_RE.match(value)
+    return not _PLAIN_TEXT_RE.match(value)
 
 
 def _supplied_literals(tree: ast.AST) -> frozenset[str]:
@@ -1416,6 +1453,24 @@ def _is_assembled_string(node: ast.AST) -> bool:
     )
 
 
+def _types_escaped_text(node: ast.AST) -> bool:
+    """True when an assembled expectation types text that needs an escaping decision.
+
+    The text an author types into an f-string, a concatenation, or a format template is held to
+    the rule for a whole literal: plain text binds, and only escapable text is a second spelling
+    that can disagree with the product. ``f"{mean:.6f}"`` over a mean computed from the seeded
+    input types nothing escapable and binds. A ``!r`` or ``!a`` conversion makes repr's quoting
+    and escaping decision implicitly, so it is re-typed in the same way.
+    """
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+            if _is_escapable(inner.value):
+                return True
+        elif isinstance(inner, ast.FormattedValue) and inner.conversion in (ord("r"), ord("a")):
+            return True
+    return False
+
+
 def _is_computed_attribute(node: ast.AST) -> bool:
     """True for ``name.attr`` (or a chain of them) — a value read off an object, not typed here."""
     return isinstance(node, ast.Attribute)
@@ -1424,9 +1479,11 @@ def _is_computed_attribute(node: ast.AST) -> bool:
 def _comparison_expectations(tree: ast.AST) -> tuple[ast.expr, ...]:
     """Return the expected-value expressions asserted by an ``==``/``!=`` comparison.
 
-    Two shapes qualify: a string constant, and a path rebuilt with ``/`` and compared against a
-    value read off another object (``module.CORPUS == sources / "jq.test"``) — the reconstruction
-    is retyped by structure rather than by bytes.
+    String literals, assembled expectations, and reconstructed paths qualify. When a string
+    expression is compared with a string literal, the literal supplies the expected bytes:
+    ``f"{usd:.4f}" == "5.5245"`` tests a calculation, not an assembled expectation. This says
+    nothing about whether that calculation exercises the product; the empty-tree baseline
+    decides that separately.
     """
     found: list[ast.expr] = []
     for node in ast.walk(tree):
@@ -1437,17 +1494,24 @@ def _comparison_expectations(tree: ast.AST) -> tuple[ast.expr, ...]:
                 continue
             # Only equality states "the value is exactly this". Membership, identity, and
             # ordering are structural claims that carry no re-typed bytes.
-            for operator, comparator in zip(inner.ops, inner.comparators, strict=True):
+            operands = (inner.left, *inner.comparators)
+            for left, operator, comparator in zip(
+                operands[:-1], inner.ops, inner.comparators, strict=True
+            ):
                 if not isinstance(operator, (ast.Eq, ast.NotEq)):
                     continue
-                for side in (inner.left, comparator):
+                has_literal = any(
+                    isinstance(side, ast.Constant) and isinstance(side.value, str)
+                    for side in (left, comparator)
+                )
+                for side in (left, comparator):
                     if isinstance(side, ast.Constant) and isinstance(side.value, str):
                         found.append(side)
-                    elif _is_assembled_string(side):
+                    elif not has_literal and _is_assembled_string(side):
                         found.append(side)
-                if _is_reconstructed_path(inner.left) and _is_computed_attribute(comparator):
-                    found.append(inner.left)
-                elif _is_reconstructed_path(comparator) and _is_computed_attribute(inner.left):
+                if _is_reconstructed_path(left) and _is_computed_attribute(comparator):
+                    found.append(left)
+                elif _is_reconstructed_path(comparator) and _is_computed_attribute(left):
                     found.append(comparator)
     return tuple(found)
 
@@ -1486,7 +1550,9 @@ def retyped_expectations(code: str) -> tuple[str, ...]:
         if isinstance(node, ast.Constant):
             if _is_escapable(node.value) and node.value not in supplied:
                 offending.append(node.value)
-        elif ast.dump(node) not in supplied_expressions:
+        elif ast.dump(node) not in supplied_expressions and (
+            _is_reconstructed_path(node) or _types_escaped_text(node)
+        ):
             offending.append(ast.unparse(node))
     return tuple(dict.fromkeys(offending))
 
@@ -1625,10 +1691,9 @@ def accepted_status_codes(code: str) -> tuple[tuple[str, frozenset[int]], ...]:
 def weak_status_assertion(codes: frozenset[int]) -> str:
     """Return why an accepted-status set asserts nothing, or ``""`` when it is determinate.
 
-    A criterion states one expectation. ``404`` means the endpoint is not there, so admitting it
-    beside any other code makes the criterion true of an application that implements nothing —
-    which is how a real run produced 37 criteria that an empty FastAPI app satisfies. Asserted
-    alone it is the opposite: a deliberate negative probe, and one of the stronger checks there is.
+    ``404`` can indicate an absent endpoint, so admitting it beside success makes this assertion
+    weak in isolation. Later assertions can still require implemented behavior; this check does
+    not prove the entire criterion vacuous. A 404 asserted alone can be a deliberate negative probe.
 
     A stub is not the problem and is not caught here. A stub answers, and a criterion that pins
     the status it answers with is a real test of a real contract.
@@ -1637,14 +1702,15 @@ def weak_status_assertion(codes: frozenset[int]) -> str:
         return ""
     if 404 in codes:
         return (
-            f"accepts {sorted(codes)}: 404 means the endpoint is absent, so this passes against "
-            "an application that implements nothing. Assert 404 alone for a negative probe, or "
+            f"accepts {sorted(codes)}: 404 means the endpoint is absent, so this assertion alone can pass when the endpoint is absent. "
+            "Consider the entire criterion and its later assertions before changing it. "
+            "Assert 404 alone for a negative probe, or "
             "assert the status the implementation answers with."
         )
     if any(200 <= code < 300 for code in codes) and any(code >= 500 for code in codes):
         return (
             f"accepts {sorted(codes)}: success and server failure are both admitted, so the "
-            "criterion holds whatever the implementation does."
+            "assertion alone admits both outcomes; assess the entire criterion."
         )
     return ""
 
@@ -1680,6 +1746,69 @@ class MalformedAcceptance:
     @property
     def rendered(self) -> str:
         return f"{self.source} [{self.check_id}]: {self.reason}"
+
+
+def fenced_acceptance_defect(text: str) -> str | None:
+    """Return why a Blueprint's criteria are not in the authored container, or ``None``.
+
+    The fence form is read for Blueprints not yet migrated; a plan never authors it. Its
+    boundaries are inferred, so ``plan repair`` cannot address its criteria, and a fenced pytest
+    module passes without running. DupFind ``20261024.183232``.
+    """
+    try:
+        if parse_delimited_acceptance(text, source=""):
+            return None
+    except ValueError:
+        return None
+    if not PYTHON_FENCE_RE.search(_sections(text).get("programmatic acceptance", "")):
+        return None
+    return (
+        "states Programmatic Acceptance as Markdown ```python fences; write each criterion as "
+        "`=== AC <id> ===`, an `Intent:` line, top-level Python with no fence, and "
+        "`=== END AC <id> ===`"
+    )
+
+
+def uncalled_function_defect(code: str) -> str | None:
+    """Return why ``code`` defines functions it never calls, or ``None``.
+
+    A criterion runs as a script, so a ``def`` nothing reaches from top-level code never runs,
+    and its assertions pass without touching the product. DupFind ``20261024.183232`` defined
+    only ``def test_*`` functions.
+    """
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return None
+    defs = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    if not defs:
+        return None
+
+    def names(nodes: Iterable[ast.AST]) -> set[str]:
+        return {
+            node.id
+            for root in nodes
+            for node in ast.walk(root)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+
+    reached: set[str] = set()
+    frontier = names(node for node in tree.body if node not in defs.values()) & defs.keys()
+    while frontier:
+        reached |= frontier
+        frontier = names(defs[name] for name in frontier) & defs.keys() - reached
+    uncalled = sorted(defs.keys() - reached)
+    if not uncalled:
+        return None
+    rendered = ", ".join(f"`{name}`" for name in uncalled)
+    return (
+        f"defines {rendered} but never calls it; a criterion runs as a script, so write its "
+        "steps at top level or call each function"
+    )
 
 
 def syntax_defect(code: str) -> str | None:
@@ -1941,14 +2070,38 @@ def _literal_string(value: ast.expr, strings: dict[str, str]) -> str | None:
     return None
 
 
-def _string_vector(value: ast.expr, strings: dict[str, str]) -> tuple[str | None, ...] | None:
+def _probe_argument(value: ast.expr, strings: dict[str, str], root: Path | None) -> str | None:
+    """Resolve a literal path expression without evaluating criterion code."""
+    literal = _literal_string(value, strings)
+    if literal is not None or root is None:
+        return literal
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr == "abspath"
+        and isinstance(value.func.value, ast.Attribute)
+        and value.func.value.attr == "path"
+        and isinstance(value.func.value.value, ast.Name)
+        and value.func.value.value.id == "os"
+        and len(value.args) == 1
+        and not value.keywords
+        and isinstance(value.args[0], ast.Constant)
+        and isinstance(value.args[0].value, str)
+    ):
+        return os.path.abspath(root / value.args[0].value)
+    return None
+
+
+def _string_vector(
+    value: ast.expr, strings: dict[str, str], *, path_root: Path | None = None
+) -> tuple[str | None, ...] | None:
     if not isinstance(value, (ast.List, ast.Tuple)):
         return None
-    return tuple(_literal_string(item, strings) for item in value.elts)
+    return tuple(_probe_argument(item, strings, path_root) for item in value.elts)
 
 
 def _module_string_vectors(
-    tree: ast.Module, strings: dict[str, str]
+    tree: ast.Module, strings: dict[str, str], *, path_root: Path | None = None
 ) -> dict[str, tuple[str | None, ...]]:
     vectors: dict[str, tuple[str | None, ...]] = {}
     for node in tree.body:
@@ -1958,7 +2111,7 @@ def _module_string_vectors(
             and isinstance(node.targets[0], ast.Name)
         ):
             continue
-        if (vector := _string_vector(node.value, strings)) is not None:
+        if (vector := _string_vector(node.value, strings, path_root=path_root)) is not None:
             vectors[node.targets[0].id] = vector
     return vectors
 
@@ -1977,6 +2130,8 @@ def _call_command_vector(
     node: ast.Call,
     strings: dict[str, str],
     vectors: dict[str, tuple[str | None, ...]],
+    *,
+    path_root: Path | None = None,
 ) -> tuple[str | None, ...] | None:
     value = (
         node.args[0]
@@ -1985,7 +2140,7 @@ def _call_command_vector(
     )
     if isinstance(value, ast.Name):
         return vectors.get(value.id)
-    return _string_vector(value, strings) if value is not None else None
+    return _string_vector(value, strings, path_root=path_root) if value is not None else None
 
 
 def _staged_python_argument(command: tuple[str | None, ...], source_root: Path) -> Path | None:
@@ -2068,8 +2223,8 @@ def _runner_regex_options(source: Path) -> frozenset[str]:
 #: set is rejected before a probe is ever executed.
 _SAFE_PROBE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_./=-]+$")
 #: Recognized ``Probe Count:`` protocols: one case per non-blank stdout line, or a count parsed
-#: from the trailing non-blank line.
-_PROBE_COUNT_MODES = frozenset({"lines", "summary"})
+#: from the trailing non-blank line, or the length of a JSON array.
+_PROBE_COUNT_MODES = frozenset({"lines", "summary", "json"})
 #: The trailing-line form a ``summary``-mode runner is expected to print, e.g. ``27 cases, 2
 #: excluded``. Only the leading integer is read; the rest is the runner's own words.
 _PROBE_SUMMARY_RE = re.compile(r"^(?P<count>\d+)\s+\S")
@@ -2078,7 +2233,7 @@ _PROBE_TIMEOUT_SECONDS = 30
 
 
 def _recognized_staged_calls(
-    code: str, source_root: Path
+    code: str, source_root: Path, *, resolve_paths: bool = False
 ) -> list[tuple[Path, tuple[str | None, ...], int, int]]:
     """Every ``subprocess`` call whose literal command vector names a staged ``.py`` runner.
 
@@ -2093,13 +2248,39 @@ def _recognized_staged_calls(
     except (SyntaxError, ValueError):
         return []
     strings = _module_string_literals(tree)
-    vectors = _module_string_vectors(tree, strings)
     root = source_root.resolve()
+    # Only the canonical, unmodified os import permits syntactic abspath resolution.
+    os_imported = any(
+        isinstance(node, ast.Import)
+        and any(alias.name == "os" and alias.asname in (None, "os") for alias in node.names)
+        for node in tree.body
+    )
+    os_modified = any(
+        (
+            isinstance(node, ast.Name)
+            and node.id == "os"
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        )
+        or (isinstance(node, ast.arg) and node.arg == "os")
+        or (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+            and ast.unparse(node).startswith("os.")
+        )
+        or (isinstance(node, ast.alias) and node.asname == "os" and node.name != "os")
+        or (
+            isinstance(node, ast.ImportFrom)
+            and any((alias.asname or alias.name) == "os" for alias in node.names)
+        )
+        for node in ast.walk(tree)
+    )
+    path_root = root if resolve_paths and os_imported and not os_modified else None
+    vectors = _module_string_vectors(tree, strings, path_root=path_root)
     calls: list[tuple[Path, tuple[str | None, ...], int, int]] = []
     for node in ast.walk(tree):
         if not _is_subprocess_call(node):
             continue
-        command = _call_command_vector(node, strings, vectors)
+        command = _call_command_vector(node, strings, vectors, path_root=path_root)
         if command is None:
             continue
         source = _staged_python_argument(command, source_root)
@@ -2114,20 +2295,29 @@ def _recognized_staged_calls(
     return calls
 
 
+def _selector_options(source: Path) -> frozenset[str]:
+    return _runner_regex_options(source) | {
+        "--select",
+        "--section",
+        "--sections",
+        "--pattern",
+        "--number",
+    }
+
+
 def selector_recognition(code: str, source_root: Path) -> tuple[str, str, str, int] | None:
     """Return ``(runner_relpath, option, value, lineno)`` for the first statically-known staged
     corpus-selector call in ``code``, or ``None`` when no such call is recognized.
 
-    A selector is any literal ``-``-prefixed option paired with a literal value in a fully
-    resolvable staged-runner command. Drydock cannot know a staged runner's own flag semantics, so
-    every such pair is treated as selection-shaped and made to prove it selects something.
+    Only known selection options or options proven to feed ``re.compile`` qualify;
+    program, corpus-path, and output options are not selectors.
     """
-    for source, command, _index, lineno in _recognized_staged_calls(code, source_root):
-        options = _option_values(command)
-        if not options:
-            continue
-        option, value = next(iter(options.items()))
-        return (source.relative_to(source_root.resolve()).as_posix(), option, value, lineno)
+    for source, command, index, lineno in _recognized_staged_calls(code, source_root):
+        options = _option_values(command[index + 1 :])
+        selectors = _selector_options(source)
+        for option, value in options.items():
+            if option in selectors:
+                return (source.relative_to(source_root.resolve()).as_posix(), option, value, lineno)
     return None
 
 
@@ -2140,9 +2330,12 @@ def dynamic_selector_advisory(check: ProgrammaticAcceptance, *, blueprint_dir: P
     zero-case handling still guards it when the build actually runs.
     """
     for source, command, index, lineno in _recognized_staged_calls(check.code, blueprint_dir):
-        if _option_values(command):
-            continue
-        if any(value is None for value in command[index + 1 :]):
+        selectors = _selector_options(source)
+        if any(
+            token in selectors and position + 1 < len(command) and command[position + 1] is None
+            for position, token in enumerate(command)
+            if position > index
+        ):
             relpath = source.relative_to(blueprint_dir.resolve()).as_posix()
             return (
                 f"line {lineno}: {relpath} is invoked with a selector Drydock cannot statically "
@@ -2156,11 +2349,12 @@ def selection_probe_reason(
 ) -> tuple[str, str] | None:
     """Judge whether a recognized staged-runner selector is proven to select at least one case.
 
-    Returns ``(kind, reason)`` for one of four hard defects, or ``None`` when no selector is
+    Returns ``(kind, reason)`` for one of five hard defects, or ``None`` when no selector is
     recognized or the declared probe proves a non-empty selection:
 
     - ``missing-selection-probe`` — a selector is recognized and no ``Probe:`` is declared.
     - ``invalid-selection-probe`` — ``Probe:``/``Probe Count:`` is malformed; nothing executes.
+    - ``unresolved-probe-arguments`` — command expressions remain unresolved; nothing executes.
     - ``probe-failed`` — the probe ran and exited nonzero, timed out, or its declared count
       protocol did not hold. A failed probe is never read as "zero selected".
     - ``empty-selection`` — the probe ran cleanly and counted zero cases.
@@ -2186,10 +2380,25 @@ def selection_probe_reason(
     if check.probe_count not in _PROBE_COUNT_MODES:
         return (
             "invalid-selection-probe",
-            f"{where}: Probe Count: {check.probe_count!r} must be 'lines' or 'summary'",
+            f"{where}: Probe Count: {check.probe_count!r} must be 'lines', 'summary', or 'json'",
         )
 
-    argv = [sys.executable, str(blueprint_dir.resolve() / runner), option, value, *probe_flags]
+    # Preserve the exact corpus and filter arguments, independent of their order. Never
+    # substitute a different command when a runtime argument cannot be resolved.
+    source, command, index, _ = next(
+        call
+        for call in _recognized_staged_calls(check.code, blueprint_dir, resolve_paths=True)
+        if call[0].relative_to(blueprint_dir.resolve()).as_posix() == runner and call[3] == lineno
+    )
+    arguments = command[index + 1 :]
+    if any(argument is None for argument in arguments):
+        return (
+            "unresolved-probe-arguments",
+            f"{where}: probe arguments cannot be statically resolved at runner argument "
+            + ", ".join(str(i + 1) for i, argument in enumerate(arguments) if argument is None)
+            + "; declaration-only repair cannot resolve command expressions",
+        )
+    argv = [sys.executable, str(source), *arguments, *probe_flags]
     try:
         result = subprocess.run(
             argv,
@@ -2210,7 +2419,29 @@ def selection_probe_reason(
         return ("probe-failed", f"{where}: probe exited {result.returncode}: {detail}")
 
     stdout_lines = [line for line in result.stdout.splitlines() if line.strip()]
-    if check.probe_count == "lines":
+    if check.probe_count == "json":
+        try:
+            cases = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            cases = None
+        if not isinstance(cases, list):
+            return ("probe-failed", f"{where}: probe output must be a JSON array of cases")
+        count = len(cases)
+    elif check.probe_count == "lines":
+        try:
+            structured = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            structured = None
+        if isinstance(structured, (list, dict)):
+            return (
+                "probe-failed",
+                f"{where}: structured JSON output is not a lines protocol; use Probe Count: json",
+            )
+        if stdout_lines and re.fullmatch(r"\d+ cases, \d+ excluded", stdout_lines[-1]):
+            return (
+                "probe-failed",
+                f"{where}: listing includes a case-count summary; use Probe Count: summary",
+            )
         count = len(stdout_lines)
     else:
         match = _PROBE_SUMMARY_RE.match(stdout_lines[-1]) if stdout_lines else None
@@ -2454,6 +2685,7 @@ def run_programmatic_acceptance(
                 check_id=check.check_id,
                 source=check.source,
                 intent=check.intent,
+                intent_lines=check.intent_lines,
                 passed=False,
                 return_code=None,
                 stdout="",
@@ -2482,13 +2714,28 @@ def run_programmatic_acceptance(
         "DRYDOCK_TARGET_DIR": str(target_dir),
         "DRYDOCK_BLUEPRINT_DIR": str(blueprint_dir),
         "PYTHONPATH": pythonpath,
+        # The runner owns each criterion's store transaction and rolls it back at the end.
+        "DRYDOCK_ACCEPTANCE_TRANSACTION": "1",
     }
     from drydock.database_apply import apply_schema
 
-    # Criteria drive the application, which never creates schema itself. A failure here surfaces
-    # in the criteria that touch the store; the DATABASE step already refused a schema it could
-    # not apply.
-    apply_schema(build_dir, env=env)
+    application = apply_schema(build_dir, env=env, verify_only=True)
+    if application is not None and not application.applied:
+        return tuple(
+            AcceptanceRunResult(
+                check_id=check.check_id,
+                source=check.source,
+                intent=check.intent,
+                intent_lines=check.intent_lines,
+                passed=False,
+                return_code=1,
+                stdout="",
+                stderr=application.detail,
+                error="persistence verification failed: " + application.detail,
+                binding=check.binding,
+            )
+            for check in checks
+        )
     limit_mb = get_sandbox_mem_limit_mb()
     preexec = child_limits(limit_mb)
     packages = _foundation_packages()
@@ -2499,6 +2746,7 @@ def run_programmatic_acceptance(
                     check_id=check.check_id,
                     source=check.source,
                     intent=check.intent,
+                    intent_lines=check.intent_lines,
                     passed=False,
                     return_code=None,
                     stdout="",
@@ -2526,6 +2774,10 @@ def run_programmatic_acceptance(
             # interpreter, which cannot be assumed able to import Drydock.
             runner = Path(tmp) / "_drydock_acceptance_runner.py"
             shutil.copyfile(_RUNNER_SOURCE, runner)
+            shutil.copyfile(
+                _RUNNER_SOURCE.with_name("drydock_acceptance.py"),
+                Path(tmp) / "drydock_acceptance.py",
+            )
             # The Go bridge remains usable from the existing Python AC container.
             shutil.copyfile(
                 get_language_dir("go") / "acceptance" / "drydock_go.py",
@@ -2555,6 +2807,7 @@ def run_programmatic_acceptance(
                         check_id=check.check_id,
                         source=check.source,
                         intent=check.intent,
+                        intent_lines=check.intent_lines,
                         passed=False,
                         return_code=None,
                         stdout=_timeout_output_text(stdout),
@@ -2576,6 +2829,21 @@ def run_programmatic_acceptance(
                 or _malformed_failure(return_code, scrubbed, script.name, build_dir)
                 or _missing_fixture_failure(return_code, scrubbed, check.code, build_dir)
             )
+            native_statuses = re.findall(
+                r'^DRYDOCK_NATIVE_RESULT=\{"status": "([^"\n]+)"\}', stderr, re.MULTILINE
+            )
+            native_failure = next(
+                (status for status in native_statuses if status in {"fail", "execution-error"}),
+                None,
+            ) or next((status for status in native_statuses if status != "pass"), None)
+            if native_failure:
+                return_code = return_code or 1
+                prefix = (
+                    UNVERIFIED_FAILURE_PREFIX
+                    if native_failure in {"skip", "not-run", "unavailable"}
+                    else "native acceptance"
+                )
+                verdict = f"{prefix}: {native_failure}"
             # A malformed snippet, a missing fixture, and an environment fault all mean the
             # same thing: the code under test was never exercised. None is charged to the build.
             skipped = bool(
@@ -2591,6 +2859,7 @@ def run_programmatic_acceptance(
                 check_id=check.check_id,
                 source=check.source,
                 intent=check.intent,
+                intent_lines=check.intent_lines,
                 passed=return_code == 0,
                 return_code=return_code,
                 stdout=stdout,
@@ -2635,6 +2904,7 @@ def observe_programmatic_acceptance(
                 check_id=result.check_id,
                 source=result.source,
                 intent=result.intent,
+                intent_lines=result.intent_lines,
                 passed=result.passed,
                 return_code=result.return_code,
                 stdout=result.stdout,

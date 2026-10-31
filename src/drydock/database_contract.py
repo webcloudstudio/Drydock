@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from drydock.database_row_types import row_class_name, row_field_type
 from drydock.errors import SpecificationError
 
 _SECTION_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
@@ -24,11 +25,15 @@ _OWNER_CELL_RE = re.compile(
     r"(?P<head>^\|\s*Owner\s*\|)(?P<owner>[^|\n]*)(?P<tail>\|)", re.MULTILINE
 )
 _TABLE_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$")
-_INPUT_OUTPUT_RE = re.compile(r"^(Input|Output):\s*(.+?)\s*$", re.MULTILINE)
+#: ``[ \t]`` keeps the DTO name on its own line: a bare ``Output:`` read the next line's
+#: ``| Field | Type |`` header as its name, and every such pattern shared one class (FxRates
+#: ``20261024.070101``).
+_INPUT_OUTPUT_RE = re.compile(r"^(Input|Output):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 _INTERFACE_RE = re.compile(
     r"^\s*-\s+`(?P<id>[A-Z][A-Z0-9-]*-\d{3})`\s+—\s+"
-    r"(?P<access>read-write|read|write)\s*:\s*.*?\s+-\s+supplies:\s*(?P<input>.*?)"
-    r"\s+-\s+returns:\s*(?P<output>.*?)\s*$",
+    r"(?P<access>read-write|read|write)\s*:\s*.*?\s+-\s+"
+    r"(?:supplies:\s*(?P<input>.*?)(?:\s+-\s+returns:\s*(?P<output>.*?))?"
+    r"|returns:\s*(?P<only_output>.*?))\s*$",
     re.MULTILINE | re.IGNORECASE,
 )
 _INTERFACE_BULLET_RE = re.compile(r"^\s*-\s+\S")
@@ -67,12 +72,23 @@ _MIGRATION_STATES = frozenset({"planned", "built", "applied"})
 #: persistence is worse than no check at all.
 #:
 #: The verb is a closed set because the generated persistence layer builds the statement rather
-#: than carrying SQL text. A builder for five shapes is small and testable; one for an open verb
-#: set is a SQL generator, which is the thing this design exists to avoid.
-_REPOSITORY_VERBS = ("get", "list", "create", "update", "delete")
-_REPOSITORY_OPERATION_RE = re.compile(
-    r"^[a-z][a-z0-9_]*\.(?:" + "|".join(_REPOSITORY_VERBS) + r")$"
-)
+#: than carrying SQL text. A builder for six shapes is small and testable; one for an open verb
+#: set is a SQL generator, which is the thing this design exists to avoid. ``upsert`` exists
+#: because "a stored (date, currency) is replaced" is a write by natural key, and composing it
+#: from ``list`` and ``update`` moves a read-modify-write out of the layer that owns writes
+#: (FxRates ``20261023.234755``).
+_REPOSITORY_VERBS = ("get", "list", "create", "update", "upsert", "delete")
+#: ``<table>.<name>``. The name is the method callers use and the contract they depend on; its
+#: ``| Kind |`` is how it runs. A name that is a verb implies its own Kind, so a simple table
+#: needs no Kind row and calls ``db.<table>.get(...)``.
+_REPOSITORY_OPERATION_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+#: The comparisons a Match term may state. Each binds one Input field as a parameter, so a range
+#: is two terms on one column (``date >= start_date``, ``date <= end_date``), never SQL text.
+COMPARISONS = ("=", "<", "<=", ">", ">=")
+#: ``<column> <op> <field>``: the Input field ``field`` compared with ``column``. A bare name is
+#: the Input field compared by equality with the column of its own name.
+_MATCH_TERM_RE = re.compile(r"^([a-z][a-z0-9_]*)\s*(<=|>=|=|<|>)\s*([a-z][a-z0-9_]*)$")
+_ORDER_TERM_RE = re.compile(r"^([a-z][a-z0-9_]*)(?:\s+(asc|desc))?$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,16 @@ class AccessPattern:
     output_name: str
     outputs: tuple[Field, ...]
     operations: tuple[str, ...] = ()
+    match: tuple[str, ...] = ()
+    kind: str = ""
+    #: ``(field, op, column)`` for each Match term written as a comparison; a bare term is absent.
+    compare: tuple[tuple[str, str, str], ...] = ()
+    #: ``(column, "asc" | "desc")`` from ``| Order |``, in sort-key order.
+    order: tuple[tuple[str, str], ...] = ()
+
+    def column_of(self, field: str) -> str:
+        """The column an Input field binds: the one its comparison names, else its own name."""
+        return next((column for name, _, column in self.compare if name == field), field)
 
     @property
     def tables(self) -> frozenset[str]:
@@ -273,13 +299,27 @@ def _table_constraints(
     return tuple(constraints)
 
 
-def sqlite_schema_tables(text: str, *, source: str = "DATABASE.md") -> tuple[SQLiteTable, ...]:
+def _key_count_defect(name: str, keys: Sequence[str], *, source: str) -> str:
+    return (
+        f"{source}: {name} declares {len(keys)} PK columns ({', '.join(keys) or 'none'}). "
+        "Every table declares exactly one PK column, such as `id | INTEGER PK`, so each "
+        "row is read, updated, and deleted by that key; a natural key spanning several "
+        "columns is a `- UNIQUE (a, b)` bullet beside it."
+    )
+
+
+def sqlite_schema_tables(
+    text: str, *, source: str = "DATABASE.md", require_key: bool = True
+) -> tuple[SQLiteTable, ...]:
     """Read Markdown ``## `table_name``` declarations into a safe SQLite schema.
 
     ``DATABASE.md`` is a persistence declaration, not a Python test fixture.  This narrow,
     deterministic reader recognizes its table-heading/field-table form and leaves operation-only
     database contracts alone.  The result is used to prove the declaration can create and open a
     SQLite store before any model is asked to implement an application adapter.
+
+    ``require_key=False`` reads a table whose PK count is wrong instead of refusing it, so
+    :func:`database_contract_defects` can report that fault beside the pattern faults.
     """
     sections = list(_SECTION_RE.finditer(text))
     tables: list[SQLiteTable] = []
@@ -299,6 +339,9 @@ def sqlite_schema_tables(text: str, *, source: str = "DATABASE.md") -> tuple[SQL
                 raise SpecificationError(f"{source}: {name} declares {field.name!r} more than once")
             seen.add(field.name)
             columns.append(_parse_column(field, table=name, source=source))
+        keys = [column.name for column in columns if column.primary_key]
+        if len(keys) != 1 and require_key:
+            raise SpecificationError(_key_count_defect(name, keys, source=source))
         stop = sections[index + 1].start() if index + 1 < len(sections) else len(text)
         tables.append(
             SQLiteTable(
@@ -454,7 +497,12 @@ def derived_indexes(
                 continue
             declared = {column.name for column in table.columns}
             offer(
-                table.name, tuple(field.name for field in pattern.inputs if field.name in declared)
+                table.name,
+                tuple(
+                    column
+                    for column in dict.fromkeys(pattern.column_of(f.name) for f in pattern.inputs)
+                    if column in declared
+                ),
             )
     return tuple(derived)
 
@@ -535,9 +583,26 @@ def database_operation_fingerprints(text: str) -> str:
     """Serialize the public persistence contract for the applied-spec registry.
 
     The serialized value is deliberately token-safe because it lives inside the
-    Manifest's compact ``applied_specs`` registry.  It excludes every private
-    DATABASE section, so a repository/schema/migration edit cannot invalidate a
-    Feature merely by changing DATABASE.md's file digest.
+    Manifest's compact ``applied_specs`` registry. Each fingerprint hashes only what a
+    caller depends on (``_contract_payload``), so a schema, migration, length, or
+    nullability edit cannot invalidate a Feature merely by changing DATABASE.md.
+    """
+    contract = parse_database_contract(text)
+    try:
+        tables = {table.name: table for table in sqlite_schema_tables(text)}
+    except SpecificationError:
+        tables = {}
+    entries: list[str] = []
+    for pattern in contract.patterns:
+        payload = _contract_payload(pattern, tables.get(pattern.operations[0].partition(".")[0]))
+        entries.append(f"{pattern.identifier}:{sha256(payload.encode()).hexdigest()}")
+    return ";".join(entries)
+
+
+def _legacy_operation_fingerprints(text: str) -> str:
+    """The fingerprint Manifests recorded before it hashed caller types only.
+
+    Kept so an unchanged ``DATABASE.md`` under an older Manifest still reads as unchanged.
     """
     contract = parse_database_contract(text)
     entries: list[str] = []
@@ -552,9 +617,25 @@ def database_operation_fingerprints(text: str) -> str:
             *(f"{field.name}:{field.type}:{int(field.required)}" for field in pattern.inputs),
             pattern.output_name,
             *(f"{field.name}:{field.type}" for field in pattern.outputs),
+            *((f"match:{','.join(pattern.match)}",) if pattern.match else ()),
         ))
         entries.append(f"{pattern.identifier}:{sha256(payload.encode()).hexdigest()}")
     return ";".join(entries)
+
+
+def changed_operation_contracts(prior: Mapping[str, str], text: str) -> set[str]:
+    """Access-pattern ids whose caller contract differs from the recorded fingerprints.
+
+    A recorded value equal to either the current or the legacy fingerprint is unchanged, so a
+    Manifest written before the caller-type fingerprint does not mark every operation changed.
+    """
+    current = parse_database_operation_fingerprints(database_operation_fingerprints(text))
+    legacy = parse_database_operation_fingerprints(_legacy_operation_fingerprints(text))
+    return {
+        identifier
+        for identifier in set(prior) | set(current)
+        if prior.get(identifier) not in {current.get(identifier), legacy.get(identifier)}
+    }
 
 
 def parse_database_operation_fingerprints(value: str) -> dict[str, str]:
@@ -593,6 +674,21 @@ def _rows(text: str) -> list[tuple[str, str]]:
     return result
 
 
+def _no_field(name: str) -> bool:
+    """True for a row that says a DTO carries nothing — ``(none)``, ``—`` — rather than a field.
+
+    LLM-authored declarations write a placeholder row under an empty ``Input:``. Read as a field,
+    it became an input named ``(none)`` in the generated repository and an undeclared column to
+    the Go emitter.
+    """
+    stripped = name.strip()
+    return (
+        stripped in {"", "—", "-"}
+        or stripped.casefold() == "none"
+        or (stripped.startswith("(") and stripped.endswith(")"))
+    )
+
+
 def _field_table(text: str, start: int) -> tuple[Field, ...]:
     fields: list[Field] = []
     seen_table = False
@@ -613,6 +709,8 @@ def _field_table(text: str, start: int) -> tuple[Field, ...]:
         if len(cells) < 2:
             continue
         seen_table = True
+        if _no_field(cells[0].strip("`")):
+            continue
         fields.append(
             Field(
                 name=cells[0].strip("`"),
@@ -648,10 +746,35 @@ def _repository_operations(value: str, *, identifier: str, source: str) -> tuple
     if invalid:
         raise SpecificationError(
             f"{source}: {identifier} has invalid repository operation "
-            f"{invalid[0]!r}: it names one declared table and one verb as `<table>.<verb>`, "
-            f"lowercase, where the verb is one of {', '.join(_REPOSITORY_VERBS)}"
+            f"{invalid[0]!r}: it names one declared table and one operation as "
+            "`<table>.<name>`, lowercase snake_case, such as `rates.get` or `rates.replace_rate`"
         )
     return operations
+
+
+def _operation_kind(operation: str, declared: str, *, identifier: str, source: str) -> str:
+    """The Kind an operation runs as: its ``| Kind |`` cell, or its name when that is a verb."""
+    name = operation.partition(".")[2]
+    kind = declared.strip().strip("`").strip().casefold()
+    verbs = ", ".join(_REPOSITORY_VERBS)
+    if kind and kind not in _REPOSITORY_VERBS:
+        raise SpecificationError(
+            f"{source}: {identifier} has invalid Kind {kind!r}; the Kind is one of {verbs}"
+        )
+    if name in _REPOSITORY_VERBS:
+        if kind and kind != name:
+            raise SpecificationError(
+                f"{source}: {identifier} names operation `{operation}` with Kind `{kind}`. A "
+                f"verb name is its own Kind; name the operation for what it does, such as "
+                f"`{operation.partition('.')[0]}.<name>`, or drop the Kind row."
+            )
+        return name
+    if not kind:
+        raise SpecificationError(
+            f"{source}: {identifier} names operation `{operation}`, which is not a verb, so it "
+            f"declares `| Kind | <kind> |`, one of {verbs}"
+        )
+    return kind
 
 
 def table_coverage_defects(
@@ -691,9 +814,26 @@ def _pattern_blocks(text: str, source: str) -> list[tuple[re.Match[str], str]]:
     access_patterns = _section(text, "Access Patterns")
     if not access_patterns.strip():
         raise SpecificationError(f"{source}: missing required ## Access Patterns section")
+    invalid = [
+        heading.group(0).strip()
+        for heading in re.finditer(r"^###[ \t]+[^\n]+", access_patterns, re.MULTILINE)
+        if not _H3_RE.fullmatch(heading.group(0))
+    ]
+    if invalid:
+        raise SpecificationError(
+            f"{source}: invalid access-pattern heading(s): "
+            + "; ".join(f"`{heading}`" for heading in invalid)
+            + ". Each heading is `### FEATURE-DOMAIN-001 — Operation`: the identifier uses "
+            "uppercase letters, digits, and hyphens and ends in a three-digit number; "
+            "the separator is a literal em dash. Correct every invalid heading before retrying."
+        )
     matches = list(_H3_RE.finditer(access_patterns))
     if not matches:
-        raise SpecificationError(f"{source}: ## Access Patterns has no named operation")
+        raise SpecificationError(
+            f"{source}: ## Access Patterns has no named operation: each operation is its own "
+            "`### <FEATURE-DOMAIN-NNN> — <Operation>` section over a `| Field | Value |` table, "
+            "never a row in one table of operations"
+        )
     return [
         (
             match,
@@ -739,14 +879,69 @@ def _parse_access_pattern(match: re.Match[str], block: str, source: str) -> Acce
             "`| Field | Value |` table, write `Input: <DtoName>` and `Output: <DtoName>`, each "
             "followed by a `| Field | Type |` table of the fields it carries"
         )
+    unnamed = [label.title() for label, (name, _) in values.items() if not name]
+    if unnamed:
+        raise SpecificationError(
+            f"{source}: {match.group(1)} names no DTO after "
+            f"{' and '.join(f'`{label}:`' for label in sorted(unnamed))} — write "
+            "`Input: <DtoName>` and `Output: <DtoName>` on one line, each followed by a "
+            "`| Field | Type |` table of the fields it carries"
+        )
+    # FxRates 20261024.162029 wrote `Input: `date: str`, `currency: str``: one DTO name with no
+    # field table, so the pattern declared no fields and every Match field was "not an Input
+    # field" — a defect the model could not see in its own line, repeated for three passes.
+    inline = [label.title() for label, (name, _) in values.items() if ":" in name]
+    if inline:
+        raise SpecificationError(
+            f"{source}: {match.group(1)} lists fields on the "
+            f"{' and '.join(f'`{label}:`' for label in sorted(inline))} line, which takes one "
+            "DTO name, so it declares no fields — write `Input: <DtoName>` and "
+            "`Output: <DtoName>`, each followed by a `| Field | Type |` table with one row per "
+            "field"
+        )
+    declared_match: list[str] = []
+    compare: list[tuple[str, str, str]] = []
+    for item in (part.replace("`", "").strip() for part in metadata.get("match", "").split(",")):
+        if not item or _no_field(item):
+            continue
+        if re.fullmatch(r"[a-z][a-z0-9_]*", item):
+            declared_match.append(item)
+            continue
+        term = _MATCH_TERM_RE.match(item)
+        if term is None:
+            raise SpecificationError(
+                f"{source}: {match.group(1)} Match term `{item}` is neither an Input field nor "
+                f"`<column> <op> <field>` with op one of {', '.join(COMPARISONS)}, such as "
+                "`date >= start_date`."
+            )
+        declared_match.append(term.group(3))
+        compare.append((term.group(3), term.group(2), term.group(1)))
+    order: list[tuple[str, str]] = []
+    for item in (part.replace("`", "").strip() for part in metadata.get("order", "").split(",")):
+        if not item or _no_field(item):
+            continue
+        term = _ORDER_TERM_RE.match(item)
+        if term is None:
+            raise SpecificationError(
+                f"{source}: {match.group(1)} Order term `{item}` is not `<column>`, "
+                "`<column> asc`, or `<column> desc`."
+            )
+        order.append((term.group(1), (term.group(2) or "asc").casefold()))
+    operations = _repository_operations(
+        metadata["repository operation"], identifier=match.group(1), source=source
+    )
     return AccessPattern(
         identifier=match.group(1),
+        match=tuple(declared_match),
+        compare=tuple(compare),
+        order=tuple(order),
+        kind=_operation_kind(
+            operations[0], metadata.get("kind", ""), identifier=match.group(1), source=source
+        ),
         owner=metadata["owner"].strip(),
         access=access,
         repository_operation=metadata["repository operation"].strip("`"),
-        operations=_repository_operations(
-            metadata["repository operation"], identifier=match.group(1), source=source
-        ),
+        operations=operations,
         compatibility=compatibility,
         input_name=values["input"][0],
         inputs=values["input"][1],
@@ -811,12 +1006,12 @@ def _derived_dtos(
 ) -> dict[str, tuple[str, tuple[tuple[str, str, bool], ...]]]:
     """The Input and Output a ``<table>.<verb>`` operation carries, read from the table alone.
 
-    Keyed operations (``get``, ``update``, ``delete``) take the primary key, or every column when
-    the table declares none. ``create`` takes the non-key columns, required where the schema
-    says ``NOT NULL`` with no default. Every verb but ``delete`` returns the row.
+    Keyed operations (``get``, ``update``, ``delete``) take the primary key every table declares.
+    ``create`` takes the non-key columns, required where the schema says ``NOT NULL`` with no
+    default. Every verb but ``delete`` returns the row.
     """
     columns = table.columns
-    keys = tuple(column for column in columns if column.primary_key) or columns
+    keys = tuple(column for column in columns if column.primary_key)
     row = tuple((column.name, column.sql_type, False) for column in columns)
     key = tuple((column.name, column.sql_type, True) for column in keys)
     base = _dto_name(table.name)
@@ -825,6 +1020,15 @@ def _derived_dtos(
     elif verb == "create":
         inputs = (
             f"{base}Create",
+            tuple(
+                (column.name, column.sql_type, column.not_null and column.default is None)
+                for column in columns
+                if not column.primary_key
+            ),
+        )
+    elif verb == "upsert":
+        inputs = (
+            f"{base}Upsert",
             tuple(
                 (column.name, column.sql_type, column.not_null and column.default is None)
                 for column in columns
@@ -877,16 +1081,18 @@ def derive_missing_dtos(text: str, *, source: str = "DATABASE.md") -> tuple[str,
         end = matches[index + 1].start() if index + 1 < len(matches) else len(section)
         block = section[match.start() : end]
         present = {found.group(1) for found in _INPUT_OUTPUT_RE.finditer(block)}
-        operation = (
-            {key.casefold(): value for key, value in _rows(block)}
-            .get("repository operation", "")
-            .strip()
-            .strip("`")
-            .strip()
-        )
-        table_name, _, verb = operation.partition(".")
+        metadata = {key.casefold(): value for key, value in _rows(block)}
+        operation = metadata.get("repository operation", "").strip().strip("`").strip()
+        table_name = operation.partition(".")[0]
+        try:
+            verb = _operation_kind(
+                operation, metadata.get("kind", ""), identifier=match.group(1), source=source
+            )
+        except SpecificationError:
+            verb = ""
         if (
             {"Input", "Output"} <= present
+            or not verb
             or not _REPOSITORY_OPERATION_RE.fullmatch(operation)
             or table_name not in tables
         ):
@@ -936,12 +1142,49 @@ def parse_database_contract(text: str, *, source: str = "DATABASE.md") -> Databa
     return DatabaseContract(tuple(patterns))
 
 
+def output_row_defects(
+    patterns: Iterable[AccessPattern], *, source: str = "DATABASE.md"
+) -> tuple[str, ...]:
+    """Judge shared Output names exactly as the Python emitter materializes them.
+
+    FxRates 20261025.014047 reused Rate for a full row and a delete key projection. The
+    emitter refused it, but admission froze the declaration first. Normalize both names and
+    annotations here so aliases cannot hide conflicts or reject equivalent field types.
+    """
+    declared: dict[str, tuple[tuple[tuple[str, str], ...], AccessPattern]] = {}
+    defects: list[str] = []
+    for pattern in patterns:
+        if not pattern.outputs:
+            continue
+        name = row_class_name(pattern.output_name or f"{pattern.identifier}Row")
+        shape = tuple((field.name, row_field_type(field.type)) for field in pattern.outputs)
+        previous_shape, previous = declared.setdefault(name, (shape, pattern))
+        if previous_shape == shape:
+            continue
+        suggested = _dto_name(pattern.operations[0].replace(".", "_")) + "Output"
+        fields = ", ".join(f"{field}: {kind}" for field, kind in shape)
+        prior_fields = ", ".join(f"{field}: {kind}" for field, kind in previous_shape)
+        defects.append(
+            f"{source}: Conflicting Python row class {name}: {pattern.identifier} "
+            f"(`{pattern.operations[0]}`) declares Output `{pattern.output_name}` "
+            f"({fields}), but {previous.identifier} (`{previous.operations[0]}`) "
+            f"declares ({prior_fields}). One Output type name has one ordered field/type "
+            f"definition. Give this distinct projection an operation-derived name such as "
+            f"`{suggested}`; preserve its fields and all callers' contracts."
+        )
+    return tuple(defects)
+
+
 def database_contract_defects(text: str, *, source: str = "DATABASE.md") -> tuple[str, ...]:
-    """Return every reason :func:`parse_database_contract` would reject ``text``, or ``()``.
+    """Return all parse and generation-contract defects in ``text``, or ``()``.
 
     The parser stops at the first bad pattern. A repair pass handed only that one fixes it and
     returns to find the next, so thirteen incomplete patterns cost thirteen passes against a
-    budget sized for far fewer. Each pattern is judged on its own here.
+    budget sized for far fewer. Each pattern is judged on its own here, and every check runs on
+    every pattern it can judge: a table's wrong PK count, a pattern that does not parse, and a
+    field that does not bind each exclude only what they make unjudgeable. Reported one tier per
+    pass, FxRates ``20261024.143213`` spent its three attempts on three faults batch 1 already
+    held.
     """
     try:
         blocks = _pattern_blocks(text, source)
@@ -949,16 +1192,680 @@ def database_contract_defects(text: str, *, source: str = "DATABASE.md") -> tupl
         return (str(exc),)
     defects: list[str] = []
     ids: list[str] = []
+    patterns: list[AccessPattern] = []
     for match, block in blocks:
         ids.append(match.group(1))
         try:
-            _parse_access_pattern(match, block, source)
+            patterns.append(_parse_access_pattern(match, block, source))
         except SpecificationError as exc:
             defects.append(str(exc))
     duplicates = sorted({ident for ident in ids if ids.count(ident) > 1})
     if duplicates:
         defects.append(f"{source}: duplicate access-pattern identifier(s): {', '.join(duplicates)}")
+    defects.extend(output_row_defects(patterns, source=source))
+    try:
+        tables = sqlite_schema_tables(text, source=source, require_key=False)
+    except SpecificationError:
+        # An unreadable schema is reported by the checks that own it; no field can be judged.
+        return tuple(defects)
+    for table in tables:
+        keys = [column.name for column in table.columns if column.primary_key]
+        if len(keys) != 1:
+            defects.append(_key_count_defect(table.name, keys, source=source))
+    columns_of = {table.name: tuple(column.name for column in table.columns) for table in tables}
+    binding: list[AccessPattern] = []
+    for pattern in patterns:
+        found = _input_column_defects(columns_of, (pattern,), source) + _output_column_defects(
+            columns_of, (pattern,), source
+        )
+        defects.extend(found)
+        if not found:
+            binding.append(pattern)
+    # Shape is judged on fields that bind, so a misnamed column is reported once, not twice.
+    defects.extend(
+        _operation_shape_defects({table.name: table for table in tables}, binding, source)
+    )
     return tuple(defects)
+
+
+def input_column_defects(text: str, *, source: str = "DATABASE.md") -> tuple[str, ...]:
+    """Name every ``Input:`` field that is not a column of the table its operation reaches.
+
+    The generated repository binds each Input field as the column of that name: the predicate of
+    a ``get``, ``list``, or ``delete`` and the values of a ``create`` or ``update``. A field the
+    table does not declare cannot be bound, and SQLite reads a double-quoted unknown identifier as
+    a string literal, so ``"book_id" = ?`` matches nothing and a delete silently removes nothing
+    (ReadingList ``20261022.180908``). An unreadable schema or an undeclared table is reported by
+    the checks that own them.
+    """
+    try:
+        tables = sqlite_schema_tables(text, source=source)
+        contract = parse_database_contract(text, source=source)
+    except SpecificationError:
+        return ()
+    columns_of = {table.name: tuple(column.name for column in table.columns) for table in tables}
+    return _input_column_defects(columns_of, contract.patterns, source)
+
+
+def _input_column_defects(
+    columns_of: Mapping[str, tuple[str, ...]], patterns: Sequence[AccessPattern], source: str
+) -> tuple[str, ...]:
+    defects: list[str] = []
+    for pattern in patterns:
+        for operation in pattern.operations:
+            table = operation.split(".", 1)[0]
+            columns = columns_of.get(table)
+            if columns is None:
+                continue
+            for field in pattern.inputs:
+                column = pattern.column_of(field.name)
+                if column not in columns:
+                    subject = (
+                        f"Input field `{field.name}` is compared with `{column}`, which is not"
+                        if column != field.name
+                        else f"Input field `{field.name}` is not"
+                    )
+                    defects.append(
+                        f"{source}: {pattern.identifier} {subject} a column of `{table}` "
+                        f"({', '.join(columns)}). Each Input field is bound "
+                        "as the column of the same name; name the column it means, or compare "
+                        "an argument with a column in `| Match |`, such as `date >= start_date`."
+                    )
+    return tuple(defects)
+
+
+def output_column_defects(text: str, *, source: str = "DATABASE.md") -> tuple[str, ...]:
+    """Name every ``Output:`` field the generated repository cannot return.
+
+    A ``get``, ``list``, ``create``, or ``update`` returns its Output row built from the table's
+    columns, and a ``list`` returns one such row per record, so a collection field such as
+    ``books: list[Book]`` names no column and builds an empty row (ReadingList
+    ``20261023.200606``). A ``delete`` returns its Output built from the key it was given, so
+    every field must be one of its Input fields.
+    """
+    try:
+        tables = sqlite_schema_tables(text, source=source)
+        contract = parse_database_contract(text, source=source)
+    except SpecificationError:
+        return ()
+    columns_of = {table.name: tuple(column.name for column in table.columns) for table in tables}
+    return _output_column_defects(columns_of, contract.patterns, source)
+
+
+def _output_column_defects(
+    columns_of: Mapping[str, tuple[str, ...]], patterns: Sequence[AccessPattern], source: str
+) -> tuple[str, ...]:
+    defects: list[str] = []
+    for pattern in patterns:
+        for operation in pattern.operations:
+            table, verb = operation.partition(".")[0], pattern.kind
+            columns = columns_of.get(table)
+            if columns is None:
+                continue
+            if verb in ("get", "list", "create", "update", "upsert"):
+                shape = (
+                    "one Output row per record, so the Output names the row's columns, never a "
+                    "collection of rows"
+                    if verb == "list"
+                    else "its Output row read from the table"
+                )
+                for field in pattern.outputs:
+                    if field.name not in columns:
+                        defects.append(
+                            f"{source}: {pattern.identifier} Output field `{field.name}` is not a "
+                            f"column of `{table}` ({', '.join(columns)}). `{operation}` returns "
+                            f"{shape}."
+                        )
+            elif verb == "delete":
+                inputs = tuple(field.name for field in pattern.inputs)
+                for field in pattern.outputs:
+                    if field.name not in inputs:
+                        defects.append(
+                            f"{source}: {pattern.identifier} Output field `{field.name}` is not "
+                            f"an Input field ({', '.join(inputs) or 'none'}). `{operation}` "
+                            "returns its Output built from the key it was given."
+                        )
+    return tuple(defects)
+
+
+@dataclass(frozen=True)
+class ResolvedOperation:
+    """One declared operation with every implicit choice made explicit.
+
+    ``name`` is the method callers use; ``verb`` is its Kind, how it runs. ``match`` is the
+    equality ``WHERE`` of a ``get``, ``update``, ``upsert``, or ``delete``; ``filters`` are the
+    optional filters of a ``list``; ``sets`` are the columns a ``create``, ``update``, or
+    ``upsert`` writes. ``compare`` holds ``(field, op, column)`` for each field of ``match`` or
+    ``filters`` compared by something other than equality with its own column, and ``order`` the
+    ``(column, direction)`` sort keys of a ``list``. ``many`` is decided from the schema, never
+    declared: an equality match covering the primary key or a declared ``UNIQUE`` reaches at most
+    one row.
+    """
+
+    identifier: str
+    table: str
+    verb: str
+    inputs: tuple[str, ...]
+    match: tuple[str, ...]
+    filters: tuple[str, ...]
+    sets: tuple[str, ...]
+    many: bool
+    output_name: str
+    outputs: tuple[str, ...]
+    name: str = ""
+    compare: tuple[tuple[str, str, str], ...] = ()
+    order: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def operation(self) -> str:
+        return f"{self.table}.{self.name or self.verb}"
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        """The Match fields compared by equality: what reads back the one row a write reached."""
+        compared = {field for field, op, _ in self.compare if op != "="}
+        return tuple(field for field in self.match if field not in compared)
+
+    @property
+    def returns_row(self) -> bool:
+        """True when the operation returns its Output row rather than a count or key."""
+        return bool(self.outputs) and not (self.many and self.verb in ("update", "delete"))
+
+
+def unique_keys(table: SQLiteTable) -> tuple[tuple[str, ...], ...]:
+    """Every column set that identifies at most one row: the PK, each UNIQUE column or bullet."""
+    keys = [(column.name,) for column in table.columns if column.primary_key]
+    keys += [(column.name,) for column in table.columns if column.unique and not column.primary_key]
+    keys += [item.columns for item in table.constraints if item.kind == "UNIQUE"]
+    return tuple(keys)
+
+
+def _identifies_one(table: SQLiteTable, match: Collection[str]) -> bool:
+    return bool(match) and any(set(key) <= set(match) for key in unique_keys(table))
+
+
+def _keys_text(table: SQLiteTable) -> str:
+    return ", ".join(
+        "(" + ", ".join(f"`{name}`" for name in key) + ")" for key in unique_keys(table)
+    )
+
+
+def resolve_operation(pattern: AccessPattern, table: SQLiteTable) -> ResolvedOperation:
+    """Make one pattern's match, filters, sets, and cardinality explicit.
+
+    Without a ``| Match |`` row an ``update`` matches the primary key and a ``get`` or ``delete``
+    matches every Input field, which is what the runtime did before ``Match`` existed. ``list``
+    filters on its Input fields and ``create`` matches nothing.
+    """
+    verb = pattern.kind
+    inputs = tuple(field.name for field in pattern.inputs)
+    primary = next((column.name for column in table.columns if column.primary_key), "")
+    if verb in ("list", "create"):
+        match: tuple[str, ...] = ()
+    elif pattern.match:
+        match = pattern.match
+    elif verb == "update":
+        match = (primary,)
+    elif verb in ("get", "delete"):
+        match = inputs
+    else:
+        match = ()
+    filters = inputs if verb == "list" else ()
+    sets = (
+        inputs
+        if verb == "create"
+        else tuple(name for name in inputs if name not in match)
+        if verb in ("update", "upsert")
+        else ()
+    )
+    compared = {field: op for field, op, _ in pattern.compare}
+    equal = [pattern.column_of(field) for field in match if compared.get(field, "=") == "="]
+    many = verb == "list" or (verb in ("update", "delete") and not _identifies_one(table, equal))
+    return ResolvedOperation(
+        identifier=pattern.identifier,
+        table=table.name,
+        verb=verb,
+        inputs=inputs,
+        match=match,
+        filters=filters,
+        sets=sets,
+        many=many,
+        output_name=pattern.output_name,
+        outputs=tuple(field.name for field in pattern.outputs),
+        name=pattern.operations[0].partition(".")[2],
+        compare=pattern.compare,
+        order=pattern.order,
+    )
+
+
+def resolved_operations(text: str, *, source: str = "DATABASE.md") -> tuple[ResolvedOperation, ...]:
+    """Every declared operation on a declared table, resolved; unreadable input yields ``()``."""
+    try:
+        tables = {table.name: table for table in sqlite_schema_tables(text, source=source)}
+        contract = parse_database_contract(text, source=source)
+    except SpecificationError:
+        return ()
+    return tuple(
+        resolve_operation(pattern, tables[name])
+        for pattern in contract.patterns
+        if (name := pattern.operations[0].partition(".")[0]) in tables
+    )
+
+
+def operation_shape_defects(text: str, *, source: str = "DATABASE.md") -> tuple[str, ...]:
+    """Name every operation whose match, writes, or return the runtime cannot honor exactly.
+
+    Each rule removes a guess a builder would otherwise make: which rows a write reaches, whether
+    one row or many come back, and what a call returns. An operation name is a method, so a
+    table grants each name once, and two names that run the same statement are synonyms whose
+    callers would drift apart.
+    """
+    try:
+        tables = {table.name: table for table in sqlite_schema_tables(text, source=source)}
+        contract = parse_database_contract(text, source=source)
+    except SpecificationError:
+        return ()
+    return _operation_shape_defects(tables, contract.patterns, source)
+
+
+def _operation_shape_defects(
+    tables: Mapping[str, SQLiteTable], patterns: Sequence[AccessPattern], source: str
+) -> tuple[str, ...]:
+    defects: list[str] = []
+    seen: dict[str, str] = {}
+    shapes: dict[tuple[object, ...], str] = {}
+    for pattern in patterns:
+        operation = pattern.operations[0]
+        name = operation.partition(".")[0]
+        verb = pattern.kind
+        table = tables.get(name)
+        if table is None:
+            continue
+        ident = pattern.identifier
+        if operation in seen:
+            defects.append(
+                f"{source}: {ident} declares `{operation}`, which {seen[operation]} already "
+                f"declares. An operation name is one method, `db.{operation}(...)`; give this "
+                "one its own name and `| Kind |`, or merge the two patterns."
+            )
+            continue
+        seen[operation] = ident
+        resolved = resolve_operation(pattern, table)
+        shape = (
+            name,
+            verb,
+            resolved.match,
+            resolved.filters,
+            resolved.sets,
+            resolved.outputs,
+            resolved.compare,
+            resolved.order,
+        )
+        if shape in shapes:
+            defects.append(
+                f"{source}: {ident} `{operation}` runs exactly what {shapes[shape]} runs: the "
+                "same Kind, Match, Sets, and Output. One operation serves every caller; cite "
+                f"{shapes[shape]} instead."
+            )
+            continue
+        shapes[shape] = ident
+        if sum(1 for column in table.columns if column.primary_key) != 1:
+            # Names and synonyms hold whatever the key; the rules below read it, and the table's
+            # PK count is reported on its own.
+            continue
+        inputs = set(resolved.inputs)
+        stray = [item for item in pattern.match if item not in inputs]
+        if stray:
+            defects.append(
+                f"{source}: {ident} Match names {', '.join(f'`{item}`' for item in stray)}, "
+                f"which {'is' if len(stray) == 1 else 'are'} not Input fields. Every Match "
+                "field is an Input field the caller supplies."
+            )
+            continue
+        repeated = sorted({item for item in pattern.match if pattern.match.count(item) > 1})
+        if repeated:
+            defects.append(
+                f"{source}: {ident} Match names {', '.join(f'`{item}`' for item in repeated)} "
+                "more than once. Each Input field binds one parameter; a range compares two "
+                "fields with one column, such as `date >= start_date`, `date <= end_date`."
+            )
+            continue
+        columns = {column.name for column in table.columns}
+        if pattern.compare and verb not in ("list", "update", "delete"):
+            defects.append(
+                f"{source}: {ident} `{operation}` is a `{verb}`, which matches each Input field "
+                f"by equality with the column of its own name, so `{_term(pattern.compare[0])}` "
+                "cannot apply. A comparison term belongs to a `list`, `update`, or `delete`."
+            )
+        if pattern.order and verb != "list":
+            defects.append(
+                f"{source}: {ident} `{operation}` is a `{verb}`; only a `list` returns rows in "
+                "an order. Remove the Order row."
+            )
+        unknown = [column for column, _ in pattern.order if column not in columns]
+        if unknown:
+            defects.append(
+                f"{source}: {ident} Order names {', '.join(f'`{item}`' for item in unknown)}, "
+                f"which {'is' if len(unknown) == 1 else 'are'} not a column of `{name}` "
+                f"({', '.join(column.name for column in table.columns)})."
+            )
+        if verb == "create" and pattern.match:
+            defects.append(
+                f"{source}: {ident} `{operation}` inserts one row and declares no Match; remove "
+                "the Match row."
+            )
+        elif verb == "get":
+            if set(resolved.match) != inputs:
+                defects.append(
+                    f"{source}: {ident} `{operation}` reads one row by its Match, so its "
+                    "Input fields are exactly its Match fields."
+                )
+            elif not _identifies_one(table, resolved.match):
+                defects.append(
+                    f"{source}: {ident} `{operation}` matches "
+                    f"({', '.join(resolved.match)}), which identifies no single row of "
+                    f"`{name}`. A get matches a unique key: {_keys_text(table)}. Reading "
+                    "rows by a non-unique field is a `list`."
+                )
+        elif verb in ("update", "upsert"):
+            if verb == "update" and not pattern.match and resolved.match[0] not in inputs:
+                defects.append(
+                    f"{source}: {ident} `{operation}` matches the primary key "
+                    f"`{resolved.match[0]}` by default, which is not an Input field. Add it "
+                    "to the Input, or declare `| Match | <columns> |`."
+                )
+            elif verb == "upsert" and not any(
+                set(key) == set(resolved.match) for key in unique_keys(table)
+            ):
+                defects.append(
+                    f"{source}: {ident} `{operation}` inserts or replaces the row its Match "
+                    f"identifies, so `| Match |` names exactly one unique key of `{name}`: "
+                    f"{_keys_text(table)}."
+                )
+            elif verb == "update" and not resolved.sets:
+                defects.append(
+                    f"{source}: {ident} `{operation}` sets nothing: every Input field is a "
+                    "Match field. Add the columns it writes to the Input."
+                )
+            if verb == "upsert":
+                absent = [
+                    column.name
+                    for column in table.columns
+                    if column.not_null
+                    and column.default is None
+                    and not column.primary_key
+                    and column.name not in inputs
+                ]
+                if absent:
+                    defects.append(
+                        f"{source}: {ident} `{operation}` may insert, so its Input carries "
+                        f"every NOT NULL column without a DEFAULT: missing "
+                        f"{', '.join(f'`{item}`' for item in absent)}."
+                    )
+        elif verb == "delete" and set(resolved.match) != inputs:
+            defects.append(
+                f"{source}: {ident} `{operation}` removes the rows its Match identifies, so "
+                "its Input fields are exactly its Match fields."
+            )
+        if resolved.many and verb in ("update", "delete") and resolved.outputs:
+            defects.append(
+                f"{source}: {ident} `{operation}` matches ({', '.join(resolved.match)}), "
+                f"which is no unique key of `{name}` ({_keys_text(table)}), so it reaches "
+                "many rows and returns their count. Declare its Output with no fields, or "
+                "match a unique key."
+            )
+    return tuple(defects)
+
+
+#: Declared field types as the type a caller holds. Length and nullability are storage facts, so
+#: ``VARCHAR(12)``, ``VARCHAR(40)``, and ``TEXT | None`` are all ``str`` to a caller.
+CALLER_TYPES = {
+    "int": "int",
+    "integer": "int",
+    "int64": "int",
+    "bigint": "int",
+    "smallint": "int",
+    "str": "str",
+    "string": "str",
+    "text": "str",
+    "varchar": "str",
+    "char": "str",
+    "character varying": "str",
+    "date": "str",
+    "timestamp": "str",
+    "uuid": "str",
+    "bool": "bool",
+    "boolean": "bool",
+    "float": "float",
+    "float64": "float",
+    "number": "float",
+    "real": "float",
+    "double precision": "float",
+    "numeric": "float",
+    "decimal": "float",
+    "bytes": "bytes",
+    "any": "object",
+    "object": "object",
+}
+
+
+def caller_type(declared: str) -> str:
+    """The type a caller sees for a declared field: no length, no nullability, no modifiers."""
+    value = declared.strip().casefold()
+    for suffix in (" | none", "| none"):
+        value = value.removesuffix(suffix).strip()
+    base = re.sub(r"\s*\(.*\)$", "", value.split()[0] if value else "")
+    if value.startswith(("double precision", "character varying")):
+        base = " ".join(value.split()[:2])
+    return CALLER_TYPES.get(base, base or "object")
+
+
+def _field_types(fields: Iterable[Field]) -> dict[str, str]:
+    return {field.name: caller_type(field.type) for field in fields}
+
+
+def _quote(name: str) -> str:
+    return f'"{name}"'
+
+
+def _term(comparison: tuple[str, str, str]) -> str:
+    field, op, column = comparison
+    return f"{column} {op} {field}"
+
+
+def _terms(names: Sequence[str], compare: Sequence[tuple[str, str, str]]) -> tuple[str, ...]:
+    """Each field as its Match term: bare under equality with its own column, else compared."""
+    by_field = {item[0]: item for item in compare}
+    return tuple(_term(by_field[name]) if name in by_field else name for name in names)
+
+
+def _where(names: Sequence[str], compare: Sequence[tuple[str, str, str]] = ()) -> str:
+    by_field = {field: (op, column) for field, op, column in compare}
+    terms = [
+        f"{_quote(by_field.get(name, ('=', name))[1])} {by_field.get(name, ('=', name))[0]} ?"
+        for name in names
+    ]
+    return (" WHERE " + " AND ".join(terms)) if terms else ""
+
+
+def _order_by(order: Sequence[tuple[str, str]]) -> str:
+    keys = ", ".join(f"{_quote(column)} {direction.upper()}" for column, direction in order)
+    return f" ORDER BY {keys}" if keys else ""
+
+
+def operation_sql(operation: ResolvedOperation, table: SQLiteTable) -> tuple[str, ...]:
+    """The statements the runtime executes for one operation, in SQLite placeholder form.
+
+    Spelled exactly as the shipped ``Driver`` builds them, so the contract shows what runs; a
+    test holds the two byte-identical. PostgreSQL binds the same positions with its own marker.
+    """
+    columns = [name for name in operation.outputs if name in {c.name for c in table.columns}]
+    selected = ", ".join(_quote(name) for name in (columns or [c.name for c in table.columns]))
+    target = _quote(table.name)
+
+    def select(predicate: Sequence[str], order: Sequence[tuple[str, str]] = ()) -> str:
+        where = _where(predicate, operation.compare)
+        return f"SELECT {selected} FROM {target}{where}{_order_by(order)}"
+
+    def insert(names: Sequence[str]) -> str:
+        marks = ", ".join("?" for _ in names)
+        return f"INSERT INTO {target} ({', '.join(_quote(n) for n in names)}) VALUES ({marks})"
+
+    verb = operation.verb
+    if verb == "get":
+        return (select(operation.match),)
+    if verb == "list":
+        return (select(operation.filters, operation.order),)
+    if verb == "create":
+        primary = next(column.name for column in table.columns if column.primary_key)
+        return (insert(operation.inputs),) + ((select((primary,)),) if operation.outputs else ())
+    if verb == "update":
+        assignments = ", ".join(f"{_quote(name)} = ?" for name in operation.sets)
+        statement = f"UPDATE {target} SET {assignments}{_where(operation.match, operation.compare)}"
+        return (statement,) + ((select(operation.keys),) if operation.returns_row else ())
+    if verb == "upsert":
+        conflict = ", ".join(_quote(name) for name in operation.match)
+        action = (
+            "DO UPDATE SET "
+            + ", ".join(f"{_quote(n)} = excluded.{_quote(n)}" for n in operation.sets)
+            if operation.sets
+            else "DO NOTHING"
+        )
+        statement = f"{insert(operation.inputs)} ON CONFLICT ({conflict}) {action}"
+        return (statement,) + ((select(operation.match),) if operation.outputs else ())
+    return (f"DELETE FROM {target}{_where(operation.match, operation.compare)}",)
+
+
+def _json(fields: Mapping[str, str], optional: Collection[str] = ()) -> str:
+    return (
+        "{"
+        + ", ".join(
+            f'"{name}": "{kind}{"?" if name in optional else ""}"' for name, kind in fields.items()
+        )
+        + "}"
+    )
+
+
+def _output_json(operation: ResolvedOperation, pattern: AccessPattern, table: SQLiteTable) -> str:
+    row = _json(_field_types(pattern.outputs))
+    if operation.verb == "list":
+        return f"[{row}]"
+    if operation.returns_row:
+        return row if operation.verb in ("create", "upsert") else f"{row} | null"
+    if operation.verb == "create":
+        primary = next(column for column in table.columns if column.primary_key)
+        return f'"{caller_type(primary.sql_type)}" (the new key)'
+    return '"int" (rows changed)'
+
+
+def _contract_payload(pattern: AccessPattern, table: SQLiteTable | None) -> str:
+    """What callers depend on, and nothing a storage change can move.
+
+    Name, Kind, Match, cardinality, return shape, and each field's name and caller type. Length,
+    nullability, Required, defaults, indexes, and the SQL are excluded, so widening a column or
+    relaxing NOT NULL rebuilds nothing.
+    """
+    resolved = resolve_operation(pattern, table) if table is not None else None
+    matched: Sequence[str] = resolved.match if resolved else pattern.match
+    if resolved and pattern.compare:
+        # A comparison or an order is caller-visible; a pattern declaring neither hashes as before.
+        matched = _terms(resolved.match or resolved.filters, pattern.compare)
+    order = (
+        ("order:" + ",".join(f"{column} {direction}" for column, direction in pattern.order),)
+        if pattern.order
+        else ()
+    )
+    return "\x1f".join((
+        pattern.operations[0],
+        pattern.kind,
+        "match:" + ",".join(matched),
+        *order,
+        "rows:" + ("" if resolved is None else "many" if resolved.many else "one"),
+        "returns:" + ("" if resolved is None else "row" if resolved.returns_row else "count"),
+        *(f"in:{name}:{kind}" for name, kind in _field_types(pattern.inputs).items()),
+        f"out:{pattern.output_name}",
+        *(f"out:{name}:{kind}" for name, kind in _field_types(pattern.outputs).items()),
+    ))
+
+
+def _cells(values: Iterable[str]) -> str:
+    rendered = ", ".join(f"`{value}`" for value in values)
+    return rendered or "—"
+
+
+_SURFACE_RULES = (
+    "Generated by Drydock from this declaration; it is the complete persistence surface. Each "
+    "operation is a method `db.<table>.<name>(field=value, ...)` (Go: "
+    "`db.<Table>.<Name>(ctx, <Table><Name>Input{...})`) taking exactly its Input fields. Match "
+    "fields are required and compared with their column, joined with AND: a bare field by equality "
+    "with the column of its name, a term `<column> <op> <field>` by `=`, `<`, `<=`, `>`, or `>=`. "
+    "A field marked `?` may be omitted: an omitted `list` filter or bound does not constrain, and "
+    "an `update` sets only the fields supplied. A `list` with an Order returns its rows in that "
+    "order, and in no stated order otherwise. No other operator, no OR, no join, and no SQL "
+    "exists. An operation reaches one row when its equality Match covers a unique key, and many "
+    "rows otherwise. `upsert` "
+    "inserts the row its Match identifies, or replaces that row's Set columns when it exists, in "
+    "one atomic statement. The SQL is what runs, in SQLite form. An operation not listed raises "
+    "`UnknownOperation`; to reach the store differently, declare a pattern in `DATABASE.md`. "
+    "Contract is the operation's fingerprint: it changes only when the call, its Kind, Match, "
+    "rows, or a field's name or caller type changes, never for a length or nullability change."
+)
+
+
+def operation_surface(text: str, *, source: str = "DATABASE.md") -> str:
+    """Render the per-operation contract a builder calls, or ``""`` when none is declared.
+
+    Deterministic, so the compact derivative a builder reads states exactly the call, the JSON
+    it takes and returns, which rows it reaches, and the SQL that runs, rather than leaving a
+    model to summarize it.
+    """
+    try:
+        tables = sqlite_schema_tables(text, source=source)
+        contract = parse_database_contract(text, source=source)
+    except SpecificationError:
+        return ""
+    fingerprints = parse_database_operation_fingerprints(database_operation_fingerprints(text))
+    by_table = {table.name: table for table in tables}
+    patterns = [p for p in contract.patterns if p.operations[0].partition(".")[0] in by_table]
+    if not tables or not patterns:
+        return ""
+    lines = ["## Operation Surface", "", _SURFACE_RULES]
+    for table in tables:
+        mine = [p for p in patterns if p.operations[0].partition(".")[0] == table.name]
+        lines += ["", f"### `{table.name}`", "", f"Unique keys: {_keys_text(table)}"]
+        if not mine:
+            lines += ["", "- No declared operation."]
+            continue
+        for pattern in mine:
+            item = resolve_operation(pattern, table)
+            if item.verb == "list":
+                rows, optional = "0..n", item.filters
+            else:
+                rows = "1" if item.verb in ("create", "upsert") else "0..n" if item.many else "0..1"
+                optional = item.sets if item.verb == "update" else ()
+            sql = "\n".join(f"{statement};" for statement in operation_sql(item, table))
+            lines += [
+                "",
+                f"#### `db.{item.operation}` — {item.identifier}",
+                "",
+                "| Kind | Rows | Match | Sets | Contract |",
+                "|---|---|---|---|---|",
+                f"| {item.verb} | {rows} | {_cells(_terms(item.match or item.filters, item.compare))} | "
+                f"{_cells(item.sets)} | `{fingerprints.get(item.identifier, '')[:12]}` |",
+                "",
+                f"- Input: `{_json(_field_types(pattern.inputs), optional)}`",
+                f"- Output: `{_output_json(item, pattern, table)}`",
+                *(
+                    [f"- Order: {', '.join(f'`{c}` {d}' for c, d in item.order)}"]
+                    if item.order
+                    else []
+                ),
+                "",
+                "```sql",
+                sql,
+                "```",
+            ]
+    return "\n".join(lines) + "\n"
 
 
 def parse_database_interface(text: str, *, source: str = "Blueprint") -> tuple[DatabaseUse, ...]:
@@ -989,8 +1896,8 @@ def parse_database_interface(text: str, *, source: str = "Blueprint") -> tuple[D
             DatabaseUse(
                 identifier=match.group("id"),
                 access=match.group("access").casefold(),
-                supplies=_names(match.group("input")),
-                returns=_names(match.group("output")),
+                supplies=_names(match.group("input") or ""),
+                returns=_names(match.group("output") or match.group("only_output") or ""),
             )
         )
     if declared_none and uses:
@@ -1047,7 +1954,9 @@ def replace_database_interface(text: str, body: str) -> str:
 
 def _names(value: str) -> tuple[str, ...]:
     return tuple(
-        item.strip().strip("`") for item in value.split(",") if item.strip() and item.strip() != "—"
+        name
+        for name in (item.strip().strip("`") for item in value.split(","))
+        if not _no_field(name)
     )
 
 

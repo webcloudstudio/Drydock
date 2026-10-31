@@ -1,8 +1,9 @@
-# DESIGN: drydock analyze
+# MEMORY: drydock analyze
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Read every imported source once and hand the Commander a reviewable decomposition: a story list, Sea Trials, blockers, and questions. |
 | Route | analyze |
 | Modules | `analyze.py`, `sea_trials.py`, `technology_stack.py`, `quarterdeck_state.py` |
 | Prompts | `analyze.md` |
@@ -11,13 +12,23 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Read every imported source once and hand the Commander a reviewable decomposition: a story list,
 Sea Trials, blockers, and questions. Analyze proposes; the Commander ratifies. Nothing the Commander
 has decided may be lost to a rerun, because the Commander reruns Analyze until Quality is `Ready`.
+
+## Guardrails
+
+- None.
+
+## Details
+
+`2026-10-24` · The shared artifact parser treats repeated filenames within one response as
+updates and selects the final body before normal command validation. Earlier drafts cannot
+reject unrelated files; an unclosed final replacement is rejected without restoring the older
+draft. Original execution evidence retains every occurrence. See [plan](plan.md) for the shared
+replacement contract.
 
 ### Syntax
 
@@ -27,6 +38,28 @@ drydock analyze <Target> [--model <model>] [--llm-provider <p>]
 
 ### Rules
 
+`2026-10-24` · **Artifact-format replies use the shared bounded closing-token repair.** An exact
+`=== END ARTIFACT` on the final nonblank line is completed only when one artifact remains open
+and the resulting envelope sequence is unambiguous, as defined in [plan](plan.md). Bodies and
+original execution evidence are preserved; `output_contract.repaired` records the change.
+All analysis admission checks still apply. Cost when broken: an otherwise usable response is
+lost to a missing trailing ` ===`, or ambiguous output is accepted as a complete artifact.
+
+`2026-10-23` · **A stated foundation fact is not a story.** The Story List holds behavior a user
+or caller observes. A language, framework, or database goes to `TECHNOLOGY_STACK.md`, and a
+mandated table, column, or layout is a `COMPASS.md` `## Constraints` bullet. A Sea Trial may check
+it at `score release`. *Broken:* plan cannot place an analyzed story that only a foundation could
+own, because foundational stories carry no `covers:`.
+
+`2026-10-22` · **Structured model calls declare their output format to `llm.run_prompt`.**
+The adapter strips only bounded plain narration around intact artifact envelopes or one complete
+JSON object/array; it also removes a surrounding JSON code fence. It preserves artifact bodies,
+JSON values, and original execution output. The execution record reports removed spans, cleanup
+defects, and the normalized payload hash. Ambiguous output remains unchanged for the command's
+validators and existing bounded recovery; the adapter does not add model calls. Format
+cleanup does not replace the command's schema or semantic checks. *Broken:* wrapper narration
+pollutes an artifact, or broad substring extraction silently hides malformed output.
+
 `2026-06-18` · **A rerun never destroys a Commander answer.** Existing questionnaires are never
 overwritten (identity refreshes from `METADATA.md`); `TECHNOLOGY_STACK.md` and `ANALYZE_COMPASS.md`
 are proposed once; `COMPASS.md` is written only when absent, unpopulated, or pending import;
@@ -34,7 +67,10 @@ Commander story guidance merges over derived; `METADATA.md` backfills only blank
 settled questions re-asked every loop.
 
 `2026-06-16` · **`BLOCKERS.md` exists only when a real blocker does.** Written from a validated
-block, deleted otherwise; an empty block fails closed.
+block, deleted otherwise; an empty block fails closed. `2026-10-24` The module converts the
+model's blockers into the standard file owned by `analyze <Target>` (decision blockers with
+`### Question`), and only prior decision blockers are injected as prior answers
+([process_stops](../topics/process_stops.md)).
 
 `2026-06-22` · **Quality is computed.** `Blocked` if `BLOCKERS.md` was written, `Questions` if any
 questionnaire is open, else `Ready`; the model's line is overwritten.
@@ -57,6 +93,20 @@ supplies filename, category, purpose, and prerequisites; unknowns stay visibly u
 `2026-07-18` · **One output protocol, fixed order:** `ANALYSIS.md`, `SEA_TRIALS.md`, `BLOCKERS.md`,
 `COMPASS.md`, identity questionnaire, stack questionnaire, then other questionnaires lexically.
 A questionnaire never resolves a blocker.
+
+`2026-10-21` · **A reply without artifacts is retried once, with the reason.** A successful reply that holds no artifact delimiter — prose, a question, a refusal — prints
+`[analyze] response without artifacts, retrying once with the reason: "<excerpt>"` and reruns the
+unchanged prompt with an appended `Artifact retry` block that quotes the reply and forbids asking,
+refusing, or explaining; an unattended run states that no Commander is available. A second such reply fails the ordinary parse. Shared mechanism:
+`artifact_blocks.retry_reply_without_artifacts`. *Broken:* LayersTesting `20261021.180733`
+ended at analyze when Haiku asked which output form to use instead of emitting.
+
+`2026-10-21` · **Stray text is discarded, never fatal.** Up to three lines of plain narration
+before, between, or after intact artifact blocks are dropped and printed as `[analyze] stray text
+<where> discarded: "<text>"`. Outside text shaped like content — a heading, list, table, fence,
+JSON, markup, `===`, more than three lines or 500 characters — or beside an orphan close still fails
+the parse. *Broken:* a weak model's one-line preamble fails the run, or a body that lost its opener
+is silently dropped.
 
 ### Mechanism
 
@@ -89,11 +139,11 @@ A questionnaire never resolves a blocker.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

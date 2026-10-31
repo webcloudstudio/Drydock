@@ -2,17 +2,17 @@
 
 Paired with ``drydock plan verify``::
 
-    drydock plan verify <Target> || drydock plan repair <Target>
+    drydock plan verify <Target>
+    # Follow its recovery commands: mechanical repair or source-aware replanning.
 
-Verification is free, so it runs every time; repair costs one model call, so the ``||`` idiom
-pays for it only when verify's exit status says the plan is not fit to build — i.e. only when
-there is a defect. Verify's warnings (advisories) are never sent to repair and never trigger a
-call on their own; repairing an advisory is out of this command's scope.
+Verification reports the applicable recovery scope. Repair makes model calls only for supported
+mechanical faults; source-authoring and graph faults remain unchanged and require replanning.
+Warnings alone never trigger a repair call; repairing an advisory is outside this command's scope.
 
 One call for the whole pass, not one call per file. Every defective criterion across every
-Blueprint file is sent in a single request, each as its own minimal fenced block — nothing else
-about its file, and nothing about any other file. What stays true: one attempt per criterion,
-surgical splice, re-verify before keeping a write.
+Blueprint file is sent in a single request, each as its own minimal fenced block. Citation repair
+also receives referenced source files with line numbers; selection-probe repairs receive the
+implicated staged runner source. What stays true: one attempt per criterion, surgical splice, re-verify before keeping a write.
 
 Scope. This repairs *mechanics*: a criterion that raises before it asserts anything — a missing
 import, an undefined name, a syntax error. It never touches what a criterion asserts. A criterion
@@ -37,25 +37,38 @@ recovery.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Protocol
 
+from drydock import technology_stack
 from drydock.acceptance import (
     ProgrammaticAcceptance,
+    citation_defect,
     parse_programmatic_acceptance,
+    parse_programmatic_acceptance_text,
     regex_defects,
     selection_probe_reason,
+    selector_recognition,
+    split_acceptance_declarations,
     split_fused_acceptance_boundary,
     staged_regex_defects,
     syntax_defect,
     unresolved_globals,
 )
 from drydock.errors import SpecificationError
+from drydock.harness_exits import go_cli_defect
 from drydock.llm import failure_detail, run_prompt
-from drydock.plan_verify import Defect, verify
+from drydock.plan_verify import (
+    CRITERIA_MISSING,
+    OPERATION_UNTESTED,
+    Defect,
+    requires_replanning,
+    verify,
+)
 from drydock.prompt_assembly import (
     PromptAssembly,
     PromptPart,
@@ -67,6 +80,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompts import load_prompt
+from drydock.rigging_contract import selected_contract_sections
 
 PROMPT_NAME = "plan_repair"
 
@@ -149,12 +163,21 @@ def _still_broken(check: ProgrammaticAcceptance, *, source_root: Path) -> str | 
     code = check.code
     if (reason := syntax_defect(code)) is not None:
         return reason
+    if defect := go_cli_defect(
+        code,
+        go=any(
+            Path(name).name == "go.md" for name in technology_stack.stack_files(source_root.parent)
+        ),
+    ):
+        return defect[1]
     if reasons := regex_defects(code):
         return "; ".join(reasons)
     if reasons := staged_regex_defects(code, source_root):
         return "; ".join(reasons)
     if (probe := selection_probe_reason(check, blueprint_dir=source_root)) is not None:
         return probe[1]
+    if (reason := citation_defect(check, source_root)) is not None:
+        return reason
     if names := unresolved_globals(code):
         return "reads undefined global name(s): " + ", ".join(f"`{n}`" for n in sorted(names))
     return None
@@ -188,7 +211,28 @@ def _response_blocks(text: str) -> dict[tuple[str, str], str]:
     result: dict[tuple[str, str], str] = {}
     for match in _BLOCK_RE.finditer(text):
         key = _split_composite(match.group("id"))
-        result[key] = match.group("body")
+        body = match.group("body")
+        # Only unwrap one fence enclosing the complete proof after its declarations.
+        # Embedded fences may be product input inside a Python string and stay verbatim.
+        fenced = re.fullmatch(
+            r"(?P<meta>(?:[ \t]*\n|(?:Intent|Suite|Requires|Sea Trials|Gate|Encoding|Probe|Probe Count|Cite):[^\n]*\n)*)"
+            r"```python[ \t]*\n(?P<code>.*?)\n```[ \t]*\n?",
+            body,
+            re.DOTALL | re.IGNORECASE,
+        )
+        if fenced is not None:
+            candidate = fenced["meta"] + fenced["code"] + "\n"
+            # Reject ambiguous boundaries; never remove fences from a Python literal.
+            try:
+                checks = parse_programmatic_acceptance_text(
+                    "## Programmatic Acceptance\n\n" + _plain_block(key[1], candidate),
+                    source=key[0],
+                )
+            except ValueError:
+                checks = ()
+            if len(checks) == 1 and syntax_defect(checks[0].code) is None:
+                body = candidate
+        result[key] = body
     return result
 
 
@@ -237,11 +281,92 @@ def _defect_part(defect: Defect, body: str) -> PromptPart:
     return part(f"{defect.filename} :: {defect.check_id}", text, kind="defect")
 
 
-def _assemble(body: str, *, jobs: list[tuple[Defect, str]]) -> PromptAssembly:
+def _citation_sources(jobs: list[tuple[Defect, str]], blueprint_dir: Path) -> list[PromptPart]:
+    """Include only cited source files for citation repair, with stable one-based line numbers."""
+    parts: list[PromptPart] = []
+    seen: set[Path] = set()
+    sources = (blueprint_dir / "sources").resolve()
+    for defect, block_body in jobs:
+        if defect.kind != "bad-citation":
+            continue
+        match = re.search(r"^Cite:[ \t]*(sources/[^:\n]+):", block_body, re.MULTILINE)
+        if match is None:
+            continue
+        relative = match[1]
+        path = (blueprint_dir / relative).resolve()
+        if not path.is_relative_to(sources) or path in seen:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        seen.add(path)
+        numbered = "\n".join(f"{index}: {line}" for index, line in enumerate(text.splitlines(), 1))
+        parts.extend(
+            contextual_markdown_parts(
+                relative, numbered, filename=relative, role="numbered source for citation repair"
+            )
+        )
+    return parts
+
+
+def _probe_sources(jobs: list[tuple[Defect, str]], blueprint_dir: Path) -> list[PromptPart]:
+    """Supply each implicated runner once; never inject the corpus or unrelated sources."""
+    parts: list[PromptPart] = []
+    seen: set[str] = set()
+    for defect, block_body in jobs:
+        if defect.kind not in {
+            "missing-selection-probe",
+            "invalid-selection-probe",
+            "probe-failed",
+            "empty-selection",
+        }:
+            continue
+        checks = parse_programmatic_acceptance_text(
+            _plain_block(defect.check_id, block_body), source=defect.filename
+        )
+        if not checks:
+            continue
+        recognized = selector_recognition(checks[0].code, blueprint_dir)
+        if recognized is None or recognized[0] in seen:
+            continue
+        relative = recognized[0]
+        seen.add(relative)
+        parts.extend(
+            contextual_markdown_parts(
+                relative,
+                (blueprint_dir / relative).read_text(encoding="utf-8"),
+                filename=relative,
+                role="staged runner contract for selection probe repair",
+            )
+        )
+    return parts
+
+
+def _contract_parts(jobs: list[tuple[Defect, str]], contracts: list[str]) -> list[PromptPart]:
+    """Give an ``acceptance-store`` repair the in-process fixtures the selected foundations publish.
+
+    Without them the model cannot name ``cli_runner``'s import and answers ``REPAIR_IMPOSSIBLE``
+    (FxRates ``20261024.183153``). Other defect kinds never need them.
+    """
+    if not contracts or not any(defect.kind == "acceptance-store" for defect, _ in jobs):
+        return []
+    text = "## Selected foundation contracts\n\n" + "\n\n".join(c.strip() for c in contracts)
+    return [part("Selected foundation contracts", text + "\n\n", kind="contract")]
+
+
+def _assemble(
+    body: str,
+    *,
+    jobs: list[tuple[Defect, str]],
+    blueprint_dir: Path | None = None,
+    contracts: list[str] | None = None,
+) -> PromptAssembly:
     """Build one repair prompt for every defective criterion across every file, in one call.
 
     Deterministic, so it is unit-testable without a process. Each job carries only its own
-    criterion's AC-block body — never the rest of its file, and never another file's content.
+    criterion's AC-block body; citation defects additionally receive their numbered source files,
+    probe defects their staged runner, and store-isolation defects selected foundation contracts.
     """
     parts: list[PromptPart] = [
         system_preamble_part(),
@@ -259,6 +384,10 @@ def _assemble(body: str, *, jobs: list[tuple[Defect, str]]) -> PromptAssembly:
         ),
     ]
     parts.extend(_defect_part(defect, block_body) for defect, block_body in jobs)
+    if blueprint_dir is not None:
+        parts.extend(_citation_sources(jobs, blueprint_dir))
+        parts.extend(_probe_sources(jobs, blueprint_dir))
+    parts.extend(_contract_parts(jobs, contracts or []))
     parts.append(section_heading_part("# Agent Task"))
     parts.append(part("Prompt body", body + "\n\n", kind="prompt-body"))
     return PromptAssembly(parts=tuple(parts))
@@ -307,6 +436,33 @@ def _assemble_container(
     )
 
 
+def _normalize_probe_command(body: str, check: ProgrammaticAcceptance, source_root: Path) -> str:
+    """Recover a full listing command only when it names the criterion's exact selector."""
+    recognized = selector_recognition(check.code, source_root)
+    if not recognized or not check.probe or check.probe_count != "lines":
+        return body
+    runner, option, value, _ = recognized
+    try:
+        tokens = shlex.split(check.probe)
+    except ValueError:
+        return body
+    if (
+        len(tokens) != 5
+        or Path(tokens[0]).name not in {"python", "python3"}
+        or tokens[1] != runner
+        or tokens[2:4] != [option, value]
+        or not re.fullmatch(r"--[A-Za-z0-9_-]+", tokens[4])
+    ):
+        return body
+    flag = tokens[4]
+    summary = selection_probe_reason(
+        replace(check, probe=flag, probe_count="summary"), blueprint_dir=source_root
+    )
+    mode = "summary" if summary is None or summary[0] == "empty-selection" else "lines"
+    body = re.sub(r"(?m)^([ \t]*Probe:)[^\n]*$", lambda m: f"{m[1]} {flag}", body, count=1)
+    return re.sub(r"(?m)^([ \t]*Probe Count:)[^\n]*$", lambda m: f"{m[1]} {mode}", body, count=1)
+
+
 def _splice_and_revert(
     filename: str,
     path: Path,
@@ -334,6 +490,19 @@ def _splice_and_revert(
         defects, key=lambda d: before.get(d.check_id, (0, 0, ""))[0], reverse=True
     ):
         span = before.get(defect.check_id)
+        key = (filename, defect.check_id)
+        if key in impossible:
+            # The model's stated reason is the evidence; keep it even without a spliceable span.
+            items.append(
+                RepairItem(
+                    filename,
+                    defect.check_id,
+                    "impossible",
+                    span[2] if span is not None else "",
+                    impossible[key] or "cannot run without changing what it asserts",
+                )
+            )
+            continue
         if span is None:
             items.append(
                 RepairItem(
@@ -342,24 +511,74 @@ def _splice_and_revert(
             )
             continue
         start, end, old = span
-        key = (filename, defect.check_id)
-        if key in impossible:
-            items.append(
-                RepairItem(
-                    filename,
-                    defect.check_id,
-                    "impossible",
-                    old,
-                    impossible[key] or "cannot run without changing what it asserts",
-                )
-            )
-            continue
         body = emitted.get(key)
         if body is None:
             items.append(
                 RepairItem(filename, defect.check_id, "not-emitted", old, "no block returned")
             )
             continue
+        if defect.kind in {"missing-selection-probe", "invalid-selection-probe", "probe-failed"}:
+            old_body = _block_bodies(old)[defect.check_id]
+            try:
+                old_check = parse_programmatic_acceptance_text(
+                    _plain_block(defect.check_id, old_body), source=filename
+                )[0]
+                new_check = parse_programmatic_acceptance_text(
+                    _plain_block(defect.check_id, body), source=filename
+                )[0]
+            except (ValueError, IndexError) as exc:
+                items.append(
+                    RepairItem(
+                        filename,
+                        defect.check_id,
+                        "unrepaired",
+                        old,
+                        f"probe repair left the criterion unparseable: {exc}",
+                    )
+                )
+                continue
+            # Accept only declarations; retain the original metadata and proof verbatim.
+            # Model-reprinted Python, formatting and Intent never become authoritative.
+            if not new_check.probe or not new_check.probe_count:
+                items.append(
+                    RepairItem(
+                        filename,
+                        defect.check_id,
+                        "unrepaired",
+                        old,
+                        "probe repair omitted Probe or Probe Count",
+                    )
+                )
+                continue
+            header, proof = split_acceptance_declarations(old_body)
+            header = re.sub(r"(?im)^[ \t]*Probe(?: Count)?:[^\n]*\n?", "", header)
+            body = (
+                header.rstrip("\n")
+                + f"\nProbe: {new_check.probe}"
+                + f"\nProbe Count: {new_check.probe_count}\n"
+                + proof
+            )
+            candidate = replace(old_check, probe=new_check.probe, probe_count=new_check.probe_count)
+            body = _normalize_probe_command(body, candidate, source_root)
+        if defect.kind == "bad-citation":
+            old_body = _block_bodies(old)[defect.check_id]
+            # Citation repair may change the declaration only, never its proof or other metadata.
+            # The declaration is the whole run of consecutive ``Cite:`` lines, so repair may
+            # rewrite, add, or drop ranges within it but never remove it.
+            citation_lines = r"(?im)^[ \t]*Cite:[^\n]*(?:\n[ \t]*Cite:[^\n]*)*"
+            if re.sub(citation_lines, "Cite:", old_body, count=1).strip("\n") != re.sub(
+                citation_lines, "Cite:", body, count=1
+            ).strip("\n"):
+                items.append(
+                    RepairItem(
+                        filename,
+                        defect.check_id,
+                        "unrepaired",
+                        old,
+                        "citation repair changed content other than Cite and was rejected",
+                    )
+                )
+                continue
         text = text[:start] + _plain_block(defect.check_id, body) + text[end:]
         applied.append(defect.check_id)
 
@@ -383,11 +602,15 @@ def _splice_and_revert(
             )
         return items, False
 
+    citation_ids = {defect.check_id for defect in defects if defect.kind == "bad-citation"}
     broken: dict[str, str] = {}
     for check_id in applied:
         check = checks.get(check_id)
         if check is None:
             broken[check_id] = "repair dropped the criterion and was reverted"
+            continue
+        if check_id in citation_ids and not check.cite:
+            broken[check_id] = "citation repair removed the citation and was reverted"
             continue
         if (reason := _still_broken(check, source_root=source_root)) is not None:
             broken[check_id] = reason
@@ -462,6 +685,18 @@ def repair(
     by_file: dict[str, list[Defect]] = {}
     items: list[RepairItem] = []
     for defect in found.defects:
+        if requires_replanning(defect.kind) and not (
+            defect.kind.startswith("database-")
+            or defect.kind in {CRITERIA_MISSING, OPERATION_UNTESTED}
+        ):
+            # Mechanical repair cannot resolve runtime expressions or establish a numeric
+            # oracle. Preserve the proof and report the need for source-based authoring.
+            item = RepairItem(defect.filename, defect.check_id, "unrepaired", "", defect.detail)
+            items.append(item)
+            if on_item is not None:
+                on_item(item)
+            emit(f"  ✗  {item.rendered}")
+            continue
         if defect.kind.startswith("database-"):
             # The persistence declaration is not a criterion; the criterion prompt cannot repair
             # it, and handing it one would rewrite DATABASE.md as an acceptance container. It
@@ -473,6 +708,19 @@ def repair(
                     "unrepaired",
                     "",
                     f"{defect.detail} — persistence is repaired by `drydock plan {target}`",
+                )
+            )
+            continue
+        if defect.kind in (CRITERIA_MISSING, OPERATION_UNTESTED):
+            # Not a criterion to rewrite: there is none. Authoring one needs the story's
+            # behavior, which Plan's artifact repair holds and this prompt does not.
+            items.append(
+                RepairItem(
+                    defect.filename,
+                    "",
+                    "unrepaired",
+                    "",
+                    f"{defect.detail} — criteria are authored by `drydock plan {target}`",
                 )
             )
             continue
@@ -567,6 +815,31 @@ def repair(
             on_item(item)
         emit(f"  ✗  {item.rendered}")
 
+    # A criterion outside the delimited ``=== AC <id> ===`` form has no block to splice into.
+    # Sending it would hand the model an empty body it can only refuse; replanning owns it.
+    for filename in sorted(by_file):
+        bodies = _block_bodies((blueprint_dir / filename).read_text(encoding="utf-8"))
+        addressable = [defect for defect in by_file[filename] if defect.check_id in bodies]
+        for defect in by_file[filename]:
+            if defect.check_id in bodies:
+                continue
+            item = RepairItem(
+                filename,
+                defect.check_id,
+                "unrepaired",
+                "",
+                f"criterion is not in the delimited `=== AC <id> ===` form; "
+                f"run: drydock plan {target}",
+            )
+            items.append(item)
+            if on_item is not None:
+                on_item(item)
+            emit(f"  ✗  {item.rendered}")
+        if addressable:
+            by_file[filename] = addressable
+        else:
+            del by_file[filename]
+
     if by_file:
         originals: dict[str, str] = {}
         jobs: list[tuple[Defect, str]] = []
@@ -575,14 +848,19 @@ def repair(
             originals[filename] = original
             bodies = _block_bodies(original)
             for defect in by_file[filename]:
-                jobs.append((defect, bodies.get(defect.check_id, "")))
+                jobs.append((defect, bodies[defect.check_id]))
 
         emit(
             "repair: "
             + ", ".join(sorted(by_file))
             + f" · {len(jobs)} {'criterion' if len(jobs) == 1 else 'criteria'} · 1 of 1 attempt"
         )
-        assembly = _assemble(prompt.body, jobs=jobs)
+        assembly = _assemble(
+            prompt.body,
+            jobs=jobs,
+            blueprint_dir=blueprint_dir,
+            contracts=selected_contract_sections(technology_stack.stack_files(target_dir)),
+        )
         result = run(
             assembly.rendered_text,
             blueprint_dir,

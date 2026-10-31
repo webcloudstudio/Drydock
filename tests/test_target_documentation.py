@@ -100,9 +100,22 @@ def test_parse_generated_docs_drops_unexpected_file_and_keeps_the_rest():
 def test_parse_generated_docs_rejects_text_outside_blocks():
     with pytest.raises(DrydockError, match="Text appeared outside"):
         parse_generated_docs(
-            "Here are the files.\n" + LLM_OUTPUT,
+            "# Files\n" + LLM_OUTPUT,
             sections=("OVERVIEW", "FEATURES", "SCREENS", "ARCHITECTURE"),
         )
+
+
+def test_parse_generated_docs_discards_and_reports_stray_text():
+    stray = []
+
+    docs = parse_generated_docs(
+        "Here are the files.\n" + LLM_OUTPUT,
+        sections=("OVERVIEW", "FEATURES", "SCREENS", "ARCHITECTURE"),
+        on_stray=stray.append,
+    )
+
+    assert "DOC-OVERVIEW.md" in docs
+    assert [item.text for item in stray] == ["Here are the files."]
 
 
 def test_parse_generated_docs_recovers_missing_final_delimiter():
@@ -183,6 +196,25 @@ def test_generate_documentation_writes_doc_files_and_config(
     assert calls[0][1]["command_name"] == "document generate"
     assert calls[0][1]["target"] == "Demo"
     assert "# MANIFEST: Demo" in calls[0][0][0]
+
+
+def test_generate_documentation_retries_a_reply_without_artifacts(
+    tmp_target_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _make_target(tmp_target_root)
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(tmp_path / "build"))
+    replies = iter([FakeRun(text="Do you want me to write the guides?"), FakeRun()])
+    prompts: list[str] = []
+
+    def fake_runner(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return next(replies)
+
+    result = generate_documentation("Demo", tmp_target_root, runner=fake_runner)
+
+    assert (result.docs_dir / "DOC-OVERVIEW.md").exists()
+    assert len(prompts) == 2
+    assert "Do you want me to write the guides?" in prompts[1]
 
 
 def test_generate_documentation_missing_target_fails(tmp_target_root: Path):

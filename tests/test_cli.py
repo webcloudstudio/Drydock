@@ -232,10 +232,11 @@ def test_failure_renderer_shows_agent_summary_story_acceptance_and_progress():
     assert "Fixed parsing and rendering behavior." in rendered
     assert "inline-suite: 271 passed, 64 failed · change +71 passed, -71 failed" in rendered
     assert "Acceptance checks:" in rendered
-    assert "Assertion" in rendered
-    assert "Code: assert result.returncode == 0" in rendered
-    assert "Process exit code: 1" in rendered
-    assert "Error: AssertionError" in rendered
+    # A failed ``assert`` is an acceptance result, not a crash: no exit code or traceback.
+    assert "AC FAILED  inline-suite  271/335 passed (64 failed)" in rendered
+    assert "Intent: Inline conformance passes." in rendered
+    assert "Process exit code" not in rendered
+    assert "Error: AssertionError" not in rendered
     assert "Recovery" in rendered
     # The plain rebuild continues the build; it is named without the --ungate bypass.
     assert "Run: drydock build commonmark\n" in rendered
@@ -297,10 +298,13 @@ class TestHelpAndVersion:
         _stream_build_summary("  [call 2/4]  kind=repair(1/3)  llm=codex/gpt")
         # Token accounting is written to the execution's .llm.log, never to build progress.
         _stream_build_summary("  tokens: in=1,000 · fresh 100 · cached 900 (90% hit) · out=50")
-        _stream_build_summary("    fixing=block-conformance(240/260)")
         _stream_build_summary("12:00:00  calling codex/gpt …")
         _stream_build_summary("    result=ok  rc=0  execution=exec-1")
-        _stream_build_summary("    acceptance=2/3  failed=block-conformance(240/260)")
+        _stream_build_summary("    status  2/3  block-conformance(240/260 +12)")
+        _stream_build_summary(
+            "    agent reports defective (recorded, not accepted): ac-1 — in X.md"
+        )
+        _stream_build_summary("agent interrupted its own verification (advisory)")
         _stream_build_summary("files: 1 changed — parser.py")
 
         assert capsys.readouterr().out == (
@@ -308,9 +312,9 @@ class TestHelpAndVersion:
             '  story=block-parsing  "Block Parsing"\n'
             '  story=inline-parsing  "Inline Parsing"\n'
             "\n  [call 2/4]  kind=repair(1/3)  llm=codex/gpt\n"
-            "    fixing=block-conformance(240/260)\n"
             "    result=ok  rc=0  execution=exec-1\n"
-            "    acceptance=2/3  failed=block-conformance(240/260)\n"
+            "    status  2/3  block-conformance(240/260 +12)\n"
+            "    agent reports defective (recorded, not accepted): ac-1 — in X.md\n"
         )
 
     def test_compact_elapsed_is_one_space_free_token(self):
@@ -332,13 +336,25 @@ class TestHelpAndVersion:
         """Scoring output omits parsed JSON and provider command evidence."""
         _stream_stdout._at_line_start = True  # type: ignore[attr-defined]
         _stream_status_only('{"dimensions": {"build_quality": 0}}')
+        for fragment in (
+            "-only behaviour that",
+            '-004",\n      "verd',
+            "=0,",
+            '  "verdict": "MET",',
+            '    "evidence": "probe passed"',
+            "\n",
+        ):
+            _stream_status_only(fragment)
         _stream_status_only("  $ /bin/bash -lc 'pytest -q'")
         _stream_status_only("  -> exit 0")
         _stream_status_only("  [running] 30s elapsed, no provider output for 30s")
         _stream_status_only("AUTO-COMPACT: fresh")
+        _stream_status_only("[workspace] unexpected change\n")
+        _stream_status_only("[output] json repaired: code fence\n")
 
         assert capsys.readouterr().out == (
             "  [running] 30s elapsed, no provider output for 30s\nAUTO-COMPACT: fresh\n"
+            "[workspace] unexpected change\n[output] json repaired: code fence\n"
         )
 
     def test_help_shows_copyright(self):
@@ -393,6 +409,11 @@ class TestHelpAndVersion:
         assert "--stage" in out
         assert "--from-step" in out
         assert "Resume" in out or "resume" in out
+
+    def test_uat_accepts_a_plan_override_model(self):
+        parser = _build_parser()
+        ns = parser.parse_args(["uat", "ReadingList", "--plan-override-model", "claude-sonnet-5-5"])
+        assert ns.plan_override_model == "claude-sonnet-5-5"
 
     def test_uat_stage_accepts_verify(self):
         parser = _build_parser()
@@ -1020,6 +1041,13 @@ class TestValidate:
 class TestRiggingCompact:
     """`rigging compact` discovers stale files and writes _compact.md siblings."""
 
+    @pytest.fixture(autouse=True)
+    def _isolate_rigging(self, tmp_path, monkeypatch):
+        rigging = tmp_path / "Rigging"
+        rigging.mkdir()
+        monkeypatch.setattr("drydock.rigging_compact.get_rigging_root", lambda: rigging)
+        return rigging
+
     @staticmethod
     def _fake_run_prompt(monkeypatch, *, ok=True, text="# X — Compact\n\n- must stay\n"):
         from types import SimpleNamespace
@@ -1087,7 +1115,7 @@ class TestRiggingCompact:
         """--all is a standalone Rigging refresh: no <Target>, no Blueprint scan."""
         self._setup_blueprint(tmp_target_root)
         rigging = tmp_path / "Rigging"
-        rigging.mkdir()
+        rigging.mkdir(exist_ok=True)
         (rigging / "RULES.md").write_text("def rule(): ...\n", encoding="utf-8")
         (rigging / "RULES_compact.md").write_text("stale\n", encoding="utf-8")
         monkeypatch.setattr("drydock.rigging_compact.get_rigging_root", lambda: rigging)
@@ -1100,10 +1128,66 @@ class TestRiggingCompact:
         # The Blueprint of an unrelated Target is not touched.
         assert not (tmp_target_root / "Proj" / "blueprint" / "DATABASE_compact.md").exists()
 
-    def test_no_target_and_no_scope_is_usage_error(self, isolated_config):
-        rc, _, err = run_cli("rigging", "compact")
-        assert rc == 2
-        assert "--all" in err and "<Target> is required" in err
+    @pytest.mark.parametrize("scope", ["bare", "target", "all", "include"])
+    def test_always_refreshes_stale_rigging(
+        self, scope, tmp_target_root, isolated_config, monkeypatch, tmp_path, _isolate_rigging
+    ):
+        spec = self._setup_blueprint(tmp_target_root)
+        rigging = _isolate_rigging
+        stack = rigging / "stack"
+        stack.mkdir()
+        source = stack / "sqlite.md"
+        derivative = stack / "sqlite_compact.md"
+        source.write_text("def connect(): ...\n", encoding="utf-8")
+        derivative.write_text("stale\n", encoding="utf-8")
+        os.utime(derivative, (1, 1))
+        fresh = stack / "fresh.md"
+        fresh.write_text("fresh source\n", encoding="utf-8")
+        (stack / "fresh_compact.md").write_text("current\n", encoding="utf-8")
+        os.utime(fresh, (1, 1))
+        (stack / "new.md").write_text("no sibling\n", encoding="utf-8")
+        (stack / "prose.md").write_text("changed prose\n", encoding="utf-8")
+        skip = stack / "prose_compact.skip.md"
+        skip.write_text("old no-surface marker\n", encoding="utf-8")
+        os.utime(skip, (1, 1))
+        cwd = tmp_path / "caller"
+        cwd.mkdir()
+        (cwd / "DATABASE.md").write_text("unrelated\n", encoding="utf-8")
+        monkeypatch.chdir(cwd)
+        self._fake_run_prompt(monkeypatch)
+        extra = cwd / "EXTRA.md"
+        extra.write_text("explicit contract\n", encoding="utf-8")
+        args = {
+            "bare": [],
+            "target": ["Proj"],
+            "all": ["--all"],
+            "include": ["--include-file", str(extra)],
+        }[scope]
+
+        rc, out, err = run_cli("rigging", "compact", *args)
+
+        assert rc == 0, err
+        assert "must stay" in derivative.read_text(encoding="utf-8")
+        assert (stack / "prose_compact.md").is_file()
+        assert (stack / "fresh_compact.md").read_text(encoding="utf-8") == "current\n"
+        assert not (stack / "new_compact.md").exists()
+        assert not (cwd / "DATABASE_compact.md").exists()
+        assert (spec / "DATABASE_compact.md").exists() == (scope == "target")
+        assert (cwd / "EXTRA_compact.md").exists() == (scope == "include")
+
+    def test_can_exclude_shipped_rigging(self, isolated_config, monkeypatch, _isolate_rigging):
+        source = _isolate_rigging / "sqlite.md"
+        source.write_text("changed\n", encoding="utf-8")
+        derivative = _isolate_rigging / "sqlite_compact.md"
+        derivative.write_text("stale\n", encoding="utf-8")
+        os.utime(derivative, (1, 1))
+        self._fake_run_prompt(monkeypatch)
+
+        rc, out, err = run_cli("rigging", "compact", "--exclude-file", str(source))
+
+        assert rc == 0, err
+        assert "Nothing to compact" in out
+        assert derivative.read_text(encoding="utf-8") == "stale\n"
 
 
 class TestAnalyzeCommand:
@@ -1165,6 +1249,36 @@ class TestAnalyzeCommand:
         assert rc == 0, err
         assert seen["Target"] == "Marina"
         assert seen["ungate"] is True
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ("plan", "Marina", "--model", "haiku", "--plan-override-model", "sonnet"),
+            ("plan", "--plan-override-model=sonnet", "Marina"),
+        ],
+    )
+    def test_plan_override_model_replaces_the_model_for_plan(self, monkeypatch, argv):
+        seen = {}
+
+        def fake_plan(plan_args):
+            plan_args.Target = "Marina"
+            seen.update(vars(plan_args))
+            return 0
+
+        monkeypatch.setattr("drydock.cli.cmd_plan", fake_plan)
+        monkeypatch.setattr("drydock.config.record_activity", lambda *args: None)
+        monkeypatch.setenv("DRYDOCK_MODEL", "haiku")
+
+        rc, _out, err = run_cli(*argv)
+
+        assert rc == 0, err
+        assert seen["model"] == "sonnet"
+
+    def test_plan_override_model_is_refused_outside_plan_and_uat(self):
+        rc, _out, err = run_cli("build", "Marina", "--plan-override-model", "sonnet")
+
+        assert rc == 2
+        assert "only to drydock plan, drydock uat, and drydock run builder" in err
 
     def test_plan_and_build_help_describe_override(self):
         for command in ("plan", "build"):
@@ -1253,12 +1367,6 @@ class TestAnalyzeCommand:
         target_dir = tmp_target_root / "Proj"
         (target_dir / "blueprint").mkdir(parents=True)
         blockers_path = target_dir / "BLOCKERS.md"
-        blockers_path.write_text(
-            "# Blockers\n\n"
-            "## blocker-sea-trials: Define project acceptance criteria\n"
-            "SEA_TRIALS.md was not created because analyze could not derive valid criteria.\n",
-            encoding="utf-8",
-        )
         result = SimpleNamespace(
             ok=True,
             target_dir=target_dir,
@@ -1278,7 +1386,18 @@ class TestAnalyzeCommand:
             screen_count=0,
             stack="python",
         )
-        monkeypatch.setattr("drydock.analyze.analyze", lambda *args, **kwargs: result)
+
+        def analyze(*args, **kwargs):
+            # Analyze writes the file during its own run; the gate saw an unblocked Target.
+            blockers_path.write_text(
+                "# Blockers\n\n"
+                "## blocker-sea-trials: Define project acceptance criteria\n"
+                "SEA_TRIALS.md was not created because analyze could not derive valid criteria.\n",
+                encoding="utf-8",
+            )
+            return result
+
+        monkeypatch.setattr("drydock.analyze.analyze", analyze)
 
         rc, out, err = run_cli("analyze", "Proj")
 
@@ -1435,7 +1554,8 @@ class TestLlmOverrideFlags:
         # The failure is up front: no build banner should have printed.
         assert "BUILD COMMAND START" not in out
 
-    def test_plan_passes_cli_overrides(self, tmp_target_root, isolated_config, monkeypatch):
+    @pytest.mark.parametrize("debug", [False, True])
+    def test_plan_passes_cli_overrides(self, tmp_target_root, isolated_config, monkeypatch, debug):
         from types import SimpleNamespace
 
         run_cli("config", "set", "drydock_workspace", str(tmp_target_root.parent))
@@ -1451,6 +1571,8 @@ class TestLlmOverrideFlags:
         def fake_create_plan(blueprint, target, target_directory, **kwargs):
             seen["kwargs"] = kwargs
             kwargs["on_text"]("[plan-score]Topology Created:  True\nBlueprints Created: 5 / 10\n")
+            kwargs["on_text"]("[output] artifacts repaired: FEATURE-X.md: completed close\n")
+            kwargs["on_text"]("raw model body must stay hidden\n")
             return SimpleNamespace(
                 plan=SimpleNamespace(
                     project="Proj",
@@ -1467,7 +1589,10 @@ class TestLlmOverrideFlags:
                 quarterdeck_dir=target_dir / "QuarterDeck",
                 authored_files=(),
                 target_dir=target_dir,
-                warnings=(),
+                warnings=(
+                    "fixture warning remains visible",
+                    "removed acceptance criterion: old-check",
+                ),
                 plan_mode="full-rewrite",
                 conformed_files=(),
             )
@@ -1483,9 +1608,12 @@ class TestLlmOverrideFlags:
             "gpt-5.4",
             "--lineage-model",
             "gpt-5.6-luna",
+            *(["--debug"] if debug else []),
         )
 
         assert rc == 0, err
+        assert out.count("fixture warning remains visible") == 1
+        assert out.count("removed acceptance criterion: old-check") == 1
         assert seen["kwargs"]["llm_provider"] == "codex"
         assert seen["kwargs"]["model"] == "gpt-5.4"
         assert seen["kwargs"]["lineage_model"] == "gpt-5.6-luna"
@@ -1493,12 +1621,56 @@ class TestLlmOverrideFlags:
         assert seen["kwargs"]["on_text"] is not print
         assert "Topology Created:  True" in out
         assert "Blueprints Created: 5 / 10" in out
+        assert "[output] artifacts repaired: FEATURE-X.md: completed close" in out
+        assert "raw model body must stay hidden" not in out
         # Conform pass is on by default and suppressed by --no-conform.
         assert seen["kwargs"]["conform"] is True
 
         rc, out, err = run_cli("plan", "Proj", "--no-conform")
         assert rc == 0, err
         assert seen["kwargs"]["conform"] is False
+
+    @pytest.mark.parametrize("recovery", ["drydock plan repair Proj", "drydock plan Proj"])
+    def test_an_unbuildable_plan_exits_zero_and_preserves_recovery_scope(
+        self, tmp_target_root, isolated_config, monkeypatch, recovery
+    ):
+        # ``plan`` writes, ``plan verify`` judges, ``plan repair`` fixes. FxRates
+        # 20261024.015228 halted on plan's exit 1 before its own repair stage could run.
+        from types import SimpleNamespace
+
+        run_cli("config", "set", "drydock_workspace", str(tmp_target_root.parent))
+        target_dir = tmp_target_root / "Proj"
+        (target_dir / "blueprint" / "sources").mkdir(parents=True)
+        (target_dir / "ANALYSIS.md").write_text(
+            "# Blueprint Analysis: Proj\n\nQuality: Questions\n\n## Story List\n\nProject type: `cli`\n",
+            encoding="utf-8",
+        )
+
+        def fake_create_plan(blueprint, target, target_directory, **kwargs):
+            return SimpleNamespace(
+                plan=SimpleNamespace(
+                    project="Proj", path=target_dir / "MANIFEST.md", state="draft", blocks=[]
+                ),
+                quarterdeck_dir=target_dir / "QuarterDeck",
+                authored_files=(),
+                target_dir=target_dir,
+                warnings=(),
+                plan_mode="full-rewrite",
+                conformed_files=(),
+                unbuildable=f"plan verify: Proj\n  1 criteria cannot run as written\n  Run: {recovery}\n",
+            )
+
+        monkeypatch.setattr("drydock.planning_session.create_plan", fake_create_plan)
+
+        rc, out, err = run_cli("plan", "Proj")
+
+        assert rc == 0, err
+        assert "Plan written but not buildable" in out
+        assert "1 criteria cannot run as written" in out
+        assert f"Run: {recovery}" in out
+        assert "|| drydock plan repair" not in out
+        if recovery == "drydock plan Proj":
+            assert "drydock plan repair Proj" not in out
 
     def test_plan_rejects_a_cross_provider_lineage_model(self):
         rc, _out, err = run_cli(
@@ -1565,6 +1737,19 @@ class TestLlmOverrideFlags:
         assert "exec-456" in out
 
 
+def _built(text: str, built: str) -> str:
+    """A Blueprint whose one criterion passes once its step has written ``built``.
+
+    Build refuses a story whose Blueprint carries no criterion.
+    """
+    check = built.removesuffix(".txt") + "-built"
+    return (
+        f"{text}\n## Programmatic Acceptance\n\n=== AC {check} ===\n"
+        "Intent: The step wrote its output.\n\n"
+        f"from pathlib import Path\n\nassert Path({built!r}).is_file()\n=== END AC {check} ===\n"
+    )
+
+
 class TestPlanInspection:
     @pytest.fixture(autouse=True)
     def _guardrail_is_not_the_subject_of_plan_inspection(self, monkeypatch):
@@ -1608,6 +1793,9 @@ state: pending
     def _setup(self, tmp_target_root, monkeypatch):
         target = tmp_target_root / "ExampleTarget"
         target.mkdir()
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(self.PLAN, encoding="utf-8")
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
@@ -1637,6 +1825,9 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         target.mkdir()
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: approved\nblocks: 1\n\n"
             "## story 1: Foundation\nid: foundation\ntype: foundational\nphase: 1\n"
@@ -1663,13 +1854,18 @@ state: pending
         monkeypatch.setenv("DRYDOCK_TEST_COMMAND_LOGGING", "1")
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -1720,13 +1916,18 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "state: closed/failed\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         rc, out, err = run_cli(
@@ -1748,13 +1949,18 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -1786,6 +1992,9 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## feature 1: Catalog\nid: feature-catalog\nsummary: Catalog block.\n"
@@ -1796,19 +2005,19 @@ state: pending
             "implements: SERVICE.md\ninstructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
-        (target / "blueprint" / "SERVICE.md").write_text("Svc.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
+        (target / "blueprint" / "SERVICE.md").write_text(
+            _built("Svc.\n", "service.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
             return SimpleNamespace(
-                ok=True,
-                text=(
-                    "RESULT: FAILURE\n"
-                    "FAILURE_SUMMARY: Full conformance requirement not met.\n"
-                    "FAILURE_DETAIL: The backend diverges from the spec.\n"
-                ),
-                stderr="",
+                ok=False,
+                text="Build agent process terminated unexpectedly.",
+                stderr="Build agent process terminated unexpectedly.",
                 execution_id="exec-fake",
             )
 
@@ -1820,8 +2029,8 @@ state: pending
         # Both stories are accounted for, but the failure block renders once per execution.
         assert out.count("BUILD FAILED: ExampleTarget") == 1
         assert "(1 step)" in out
-        assert "  FAILED  feature=feature-catalog  state=closed/failed  execution=exec-fake" in out
-        assert "The backend diverges from the spec." in out
+        assert "  FAILED  feature=feature-catalog  execution=exec-fake" in out
+        assert "Build agent process terminated unexpectedly." in out
         assert "Story recovery (dependency order)" in out
         assert "drydock build ExampleTarget --story foundation --repair-attempts 6" in out
         assert "drydock build ExampleTarget --story service --repair-attempts 6" in out
@@ -1836,31 +2045,32 @@ state: pending
         reset_diagnosis_guard()
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _build(*a, **k):
             return SimpleNamespace(
-                ok=True,
-                text=(
-                    "RESULT: FAILURE\n"
-                    "FAILURE_SUMMARY: Full conformance requirement not met.\n"
-                    "FAILURE_DETAIL: The backend diverges from the spec.\n"
-                ),
-                stderr="",
+                ok=False,
+                text="Build agent process terminated unexpectedly.",
+                stderr="Build agent process terminated unexpectedly.",
                 execution_id="exec-fake",
             )
 
         def _diagnose(*a, **k):
             return SimpleNamespace(
                 ok=True,
-                text="CAUSE: the build wrapped a library instead of writing the parser.\n"
+                text="CAUSE: the build agent process terminated unexpectedly.\n"
                 "DO: rerun drydock build ExampleTarget",
                 execution_id="exec-diag",
             )
@@ -1872,7 +2082,7 @@ state: pending
 
         assert rc == 1
         assert "A MAJOR ERROR HAS OCCURRED" in err
-        diagnosis = "CAUSE: the build wrapped a library instead of writing the parser."
+        diagnosis = "CAUSE: the build agent process terminated unexpectedly."
         assert diagnosis in (target / "ERRORS.md").read_text(encoding="utf-8")
         evidence = (target / "evidence" / "foundation.md").read_text(encoding="utf-8")
         assert "## Diagnosis" in evidence
@@ -1884,6 +2094,9 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         manifest = (
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
@@ -1891,7 +2104,9 @@ state: pending
         )
         (target / "MANIFEST.md").write_text(manifest, encoding="utf-8")
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -1935,6 +2150,9 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
@@ -1942,7 +2160,9 @@ state: pending
             encoding="utf-8",
         )
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         config_set("llm_provider", "codex")
         config_set("drydock_model", "gpt-5.4")
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
@@ -1969,6 +2189,9 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
@@ -1976,7 +2199,9 @@ state: pending
             encoding="utf-8",
         )
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         rc, out, err = run_cli(
@@ -2002,13 +2227,18 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: closed/verified\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -2022,6 +2252,9 @@ state: pending
             )
 
         monkeypatch.setattr("drydock.build_run.run_prompt", _run)
+        monkeypatch.setattr(
+            "drydock.status.execution_state", lambda _dir: ("complete", "1 block verified")
+        )
 
         rc, out, err = run_cli(
             "build",
@@ -2039,6 +2272,8 @@ state: pending
         assert "  DONE  story=foundation  state=closed/verified  execution=exec-fake" in out
         assert "foundation" in out
         assert "result: 1 built, 0 failed" in out
+        assert "╭─ BUILD COMPLETE: ExampleTarget " in out and "1 built this run" in out
+        assert "\x1b[" not in out
 
     def test_build_reset_resets_whole_project_then_builds_frontier(
         self, tmp_path, tmp_target_root, isolated_config, monkeypatch
@@ -2047,6 +2282,9 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## feature 1: Core\nid: core\nfinding: failed group\nstate: closed/failed\n\n"
@@ -2058,7 +2296,9 @@ state: pending
             encoding="utf-8",
         )
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -2083,7 +2323,7 @@ state: pending
 
         assert rc == 0, err
         assert "reset: entire project (all blocks + build directory)" in out
-        assert "  DONE  feature=core  state=closed/verified  execution=exec-fake" in out
+        assert "  DONE  feature=core  execution=exec-fake" in out
         text = (target / "MANIFEST.md").read_text(encoding="utf-8")
         assert "finding: failed" not in text
         assert "state: closed/failed" not in text
@@ -2093,13 +2333,18 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         rc, _out, err = run_cli(
@@ -2113,13 +2358,18 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
             "instructions: |\n  Build it.\nstate: pending\n",
             encoding="utf-8",
         )
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         rc, _out, err = run_cli("build", "ExampleTarget", "--continue", "--reset")
@@ -2133,6 +2383,9 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## story 1: Foundation\nid: foundation\nimplements: DATABASE.md\n"
@@ -2140,7 +2393,9 @@ state: pending
             encoding="utf-8",
         )
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "DATABASE.md").write_text("DB.\n", encoding="utf-8")
+        (target / "blueprint" / "DATABASE.md").write_text(
+            _built("DB.\n", "foundation.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
 
         def _run(*a, **k):
@@ -2168,6 +2423,9 @@ state: pending
 
         target = tmp_target_root / "ExampleTarget"
         (target / "blueprint").mkdir(parents=True)
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         (target / "MANIFEST.md").write_text(
             "# MANIFEST: ExampleTarget\nstate: draft\n\n"
             "## feature 1: Screen Setup\nid: screen-setup\nsummary: Screen.\nstate: pending\n\n"
@@ -2181,8 +2439,12 @@ state: pending
             encoding="utf-8",
         )
         (target / "COMPASS.md").write_text("Compass.\n", encoding="utf-8")
-        (target / "blueprint" / "SCREEN-SETUP.md").write_text("Screen.\n", encoding="utf-8")
-        (target / "blueprint" / "FEATURE-CORE.md").write_text("Core.\n", encoding="utf-8")
+        (target / "blueprint" / "SCREEN-SETUP.md").write_text(
+            _built("Screen.\n", "screen.txt"), encoding="utf-8"
+        )
+        (target / "blueprint" / "FEATURE-CORE.md").write_text(
+            _built("Core.\n", "core.txt"), encoding="utf-8"
+        )
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_target_root.parent))
         calls = iter(("core", "screen"))
 
@@ -2209,7 +2471,7 @@ state: pending
 
         assert rc == 0, out + err
         assert "optimize build blocks: updated MANIFEST.md" in out
-        assert "  DONE  feature=feature-core  state=closed/verified  execution=exec-fake" in out
+        assert "  DONE  feature=feature-core  execution=exec-fake" in out
         text = (target / "MANIFEST.md").read_text(encoding="utf-8")
         assert text.index("id: feature-core") < text.index("id: screen-setup")
 
@@ -2218,6 +2480,9 @@ state: pending
     ):
         target = tmp_target_root / "ExampleTarget"
         target.mkdir()
+        from drydock.technology_stack import StackEntry, write
+
+        write(target, [StackEntry("Python", "python.md")], approved="2026-10-19")
         manifest = self.PLAN.replace(
             "id: import-documents\ndepends: foundation\nstate: pending",
             "id: import-documents\ndepends: awaiting-checks\nstate: pending",
@@ -2253,7 +2518,10 @@ class TestPlanningSession:
         "# FEATURE: Status\n\n"
         "| Field | Value |\n|---|---|\n| Version | 20260616 V1 |\n"
         "| Description | Status command. |\n| Phase | 1 |\n\n"
-        "## Programmatic Acceptance\n\n- None.\n\n## User Acceptance\n\n"
+        "## Programmatic Acceptance\n\n=== AC status-runs ===\n"
+        "Intent: The status payload serializes.\n\nimport json\n\n"
+        'assert json.loads(json.dumps({"state": "ok"}))["state"]\n'
+        "=== END AC status-runs ===\n\n## User Acceptance\n\n"
         "- Status command exits successfully.\n\n"
         "## Guardrails\n\n- None.\n\n## Questions\n\n- None.\n"
         "=== END FEATURE-Status.md ===\n"
@@ -2301,6 +2569,13 @@ class TestPlanningSession:
         )
         self._patch_runner(monkeypatch)
 
+        from drydock.technology_stack import StackEntry, write
+
+        write(
+            tmp_target_root / "ExampleTarget",
+            [StackEntry("Python", "python.md")],
+            approved="2026-10-19",
+        )
         rc, out, err = run_cli("plan", "ExampleTarget")
         assert rc == 0, err
         assert "Plan state:" not in out
@@ -2354,6 +2629,13 @@ class TestPlanningSession:
         )
         self._patch_runner(monkeypatch, bad_manifest)
 
+        from drydock.technology_stack import StackEntry, write
+
+        write(
+            tmp_target_root / "ExampleTarget",
+            [StackEntry("Python", "python.md")],
+            approved="2026-10-19",
+        )
         rc, out, err = run_cli("plan", "ExampleTarget")
 
         assert rc == 1
@@ -2730,8 +3012,8 @@ class TestRefit:
         assert plan.node("home").block == 1
         assert [plan.node(f"screen-home-refit-{number:03d}").block for number in (1, 2, 3)] == [
             2,
-            2,
-            2,
+            3,
+            4,
         ]
 
 
@@ -3459,6 +3741,41 @@ class TestStatus:
         self._setup(tmp_target_root, monkeypatch)
         rc, out, err = run_cli("status", "TestTarget", "--check", "--ready")
         assert rc == 2
+
+
+def test_plan_import_precheck_reports_failure_without_diagnostic_model(
+    isolated_config, tmp_target_root, monkeypatch
+):
+    from drydock import cli
+    from drydock.errors import ErrorRecord, RecordedError
+
+    def fail_precheck(*args, **kwargs):
+        raise RecordedError(
+            ErrorRecord(
+                command="plan",
+                phase="import precheck",
+                timestamp="t",
+                classification="internal planning import failed",
+                detail="ImportError: cannot import name 'transport_conflicts'",
+                recovery="Verify planner imports, then start a fresh process: drydock plan Example",
+            )
+        )
+
+    def forbidden_diagnosis(*args, **kwargs):
+        pytest.fail("an import precheck failure must not request model diagnosis")
+
+    monkeypatch.setattr(cli, "_dispatch", fail_precheck)
+    monkeypatch.setattr(cli, "_process_stop_gate", lambda args: True)
+    monkeypatch.setattr(cli, "_prepare_target_repository", lambda args: None)
+    monkeypatch.setattr(cli, "_standoff_diagnosis", forbidden_diagnosis)
+
+    rc, out, err = run_cli("plan", "Example")
+
+    assert rc == 1
+    assert "PRECHECK FAILURE  ·  plan  ·  internal planning import failed" in err
+    assert "POST-LLM FAILURE" not in err
+    assert "transport_conflicts" in err
+    assert "fresh process" in err
 
 
 def test_render_recorded_error_keeps_indented_code_lines_intact():
@@ -4217,3 +4534,71 @@ class TestConfigCalibrate:
         rc, out, _err = run_cli("config", "calibrate")
         assert rc == 0
         assert "No measured value differs" in out
+
+
+def test_failure_renderer_uses_block_checks_and_retained_dispute():
+    from dataclasses import replace
+
+    owned = AcceptanceRunResult(
+        check_id="command-options",
+        source="FEATURE-Command.md",
+        intent="Options work.",
+        passed=True,
+        return_code=0,
+        stdout="",
+        stderr="",
+    )
+    failed = replace(
+        owned,
+        check_id="summary-empty",
+        source="FEATURE-Summary.md",
+        passed=False,
+        return_code=1,
+        stderr="PermissionError: package directory\n",
+    )
+    baseline = replace(owned, passed=False, return_code=1)
+    step = BuildStepResult(
+        block_id="command",
+        name="Command",
+        block_type="story",
+        status="failed",
+        state="closed/failed",
+        story_points=1,
+        container_block_id="service",
+        container_name="Service",
+        error="programmatic acceptance failed: summary-empty",
+        acceptance=(owned, failed),
+        owned_acceptance=(owned,),
+        pre_acceptance=(baseline, failed),
+        owned_pre_acceptance=(baseline,),
+        reported_defective_acceptance=("summary-empty",),
+    )
+    rendered = _render_build_failures("Demo", [step], hint="rerun unchanged")
+    assert "acceptance: 1/2 passing · baseline 0/2 · improved" in rendered
+    assert "acceptance: 1/1" not in rendered
+    assert "Acceptance: summary-empty" in rendered
+    assert "Run: drydock plan verify Demo" in rendered
+    assert "Run: drydock plan repair Demo" in rendered
+    assert "claim is unverified" in rendered
+    assert "Run: drydock build Demo" not in rendered
+    assert "rerun unchanged" not in rendered
+
+
+def test_failure_exception_names_a_class_not_ending_in_error():
+    """FxRates 20261024.145257 printed `(exception not captured)` over an UnknownOperation."""
+    from types import SimpleNamespace
+
+    from drydock.cli import _failure_exception
+
+    stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "rates-upsert.py", line 9, in <module>\n'
+        "    first = db.rates.get(date=date, currency=currency)\n"
+        "persistence.db.UnknownOperation: rates declares no 'get' operation. Declared: upsert.\n"
+    )
+
+    assert _failure_exception(SimpleNamespace(stderr=stderr)) == (
+        "persistence.db.UnknownOperation: rates declares no 'get' operation. Declared: upsert."
+    )
+    assert _failure_exception(SimpleNamespace(stderr="ValueError: bad\n")) == "ValueError: bad"
+    assert _failure_exception(SimpleNamespace(stderr="")) == "(exception not captured)"

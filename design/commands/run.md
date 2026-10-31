@@ -1,35 +1,57 @@
-# DESIGN: drydock run
+# MEMORY: drydock run
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Start a Drydock service. |
 | Route | run |
-| Modules | `quarterdeck_run.py`, `quarterdeck_state.py`, `standard_artifacts.py`, `manifest_edit.py`, `QuarterDeck/app.py` |
+| Modules | `quarterdeck_run.py`, `quarterdeck_state.py`, `standard_artifacts.py`, `manifest_edit.py`, `QuarterDeck/app.py`, `lifecycle.py` |
 | Prompts | — |
-| Tests | `tests/test_quarterdeck*.py`, `tests/test_manifest_edit.py` |
-| Topics | — |
+| Tests | `tests/test_quarterdeck*.py`, `tests/test_manifest_edit.py`, `tests/test_lifecycle.py` |
+| Topics | [process_stops](../topics/process_stops.md), [lifecycle](../topics/lifecycle.md) |
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Start a Drydock service. The one service is the QuarterDeck: the web console where the
 Commander reads analysis, answers questionnaires, edits Compass files, and reviews or regroups the
 Manifest, and where agents put anything that needs a human. `QuarterDeck/README.md` documents the
 page types and `console.yaml`.
 
+## Guardrails
+
+- None.
+
+## Details
+
 ### Syntax
 
 ```text
 drydock run quarterdeck [<Target>] [--host <host>] [--port <port>]
+drydock run builder <Target> [--infile [<format>=]<file>]... [--indir [<format>=]<dir>]...
+        [--max-build-passes <n>] [--repair-attempts <n>] [--diagnose-attempts <n>]
+        [--repair-stall-limit <n>] [--capture-output-limit <MB>] [--sandbox-mem-limit <MB>]
+        [--plan-override-model <model>] [--model <model>]
 ```
 
 `<Target>` defaults to the most recently updated Target; `--port` defaults to `quarterdeck_port`
 config or `8080`; `--host` to `127.0.0.1`.
 
 ### Rules
+
+`2026-10-25` · **`run builder` starts or continues one Target through to a complete build.** It
+runs the [lifecycle](../topics/lifecycle.md) in place, with the UAT step console, and ends in a
+box: `BUILD COMPLETE` (exit 0), `BUILD INCOMPLETE`, `BUILD STOPPED`, or `BLOCKED` (exit 1), or
+`NO SOURCES` (exit 2). `--infile` (default format `auto`) and `--indir` (default `markdown`)
+repeat, accept a `<format>=` prefix (`compass=INTENT.md`), run in command-line order as one
+`drydock import` each, and apply only while the Target has no imported sources. A bad path is a
+usage error. `--diagnose-attempts` defaults to 3. `drydock_runner.sh` is a deprecated shim that
+forwards `<target> <model>`; `drydock_build_loop.sh` is removed, and `DRYDOCK_RUNNER_MAX_BUILDS`
+is no longer read. `Import_Marina.sh` is the import-list form: it builds `--infile` arguments and
+execs `drydock run builder Marina "$@"`. Cost when broken: two workflows that drift apart.
+
+`2026-10-19` · QuarterDeck renders max-one Rigging types as radios, including None for optional types, and excludes them from table choices. Draft saves return and display shared validation errors. Language or database changes clear approval; approval rejects invalid selections. Breaking this rule approves an incoherent stack.
 
 `2026-07-03` · **QuarterDeck owns no project state and makes no decisions.** It renders the plain
 files named in `console.yaml` and persists only into them: questionnaire answers, edited document
@@ -61,7 +83,7 @@ prompt in the running model's tokens (see [build](build.md)); shared context rec
 so the group header reads "Combined Story Points". Cost when broken: a group appears to cost the
 sum of its steps.
 
-`2026-10-18` · The technology selector uses database-engine checkboxes and language radios without a None choice. Approval refuses a missing language. Cost when broken: the selected stack and generated runtime disagree.
+`2026-10-18` · The technology selector uses database and language radios; optional database selection includes None. Approval refuses a missing language. Cost when broken: the selected stack and generated runtime disagree.
 
 ### Mechanism
 
@@ -86,11 +108,11 @@ sum of its steps.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

@@ -2044,7 +2044,7 @@ def test_technology_stack_offers_each_foundation_kind_once_in_build_order(tmp_pa
 
     assert order == sorted(order)
     assert rendered.count("class='ts-foundation'") == 4
-    assert "type='checkbox' name='ts-foundation-database'" in rendered
+    assert "type='radio' name='ts-foundation-database'" in rendered
 
 
 def test_technology_stack_preselects_the_default_for_an_undecided_target(tmp_path, monkeypatch):
@@ -2135,7 +2135,8 @@ def test_technology_stack_writeback_persists_rows_and_drops_empty_ones(tmp_path,
         None,
     )
 
-    assert result == {"ok": True, "item_id": "technology_stack", "rows": 2}
+    assert result["ok"] is True and result["rows"] == 2
+    assert result["errors"]
     assert technology_stack.load(tmp_path) == [
         technology_stack.StackEntry("FastAPI", "fastapi.md", "Served by uvicorn"),
         technology_stack.StackEntry("marina-library", None, ""),
@@ -2285,7 +2286,7 @@ def test_technology_stack_refuses_a_database_in_a_language_with_no_adapter(tmp_p
         quarterdeck.api_approve_item("technology_stack", None)
 
     assert exc.value.status_code == 400
-    assert "no persistence adapter for rust" in str(exc.value.detail)
+    assert "language" in str(exc.value.detail)
 
 
 def test_technology_stack_approves_a_python_database_without_an_orm_selection(
@@ -2478,7 +2479,7 @@ def test_technology_stack_labels_the_columns_and_shows_the_tier_chain(tmp_path, 
         assert f"Tier {number} · {name}" in rendered
 
 
-def test_technology_approval_requires_language_and_accepts_multiple_engines(tmp_path, monkeypatch):
+def test_technology_approval_requires_language_and_refuses_two_databases(tmp_path, monkeypatch):
     import pytest
 
     from drydock import technology_stack
@@ -2492,8 +2493,113 @@ def test_technology_approval_requires_language_and_accepts_multiple_engines(tmp_
         technology_stack.StackEntry("PostgreSQL", "postgres.md"),
     ]
     technology_stack.write(tmp_path, engines)
-    with pytest.raises(quarterdeck.HTTPException, match="exactly one language"):
+    with pytest.raises(quarterdeck.HTTPException, match="language: 0 selected"):
         quarterdeck.api_approve_item("technology_stack", None)
     technology_stack.write(tmp_path, [technology_stack.StackEntry("Go", "go.md"), *engines])
+    with pytest.raises(quarterdeck.HTTPException, match="database: 2 selected"):
+        quarterdeck.api_approve_item("technology_stack", None)
+    technology_stack.write(tmp_path, [technology_stack.StackEntry("Go", "go.md"), engines[1]])
     assert quarterdeck.api_approve_item("technology_stack", None)["ok"]
     assert technology_stack.is_approved(tmp_path)
+
+
+def test_language_change_clears_approval_and_invalid_draft_returns_errors(tmp_path, monkeypatch):
+    from drydock import technology_stack
+
+    quarterdeck = _load_quarterdeck()
+    target = tmp_path / "TECHNOLOGY_STACK.md"
+    technology_stack.write(
+        tmp_path, [technology_stack.StackEntry("Python", "python.md")], "2026-10-19"
+    )
+    monkeypatch.setattr(quarterdeck, "find_item", lambda _id: _stack_item())
+    monkeypatch.setattr(quarterdeck, "resolve_write_path", lambda _path: target)
+    result = quarterdeck.api_set_technology_stack(
+        "technology_stack",
+        quarterdeck.TechnologyStackUpdate(
+            rows=[
+                {"technology": "Go", "rigging": "go.md"},
+                {"technology": "FastAPI", "rigging": "fastapi.md"},
+            ]
+        ),
+        None,
+    )
+    assert result["ok"] and result["errors"]
+    assert technology_stack.approved_on(tmp_path) is None
+
+
+_CHAIR = (
+    '<nav class="chair-tabs"></nav>\n'
+    '<main id="chair-overview" class="chair-pane"><p>overview</p></main>\n'
+    '<section id="chair-build" class="chair-pane live-pane" hidden></section>\n'
+)
+
+
+def _uat_stage_block(target):
+    from drydock.blockers import UAT_STAGE, Blockers, environmental_blocker, write_blockers
+
+    declared = "2026-10-24T18:38:12Z"
+    return write_blockers(
+        target,
+        Blockers(
+            summary="UAT Stage",
+            target=target.name,
+            source=f"drydock uat {target.name}",
+            owner=f"uat {target.name}",
+            declared=declared,
+            blockers=(
+                environmental_blocker(
+                    UAT_STAGE, "criteria still cannot run", declared=declared, title="plan-repair"
+                ),
+            ),
+        ),
+    )
+
+
+def test_a_blocked_target_chair_shows_the_block_in_place_of_its_overview(tmp_path):
+    from drydock.quarterdeck_state import with_stop_view
+
+    target = tmp_path / "FxRates"
+    target.mkdir()
+    assert with_stop_view(_CHAIR, target) == _CHAIR
+    path = _uat_stage_block(target)
+
+    html = with_stop_view(_CHAIR, target)
+
+    assert "<p>overview</p>" not in html
+    assert "BLOCKED: FxRates · uat FxRates" in html
+    assert "plan-repair" in html and "criteria still cannot run" in html
+    assert f"Contents of {path}" in html and "- source: drydock uat FxRates" in html
+    assert f"rm '{path}'" in html
+    assert 'id="chair-build"' in html
+    assert with_stop_view(html, target) == html
+
+
+def test_the_served_chair_follows_the_blockers_file(tmp_path, monkeypatch):
+    """The view is applied when served, so clearing the block restores the overview unrefreshed."""
+    from drydock.blockers import clear_blockers
+
+    quarterdeck = _load_quarterdeck()
+    workspace = _configure_quarterdeck_workspace(quarterdeck, monkeypatch, tmp_path)
+    alpha = workspace / "targets" / "Alpha"
+    console = alpha / "QuarterDeck" / "console.yaml"
+    console.write_text(
+        console.read_text(encoding="utf-8").replace(
+            "type: markdown, path: pages/overview.md", "type: document, path_html: chair.html"
+        ),
+        encoding="utf-8",
+    )
+    quarterdeck.CONFIG, quarterdeck.CONFIG_ERROR = quarterdeck.load_config(
+        base_dir=quarterdeck.BASE_DIR,
+        project_root=quarterdeck.PROJECT_ROOT,
+        config_path=quarterdeck.CONFIG_PATH,
+    )
+    (alpha / "QuarterDeck" / "chair.html").write_text(_CHAIR, encoding="utf-8")
+
+    def served() -> str:
+        request = _RequestStub({"quarterdeck_target": "Alpha"})
+        return quarterdeck.raw_document("commanders_chair", "html", request).body.decode()
+
+    _uat_stage_block(alpha)
+    assert "BLOCKED: Alpha · uat Alpha" in served()
+    clear_blockers(alpha)
+    assert "<p>overview</p>" in served()

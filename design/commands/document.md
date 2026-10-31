@@ -1,8 +1,9 @@
-# DESIGN: drydock document
+# MEMORY: drydock document
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Produce Target documentation from the Blueprint. |
 | Route | document |
 | Modules | `target_documentation.py`, `readme_generate.py` |
 | Prompts | `document_generate.md` |
@@ -11,13 +12,23 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Produce Target documentation from the Blueprint. `generate` spends one LLM call writing
 `DOC-<SECTION>.md` guides; `assemble` deterministically renders them into a themed, browsable
 `index.html`; `assemble readme` rebuilds the built project's `README.md` from Blueprint files.
+
+## Guardrails
+
+- None.
+
+## Details
+
+`2026-10-24` · The shared artifact parser treats repeated filenames within one response as
+updates and selects the final body before normal command validation. Earlier drafts cannot
+reject unrelated files; an unclosed final replacement is rejected without restoring the older
+draft. Original execution evidence retains every occurrence. See [plan](plan.md) for the shared
+replacement contract.
 
 ### Syntax
 
@@ -29,6 +40,20 @@ drydock document assemble readme <Target>
 ```
 
 ### Rules
+
+`2026-10-21` · **A reply without artifacts is retried once, with the reason.** A successful reply that holds no artifact delimiter — prose, a question, a refusal — prints
+`[document] response without artifacts, retrying once with the reason: "<excerpt>"` and reruns the
+unchanged prompt with an appended `Artifact retry` block that quotes the reply and forbids asking,
+refusing, or explaining. A second such reply fails the ordinary parse. Shared mechanism:
+`artifact_blocks.retry_reply_without_artifacts`. *Broken:* LayersTesting `20261021.180733`
+ended at analyze when Haiku asked which output form to use instead of emitting.
+
+`2026-10-21` · **Stray text is discarded, never fatal.** Up to three lines of plain narration
+before, between, or after intact artifact blocks are dropped and printed as `[document] stray text
+<where> discarded: "<text>"`. Outside text shaped like content — a heading, list, table, fence,
+JSON, markup, `===`, more than three lines or 500 characters — or beside an orphan close still fails
+the parse. *Broken:* a weak model's one-line preamble fails the run, or a body that lost its opener
+is silently dropped.
 
 `2026-07-01` · **Configuration is created once and owned by the Commander.**
 `targets/<Target>/documentation.yaml` (theme, sections) is written with defaults when absent and
@@ -78,13 +103,13 @@ requires the build directory to exist. Cost when broken: a README defect fails a
 
 -
 
-## Open Questions
+## Questions
 
 1. **Dead assemble path.** `cli.cmd_document_assemble(argv)` is unreferenced. It runs the
    `build_documentation` assembler and rewrites `app_help_file_location` in every Target's
    `console.yaml`. Remove it?
 
-## Open Actions
+## Actions
 
 -
 

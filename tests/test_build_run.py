@@ -12,19 +12,23 @@ from pathlib import Path
 import pytest
 
 from drydock.acceptance import MEMORY_FAILURE_PREFIX, UNVERIFIED_FAILURE_PREFIX, AcceptanceRunResult
-from drydock.build_plan import parse_build_plan, stale_applied_specs
+from drydock.build_plan import PlanBlock, parse_build_plan, stale_applied_specs
 from drydock.build_run import (
     INTERRUPTED_VERIFICATION_PREFIX,
     PREPASSED_FINDING,
     UNEXAMINED_FINDING,
     _assertion_summary,
+    _attempt_acceptance_summary,
     _classify_failure,
+    _failed_case_lines,
+    _failed_cases,
     _is_repairable,
     _render_repair_feedback,
     _resolve_step_selector,
     _select_build_unit,
     _settle_empty_selections,
     _ungate_acceptance_plan,
+    _write_failure_logs,
     build_target,
 )
 from drydock.decisions import Decision, write_decisions
@@ -196,6 +200,7 @@ def make_runner(
             (Path(working_directory) / changed[0]).write_text(
                 f"built {step_id}\n", encoding="utf-8"
             )
+            _write_markers(prompt, working_directory)
         calls.append({"prompt": prompt, "wd": working_directory, **kwargs})
         return FakeResult(
             ok=ok,
@@ -221,14 +226,45 @@ def _setup(tmp_path, manifest=_TWO_STORIES):
     build_dir = tmp_path / "build"
     blueprint = target_dir / "blueprint"
     blueprint.mkdir(parents=True)
+    from drydock.technology_stack import StackEntry, write
+
+    write(target_dir, [StackEntry("Python", "python.md")], approved="2026-10-19")
     (target_dir / "MANIFEST.md").write_text(manifest, encoding="utf-8")
     (target_dir / "COMPASS.md").write_text(
         apply_guardrail("COMPASS INTENT CONTENT", "Demo", target_dir, build_dir=build_dir),
         encoding="utf-8",
     )
-    (blueprint / "DATABASE.md").write_text("DB SPEC CONTENT\n", encoding="utf-8")
-    (blueprint / "SERVICE.md").write_text("SVC SPEC CONTENT\n", encoding="utf-8")
+    (blueprint / "DATABASE.md").write_text(_spec("DB SPEC CONTENT"), encoding="utf-8")
+    (blueprint / "SERVICE.md").write_text(_spec("SVC SPEC CONTENT"), encoding="utf-8")
     return target_dir, build_dir
+
+
+def _marker(content: str) -> str:
+    """The file the fake runner writes when a prompt carries ``content``: the Blueprint it built."""
+    return content.split()[0].lower() + ".built"
+
+
+def _write_markers(prompt: str, working_directory) -> None:
+    """Satisfy the ``_setup`` criterion of each fixture Blueprint this prompt builds."""
+    for word in set(re.findall(r"\b(\w+) SPEC CONTENT\b", prompt)):
+        (Path(working_directory) / _marker(word)).write_text("", encoding="utf-8")
+
+
+def _spec(content: str) -> str:
+    """A fixture Blueprint whose one criterion passes once the step implementing it has built.
+
+    Every story carries a criterion, so Build refuses a Blueprint without one.
+    """
+    marker = _marker(content)
+    return (
+        f"{content}\n\n"
+        "## Programmatic Acceptance\n\n"
+        f"=== AC {marker.split('.')[0]}-built ===\n"
+        "Intent: The step implementing this Blueprint built it.\n\n"
+        "from pathlib import Path\n\n"
+        f"assert Path({marker!r}).is_file()\n"
+        f"=== END AC {marker.split('.')[0]}-built ===\n"
+    )
 
 
 def _state(target_dir, block_id):
@@ -283,6 +319,33 @@ def test_builds_no_ac_steps_in_order_and_closes(tmp_path):
     assert result.exit_code() == 0
     assert (build_dir / ".git").exists()
     assert (target_dir / "BUILD_LINEAGE.jsonl").is_file()
+
+
+def test_a_python_build_is_its_own_uv_project_before_the_first_agent_call(tmp_path):
+    # FxRates 20261024.164835: the foundation agent's `uv init` registered the build in the
+    # enclosing Drydock repository's uv workspace. A seeded project leaves uv init nothing to do.
+    target_dir, build_dir = _setup(tmp_path)
+    seen = []
+
+    def runner(prompt, working_directory, **kwargs):
+        seen.append((Path(working_directory) / "pyproject.toml").is_file())
+        return make_runner()(prompt, working_directory, **kwargs)
+
+    build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
+
+    assert seen and all(seen)
+    assert 'name = "demo"' in (build_dir / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_a_build_without_python_is_not_seeded(tmp_path):
+    from drydock.technology_stack import StackEntry, write
+
+    target_dir, build_dir = _setup(tmp_path)
+    write(target_dir, [StackEntry("Go", "go.md")], approved="2026-10-19")
+
+    build_target("Demo", target_dir, build_dir=build_dir, runner=make_runner())
+
+    assert not (build_dir / "pyproject.toml").exists()
 
 
 def test_build_failure_writes_current_error_and_retry_clears_prior_error(tmp_path):
@@ -365,6 +428,10 @@ instructions: |
 state: pending
 """
     target_dir, build_dir = _setup(tmp_path, manifest=manifest)
+    for name in ("FEATURE-CATALOG", "SCREEN-CATALOG"):
+        (target_dir / "blueprint" / f"{name}.md").write_text(
+            _spec(f"{name} CONTENT"), encoding="utf-8"
+        )
     runner = make_runner()
 
     result = build_target(
@@ -710,7 +777,7 @@ def test_build_emits_step_progress_lines(tmp_path):
     assert any(line.startswith("  [call 1/7]  kind=initial  llm=") for line in log)
     assert "    result=ok  execution=exec-1" in log
     assert not any(line.startswith("  tokens:") for line in log)
-    assert any(line == "files: 1 changed — foundation.txt" for line in log)
+    assert any(line == "files: 2 changed — db.built, foundation.txt" for line in log)
     assert any(re.match(r"result: built · closed/verified · .+", line) for line in log)
     assert any(line == "evidence: evidence/foundation.md" for line in log)
 
@@ -769,7 +836,7 @@ state: pending
     blueprint = target_dir / "blueprint"
     (blueprint / "ARCHITECTURE.md").write_text("ARCH SPEC CONTENT\n", encoding="utf-8")
     (blueprint / "DATABASE.md").write_text("DB SPEC CONTENT\n", encoding="utf-8")
-    (blueprint / "FEATURE-Status.md").write_text("FEATURE SPEC CONTENT\n", encoding="utf-8")
+    (blueprint / "FEATURE-Status.md").write_text(_spec("FEATURE SPEC CONTENT"), encoding="utf-8")
 
     log: list[str] = []
     runner = make_runner()
@@ -1089,7 +1156,7 @@ def test_blueprint_programmatic_acceptance_passes_after_step(tmp_path):
     assert "RED: foundation-file" in evidence
     assert "## Post-build programmatic acceptance" in evidence
     assert "PASS: foundation-file" in evidence
-    assert "    acceptance=1/1" in messages
+    assert any(message.startswith("    status  1/1 checks passed") for message in messages)
     assert not any("Unit Tests" in message for message in messages)
 
 
@@ -1536,6 +1603,7 @@ def _regression_runner(tmp_path):
             # The repair pass is told about the regression and restores the deliverable.
             (work / "guard.txt").write_text("on\n", encoding="utf-8")
         (work / f"{step_id}.txt").write_text(f"built {step_id}\n", encoding="utf-8")
+        _write_markers(prompt, work)
         calls.append({"prompt": prompt, "wd": working_directory, **kwargs})
         return FakeResult(ok=True, text=_success_report(changed=(f"{step_id}.txt",)))
 
@@ -1624,7 +1692,7 @@ def test_a_non_binding_regression_does_not_fail_the_later_block(tmp_path):
         "```python\n"
         "from pathlib import Path\n"
         'assert Path("guard.txt").exists() and "<on>" == "<on>"\n'
-        'assert Path("guard.txt").read_text().strip() + "," == "on,"\n'
+        'assert Path("guard.txt").read_text().strip() + "\\r" == "on\\r"\n'
         "```\n",
         encoding="utf-8",
     )
@@ -1760,7 +1828,7 @@ def test_failed_step_preserves_artifact_on_disk(tmp_path):
     result = build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
 
     assert result.steps[0].status == "failed"
-    assert result.steps[0].written_files == ("foundation.txt",)
+    assert result.steps[0].written_files == ("db.built", "foundation.txt")
     assert result.exit_code() == 1
     # The artifact survives on disk under the build directory.
     assert (build_dir / "foundation.txt").is_file()
@@ -1811,7 +1879,8 @@ def test_text_without_file_delta_marks_failed(tmp_path):
     )
 
     assert result.steps[0].status == "failed"
-    assert result.steps[0].error == "no build files written"
+    assert result.steps[0].written_files == ()
+    assert result.steps[0].error == "programmatic acceptance failed: db-built"
     assert _state(target_dir, "foundation") == "closed/failed"
     assert _state(target_dir, "service") == "pending"
 
@@ -1848,6 +1917,13 @@ def test_result_token_found_mid_line_is_not_a_failure(tmp_path):
 
 def test_explicit_failure_report_persists_finding(tmp_path):
     target_dir, build_dir = _setup(tmp_path)
+    # A green criterion would outrank the agent's report and close the step built.
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        "## Programmatic Acceptance\n\n=== AC vendored ===\nIntent: requests is vendored.\n\n"
+        "from pathlib import Path\n\nassert Path('vendor/requests').is_dir()\n"
+        "=== END AC vendored ===\n",
+        encoding="utf-8",
+    )
     result = build_target(
         "Demo",
         target_dir,
@@ -1863,7 +1939,10 @@ def test_explicit_failure_report_persists_finding(tmp_path):
 
     assert result.steps[0].status == "failed"
     assert _state(target_dir, "foundation") == "closed/failed"
-    assert _finding(target_dir, "foundation") == "agent-reported failure: could not resolve imports"
+    # Evidence outranks the agent's verdict; its report still reaches the evidence file.
+    assert _finding(target_dir, "foundation") == (
+        "programmatic acceptance failed: vendored: AssertionError"
+    )
     evidence = (target_dir / "evidence" / "foundation.md").read_text(encoding="utf-8")
     assert "## Failure" in evidence
     assert "could not resolve imports" in evidence
@@ -2026,6 +2105,46 @@ dependencies = ["missing-package>=1.0"]
     evidence = (target_dir / "evidence" / "foundation.md").read_text(encoding="utf-8")
     assert "Blocked packages:" in evidence
     assert "missing-package [missing]" in evidence
+
+
+def test_unavailable_acceptance_prerequisite_fails_the_block_instead_of_verifying_it(
+    tmp_path, monkeypatch
+):
+    """FxRates 20261026.011843: block-3 closed verified with 20 criteria never executed."""
+    import types
+
+    import drydock.build_run as br
+
+    target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        _spec("DB SPEC CONTENT").replace(
+            "Intent: The step implementing this Blueprint built it.\n",
+            "Intent: The step implementing this Blueprint built it.\n\n"
+            "Requires: python-package=httpx; scope=test\n",
+        ),
+        encoding="utf-8",
+    )
+    checks_seen: list[tuple[str, ...]] = []
+
+    def fake_acceptance(checks, **kwargs):
+        checks_seen.append(tuple(check.check_id for check in checks))
+        return ()
+
+    monkeypatch.setattr(br, "requirement_available", lambda requirement, build_dir: False)
+    monkeypatch.setattr(
+        br,
+        "provision_uv_environment",
+        lambda build_dir: types.SimpleNamespace(
+            interpreter=Path(sys.executable), provisioning_result="synced", detail=""
+        ),
+    )
+    monkeypatch.setattr(br, "run_programmatic_acceptance", fake_acceptance)
+    result = build_target("Demo", target_dir, build_dir=build_dir, runner=make_runner())
+
+    assert checks_seen == []
+    assert result.steps[0].status == "failed"
+    assert result.steps[0].error == "authorized acceptance prerequisite unavailable"
+    assert _state(target_dir, "foundation") == "closed/failed"
 
 
 def test_dependency_legitimacy_gate_blocks_new_package_and_skips_applied_updates(
@@ -2698,9 +2817,10 @@ assert score == 4
 
     assert result.steps[0].status == "built"
     assert calls == [0, 1, 2, 3]
-    assert "    acceptance=0/1  failed=conformance(1/4)" in messages
-    assert "    acceptance=0/1  failed=conformance(3/4)" in messages
-    assert "    acceptance=1/1" in messages
+    assert "check=conformance  FAIL  cases=1/4 passed" in "\n".join(messages)
+    assert "check=conformance  FAIL  cases=2/4 passed  change=+1" in "\n".join(messages)
+    assert "check=conformance  FAIL  cases=3/4 passed  change=+1" in "\n".join(messages)
+    assert any(message.startswith("    status  1/1 checks passed") for message in messages)
 
 
 def test_repair_loop_counts_subcase_progress_a_silent_criterion_never_printed(tmp_path):
@@ -2752,9 +2872,69 @@ assert report["summary"]["fail"] == 0
 
     assert result.steps[0].status == "built"
     assert calls == [0, 1, 2, 3]
-    assert "    acceptance=0/1  failed=conformance(1/4)" in messages
-    assert "    acceptance=0/1  failed=conformance(3/4)" in messages
-    assert "    acceptance=1/1" in messages
+    assert "check=conformance  FAIL  cases=1/4 passed" in "\n".join(messages)
+    assert "check=conformance  FAIL  cases=2/4 passed  change=+1" in "\n".join(messages)
+    assert "check=conformance  FAIL  cases=3/4 passed  change=+1" in "\n".join(messages)
+    assert any(message.startswith("    status  1/1 checks passed") for message in messages)
+
+
+def test_interrupted_agent_verification_is_still_graded_and_counts_as_progress(tmp_path):
+    """CommonMark 20261025.023211: an agent stopped its own full-suite run on call 3.
+
+    Acceptance was skipped, so call 3 printed no tally, call 4 was sent no failing checks, and
+    call 4's real gain was compared against call 3's empty record and counted as a flat pass.
+    """
+    target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        """## Programmatic Acceptance
+
+### conformance
+Every conformance example passes.
+
+```python
+from pathlib import Path
+score = int(Path("score.txt").read_text(encoding="utf-8"))
+print(f"{score} passed, {4 - score} failed, 0 errored")
+assert score == 4
+```
+""",
+        encoding="utf-8",
+    )
+    prompts: list[str] = []
+    messages: list[str] = []
+
+    def runner(prompt, working_directory, **kwargs):
+        attempt = kwargs["parameters"]["attempt"]
+        work = Path(working_directory)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "score.txt").write_text(f"{attempt + 1}\n", encoding="utf-8")
+        prompts.append(prompt)
+        if attempt == 1:
+            return FakeResult(
+                text="RESULT: FAILURE\n\nFILES CHANGED:\n- score.txt\n\n"
+                "FAILURE_SUMMARY: I interrupted the full suite after 60 seconds\n"
+                "FAILURE_DETAIL: The harness produced no output and was interrupted.\n"
+            )
+        return FakeResult(text=_success_report(changed=("score.txt",)))
+
+    result = build_target(
+        "Demo",
+        target_dir,
+        build_dir=build_dir,
+        runner=runner,
+        on_text=messages.append,
+        step_id="foundation",
+        repair_attempts=3,
+    )
+
+    assert result.steps[0].status == "built"
+    assert len(prompts) == 4
+    assert "agent interrupted its own verification (advisory) " in "\n".join(messages)
+    assert "check=conformance  FAIL  cases=2/4 passed  change=+1" in "\n".join(messages)
+    assert not any(line.startswith("    status  not measured") for line in messages)
+    assert not any("no acceptance progress" in line for line in messages)
+    # The pass after the interruption is handed the measured failure, not an empty queue.
+    assert "2 passed, 2 failed" in prompts[2]
 
 
 def test_repair_loop_stops_when_one_conformance_ac_regresses(tmp_path):
@@ -3046,8 +3226,9 @@ def test_console_shows_what_a_failed_check_was_doing(tmp_path):
     )
 
     console = "\n".join(messages)
-    assert "    acceptance=0/1" in console
-    assert "suite-conformance(365/368)" in console
+    assert "    status  0/1" in console
+    assert "story=foundation" in console
+    assert "check=suite-conformance  FAIL  cases=365/368 passed" in console
     assert "suite-conformance: The scoped conformance suite passes." in console
     # Both streams reach the screen: the tally that makes the defect legible, and the
     # runner's own note about what it was invoked against.
@@ -3162,6 +3343,71 @@ def test_repair_feedback_names_failing_checks_and_caps_size():
     assert "Resource exhaustion" not in text
     assert "diagnostic excerpts below are truncated" in text
     assert "diagnose coherent root-cause clusters" in text
+    assert "Fix each coherent" in text
+    assert "not just one example" in text
+    assert "Choose one failing example" not in text
+    assert "regressions for the causes" in text
+    assert "passing neighbors" in text
+
+
+def test_repair_feedback_says_ac_broken_stops_nothing():
+    # LayersTesting 20261020.183046: feedback promised AC_BROKEN "ends the repair budget", the
+    # agent emitted it, and the loop spent another call. The claim is evidence, not a stop.
+    class _Unit:
+        name = "Foundation"
+        block_id = "foundation"
+
+    failed = (
+        AcceptanceRunResult(
+            check_id="foundation-file",
+            source="DATABASE.md",
+            intent="Foundation writes its marker.",
+            passed=False,
+            return_code=1,
+            stdout="",
+            stderr="AssertionError",
+        ),
+    )
+    text = " ".join(_render_repair_feedback(_Unit(), failed, None, (), {}).split())
+    assert "`AC_BROKEN: <check-id>`" in text
+    assert "stops nothing" in text
+    assert "ends the repair budget" not in text
+    assert "sends the criterion back" not in text
+
+
+def test_excluded_checks_cannot_hide_a_later_assertion_in_repair_feedback():
+    from types import SimpleNamespace
+
+    excluded = tuple(
+        AcceptanceRunResult(
+            f"excluded-{index}",
+            "FEATURE.md",
+            "Native criterion " * 30,
+            False,
+            None,
+            "",
+            "",
+            error="excluded check: ERROR environment",
+            skipped=True,
+        )
+        for index in range(36)
+    )
+    failure = AcceptanceRunResult(
+        "profile-quoting-and-trim",
+        "FEATURE-ProfileOutput.md",
+        "Quoted CSV is accepted",
+        False,
+        1,
+        "",
+        'AssertionError: exit 3: bare " in non-quoted-field',
+    )
+    text = _render_repair_feedback(SimpleNamespace(), (*excluded, failure), None, (), {})
+    assert "profile-quoting-and-trim" in text
+    assert 'bare " in non-quoted-field' in text
+    assert "36 checks were excluded" in text
+    assert text.index("profile-quoting-and-trim") < text.index("Excluded checks")
+    assert "feedback truncated" not in text
+    assert len(text) < 4000
 
 
 # A repair pass that reads only "the check failed" tunes output to match an expectation. When
@@ -3468,7 +3714,8 @@ def test_resume_seeds_attempt_zero_with_live_failure(tmp_path):
     assert "foundation-file" in prompt
     assert 'BLOCK foundation  name="Foundation"  calls_max=7' in messages
     assert any(line.startswith("  [call 1/7]  kind=resume  llm=") for line in messages)
-    assert "    fixing=foundation-file" in messages
+    # The pre-call ``fixing=`` echo is gone: ``status`` after the call is the only tally.
+    assert not any("fixing=" in line for line in messages)
 
 
 def test_fresh_pending_step_is_not_seeded(tmp_path):
@@ -3629,6 +3876,21 @@ def test_a_defect_claim_is_recorded_and_does_not_stop_the_loop(tmp_path):
         "deterministic acceptance score did not improve on 2 consecutive calls"
     )
     assert any("recorded, not accepted" in message for message in messages)
+    assert step.reported_defective_acceptance == ("foundation-file",)
+    from drydock.errors import read_error_record
+
+    record = read_error_record(target_dir)
+    assert "drydock plan verify Demo" in record.recovery
+    assert "drydock plan repair Demo" in record.recovery
+    assert "Run: drydock build" not in record.recovery
+    # The rendered banner names the same owner as the persisted record.
+    from drydock.build_run import BUILD_FAILURE_HINT
+    from drydock.cli import _render_build_failures
+
+    banner = _render_build_failures("Demo", result.failed(), hint=BUILD_FAILURE_HINT)
+    assert "Run: drydock plan verify Demo" in banner
+    assert "Run: drydock build Demo" not in banner
+    assert "rerun drydock build" not in banner
 
 
 def test_an_unnamed_defect_claim_still_spends_the_repair_budget(tmp_path):
@@ -3765,195 +4027,77 @@ def test_no_file_delta_is_advisory_when_acceptance_passes(tmp_path):
     )
 
     assert result.steps[0].status == "built"
+    assert result.steps[0].state == "closed/implemented"
     assert _state(target_dir, "foundation") == "closed/implemented"
     assert _finding(target_dir, "foundation") == PREPASSED_FINDING
     assert any("no files changed (advisory)" in message for message in messages)
 
 
-def test_no_file_delta_stays_terminal_without_acceptance_criteria(tmp_path):
-    # With nothing to measure, an agent that changed nothing has produced nothing.
+@pytest.mark.parametrize("correct", [True, False])
+def test_noop_failure_report_is_graded_and_repairs_have_real_checks(tmp_path, correct):
+    """CsvStat's verification step must not loop on its mandated no-files failure report."""
     target_dir, build_dir = _setup(tmp_path, manifest=_ONE_STORY)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"))
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "foundation.txt").write_text("ok\n" if correct else "bad\n")
+    runner = make_runner(
+        write_files=False,
+        text="RESULT: FAILED\nFAILURE_SUMMARY: No files written; verification only.\n",
+    )
+    result = build_target("Demo", target_dir, build_dir=build_dir, runner=runner, repair_attempts=6)
+    step = result.steps[0]
+    evidence = step.evidence_path.read_text()
+    assert "## Agent self-report (advisory)" in evidence
+    if correct:
+        assert len(runner.calls) == 1
+        assert step.status == "built"
+        assert step.state == "closed/implemented"
+        assert "PASS: foundation-file" in evidence
+    else:
+        assert (
+            len(runner.calls) == 3
+        )  # The two flat measured repair passes exhaust the stall limit.
+        assert step.error == "programmatic acceptance failed: foundation-file"
+        assert "foundation-file" in runner.calls[1]["prompt"]
+        assert "FAIL: foundation-file" in evidence
 
+
+def test_bypassed_acceptance_reports_not_executed(tmp_path):
+    target_dir, build_dir = _setup(tmp_path, manifest=_ONE_STORY)
     result = build_target(
         "Demo",
         target_dir,
         build_dir=build_dir,
-        runner=make_runner(write_files=False),
+        runner=make_runner(ok=False, text="provider failure", write_files=False),
     )
-
-    assert result.steps[0].status == "failed"
-    assert result.steps[0].error == "no build files written"
-
-
-def test_ac_broken_claim_parsing():
-    from drydock.build_run import _ac_broken_claim
-
-    class _Check:
-        def __init__(self, check_id):
-            self.check_id = check_id
-
-    failed = (_Check("numeric-boolean-conformance"), _Check("date-time-conformance"))
-    assert _ac_broken_claim("AC_BROKEN: date-time-conformance", failed) == (
-        "date-time-conformance",
-    )
-    # Spelling variants an agent may reasonably emit.
-    assert _ac_broken_claim("ac broken: date-time-conformance", failed) == (
-        "date-time-conformance",
-    )
-    assert _ac_broken_claim("AC-BROKEN: `date-time-conformance`", failed) == (
-        "date-time-conformance",
-    )
-    # No recognizable id: the agent has concluded no repair can succeed, so every failing
-    # check is claimed rather than none.
-    assert _ac_broken_claim("AC_BROKEN: the conformance assertions", failed) == (
-        "numeric-boolean-conformance",
-        "date-time-conformance",
-    )
-    # A check that passed cannot be condemned, and no token means no claim.
-    assert _ac_broken_claim("AC_BROKEN: something-else", ()) == ()
-    assert _ac_broken_claim("RESULT: FAILED\nnothing to see", failed) == ()
+    evidence = result.steps[0].evidence_path.read_text()
+    assert "checks not executed (1 declared)" in evidence
+    assert "0/1 checks" not in evidence
+    assert result.steps[0].error == "LLM execution failed"
 
 
-def test_defective_claim_helpers_require_both_a_name_and_a_defect_word():
-    from drydock.build_run import _defective_acceptance_claim, _names_check, _normalize_words
-
-    class _Check:
-        def __init__(self, check_id):
-            self.check_id = check_id
-
-    failed = (_Check("verification-scoped-number"),)
-    # An agent names a criterion the way a reader would, not by its full identifier.
-    assert _names_check(
-        _normalize_words("scoped-number acceptance is malformed"), failed[0].check_id
-    )
-    assert not _names_check(_normalize_words("the number is wrong"), failed[0].check_id)
-    assert _defective_acceptance_claim(
-        ("Malformed scoped-number acceptance", "uses a broken invocation"), failed
-    ) == ("verification-scoped-number",)
-    # Naming the check without claiming it is defective is an ordinary failure report.
-    assert _defective_acceptance_claim(("scoped-number still fails", ""), failed) == ()
-    assert _defective_acceptance_claim(None, failed) == ()
-
-
-# A criterion whose invocation cannot launch the command under test grades a different process
-# than the one being built. It is unsatisfiable for the same reason a mis-authored expectation
-# is, so the build must refuse before it spends a pass on it.
-
-_MALFORMED_INVOCATION_SPEC = """# FEATURE: Scoped Verification
-
-## Programmatic Acceptance
-
-### scoped-number
-The supplied harness supports example selection.
-
-```python
-import subprocess
-
-result = subprocess.run(
-    ["PYTHONPATH=sources", "python3", "suite.py", "--number", "1"],
-    shell=True,
-    capture_output=True,
-    text=True,
-)
-print(result.stdout)
-assert "1 passed" in result.stdout
-```
-"""
-
-
-_STAGED_REQUIREMENT_SPEC = """# FEATURE: Scoped Verification
-
-## Programmatic Acceptance
-
-### scoped-conformance
-The supplied harness runs the parser.
-
-```python
-import subprocess
-
-result = subprocess.run(
-    ["sh", "sources/run_conformance.sh", "-run", "valid/key/*"],
-    capture_output=True,
-    text=True,
-)
-assert result.returncode == 0
-```
-"""
-
-
-_TALLY_ASSERTION_SPEC = """# FEATURE: Conformance
-
-## Programmatic Acceptance
-
-### suite-conformance
-The conformance sections pass completely.
-
-```python
-import subprocess
-
-result = subprocess.run(["sh", "run_suite.sh"], capture_output=True, text=True)
-print(result.stdout)
-assert result.returncode == 0
-assert "failed" not in result.stdout.lower()
-```
-"""
-
-
-def test_undeclared_test_package_fails_acceptance_without_a_question(tmp_path):
+def test_noop_failure_report_still_runs_the_governed_story_gate(tmp_path):
     target_dir, build_dir = _setup(tmp_path, manifest=_ONE_STORY)
-    (target_dir / "blueprint" / "DATABASE.md").write_text(
-        """# DATABASE: Demo
-
-## Questions
-
-- None.
-
-## Programmatic Acceptance
-
-### health-route
-The health route returns OK.
-
-```python
-from target_app import health
-assert health() == "ok"
-```
-
-## User Acceptance
-
-- None.
-
-## Guardrails
-
-- None.
-""",
-        encoding="utf-8",
-    )
-    calls = []
-
-    def runner(prompt, working_directory, **kwargs):
-        calls.append(kwargs["parameters"]["attempt"])
-        work = Path(working_directory)
-        work.mkdir(parents=True, exist_ok=True)
-        (work / "target_app.py").write_text(
-            "import surprise_transport\n\ndef health():\n    return 'ok'\n",
-            encoding="utf-8",
-        )
-        return FakeResult(text=_success_report(changed=("target_app.py",)))
-
-    result = build_target(
-        "Demo",
+    (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"))
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "foundation.txt").write_text("ok\n")
+    _governed(
         target_dir,
-        build_dir=build_dir,
-        runner=runner,
-        repair_attempts=3,
+        stages={
+            "foundation": (
+                sys.executable,
+                "-c",
+                "from pathlib import Path; assert Path('foundation.txt').read_text() == 'ok\\n'",
+            )
+        },
     )
-
-    assert calls == [0, 1, 2]
-    assert result.steps[0].status == "failed"
-    assert _state(target_dir, "foundation") == "closed/failed"
-    assert (build_dir / "target_app.py").is_file()
-    evidence = result.steps[0].evidence_path.read_text(encoding="utf-8")
-    assert "programmatic acceptance failed" in evidence
+    runner = make_runner(
+        write_files=False, text="RESULT: FAILED\nFAILURE_SUMMARY: No files written.\n"
+    )
+    result = build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
+    assert len(runner.calls) == 1
+    assert result.steps[0].state == "closed/verified"
+    assert _finding(target_dir, "foundation") is None
 
 
 def test_active_commander_guidance_is_injected_into_build_prompt(tmp_path):
@@ -3985,6 +4129,7 @@ def test_active_commander_guidance_is_injected_into_build_prompt(tmp_path):
         work = Path(working_directory)
         work.mkdir(parents=True, exist_ok=True)
         (work / "notes.txt").write_text("done\n", encoding="utf-8")
+        _write_markers(prompt, work)
         return FakeResult(text=_success_report(changed=("notes.txt",)))
 
     build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
@@ -4268,7 +4413,7 @@ def test_a_retyped_expectation_is_disputed_and_the_block_still_closes(tmp_path):
         "The marker matches a hand-typed expectation.\n\n"
         "```python\n"
         "from pathlib import Path\n"
-        "assert Path('foundation.txt').read_text(encoding='utf-8') == 'not what was written\\n'\n"
+        "assert Path('foundation.txt').read_text(encoding='utf-8') == 'C:\\\\not\\\\written\\n'\n"
         "```\n",
         encoding="utf-8",
     )
@@ -4412,6 +4557,7 @@ def test_a_gate_that_cannot_run_never_charges_the_product(tmp_path):
     )
 
     assert result.steps[0].status == "built"
+    assert result.steps[0].state == "closed/implemented"
     assert _state(target_dir, "foundation") == "closed/implemented"
 
 
@@ -4428,6 +4574,7 @@ def test_an_ungoverned_story_is_implemented_not_verified_when_a_contract_exists(
     )
 
     assert result.steps[0].status == "built"
+    assert result.steps[0].state == "closed/implemented"
     assert _state(target_dir, "foundation") == "closed/implemented"
 
 
@@ -4687,7 +4834,7 @@ def test_the_database_step_renders_the_declaration_into_executable_ddl(tmp_path:
     assert "tickets" in tables
 
 
-def test_acceptance_applies_the_schema_before_criteria_run(tmp_path: Path, monkeypatch):
+def test_acceptance_refuses_to_recreate_schema_before_criteria_run(tmp_path: Path, monkeypatch):
     from drydock.acceptance import ProgrammaticAcceptance, run_programmatic_acceptance
     from drydock.database_emit import write_persistence_package
 
@@ -4726,7 +4873,9 @@ def test_acceptance_applies_the_schema_before_criteria_run(tmp_path: Path, monke
         (check,), build_dir=build_dir, target_dir=tmp_path, blueprint_dir=blueprint_dir
     )
 
-    assert result.passed, result.stderr
+    assert not result.passed
+    assert "store missing" in result.error
+    assert not (build_dir / "data/app.db").exists()
 
 
 def test_persistence_exists_before_the_database_step_runs(tmp_path: Path, monkeypatch):
@@ -4738,6 +4887,13 @@ def test_persistence_exists_before_the_database_step_runs(tmp_path: Path, monkey
     target_dir, build_dir = _setup(
         tmp_path, manifest=_FEATURE_GROUP_MANIFEST.replace("SERVICE.md", "FEATURE-Service.md")
     )
+    from drydock.technology_stack import StackEntry, write
+
+    write(
+        target_dir,
+        [StackEntry("Python", "python.md"), StackEntry("SQLite", "sqlite.md")],
+        approved="2026-10-19",
+    )
     (target_dir / "blueprint" / "DATABASE.md").write_text(
         "# DATABASE: Demo\n\n"
         "## Access Patterns\n\n"
@@ -4748,7 +4904,15 @@ def test_persistence_exists_before_the_database_step_runs(tmp_path: Path, monkey
         "Input: FindTickets\n\n| Field | Type | Required |\n|---|---|---|\n| status | str | yes |\n\n"
         "Output: Ticket\n\n| Field | Type |\n|---|---|\n| id | int |\n\n"
         "## `tickets`\n\n| Field | Type | Notes |\n|---|---|---|\n"
-        "| id | INTEGER PK | |\n| status | TEXT NOT NULL | |\n",
+        "| id | INTEGER PK | |\n| status | TEXT NOT NULL | |\n\n"
+        "## Programmatic Acceptance\n\n"
+        "### store-lists\n"
+        "The provisioned store lists tickets.\n\n"
+        "```python\n"
+        "from persistence.testing import db_session\n"
+        "with db_session() as db:\n"
+        "    assert db.tickets.list(status='open') == []\n"
+        "```\n",
         encoding="utf-8",
     )
     (target_dir / "blueprint" / "FEATURE-Service.md").write_text(
@@ -4773,6 +4937,107 @@ def test_persistence_exists_before_the_database_step_runs(tmp_path: Path, monkey
     assert seen == [True]
     assert _state(target_dir, "service") != "closed/failed"
     assert _state(target_dir, "foundation") != "closed/failed"
+
+
+_TICKETS_DATABASE = (
+    "# DATABASE: Demo\n\n"
+    "## Access Patterns\n\n"
+    "### FEATURE-SVC-001 — Find tickets\n\n"
+    "| Field | Value |\n|---|---|\n"
+    "| Owner | DATABASE.md |\n| Access | read |\n"
+    "| Repository operation | `tickets.list` |\n| Compatibility | unchanged |\n\n"
+    "Input: FindTickets\n\n| Field | Type | Required |\n|---|---|---|\n| status | str | yes |\n\n"
+    "Output: Ticket\n\n| Field | Type |\n|---|---|\n| id | int |\n\n"
+    "## `tickets`\n\n| Field | Type | Notes |\n|---|---|---|\n"
+    "| id | INTEGER PK | |\n| status | TEXT NOT NULL | |\n\n"
+    "## Programmatic Acceptance\n\n"
+    "### store-opens\n"
+    "The provisioned store exposes the declared repository.\n\n"
+    "```python\n"
+    "from persistence.testing import db_session\n"
+    "with db_session() as db:\n"
+    "    rows = db.tickets.list(status='open')\n"
+    "    assert {assertion}, rows\n"
+    "```\n"
+)
+
+
+def _database_only_target(tmp_path: Path, monkeypatch, assertion: str):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    target_dir, build_dir = _setup(tmp_path)
+    from drydock.technology_stack import StackEntry, write
+
+    write(
+        target_dir,
+        [StackEntry("Python", "python.md"), StackEntry("SQLite", "sqlite.md")],
+        approved="2026-10-19",
+    )
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        _TICKETS_DATABASE.format(assertion=assertion), encoding="utf-8"
+    )
+    return target_dir, build_dir
+
+
+def test_a_database_only_step_is_graded_on_its_criteria_without_a_model_call(
+    tmp_path: Path, monkeypatch
+):
+    """ReadingList 20261022.231143: the DATABASE story had nothing to write, so the agent could
+    only report FAILED, seven times. Its generated package is graded on its own criteria, which
+    were red before the step generated it."""
+    target_dir, build_dir = _database_only_target(tmp_path, monkeypatch, "db.tickets is not None")
+    runner = make_runner()
+    messages: list[str] = []
+
+    result = build_target(
+        "Demo",
+        target_dir,
+        build_dir=build_dir,
+        runner=runner,
+        step_id="foundation",
+        on_text=messages.append,
+    )
+
+    assert runner.calls == []
+    assert result.exit_code() == 0
+    assert _state(target_dir, "foundation") == "closed/verified"
+    assert "generated: foundation has no agent work — 1/1 criteria pass" in messages
+
+
+def test_a_database_only_step_fails_on_a_red_criterion_without_a_model_call(
+    tmp_path: Path, monkeypatch
+):
+    target_dir, build_dir = _database_only_target(tmp_path, monkeypatch, "db.tickets is None")
+    runner = make_runner()
+
+    result = build_target(
+        "Demo", target_dir, build_dir=build_dir, runner=runner, step_id="foundation"
+    )
+
+    assert runner.calls == []
+    assert result.exit_code() == 1
+    assert _state(target_dir, "foundation") == "closed/failed"
+
+
+def test_a_database_only_step_with_no_criteria_is_refused_before_any_call(
+    tmp_path: Path, monkeypatch
+):
+    """0/0 grades nothing, so Build refuses a story with no criterion before it spends a call."""
+    target_dir, build_dir = _database_only_target(tmp_path, monkeypatch, "True")
+    database = target_dir / "blueprint" / "DATABASE.md"
+    text = database.read_text(encoding="utf-8")
+    database.write_text(
+        text[: text.index("## Programmatic Acceptance")]
+        + "## Programmatic Acceptance\n\n- None.\n",
+        encoding="utf-8",
+    )
+    runner = make_runner()
+
+    with pytest.raises(SpecificationError, match="story `foundation` implements DATABASE.md"):
+        build_target("Demo", target_dir, build_dir=build_dir, runner=runner, step_id="foundation")
+
+    assert runner.calls == []
+    assert _state(target_dir, "foundation") == "pending"
 
 
 def test_a_declaration_with_no_tables_writes_no_schema(tmp_path: Path):
@@ -4809,6 +5074,13 @@ def test_build_refuses_a_persistence_declaration_it_cannot_read(tmp_path):
 
 def test_build_lineage_records_deletion_only_execution(tmp_path):
     target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        "DB SPEC CONTENT\n\n## Programmatic Acceptance\n\n"
+        "=== AC obsolete-removed ===\nIntent: The foundation removes the obsolete module.\n\n"
+        "from pathlib import Path\n\nassert not Path('obsolete.py').exists()\n"
+        "=== END AC obsolete-removed ===\n",
+        encoding="utf-8",
+    )
     build_dir.mkdir()
     (build_dir / "obsolete.py").write_text("obsolete\n")
 
@@ -4868,3 +5140,340 @@ def test_build_records_each_criterion_baseline_status(tmp_path):
     statuses = read_acceptance_status(target_dir / "evidence")
     assert statuses["foundation-file"].status == STATUS_VALID
     assert _state(target_dir, "foundation") == "closed/verified"
+
+
+def test_unapproved_stack_stops_before_model(tmp_path):
+    from drydock.technology_stack import StackEntry, write
+
+    target_dir, build_dir = _setup(tmp_path)
+    write(target_dir, [StackEntry("Go", "go.md")])
+
+    def runner(*args, **kwargs):
+        pytest.fail("Unapproved stack reached model")
+
+    with pytest.raises(SpecificationError, match="approval"):
+        build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
+
+
+def test_postgres_without_connection_stops_before_model(tmp_path, isolated_config):
+    from drydock.technology_stack import StackEntry, write
+
+    target_dir, build_dir = _setup(tmp_path)
+    write(
+        target_dir,
+        [StackEntry("Python", "python.md"), StackEntry("PostgreSQL", "postgres.md")],
+        approved="2026-10-19",
+    )
+
+    def runner(*args, **kwargs):
+        pytest.fail("Unconfigured PostgreSQL reached model")
+
+    with pytest.raises(SpecificationError, match="postgres_dsn"):
+        build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
+
+
+def test_grouped_story_results_match_their_individual_governed_states(tmp_path):
+    target, build = _setup(tmp_path, manifest=_FEATURE_GROUP_MANIFEST)
+    _governed(target, stages={"foundation": (sys.executable, "-c", "raise SystemExit(0)")})
+    result = build_target("Demo", target, build_dir=build, runner=make_runner())
+    states = {step.block_id: step.state for step in result.steps}
+    assert states == {"foundation": "closed/verified", "service": "closed/implemented"}
+    assert all(state == _state(target, name) for name, state in states.items())
+
+
+@pytest.mark.parametrize("healed", [False, True])
+def test_dispute_from_an_earlier_attempt_only_survives_while_check_fails(tmp_path, healed):
+    target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"), encoding="utf-8")
+    calls = []
+
+    def runner(prompt, working_directory, **kwargs):
+        calls.append(kwargs["parameters"]["attempt"])
+        Path(working_directory).mkdir(parents=True, exist_ok=True)
+        (Path(working_directory) / "foundation.txt").write_text(
+            "ok\n" if healed and len(calls) > 1 else "bad\n", encoding="utf-8"
+        )
+        return FakeResult(
+            text=(
+                "RESULT: SUCCESS\nFILES CHANGED:\n- foundation.txt\n\nSUMMARY:\nDone.\n"
+                + ("AC_BROKEN: foundation-file\n" if len(calls) == 1 else "")
+            )
+        )
+
+    result = build_target(
+        "Demo",
+        target_dir,
+        build_dir=build_dir,
+        runner=runner,
+        step_id="foundation",
+        repair_attempts=3,
+    )
+    step = result.steps[0]
+    assert step.reported_defective_acceptance == (() if healed else ("foundation-file",))
+    assert (step.status == "failed") is not healed
+
+
+# CommonMark 20261025.023211: the repair prompt showed one failing example out of 122, the same
+# one for eight passes, so every pass reran the corpus to rediscover its work queue.
+
+
+def _spec_failure(example: int, section: str) -> str:
+    return (
+        f"Example {example} (lines {example}-{example + 4}) {section}\n"
+        "- foo\n--- expected HTML\n+++ actual HTML\n@@ -1 +1 @@\n-<p>a</p>\n+<p>b</p>\n\n"
+    )
+
+
+def _corpus_check(stdout: str) -> AcceptanceRunResult:
+    return AcceptanceRunResult(
+        check_id="block-parsing-conformance",
+        source="FEATURE-Block-Parsing.md",
+        intent="All supplied block cases pass.",
+        passed=False,
+        return_code=1,
+        stdout=stdout,
+        stderr="assert result.returncode == 0\nAssertionError",
+    )
+
+
+def test_repair_feedback_lists_every_failing_case_and_its_full_output(tmp_path):
+    from types import SimpleNamespace
+
+    stdout = (
+        _spec_failure(260, "List items")
+        + _spec_failure(301, "Lists")
+        + _spec_failure(264, "List items")
+        + "Example 7 (lines 7-11) Tabs\nfixed!\n"
+        + "248 passed, 3 failed, 0 errored, 369 skipped\n"
+    )
+    log = tmp_path / "block-parsing-conformance.log"
+    text = _render_repair_feedback(
+        SimpleNamespace(),
+        (_corpus_check(stdout),),
+        None,
+        (),
+        {},
+        failure_logs={"block-parsing-conformance": log},
+    )
+    assert "    failing cases (3):" in text
+    assert "      List items: 260, 264" in text
+    assert "      Lists: 301" in text
+    assert "      Tabs: 7" not in text
+    assert f"    full output: {log}" in text
+    assert "before editing; it is the complete previous deterministic result" in text
+
+
+def test_failing_case_inventory_is_bounded_per_check():
+    stdout = "".join(_spec_failure(n, f"Section {n // 5}") for n in range(1, 401))
+    lines = _failed_case_lines(_corpus_check(stdout))
+    assert lines[0] == "    failing cases (400):"
+    assert lines[-1].startswith("      … (+") and "more cases in the full output" in lines[-1]
+    assert sum(len(line) for line in lines[1:-1]) <= 1000
+
+
+def test_pytest_failures_are_inventoried_by_file():
+    result = _corpus_check(
+        "FAILED tests/test_a.py::test_one - AssertionError\n"
+        "FAILED tests/test_a.py::test_two\n"
+        "ERROR tests/test_b.py::test_three\n"
+    )
+    assert _failed_cases(result) == (
+        ("tests/test_a.py", "test_one"),
+        ("tests/test_a.py", "test_two"),
+        ("tests/test_b.py", "test_three"),
+    )
+
+
+def test_failure_logs_hold_complete_output(tmp_path):
+    result = _corpus_check("".join(_spec_failure(n, "Lists") for n in range(1, 200)))
+    paths = _write_failure_logs(tmp_path / "repair" / "block-2", (result,))
+    path = paths["block-parsing-conformance"]
+    assert path == tmp_path / "repair" / "block-2" / "block-parsing-conformance.log"
+    body = path.read_text(encoding="utf-8")
+    assert body.count("Example ") == 199
+    assert "--- stderr ---\nassert result.returncode == 0" in body
+
+
+@pytest.mark.parametrize(("provider", "stacked"), [("claude", True), ("codex", False)])
+def test_repair_feedback_stacks_only_for_resumed_sessions(tmp_path, provider, stacked):
+    target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"), encoding="utf-8")
+    runner = make_attempt_runner(fix_at=2)
+
+    build_target(
+        "Demo",
+        target_dir,
+        build_dir=build_dir,
+        runner=runner,
+        step_id="foundation",
+        repair_attempts=2,
+        llm_provider=provider,
+    )
+
+    assert [c["attempt"] for c in runner.calls] == [0, 1, 2]
+    last = runner.calls[2]["prompt"]
+    assert last.count("# Repair Feedback") == (2 if stacked else 1)
+    assert last.startswith(runner.calls[0]["prompt"])
+    log = target_dir / "evidence" / "repair" / "foundation" / "foundation-file.log"
+    assert log.is_file()
+    assert f"full output: {log}" in last
+
+
+def test_attempt_status_attributes_each_check_to_its_story_without_summing_cases():
+    from dataclasses import replace
+
+    results = tuple(
+        AcceptanceRunResult(
+            check_id=check,
+            source=source,
+            intent="",
+            passed=False,
+            return_code=1,
+            stdout=f"{passed} passed, {total - passed} failed",
+            stderr="",
+        )
+        for check, source, passed, total in (
+            ("blocks", "BLOCKS.md", 261, 286),
+            ("inlines", "INLINES.md", 252, 356),
+            ("whole", "VERIFY.md", 526, 655),
+        )
+    )
+    owners = {
+        r.check_id: PlanBlock("story", n, r.check_id, owner, "pending")
+        for n, (r, owner) in enumerate(
+            zip(results, ("block_parser", "inline_parser", "release")), 1
+        )
+    }
+    text = _attempt_acceptance_summary(
+        results, {"blocks": 282, "inlines": 311, "whole": 606}, owners
+    )
+    assert (
+        "story=block_parser  0/1 checks passed\n        check=blocks  FAIL  cases=261/286 passed  change=-21"
+        in text
+    )
+    assert (
+        "story=inline_parser  0/1 checks passed\n        check=inlines  FAIL  cases=252/356 passed  change=-59"
+        in text
+    )
+    assert (
+        "story=release  0/1 checks passed\n        check=whole  FAIL  cases=526/655 passed  change=-80"
+        in text
+    )
+    assert "not additive" in text
+    # Passing, disputed and unverified checks remain visible under the same owner.
+    variants = (
+        replace(results[0], passed=True),
+        replace(results[1], binding=False),
+        replace(results[2], skipped=True),
+    )
+    text = _attempt_acceptance_summary(variants, story_by_check=owners)
+    assert "1/3 checks passed" in text
+    for outcome in ("PASS", "DISPUTED", "UNVERIFIED"):
+        assert outcome in text
+
+
+def test_repair_feedback_prioritizes_lost_cases_before_remaining_work():
+    from types import SimpleNamespace
+
+    failure = AcceptanceRunResult(
+        "conformance", "FEATURE.md", "", False, 1, "526 passed, 129 failed", ""
+    )
+    text = _render_repair_feedback(
+        SimpleNamespace(), (failure,), None, (), {}, case_baseline={"conformance": 606}
+    )
+    assert "606 -> 526 passing cases (-80)" in text
+    assert text.index("Case regressions") < text.index("Still failing")
+    assert "Drydock runs every declared acceptance check" in text
+    assert "silence alone is not evidence of a hang" in text
+
+
+def test_repair_loop_sends_measured_case_losses_to_the_next_agent(tmp_path):
+    target_dir, build_dir = _setup(tmp_path)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(
+        "## Programmatic Acceptance\n\n=== AC conformance ===\n"
+        "Intent: All four supplied cases pass.\n\n"
+        "from pathlib import Path\n"
+        'score = int(Path("score.txt").read_text())\n'
+        'print(f"{score} passed, {4-score} failed")\n'
+        "assert score == 4\n=== END AC conformance ===\n",
+        encoding="utf-8",
+    )
+    prompts = []
+
+    def runner(prompt, working_directory, **kwargs):
+        prompts.append(prompt)
+        score = (3, 2, 4)[kwargs["parameters"]["attempt"]]
+        (Path(working_directory) / "score.txt").write_text(str(score), encoding="utf-8")
+        return FakeResult(text=_success_report(changed=("score.txt",)))
+
+    result = build_target(
+        "Demo",
+        target_dir,
+        build_dir=build_dir,
+        runner=runner,
+        step_id="foundation",
+        repair_attempts=2,
+    )
+    assert result.steps[0].status == "built"
+    assert "3 -> 2 passing cases (-1)" in prompts[2]
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
+    tmp_path, monkeypatch, tamper
+):
+    import sqlite3
+
+    from drydock.database_apply import SchemaApplication
+    from drydock.errors import read_error_record
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    target, build = _setup(tmp_path)
+    (build / "data").mkdir(parents=True)
+    canonical = build / "data/app.db"
+    with sqlite3.connect(canonical) as db:
+        db.execute("CREATE TABLE records (value TEXT)")
+        db.execute("INSERT INTO records VALUES ('existing')")
+    (build / ".drydock-persistence.json").write_text('{"source":"DATABASE.md"}')
+
+    def provision(build_dir, *, env):
+        with sqlite3.connect(env["DATABASE_URL"]) as db:
+            db.execute("CREATE TABLE records (value TEXT)")
+        return SchemaApplication(True, "provisioned")
+
+    monkeypatch.setattr("drydock.build_state.apply_schema", provision)
+    # This test measures agent isolation, not the independently tested schema-catalog verifier.
+    monkeypatch.setattr("drydock.build_run.apply_schema", lambda *a, **kw: None)
+    calls = []
+
+    def runner(prompt, working_directory, **kwargs):
+        calls.append(kwargs)
+        test_path = Path(kwargs["environment"]["DATABASE_URL"])
+        assert test_path != canonical
+        with sqlite3.connect(test_path) as db:
+            assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 0
+            db.execute("INSERT INTO records VALUES ('test')")
+        _write_markers(prompt, working_directory)
+        if tamper:
+            canonical.unlink()
+        return FakeResult(text=_success_report(changed=("db.built",)))
+
+    result = build_target("Demo", target, build_dir=build, runner=runner, step_id="foundation")
+    assert len(calls) == 1
+    if tamper:
+        assert result.exit_code() == 1
+        step = result.steps[0]
+        assert step.error == "managed-state violation"
+        assert "DATABASE story `foundation`" in step.recovery
+        record = read_error_record(target)
+        assert record.phase == "managed state verification"
+        assert "--step block-6" not in record.recovery
+        snapshots = list((target / "evidence/managed-state").glob("*/app.db"))
+        assert len(snapshots) == 1
+        with sqlite3.connect(snapshots[0]) as db:
+            assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
+    else:
+        assert result.exit_code() == 0
+        with sqlite3.connect(canonical) as db:
+            assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]

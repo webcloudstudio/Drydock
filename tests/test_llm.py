@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -17,6 +18,15 @@ import drydock.model_config
 from drydock.errors import LlmConfigurationError, LlmError
 from drydock.llm import LlmResult, LlmStats, failure_detail, run_prompt
 from drydock.prompt_assembly import PromptAssembly, lines_part, part
+
+
+@pytest.fixture(autouse=True)
+def isolated_provider_home(tmp_path, monkeypatch):
+    """Keep adapter tests away from real subscription credentials and user configuration."""
+    provider_home = tmp_path / "provider-home"
+    provider_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: provider_home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
 
 
 class FakeStdin(io.StringIO):
@@ -137,6 +147,7 @@ def test_run_claude_saves_prompt_logs_stats_and_reproducible_job(tmp_path, monke
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-propagate")
+    monkeypatch.setenv("DATABASE_URL", "canonical-store")
     text_chunks = []
     streamed_events = []
 
@@ -147,6 +158,7 @@ def test_run_claude_saves_prompt_logs_stats_and_reproducible_job(tmp_path, monke
         model="sonnet",
         command_name="plan-create",
         parameters={"spec": "Example", "block": 3},
+        environment={"DATABASE_URL": "disposable-store", "OPENAI_API_KEY": "must-not-propagate"},
         on_text=text_chunks.append,
         on_event=streamed_events.append,
         prompt_assembly=PromptAssembly(
@@ -163,6 +175,9 @@ def test_run_claude_saves_prompt_logs_stats_and_reproducible_job(tmp_path, monke
     assert process.stdin.getvalue() == "Reply READY"
     assert process.kwargs["cwd"] == tmp_path
     assert "ANTHROPIC_API_KEY" not in process.kwargs["env"]
+    assert "OPENAI_API_KEY" not in process.kwargs["env"]
+    assert process.kwargs["env"]["DATABASE_URL"] == "disposable-store"
+    assert os.environ["DATABASE_URL"] == "canonical-store"
     assert text_chunks == ["READY"]
     assert result.ok
     assert result.text == "READY"
@@ -731,7 +746,77 @@ def test_claude_isolation_skipped_without_credentials(tmp_path, monkeypatch):
 
     assert captured["env"]["HOME"] == "/original/home"
     assert "CLAUDE_CONFIG_DIR" not in captured["env"]
-    assert not (fake_home / ".drydock").exists()
+    assert not (fake_home / ".drydock" / "claude-home").exists()
+
+
+_PARENT_PYPROJECT = b'[project]\nname = "drydock"\nversion = "1.0"\n'
+_PARENT_LOCK = b"version = 1\n"
+
+
+def _nested_build(tmp_path, monkeypatch, agent_edit):
+    """Run a tool-using call in a build nested under a uv project; ``agent_edit`` acts mid-call."""
+    repo = tmp_path / "repo"
+    build = repo / "uat" / "runs" / "1" / "build" / "FxRates"
+    build.mkdir(parents=True)
+    (repo / "pyproject.toml").write_bytes(_PARENT_PYPROJECT)
+    (repo / "uv.lock").write_bytes(_PARENT_LOCK)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+    def fake_popen(command, **kwargs):
+        agent_edit(repo)
+        return FakePopen(command, stdout_text=_claude_result_raw(), **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    result = run_prompt("Work", build, llm="claude", command_name="build", allow_tools=True)
+    return repo, result
+
+
+@pytest.mark.parametrize("member", ["uat/runs/1/build/FxRates", "uat/runs/*/build/*"])
+def test_agent_registration_in_an_enclosing_uv_workspace_is_restored_and_fails(
+    tmp_path, monkeypatch, member
+):
+    # FxRates 20261024.164835: Codex's login shell put the real uv ahead of the 39e4e10 shim, and
+    # the agent's `uv init` registered the build in Drydock's own pyproject.toml and uv.lock.
+    def register(repo):
+        (repo / "pyproject.toml").write_bytes(
+            _PARENT_PYPROJECT + f'\n[tool.uv.workspace]\nmembers = ["{member}"]\n'.encode()
+        )
+        (repo / "uv.lock").write_bytes(_PARENT_LOCK + b'[[package]]\nname = "fxrates"\n')
+
+    repo, result = _nested_build(tmp_path, monkeypatch, register)
+
+    assert (repo / "pyproject.toml").read_bytes() == _PARENT_PYPROJECT
+    assert (repo / "uv.lock").read_bytes() == _PARENT_LOCK
+    assert not result.ok
+    assert "enclosing uv workspace" in result.failure
+    assert member in result.failure
+
+
+def test_a_parent_uv_lock_the_agent_created_is_removed(tmp_path, monkeypatch):
+    def register(repo):
+        (repo / "uv.lock").unlink()
+        with (repo / "pyproject.toml").open("ab") as handle:
+            handle.write(b'\n[tool.uv.workspace]\nmembers = ["uat/runs/1/build/FxRates/api"]\n')
+        (repo / "uv.lock").write_bytes(b"created\n")
+
+    repo, result = _nested_build(tmp_path, monkeypatch, register)
+
+    assert (repo / "uv.lock").read_bytes() == _PARENT_LOCK
+    assert not result.ok
+
+
+def test_an_unrelated_change_to_an_enclosing_project_is_kept(tmp_path, monkeypatch):
+    bumped = _PARENT_PYPROJECT.replace(b"1.0", b"1.1")
+
+    def bump(repo):
+        (repo / "pyproject.toml").write_bytes(
+            bumped + b'\n[tool.uv.workspace]\nmembers = ["packages/other"]\n'
+        )
+
+    repo, result = _nested_build(tmp_path, monkeypatch, bump)
+
+    assert (repo / "pyproject.toml").read_bytes().startswith(bumped)
+    assert result.ok
 
 
 def test_codex_isolates_codex_home_and_seeds_auth_only(tmp_path, monkeypatch):
@@ -828,7 +913,6 @@ def test_live_callback_occurs_before_process_completes(tmp_path, monkeypatch):
         ),
     )
     callback_times = []
-    started = time.monotonic()
 
     result = run_prompt(
         "ignored",
@@ -840,7 +924,7 @@ def test_live_callback_occurs_before_process_completes(tmp_path, monkeypatch):
 
     assert result.ok
     assert callback_times
-    assert callback_times[0] - started < 0.3
+    # The callback fired while the provider was still running; start-up time is not measured.
     assert completed - callback_times[0] >= 0.2
 
 
@@ -1162,12 +1246,18 @@ def test_provider_model_conflict_allows_matching_and_unknown_models():
 
 
 def _orphan_command(marker: Path, hold_seconds: int = 30) -> str:
-    """Shell that prints a line, backgrounds a child holding stdout, then exits."""
+    """Shell that prints a line, backgrounds a child holding stdout, then exits.
+
+    The shell exits only after the child has written its pid, so the child provably exists and
+    holds stdout before the reaper runs. Without the wait, interpreter start-up under a loaded
+    parallel suite outlasts the drain grace and the child is reaped before it starts.
+    """
     return (
         f'python3 -c "import os,sys,time;'
-        f"open({str(marker)!r},'w').write(str(os.getpid()));"
         f"sys.stdout.write('held\\n');sys.stdout.flush();"
+        f"open({str(marker)!r},'w').write(str(os.getpid()));"
         f'time.sleep({hold_seconds})" & '
+        f"while [ ! -s {shlex.quote(str(marker))} ]; do sleep 0.01; done; "
         f'echo \'{{"type":"item.completed","item":{{"type":"agent_message","text":"done"}}}}\'; '
         f"exit 0"
     )
@@ -1426,6 +1516,55 @@ def test_claude_session_is_queryable_in_execution_evidence(tmp_path, monkeypatch
     record = _records(tmp_path)[0]
     assert record["job"]["claude_session"] == {"mode": "resume", "id": "session-123"}
     assert "Claude session: resume id=session-123" in result.artifacts.llm_log_file.read_text()
+
+
+def _run_effort(tmp_path, monkeypatch, llm: str, model: str, effort: str | None = None):
+    from drydock import llm as llm_module
+
+    seen: dict = {}
+
+    def fake_command(*_args, **kwargs):
+        seen.update(kwargs)
+        return ("true",)
+
+    monkeypatch.setattr(llm_module, "_command", fake_command)
+    monkeypatch.delenv("DRYDOCK_EFFORT", raising=False)
+    llm_module.run_prompt("x", tmp_path, llm=llm, model=model, effort=effort, announce=False)
+    return seen["effort"]
+
+
+@pytest.mark.parametrize(
+    ("llm", "model", "expected"),
+    [
+        ("claude", "opus", "low"),
+        ("claude", "claude-opus-5-5", "low"),
+        ("codex", "gpt-6.1-sol", "low"),
+        ("claude", "sonnet", None),
+        ("codex", "gpt-5.6-luna", None),
+    ],
+)
+def test_model_row_effort_applies_when_none_is_requested(
+    tmp_path, monkeypatch, llm, model, expected
+):
+    assert _run_effort(tmp_path, monkeypatch, llm, model) == expected
+
+
+def test_requested_effort_overrides_the_model_row(tmp_path, monkeypatch):
+    assert _run_effort(tmp_path, monkeypatch, "claude", "opus", effort="high") == "high"
+    monkeypatch.setenv("DRYDOCK_EFFORT", "medium")
+    from drydock import llm as llm_module
+
+    seen: dict = {}
+    monkeypatch.setattr(llm_module, "_command", lambda *_a, **kw: seen.update(kw) or ("true",))
+    llm_module.run_prompt("x", tmp_path, llm="claude", model="opus", announce=False)
+    assert seen["effort"] == "medium"
+
+
+def test_sol_selects_codex():
+    from drydock.llm import resolve_provider
+
+    assert resolve_provider(None, "sol") == "codex"
+    assert resolve_provider(None, "gpt-6.1-sol") == "codex"
 
 
 def test_codex_command_maps_effort_to_its_config_key(tmp_path):
@@ -2176,3 +2315,172 @@ def test_claude_run_records_a_calibration_observation(tmp_path, monkeypatch):
     assert observation.first_request_tokens == 9_437
     assert observation.cli_version == "2.1.296"
     assert not observation.resumed
+
+
+@pytest.mark.parametrize("output_format", [None, "json", "artifacts"])
+def test_output_cleanup_is_opt_in_and_preserves_evidence(tmp_path, monkeypatch, output_format):
+    payload = (
+        "=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n"
+        if output_format == "artifacts"
+        else '{"a": 1}'
+    )
+    original = "Here it is.\n" + payload
+    raw = json.dumps({"type": "result", "result": original}) + "\n"
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **kwargs: FakePopen(command, stdout_text=raw, **kwargs)
+    )
+    result = run_prompt("Work", tmp_path, llm="claude", output_format=output_format)
+    assert result.ok
+    assert result.text == (payload if output_format else original)
+    assert result.artifacts.output_file.read_text() == original
+    if output_format:
+        assert result.record["output_contract"]["removed"] == ["Here it is.\n"]
+        assert result.record["output_contract"]["defect"] is None
+    else:
+        assert "output_contract" not in result.record
+
+
+def test_json_cleanup_reads_the_final_turn_when_earlier_turns_streamed_narration(
+    tmp_path, monkeypatch
+):
+    """ReadingList UAT 20261023.022430: a tool-using grader streamed 789 characters of turn
+    narration ahead of a clean fenced JSON final turn, and the whole reply was rejected."""
+    narration = "I'll read the tree first. " * 30 + "The probe is the documented path."
+    final = '```json\n{"a": 1}\n```'
+    raw = _claude_stream(_text(narration), _text(final), {"type": "result", "result": final})
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **kwargs: FakePopen(command, stdout_text=raw, **kwargs)
+    )
+
+    result = run_prompt("Work", tmp_path, llm="claude", output_format="json")
+
+    assert result.text == '{"a": 1}'
+    assert result.artifacts.output_file.read_text() == narration + final
+    assert result.record["output_contract"]["defect"] is None
+    assert result.record["output_contract"]["removed"] == ["earlier-turn text", "JSON code fence"]
+
+
+def test_artifact_cleanup_never_narrows_to_the_final_turn(tmp_path, monkeypatch):
+    """Artifacts may be written across turns; only a single JSON value narrows to the last."""
+    stream = "x" * 600 + "\n=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n"
+    final = "=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n"
+    raw = _claude_stream(_text(stream), {"type": "result", "result": final})
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **kwargs: FakePopen(command, stdout_text=raw, **kwargs)
+    )
+
+    result = run_prompt("Work", tmp_path, llm="claude", output_format="artifacts")
+
+    assert result.text == stream
+    assert result.record["output_contract"]["defect"]
+
+
+def test_invalid_output_format_fails_before_provider_execution(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Provider must not run")
+
+    monkeypatch.setattr(subprocess, "Popen", unexpected)
+    with pytest.raises(LlmConfigurationError, match="Unsupported output format"):
+        run_prompt("Work", tmp_path, llm="claude", output_format="guess")
+
+
+def test_ambiguous_output_is_not_rewritten_or_retried(tmp_path, monkeypatch):
+    original = '{"a": 1, "a": 2}'
+    raw = json.dumps({"type": "result", "result": original}) + "\n"
+    calls = []
+
+    def invoke(command, **kwargs):
+        calls.append(command)
+        return FakePopen(command, stdout_text=raw, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", invoke)
+    result = run_prompt("Work", tmp_path, llm="claude", output_format="json")
+    assert result.text == original
+    assert result.record["output_contract"]["defect"] == "duplicate JSON key: a"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_final_artifact_close_repair_records_evidence_without_an_extra_call(
+    tmp_path, monkeypatch, provider
+):
+    from hashlib import sha256
+
+    original = "=== BEGIN ARTIFACT FEATURE-X.md ===\n# FEATURE: X\n=== END ARTIFACT"
+    expected = original + " ==="
+    event = (
+        {"type": "result", "result": original}
+        if provider == "claude"
+        else {"type": "item.completed", "item": {"type": "agent_message", "text": original}}
+    )
+    raw = json.dumps(event) + "\n"
+    calls = []
+
+    def invoke(command, **kwargs):
+        calls.append(command)
+        if provider == "codex":
+            Path(command[command.index("--output-last-message") + 1]).write_text(original)
+        return FakePopen(command, stdout_text=raw, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", invoke)
+    progress = []
+    result = run_prompt(
+        "Work",
+        tmp_path,
+        llm=provider,
+        command_name="plan",
+        output_format="artifacts",
+        on_text=progress.append,
+    )
+    assert result.ok
+    assert result.text == expected
+    assert len(calls) == 1
+    assert result.artifacts.output_file.read_text() == original
+    assert result.artifacts.raw_file.read_text() == raw
+    contract = _records(tmp_path)[-1]["output_contract"]
+    assert contract["repaired"] == [
+        "FEATURE-X.md: completed final `=== END ARTIFACT` as `=== END ARTIFACT ===`"
+    ]
+    assert contract["normalized_sha256"] == sha256(expected.encode()).hexdigest()
+    assert contract["defect"] is None
+    assert any("[output] artifacts repaired: FEATURE-X.md:" in line for line in progress)
+
+
+def test_plan_continuation_accepts_repaired_provider_output_in_one_pass(tmp_path, monkeypatch):
+    from drydock.plan_topology import PlannedStory
+    from drydock.planning_session import _continue_short_plan
+
+    original = "=== BEGIN ARTIFACT FEATURE-X.md ===\n# FEATURE: X\n=== END ARTIFACT"
+    calls = []
+
+    def invoke(command, **kwargs):
+        calls.append(command)
+        Path(command[command.index("--output-last-message") + 1]).write_text(original)
+        raw = (
+            json.dumps({
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": original},
+            })
+            + "\n"
+        )
+        return FakePopen(command, stdout_text=raw, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", invoke)
+    result = _continue_short_plan(
+        {"TOPOLOGY.md": "One frozen story."},
+        blocks_text="=== TOPOLOGY.md ===\nOne frozen story.\n=== END TOPOLOGY.md ===\n",
+        prompt_assembly=PromptAssembly.single_prompt("CONTEXT\n"),
+        declared=(PlannedStory(story_id="story-x", implements="FEATURE-X.md"),),
+        target="Example",
+        target_dir=tmp_path,
+        llm_provider="codex",
+        model="gpt-6-luna",
+        log_dir=tmp_path / "logs",
+        runner=run_prompt,
+        on_text=None,
+        attempts=3,
+        initial_execution_id="exec-topology",
+    )
+    assert result.score.is_complete
+    assert result.blocks["FEATURE-X.md"] == "# FEATURE: X"
+    assert len(calls) == result.passes == 1

@@ -1,14 +1,25 @@
 ---
 name: ddk-uat
-description: Diagnose a failed, degraded, or contradictory Drydock UAT run by loading and executing Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET" after a UAT run, including after clearing conversation context.
+description: Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
 metadata:
-  version: "1.0.0"
+  version: "1.7.0"
 ---
 
 # Drydock UAT
 
 Load the current shipped `uat_diagnostic` prompt at invocation time so changes to the prompt govern
 future diagnoses without duplicating policy in this skill.
+
+Support Ed's manual kit-run → diagnosis → authorized repair → review → rerun workflow.
+The loaded prompt owns investigation depth, one diagnosis memory per Target with filename-case
+checks, and the compact review handoff. Every diagnosis explains what happened and provides
+concrete, evidence-verified repair recommendations for Ed's implementation loop. Keep unproved
+hypotheses and optional low-value improvements in notes, outside the repair list.
+The handoff must explain in plain English what happened, why it stopped or recovered, and the
+recommended repair and its scope. Explain unfamiliar mechanisms before naming their syntax;
+distinguish a Target-specific example from a general requirement. State whether any repair was
+actually implemented. Keep source/AC correctness and proved upstream defects central; do not replace operator review
+with an automatic outer loop. Perform the assumptions review; report only material conclusions.
 
 ## Invocation
 
@@ -22,7 +33,12 @@ future diagnoses without duplicating policy in this skill.
 3. If the installed package cannot resolve the prompt, read `prompts/uat_diagnostic.md` from the
    Drydock source checkout. If neither source exists, stop and report that Drydock must be upgraded
    or reinstalled; do not reconstruct the prompt from memory.
-4. Execute the loaded prompt as the governing instructions, substituting the invocation argument
-   for the Target or run requested by the operator.
-5. Return only the output required by that prompt. Do not edit files or rerun the UAT unless the
-   loaded prompt explicitly changes those boundaries.
+4. Execute the loaded prompt for the requested Target/run. Resolve actual directory and memory
+   filename casing before writing; reuse its one diagnosis memory. Never preseed a Target roster
+   or create a second file for a casing variant. The prompt defines collision handling and format.
+5. Use the prompt's compact output contract and honor Ed's completion format without repeating
+   the same findings. Do not edit files or rerun the UAT by default, except for the prompt-required
+   Target memory under `design/skills/ddk-uat/targets/`, its central index link, and justified
+   updates to existing legacy ledger rows. Ed's explicit repair authorization permits the
+   requested implementation, tests, memory/changelog and local commit without another approval.
+   Neither mode permits UAT execution or evidence mutation. Hand results back for Ed's review.

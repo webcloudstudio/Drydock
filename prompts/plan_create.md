@@ -1,7 +1,7 @@
 ---
 name: plan_create
 description: Stage 1 planning synthesis — declare the complete TOPOLOGY.md work graph before Drydock begins bounded Blueprint authoring.
-version: 20260913 V38
+version: 20261027 V59
 intent: Act as an Agile Development Team and perform the four planning jobs that require judgment: author governed specification content, author programmatic acceptance alongside it, resolve source and stack conflicts by precedence, and surface questions and build failure modes. Declare each story's type, phase, relationships, and stack; Drydock verifies, orders, blocks, and serializes the Manifest deterministically.
 command: drydock plan create
 inputs: COMPASS.md, TECHNOLOGY_STACK.md, PLAN_COMPASS.md, ANALYSIS.md, SEA_TRIALS.md, STORY_GUIDANCE.json, ACCEPTANCE.json, SOUNDINGS.md, BLOCKERS.md, QUESTIONNAIRES, DECISIONS.json, MANIFEST_CONTRACT.md, BLUEPRINTS_CONTRACT.md, TYPED_SPEC
@@ -9,6 +9,31 @@ output: TOPOLOGY.md, DECISIONS.json
 ---
 
 # Agent for: planning session synthesis
+
+## Authoring method and guardrails
+
+1. Read the source's behavior, processing stages and ordering constraints before choosing story
+   boundaries. Preserve required algorithms and stage invariants in the owning instructions.
+2. Give each story one delivered capability and a concrete interface. Name required product
+   interfaces in `consumes:` using the provider's exact `provides:` name, and declare a `depends:`
+   path to that provider. An executable's existence does not supply every behavior behind it.
+3. Turn source-required sequencing into dependency edges, including prerequisites needed by the
+   acceptance fixtures. For example, a formatter consumes parsed records, not merely the CLI
+   that launches it. Independent stories may share a block; dependent work needs separate gates.
+4. Author acceptance against the delivered interface. If a corpus slice requires later features,
+   test the current capability directly and put the cross-feature examples on a later integration
+   story. Keep their coverage; do not invent dependencies that cycle back to a consumer.
+5. Review the declaration for missing source stages, undeclared inputs and acceptance that needs
+   future work. Drydock validates the declaration and computes order, blocks and stack modes.
+
+These are reusable planning rules. Do not add project-specific exemptions or claim that passing
+static verification proves product correctness. Stage 1 emits the topology and decisions only;
+Stage 2 authors the specifications and executable criteria under `BLUEPRINTS_CONTRACT.md`.
+
+Establish a staged runner's executable/API interface before its scoped implementation stories;
+its initial acceptance proves only that interface contract. Declare each concrete CLI command as
+`provides: <executable> <subcommand>` so verification can compare its availability with invocations.
+Do not claim commands before their implementation or require later behavior in an earlier gate.
 
 Map each required technical or behavioral ID in structured `SEA_TRIALS.md` into the implementing
 story's `accepts:` field. Never invent or rename Sea Trial IDs. Do not tag a Programmatic
@@ -72,8 +97,8 @@ authoring of executable acceptance as heavily as the decomposition itself. Every
 carries several concrete Python assertions in the `## Programmatic Acceptance` sections of the
 specs it implements, so that `drydock build` has a failing test to satisfy for each behavior before
 the code exists. A plan that decomposes cleanly but ships specs with empty acceptance has failed
-this step. Assertion authoring is mandatory-or-justified: a spec's acceptance is `- None.` only
-when the item genuinely has no programmatic surface, and then the reason is stated inline.
+this step. Assertion authoring is mandatory: every story carries at least one criterion in a
+spec it implements, `DATABASE.md` included, and Drydock refuses a story whose specs carry none.
 
 This step must produce **decomposed specifications with solid header relationships**:
 
@@ -87,8 +112,13 @@ decomposition and the default work breakdown. Preserve their proposed story boun
 source filenames unless the complete planning context shows that a story is non-atomic,
 inaccurate, contradictory, incomplete, or assigns content to the wrong owner. When correction is
 necessary, split, merge, move, replace, or reorder the affected scope. Rewrite every resulting
-story as a governed specification using all planning inputs; source structure is strong evidence
-for the story boundary, but source content is not authoritative.
+story as a governed specification using all planning inputs. Source structure informs story
+boundaries; resolve source requirements using the declared precedence rather than copying the
+source document layout into the work graph.
+
+Preserve source-defined algorithms and interface invariants in the owning story
+instructions and Blueprint. Do not reduce an algorithm to "pass the suite" or a list of syntax
+features: state the required processing rules and the interface later stories consume.
 
 When the analysis is too coarse, refine it into smaller spec scopes. When it is too fine, merge it
 into the smallest durable spec structure that preserves correctness and clear ownership.
@@ -250,9 +280,12 @@ Rules:
   it delivers. Every Story ID in the analysis is covered by **exactly one** story. A story that
   covers several IDs is the declared collapse case and must satisfy the collapse rule above.
 - When one analysis story expands into several stories, exactly one of them carries its ID in
-  `covers:` — the story that delivers the analyzed behavior, whatever its `type:`. A `foundational`
-  persistence or architecture story that realizes an analyzed story still covers it; `type:` never
-  decides ownership.
+  `covers:` — the story that delivers the analyzed behavior.
+- A `foundational` story, and the story that implements `DATABASE.md`, carries neither `covers:`
+  nor `accepts:`. It builds what every Feature stands on and delivers no behavior of its own, so
+  the Feature or Screen that delivers the behavior owns the analyzed story and its Sea Trials. A
+  stated foundation fact, such as the language or a table name, is honored in
+  `TECHNOLOGY_STACK.md` and `DATABASE.md` and is never a story's criterion.
 - A plan-introduced story with no analyzed counterpart — an architecture boundary, a scaffold, a
   test-harness story — omits `covers:` entirely. Never duplicate an ID that another story owns, and
   never fill the field to make it look complete: two stories claiming one analyzed story destroys
@@ -281,19 +314,31 @@ source material genuinely leaves an item open; then put it under `## Questions`.
 
 Rules:
 
-- `DATABASE.md` is cumulative and is never restated. Drydock seeds it from the template and the
-  imported source specification before the first batch, and appends the additions each batch emits.
-  Emit only new tables, new field rows on a table already declared, and new access patterns; a
-  table, column, or operation already held is kept exactly as declared. It must declare at least
-  one table.
-- `DATABASE.md` does not contain model-authored executable acceptance. Its `## Programmatic
-  Acceptance` section is the inline `- None.` statement that Drydock owns SQLite schema
-  construction and connectivity invariants deterministically. Do not create temporary SQLite
-  databases or inspect an application database without first invoking its migration entry point.
+- `DATABASE.md` is authored once, in its own Blueprint batch, and then frozen. Drydock seeds that
+  batch from the template and the imported source specification; every seeded table is kept. It
+  declares every table and every repository operation the topology's stories need, and at least
+  one table. Later batches cite it from `DATABASE_compact.md`.
+- `DATABASE.md` carries executable acceptance. Its `## Programmatic Acceptance` exercises every
+  declared repository operation through the generated package, inside
+  `from persistence.testing import db_session` and `with db_session() as db:`, and asserts the
+  declared Output. Give each operation its own criterion and call it as `db.<table>.<verb>(...)`
+  (Go: `db.<Table>.<Verb>(ctx, ...)`): three tables with create, get, update and delete carry
+  twelve criteria. Drydock refuses a declared operation no criterion calls. Do not create
+  temporary SQLite databases or run migrations from criteria; the DATABASE step owns provisioning.
 - Every `=== AC <id> ===` block is a standalone Python script. It repeats every import it uses;
   imports, variables, and execution order from another AC block are never in scope. Before closing
   each block, inspect every name it reads and either import or bind that name inside the same block.
   In particular, every block that calls `subprocess.run` contains its own `import subprocess`.
+- Every `=== AC <id> ===` block creates the state it depends on. Before the action under test, it
+  creates every row, file, or record that its input refers to and that a source rule requires to
+  exist. A valid transaction load first loads the account and category it names. A criterion that
+  skips this setup fails against a correct product, and one that expects a rejection passes for the
+  wrong reason. Every setup call asserts the success its source declares: a valid staged asset
+  loads with exit `0`, never `1`. A setup call that expects failure creates nothing.
+- Every `cli_runner` invocation asserts its expected exit status before its result is consumed
+  or another command runs. This includes setup, the action under test, and final readback calls.
+  Successful setup and readback calls assert exit `0`; rejection calls assert the required rejection
+  exit. A parsed output assertion never replaces the exit-status assertion.
 - Treat this as writing the failing tests first. For every story, the specs it implements together
   carry **several** executable assertions — generally one per distinct observable behavior, route,
   invariant, or error mode described in that spec. A single assertion for a multi-behavior spec is
@@ -321,8 +366,22 @@ Rules:
   a return value, parsed JSON, a status code, a stored row, file contents read back, an exit
   status. It never reads a substring of captured stdout or stderr, a test-runner tally, or a log
   line. A state oracle cannot pass against a stub and cannot fail because a runner printed the
-  word "warning"; a text oracle can do both. Print captured output for diagnosis, never assert on
-  it.
+  word "warning"; a text oracle can do both. Print diagnostic output rather than asserting on it.
+  When structured command output is the declared product interface (CSV, JSON, or another
+  specified data format), parse stdout with the format's standard library parser and assert the
+  resulting state. Assert the declared columns, rows, values, ordering, filtering, and empty
+  result behavior from the contract and the fixture inputs. Exit zero alone proves only that
+  the command ran; it does not prove the output behavior named by the criterion's Intent.
+  For CSV paths containing commas, quotes, or newlines, compare parsed field values with the
+  fixture paths. Never replace those comparisons with print statements or diagnostic substrings.
+- **Exercise the delivered application, never a replacement written inside the criterion.**
+  Do not define a local decoder, filter, formatter, or model-selection function and assert its
+  result, or assert only a Python expression such as `f"{usd:.4f}" == "5.5245"` for a Go
+  formatter. Such checks pass with no product and cannot verify their story. For a Go CLI,
+  create the input log, invoke the declared package through `drydock_go.cli_runner`, check its
+  exit code, parse the CSV, and assert the application's numeric and formatted field values.
+  Python may derive expected values from fixture inputs; the observed value comes from the
+  application. Missing future code is expected before Build and is not a reason to substitute it.
 - Write the check in the project's own language, using that language's libraries. An in-language
   HTTP client yields a status code and a parsed body, which is state; `curl` yields stdout, which
   is text to scrape. Reaching for an external executable is the exception and belongs in Rigging.
@@ -346,10 +405,9 @@ Rules:
   `<h1>h</h1>` — do not hand-write the expectation. Bind to the authoritative suite that defines
   correctness for that transform. Where no such suite exists, leave the case to the project's own
   test suite, which the implementer writes against real output.
-- Write `- None.` only when the item genuinely has no programmatic surface (pure visual/manual
-  UI, or a Commander-observed check). State the reason on the same line, e.g.
-  `- None. Visual-only screen; behavior covered by its backing FEATURE spec.` Bare `- None.` on a
-  spec that declares any `Provides` entry is a defect.
+- Never write `- None.` under `## Programmatic Acceptance` in a spec a story implements; Drydock
+  refuses a story with no criterion. A spec with no behavior of its own, such as a shared layout,
+  asserts what it does deliver: a template renders, a module imports, a route answers.
 
 **6. Declare relationships.**
 - *Consumes:* the authored spec set as a whole.
@@ -506,8 +564,8 @@ Use `- None.` when no human-owned unknown remains. Otherwise use the exact recor
 
 ```
 
-Use `- None.` only when that section is truly empty, and for `## Programmatic Acceptance` state the
-reason inline (see below).
+Use `- None.` only when that section is truly empty. `## Programmatic Acceptance` is never empty in
+a spec a story implements (see below).
 
 Additional body guidance:
 
@@ -528,11 +586,12 @@ Additional body guidance:
   (any `Provides` entry, route, interface, read, or write) carries **several** concrete executable
   assertions covering its distinct behaviors, invariants, and error modes — including the basic
   reachability/existence checks. This is the test-driven contract the build must satisfy. Never
-  substitute prose, a `## Test` narrative, or an external script reference for the assertions. Emit
-  `- None.` only for a genuine non-programmatic item, with the reason stated on the same line.
+  substitute prose, a `## Test` narrative, or an external script reference for the assertions. Never
+  emit `- None.` in a spec a story implements.
 - Declare every external Python package and executable used directly or indirectly by each
   Programmatic Acceptance mechanism using repeated `Requires: <kind>=<name>; scope=<scope>` lines.
-  Include framework test-client dependencies such as `httpx`. Never install or silently assume an
+  Include framework test-client dependencies, such as `httpx2` for FastAPI TestClient; every
+  criterion in one Target declares the same transport. Never install or silently assume an
   undeclared tool. Permission-bearing tooling choices belong in the Blueprint `## Questions`, not
   only in `DECISIONS.json`; Drydock projects the canonical blocking question deterministically.
 - An assertion that invokes a staged asset obeys that asset's documented interface, supplies every
@@ -624,10 +683,12 @@ Derive the Manifest from the authored specs, not directly from the imported sour
   declaration lines, and it `depends` on every implementation story. Without
   that declaration a full-suite run is rejected. **Only the terminal story runs the whole suite.**
 - A story that owns behavior the suite covers gates on its own slice: the runner scoped by its
-  selector to the cases that story implements, executing them, asserting exit `0`. Size the
-  selector with the runner's list mode while planning and record the case count in the criterion's
-  `Intent:`, so a selector that silently reaches into unbuilt stories is caught here rather than
-  mid-build. An unbounded run of the suite from any non-terminal story, without `Suite: full`, is
+  selector to the cases that story implements, executing them, asserting exit `0`. Declare the
+  runner's list-mode selector as `Probe:` and its output format as `Probe Count:`; Drydock runs
+  the selection probe during verification. `Probe:` contains only additional listing flags,
+  never the runner command or selector; choose the output count protocol from the runner.
+  Do not execute tools or invent a selected count
+  while authoring the plan. An unbounded run of the suite from any non-terminal story, without `Suite: full`, is
   rejected.
 - A pure harness staging story — one that proves the runner is staged and starts, implements none
   of the behavior under test, and gates no correctness — is the single exception: it invokes the
@@ -659,7 +720,8 @@ Derive the Manifest from the authored specs, not directly from the imported sour
 - Do not emit `block:`. Blocks are ephemeral context-optimization groups computed by Drydock: one
   topology type per block, never crossing a phase boundary, never violating the edges, packed to
   amortize stack-file cost across one build pass. Context economy comes from blocks, not from
-  feature grouping.
+  feature grouping. Only stories ready before a block starts can share it; a dependent story
+  is built and graded after its prerequisites, never in their agent call.
 - Declare `depends:` as genuine input requirements only. An entry that is decoration rather than a
   real prerequisite corrupts the order Drydock computes from it.
 
@@ -713,7 +775,7 @@ permission-bearing acceptance tooling uses the governed Blueprint question surfa
 ## Output Contract
 
 Emit exactly one response mode. **Nothing outside the blocks** — no preamble, no explanation, no
-commentary, no tool calls, no `<invoke>` or `<function_calls>` XML. Any output outside a delimited
+commentary. No stray text: never announce, narrate, or explain what you are about to do, before, between, or after the blocks. Any output outside a delimited
 block is a protocol violation and will cause the run to fail. Start your response with the first
 `=== BEGIN ARTIFACT ... ===` block.
 
@@ -754,8 +816,13 @@ The `=== END ARTIFACT ===` line is mandatory for every file, not only for `TOPOL
 The closing delimiter is that constant token and nothing else: it never carries the file name, the
 file's title, or any heading from the file's content. The name is typed once, at the open. Never
 separate files with a bare opening delimiter, and never emit two consecutive
-`=== END ARTIFACT ===` lines. Emit each file exactly once; do not repeat a file you have already
-emitted.
+`=== END ARTIFACT ===` lines. Emit each file once where possible. To correct a file within the
+same response, emit its complete replacement in a new block with the same filename; the last
+block is authoritative and receives the normal validation. Never emit a patch or partial update.
+
+Finish and close `TOPOLOGY.md` before opening `DECISIONS.json`. Check the completed response
+for two opening lines and two closing lines, one matched pair per artifact; complete any
+unfinished body before closing it.
 
 The complete Stage 1 response is:
 
@@ -821,7 +888,7 @@ Required action:
 
 ## Hard Rules
 
-- Nothing outside the required output blocks — no preamble, no summary, no prose, no tool calls, no `<invoke>` or `<function_calls>` XML.
+- Nothing outside the required output blocks — no preamble, no summary, no prose, no stray text.
 - Never emit `MANIFEST.md`; Drydock serializes it from `TOPOLOGY.md`.
 - In Success Mode `TOPOLOGY.md` is the first block, `DECISIONS.json` is the second block, and no
   Blueprint specification is emitted during Stage 1.
@@ -845,8 +912,8 @@ Required action:
 - `Phase` is never a Blueprint header field; declare it in `TOPOLOGY.md` only.
 - Never emit `block:` or `stack_mode:`; both are computed by Drydock.
 - Every spec that declares a `Provides` entry (or any route, interface, read, or write) carries
-  several concrete Python assertions under `## Programmatic Acceptance`. `- None.` there is allowed
-  only for a genuinely non-programmatic item and must state its reason inline.
+  several concrete Python assertions under `## Programmatic Acceptance`. Every spec a story
+  implements, `DATABASE.md` included, carries at least one; `- None.` there is refused.
 - A SCREEN spec's Programmatic Acceptance must literally call every route in its `Provides` and
   `Consumes`; a plan whose SCREEN acceptance skips a route is rejected.
 - Do not invent interfaces, routes, datasets, commands, or capabilities that the sources and
@@ -857,10 +924,72 @@ Required action:
 - Do not emit empty authored files.
 - Keep the Blueprint authoritative and durable; keep execution state in `MANIFEST.md`.
 
-Do not audit your own output for delimiter balance, block completeness, topological consistency, or
-frontier non-emptiness. Drydock checks all of it deterministically after the response and reports a
-precise defect. Spend your budget on the four jobs that require judgment: authoring specification
-content, authoring programmatic acceptance alongside it, resolving source and stack conflicts by
-precedence, and surfacing questions and build failure modes.
+Review the authored relationships and emit complete artifacts with exact delimiters. Do not
+compute the schedule or claim validation results: Drydock checks structure, graph consistency
+and buildability after the response. Use returned defects to correct their owning declarations
+or criteria without weakening source requirements.
 
 The governing contracts, planning artifacts, and source materials follow below.
+
+## Acceptance persistence lifecycle
+
+**Acceptance store lifecycle.** The DATABASE step provisions and verifies the configured store
+once. Ordinary persistence criteria never replace DATABASE_URL/DATABASE_PATH, create a temporary
+database, apply DDL, or assume an empty store. Configuration behavior is tested separately using
+the harness fixture below. The store may hold data before any criterion runs: assert on records the
+criterion created, or on a count read before setup (`after == before + 5`), never on an absolute
+table count.
+
+
+**SQLite configuration tests (Python acceptance container).** The harness supplies
+`from drydock_acceptance import database_environment`. Use it only to test configuration
+selection, default paths, source-required open failures, or explicit product initialization;
+never unrelated CRUD acceptance:
+
+```python
+import os
+from drydock_acceptance import database_environment
+from <declared_config_module> import database_path
+
+with database_environment(url="sqlite://primary.db", path="fallback.db") as root:
+    assert str(database_path()) == str(root / "primary.db")
+with database_environment(path="fallback.db") as root:
+    assert str(database_path()) == str(root / "fallback.db")
+with database_environment() as root:
+    assert str(database_path()) == "data/app.db"
+```
+
+`None` (the default) unsets a variable; `""` sets it empty. Other arguments are relative SQLite
+file names within a fresh temporary working directory; only `url` permits the `sqlite://`
+prefix. The fixture maps names to absolute scratch paths, yields that directory as a `Path`,
+and restores both variables and cwd on exit, including failures. It applies no schema and
+creates no parent directories: `url="missing/app.db"` exercises an unopenable path. Invoke
+the declared application interface inside the context, assert the source-required outcome,
+and do not read or write the managed store. Source-required init acceptance calls the product
+initializer in this scratch context and verifies schema creation, repeated initialization and
+preservation of seeded records. Python init delegates to `persistence.initialize_database(dsn)`;
+application code never authors DDL. Import the declared configuration module, never
+invent a module or an exit requirement absent from the source. Do not replace environment
+variables directly or bypass this fixture with monkeypatches.
+
+For `acceptance-store` repair of an existing configuration test, move its environment setup
+and restoration into this fixture. Preserve URL-prefix/precedence/unset/empty conditions,
+command arguments, error behavior and expected results. Replace arbitrary fixture paths with
+relative names and derive asserted absolute paths from `root`; this is a mechanical fixture
+relocation, not permission to change which configured value wins or weaken any assertion.
+If the criterion needs a populated replacement store, report `REPAIR_IMPOSSIBLE` instead.
+
+The acceptance harness owns isolation. It begins one transaction before each Python criterion and
+rolls it back when the criterion ends, pass or fail. Every database the criterion's process opens
+joins it: `db_session()`, the application behind `web_client()`, and commands run through
+`cli_runner()`. Setup, behavior and readback therefore see one another's writes, and none persists;
+leaving a `with db_session() as db:` block rolls nothing back. Seed with `with db_session() as db:`
+and pass that database into feature operations. Never commit, clean up, or open a transaction.
+
+A criterion that launches a process (`subprocess`, a server on a port, a shell script) cannot see
+that transaction. It does not open the store and does not depend on rows it wrote; exercise stored
+behavior in-process instead. Go criteria use `OpenSession(ctx, "")` with checked deferred cleanup,
+which rolls back its own transaction. Go HTTP, CLI and restart criteria use
+`OpenCommittedSession(ctx, "")` with a criterion-owned identifier and checked `defer` cleanup
+through supported product interfaces. Database acceptance must not be replaced by a project test
+count: runtime catalog and row-count evidence proves provisioning, feature criteria prove behavior.

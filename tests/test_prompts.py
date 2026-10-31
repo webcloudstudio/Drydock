@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from drydock.errors import DrydockError
@@ -51,17 +53,22 @@ class TestLoadPrompt:
         with pytest.raises(DrydockError, match="prompt not found"):
             load_prompt("does_not_exist")
 
-    def test_uat_diagnostic_is_read_only_and_evidence_first(self):
+    def test_uat_diagnostic_reviews_assumptions_and_requires_explicit_repair_scope(self):
         prompt = load_prompt("uat_diagnostic")
 
         assert prompt.name == "uat_diagnostic"
-        assert "Do not edit code" in prompt.body
+        assert "Default scope is investigation" in prompt.body
+        assert "explicit request to repair supplies that authorization" in prompt.body
         assert "result.json" in prompt.body
         assert "evidence/llm.jsonl" in prompt.body
         assert "LINEAGE.json" in prompt.body
         assert "specification-contaminated" in prompt.body
-        assert "exactly five sections" in prompt.body
+        assert "### Assumptions Review" in prompt.body
         assert "### Root Cause" in prompt.body
+        assert "design/skills/ddk-uat.md" in prompt.body
+        assert "write no other file" in prompt.body
+        assert "A failed run always" in prompt.body
+        assert "Reporting Defect" in prompt.body
 
     def test_missing_required_field_raises(self, tmp_path, monkeypatch):
         (tmp_path / "broken.md").write_text("---\nname: broken\n---\nbody", encoding="utf-8")
@@ -160,6 +167,29 @@ class TestInputTokens:
             "every block that calls `subprocess.run` contains its own `import subprocess`" in body
         )
 
+    def test_plan_create_makes_each_acceptance_check_create_its_own_state(self):
+        # Regression shape from LayersTesting 20261020.161323: a valid-load criterion named an
+        # account and category it never created, so a correct loader rejected it with exit 3.
+        prompt = load_prompt("plan_create")
+        plan = " ".join(prompt.body.split())
+        contract_path = prompt.path.parent / "BLUEPRINTS_CONTRACT.md"
+        contract = " ".join(contract_path.read_text(encoding="utf-8").split())
+
+        assert "Every `=== AC <id> ===` block creates the state it depends on." in plan
+        assert "**Every check creates the state it depends on.**" in contract
+
+    def test_plan_create_makes_each_setup_call_assert_success(self):
+        # Regression shape from LayersTesting 20261020.183046: setup asserted that loading the
+        # valid staged `sources/seed_categories.csv` exits 1, so a correct loader failed the check.
+        prompt = load_prompt("plan_create")
+        plan = " ".join(prompt.body.split())
+        contract_path = prompt.path.parent / "BLUEPRINTS_CONTRACT.md"
+        contract = " ".join(contract_path.read_text(encoding="utf-8").split())
+
+        for text in (plan, contract):
+            assert "Every setup call asserts the success its source declares" in text
+            assert "A setup call that expects failure creates nothing" in text
+
     def test_plan_create_preserves_commander_owned_story_ids(self):
         body = " ".join(load_prompt("plan_create").body.split())
 
@@ -212,7 +242,8 @@ class TestInputTokens:
         assert "completed planning decomposition and the default work breakdown" in normalized
         assert "Preserve their proposed story boundaries and mapped" in normalized
         assert "split, merge, move, replace, or reorder the affected scope" in normalized
-        assert "source content is not authoritative" in normalized
+        assert "resolve source requirements using the declared precedence" in normalized
+        assert "source content is not authoritative" not in normalized
         assert "planning seed, not as the final artifact" not in normalized
 
     def test_build_prompt_requires_dependency_verification_before_install(self):
@@ -222,3 +253,25 @@ class TestInputTokens:
         assert "fail explicitly" in body
         assert "instead of installing it" in body
         assert "`uv`" in body
+
+
+def test_uat_diagnosis_ledger_defines_every_outcome_it_uses():
+    ledger = (
+        Path(__file__).resolve().parent.parent / "design" / "skills" / "ddk-uat.md"
+    ).read_text(encoding="utf-8")
+    rows = [line for line in ledger.splitlines() if line.startswith("| 2")]
+    header = ledger.split("| Date |")[0]
+
+    assert rows
+    for row in rows:
+        cells = [cell.strip() for cell in row.strip("|").split("|")]
+        assert len(cells) == 10, row
+        assert f"`{cells[-1]}`" in header, row
+
+
+def test_planning_checks_structured_cli_output_as_state():
+    body = " ".join(load_prompt("plan_create").body.split())
+    assert "parse stdout with the format's standard library parser" in body
+    assert "Exit zero alone proves only that the command ran" in body
+    assert "compare parsed field values with the fixture paths" in body
+    assert "Print captured output for diagnosis, never assert on it" not in body

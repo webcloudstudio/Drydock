@@ -112,6 +112,16 @@ class TestMetadataFields:
 
 
 class TestNonSpecBlueprintFiles:
+    def test_release_verification_is_a_standard_filename(self, tmp_target_root):
+        target_dir = _init(tmp_target_root)
+        (target_dir / "blueprint/VERIFICATION.md").write_text(
+            "# FEATURE: Release Verification\n\n## Programmatic Acceptance\n\n- None.\n\n## Guardrails\n\n- None.\n"
+        )
+        result = validate_specification("TestProject", target_dir)
+        assert not any(
+            "Unexpected file name: VERIFICATION.md" in f.message for f in result.findings
+        )
+
     def test_agents_md_is_forbidden_in_blueprint(self, tmp_target_root):
         target_dir = _init(tmp_target_root)
         agents = target_dir / "blueprint" / "AGENTS.md"
@@ -227,7 +237,7 @@ Escapes render literally.
 ```python
 from app import convert
 
-assert convert({literal}) == "<p>*a*</p>\\n"
+assert convert({literal}) == "<p>\\\\*a\\\\*</p>\\n"
 ```
 
 ## User Acceptance
@@ -308,6 +318,15 @@ Blocks resolve before inlines.
             self._SPEC.format(code=code), encoding="utf-8"
         )
         return validate_specification("TestProject", target_dir)
+
+    def test_format_calculation_does_not_warn_about_a_retyped_expression(self, tmp_target_root):
+        target_dir = _init(tmp_target_root)
+        result = self._validate(
+            target_dir,
+            'usd = 5.5245\nassert f"{usd:.4f}" == "5.5245"\nassert f"{0.0:.4f}" == "0.0000"',
+        )
+        assert not any(f.section == "Acceptance snippets" for f in result.warnings())
+        assert not any(f.section == "Acceptance snippets" for f in result.failures())
 
     def test_unparseable_snippet_fails_rather_than_warning(self, tmp_target_root):
         """Whether a snippet compiles is a fact about the file, so it gates like a parse error.

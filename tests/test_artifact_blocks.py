@@ -4,11 +4,16 @@ import pytest
 
 from drydock import artifact_blocks
 from drydock.artifact_blocks import (
+    StrayText,
+    carries_no_artifact,
+    no_artifact_retry_assembly,
     pair_artifact_delimiters,
     parse_artifact_blocks,
     parse_artifact_report,
+    retry_reply_without_artifacts,
 )
 from drydock.errors import DrydockError
+from drydock.prompt_assembly import PromptAssembly
 
 # The response that killed Toml run 20260813.211658: four well-formed artifacts and one whose
 # closing marker lost its `.md`, because the artifact's own heading restated its filename stem.
@@ -67,12 +72,101 @@ def test_parse_artifact_blocks_recovers_write_transcript():
     assert blocks == {"DOC-OVERVIEW.md": "# Overview", "DOC-FEATURES.md": "# Features"}
 
 
-def test_parse_artifact_blocks_still_rejects_preamble():
+def test_parse_artifact_blocks_discards_and_reports_preamble():
+    stray: list[StrayText] = []
+
+    blocks = parse_artifact_blocks(
+        "I'll produce the analysis from the injected sources.\n"
+        "=== BEGIN ARTIFACT A.md ===\nalpha\n=== END ARTIFACT ===\n",
+        label="Test",
+        on_stray=stray.append,
+    )
+
+    assert blocks == {"A.md": "alpha"}
+    assert stray == [
+        StrayText(
+            where="before the first artifact block",
+            text="I'll produce the analysis from the injected sources.",
+        )
+    ]
+    assert str(stray[0]) == (
+        "stray text before the first artifact block discarded: "
+        '"I\'ll produce the analysis from the injected sources."'
+    )
+
+
+def test_parse_artifact_report_discards_stray_text_between_and_after_blocks():
+    result = parse_artifact_report(
+        "=== A.md ===\nalpha\n=== END A.md ===\nNow the second file.\n"
+        "=== B.md ===\nbeta\n=== END B.md ===\nHope this helps.\n",
+        label="Test",
+    )
+
+    assert result.blocks == {"A.md": "alpha", "B.md": "beta"}
+    assert [(item.where, item.text) for item in result.stray] == [
+        ("between artifact blocks", "Now the second file."),
+        ("after the last artifact block", "Hope this helps."),
+    ]
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        "# Analysis",
+        "- one more thing",
+        "```",
+        '{"key": 1}',
+        "| a | b |",
+        "<function_calls>",
+        "one\ntwo\nthree\nfour",
+    ],
+)
+def test_outside_text_shaped_like_content_still_fails(outside):
     with pytest.raises(DrydockError, match="Text appeared outside"):
         parse_artifact_blocks(
-            "Here is the plan.\n=== A.md ===\nalpha\n=== END A.md ===\n",
+            f"{outside}\n=== BEGIN ARTIFACT A.md ===\nalpha\n=== END ARTIFACT ===\n",
             label="Test",
         )
+
+
+def test_prose_beside_an_orphan_close_is_not_stray():
+    with pytest.raises(DrydockError, match="Text appeared outside"):
+        parse_artifact_blocks(
+            "=== BEGIN ARTIFACT A.md ===\nalpha\n=== END ARTIFACT ===\n"
+            "The body of B.\n=== END ARTIFACT ===\n"
+            "=== BEGIN ARTIFACT C.md ===\ngamma\n=== END ARTIFACT ===\n",
+            label="Test",
+        )
+
+
+def test_outside_text_error_names_leading_content_and_quotes_it():
+    with pytest.raises(DrydockError) as raised:
+        parse_artifact_blocks(
+            "# Analysis\n\n=== BEGIN ARTIFACT A.md ===\nalpha\n=== END ARTIFACT ===\n",
+            label="Test",
+        )
+
+    assert "Stray text before the first artifact block: '# Analysis'" in str(raised.value)
+
+
+def test_outside_text_error_names_trailing_text():
+    with pytest.raises(DrydockError) as raised:
+        parse_artifact_blocks(
+            "=== A.md ===\nalpha\n=== END A.md ===\n- one more thing\n",
+            label="Test",
+        )
+
+    assert "Stray text after the last artifact block: '- one more thing'" in str(raised.value)
+
+
+def test_outside_text_error_truncates_a_long_line():
+    with pytest.raises(DrydockError) as raised:
+        parse_artifact_blocks(
+            "x" * 600 + "\n=== A.md ===\nalpha\n=== END A.md ===\n",
+            label="Test",
+        )
+
+    assert "'" + "x" * 117 + "...'" in str(raised.value)
 
 
 def test_parse_artifact_blocks_ignores_transition_text_between_blocks():
@@ -184,7 +278,7 @@ def test_disallowed_block_is_rejected_individually():
     assert [defect.name for defect in result.rejected] == ["NOTES.txt"]
 
 
-def test_conflicting_duplicate_costs_only_that_name():
+def test_later_duplicate_updates_only_that_name():
     text = (
         "=== A.md ===\nalpha\n=== END A.md ===\n"
         "=== B.md ===\nbeta\n=== END B.md ===\n"
@@ -193,8 +287,36 @@ def test_conflicting_duplicate_costs_only_that_name():
 
     result = parse_artifact_report(text, label="Test")
 
-    assert result.blocks == {"B.md": "beta"}
-    assert [defect.name for defect in result.rejected] == ["A.md"]
+    assert result.blocks == {"A.md": "different", "B.md": "beta"}
+    assert result.defects == ()
+
+
+def test_three_drafts_use_the_last_without_changing_other_files():
+    text = "\n".join(
+        f"=== BEGIN ARTIFACT {name} ===\n{body}\n=== END ARTIFACT ==="
+        for name, body in [
+            ("A.md", "first"),
+            ("B.md", "other"),
+            ("A.md", "second"),
+            ("A.md", "last"),
+        ]
+    )
+    result = parse_artifact_report(text, label="Test")
+    assert result.blocks == {"A.md": "last", "B.md": "other"}
+    assert result.defects == ()
+
+
+def test_an_unclosed_final_update_does_not_restore_the_old_draft():
+    text = (
+        "=== BEGIN ARTIFACT A.md ===\nfirst\n=== END ARTIFACT ===\n"
+        "=== BEGIN ARTIFACT B.md ===\nother\n=== END ARTIFACT ===\n"
+        "=== BEGIN ARTIFACT A.md ===\nunfinished"
+    )
+    result = parse_artifact_report(text, label="Test")
+    assert result.blocks == {"B.md": "other"}
+    assert [(d.name, d.reason) for d in result.rejected] == [
+        ("A.md", "final update is unclosed; block discarded")
+    ]
 
 
 def test_identical_duplicate_is_tolerated():
@@ -362,6 +484,22 @@ def test_pairing_ignores_ac_containers():
     assert pair_artifact_delimiters(text).closed == ("STORY-Login.md",)
 
 
+@pytest.mark.parametrize("closer", ["=== END AC ===", "=== END AC", "=== END AC login-1 ==="])
+def test_ac_closes_never_become_artifact_boundaries(closer):
+    body = f"=== AC login-1 ===\nassert True\n{closer}\n\n## Guardrails\nKeep this tail."
+    text = f"=== BEGIN ARTIFACT DATABASE.md ===\n{body}\n=== END ARTIFACT ===\n"
+
+    pairing = pair_artifact_delimiters(text)
+    assert pairing.closed == ("DATABASE.md",)
+    assert pairing.unclosed == pairing.orphan_closes == pairing.premature_closes == ()
+    assert parse_artifact_report(text, label="Test").blocks == {"DATABASE.md": body}
+
+
+def test_ac_prefix_in_a_real_filename_is_not_reserved():
+    text = "=== BEGIN ARTIFACT AC.md ===\nBody\n=== END ARTIFACT ===\n"
+    assert parse_artifact_report(text, label="Test").blocks == {"AC.md": "Body"}
+
+
 def test_the_emission_contract_is_rendered_from_the_grammar_constants():
     """One authority. A prompt that hand-types a delimiter cannot follow a grammar change."""
     lines = artifact_blocks.emission_contract_lines(("TOPOLOGY.md", "ARCHITECTURE.md"))
@@ -381,3 +519,99 @@ def test_a_wrapped_artifact_parses_back_to_its_body():
     )
 
     assert parsed["TOPOLOGY.md"] == "## story one"
+
+
+# LayersTesting 20261021.180733: analyze answered with a question and no artifact, and the run ended.
+_REFUSAL = (
+    "I can't produce this analysis in the form requested.\n\n"
+    "If you want the artifact blocks themselves, tell me which form you want."
+)
+
+
+class _Run:
+    def __init__(self, text: str, ok: bool = True):
+        self.text = text
+        self.ok = ok
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_REFUSAL, True),
+        ("", False),
+        ("=== BEGIN ARTIFACT A.md ===\nbody\n=== END ARTIFACT ===\n", False),
+        ("Preamble.\n=== A.md ===\nbody\n=== END A.md ===\n", False),
+        ("Narration.\n=== END ARTIFACT ===\n", False),
+        (
+            '<invoke name="Write"><parameter name="path">A.md</parameter>'
+            '<parameter name="content">body</parameter></invoke>',
+            False,
+        ),
+    ],
+)
+def test_carries_no_artifact(text, expected):
+    assert carries_no_artifact(text) is expected
+
+
+def test_retry_assembly_keeps_the_prompt_and_appends_the_reason():
+    original = PromptAssembly.single_prompt("ORIGINAL PROMPT\n")
+
+    retry = no_artifact_retry_assembly(original, reply=_REFUSAL, unattended=True)
+
+    assert retry.parts[0] == original.parts[0]
+    appended = retry.parts[-1].text
+    assert "Your previous reply contained no artifact blocks" in appended
+    assert "No Commander is available" in appended
+    assert "I can't produce this analysis" in appended
+
+
+def test_retry_runs_once_more_with_the_reason_and_reports_it():
+    original = PromptAssembly.single_prompt("ORIGINAL PROMPT\n")
+    sent: list[str] = []
+    progress: list[str] = []
+
+    def rerun(assembly):
+        sent.append(assembly.rendered_text)
+        return _Run("=== A.md ===\nbody\n=== END A.md ===\n")
+
+    result = retry_reply_without_artifacts(
+        _Run(_REFUSAL), original, rerun, tag="analyze", on_text=progress.append
+    )
+
+    assert result.text.startswith("=== A.md ===")
+    assert len(sent) == 1
+    assert sent[0].startswith("ORIGINAL PROMPT\n")
+    assert "Your previous reply contained no artifact blocks" in sent[0]
+    assert progress == [
+        "[analyze] response without artifacts, retrying once with the reason: "
+        "\"I can't produce this analysis in the form requested. "
+        'If you want the artifact blocks themselves, tell me which form you want."\n'
+    ]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        _Run("=== A.md ===\nbody\n=== END A.md ===\n"),
+        _Run(_REFUSAL, ok=False),
+        _Run(""),
+    ],
+)
+def test_retry_leaves_a_reply_with_artifacts_or_a_failed_run_alone(first):
+    def rerun(assembly):
+        raise AssertionError("no retry expected")
+
+    original = PromptAssembly.single_prompt("P")
+    assert retry_reply_without_artifacts(first, original, rerun, tag="t") is first
+
+
+def test_content_then_a_surplus_close_marks_the_last_artifact_premature():
+    text = (
+        "=== BEGIN ARTIFACT A.md ===\nhead\n=== END ARTIFACT ===\ntail\n=== END ARTIFACT ===\n"
+        "=== BEGIN ARTIFACT B.md ===\nbody\n=== END ARTIFACT ===\n"
+    )
+
+    pairing = pair_artifact_delimiters(text)
+
+    assert pairing.premature_closes == ("A.md",)
+    assert pairing.closed == ("A.md", "B.md")

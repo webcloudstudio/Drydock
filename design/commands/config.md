@@ -1,8 +1,9 @@
-# DESIGN: drydock config
+# MEMORY: drydock config
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Hold user-scoped defaults — workspace, build root, provider, model, and execution bounds — and expose resolved paths and token calibration to scripts. |
 | Route | config |
 | Modules | `config.py`, `model_config.py`, `calibration.py` |
 | Prompts | — |
@@ -11,13 +12,31 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Hold user-scoped defaults — workspace, build root, provider, model, and execution bounds — and
 expose resolved paths and token calibration to scripts. Configuration never lives in the
 repository.
+
+## Guardrails
+
+- None.
+
+## Details
+
+### Current contract
+
+The repository-root `model_config.jsonl` owns the shipped model seed. Both the source
+distribution and wheel include it; the wheel embeds it at
+`drydock/resources/model_config.jsonl`. Release builds must build a wheel from the source
+distribution without depending on checkout-only files. Packaging changes do not mutate the
+operator's live configuration. Missing build inputs fail the build before upload; repair the
+source distribution and rebuild. Proof: `tests/test_packaging.py` checks coverage of all forced
+wheel resources, and a local sdist-to-wheel build checks the embedded seed against the source.
+
+`2026-10-28` · Added the seed to the explicit sdist include list after TestPyPI's build failed
+with `Forced include not found: .../model_config.jsonl`. The wheel mapping was already correct;
+the sdist omitted its input. No command syntax or specification contract changed.
 
 ### Syntax
 
@@ -31,9 +50,14 @@ drydock config calibrate [--probe] [--apply] [--model <model>]
 Settable keys: `drydock_build_directory`, `drydock_workspace`, `change_ticket_directory`,
 `drydock_model`, `drydock_effort`, `llm_provider`, `codex_sandbox`, `quarterdeck_port`,
 `diagnose`, `sandbox_mem_limit`, `capture_output_limit`, `repair_attempts`, `repair_stall_limit`,
-`max_output_tokens`, `haiku_thinking_tokens`, `block_min_savings`.
+`max_output_tokens`, `haiku_thinking_tokens`, `block_min_savings`, `postgres_dsn`.
 
 ### Rules
+
+`2026-10-19` · **`postgres_dsn` names the PostgreSQL server a `postgres.md` Target builds
+against.** `config set` accepts only `postgresql://` or `postgres://` values; empty clears it.
+`config show` masks the password. Build and score export it as `DATABASE_URL`. Cost when broken:
+a PostgreSQL Target is built and tested against SQLite.
 
 `2026-06-10` · **Environment overrides the user file; nothing is stored in the repository.**
 Each key maps to an environment variable (`drydock_model` → `DRYDOCK_MODEL`, …). Resolution order
@@ -50,6 +74,22 @@ key is a directory. Cost when broken: a megabyte figure silently resolved as a r
 `claude`, `codex`, `gemini`; a recognized `--model` selects its own provider. `gemini` is metered
 and reads `GEMINI_API_KEY` from the environment only. Cost when broken: a vendor becomes a
 requirement, or a key lands in a file.
+
+`2026-10-23` · **`model_config.jsonl` names the models each provider accepts.** Its seed is the
+repository-root `model_config.jsonl`, packaged as `drydock/resources/model_config.jsonl`. A
+provider row's `models` lists full names and native aliases by hand. `catalog` names the provider
+CLI's model cache (codex: `~/.codex/models_cache.json`, hidden entries excluded), which replaces
+`models` when readable. `aliases` maps a short name to a `*` pattern that resolves to the
+highest-versioned model it matches (`sol` → `gpt-6.1-sol`). Claude (`haiku`, `sonnet`, `opus`,
+`fable`) and Gemini (`auto`, `pro`, `flash`, `flash-lite`) aliases pass through because their CLIs
+resolve them to the newest model. A row without these fields restricts nothing. `get_model`
+returns the resolved name. Cost when broken: a short name reaches a CLI that rejects it.
+
+`2026-10-23` · **An invalid model is refused with the allowed list.** `config set drydock_model`
+refuses a model its provider row does not allow, naming every allowed model; the provider is the
+one the name selects, else the configured one. `config show` prints `<model> -> <resolved>` for an
+alias, appends `INVALID:` for a disallowed model, and ends with each provider's allowed models and
+their source file. Cost when broken: a bad model is found only when a run fails.
 
 `2026-10-13` · **Scripts learn paths from `config env`.** It prints `DRYDOCK_WORKSPACE`,
 `DRYDOCK_TARGETS_ROOT`, `DRYDOCK_BUILD_DIRECTORY`, and, with a Target, its directory and build
@@ -88,12 +128,12 @@ without consent.
 
 -
 
-## Open Questions
+## Questions
 
 1. **Metered provider cost is not declared.** AGENTS.md requires a per-token provider to declare
    its cost in `drydock config`; `config show` does not mark `gemini` as metered. Add it?
 
-## Open Actions
+## Actions
 
 -
 

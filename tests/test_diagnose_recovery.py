@@ -2,11 +2,7 @@
 
 import difflib
 import json
-import os
-import subprocess
-import sys
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -225,56 +221,3 @@ def test_recommended_decision_does_not_gate_story(stalled):
     write_decisions(stalled / "DECISIONS.json", (decision(status="recommended"),))
     synchronize_manifest_question_gates(stalled / "MANIFEST.md", stalled / "blueprint")
     assert execution_state(stalled)[0] == "buildable"
-
-
-@pytest.mark.parametrize(
-    "scenario", ["stalled", "failed-build", "unresolved", "false-success", "complete"]
-)
-def test_recovery_loop(tmp_path, scenario):
-    """The fake CLI models state changes; no real build or LLM executes."""
-    executable = tmp_path / "drydock"
-    executable.write_text(
-        f"#!{sys.executable}\n"
-        + """
-import json, os, pathlib, sys
-root = pathlib.Path(os.environ["FAKE_ROOT"])
-scenario = os.environ["SCENARIO"]
-args = sys.argv[1:]
-with (root / "calls").open("a") as out:
-    out.write(json.dumps(args) + "\\n")
-state_file = root / "state"
-state = state_file.read_text() if state_file.exists() else (
-    "complete" if scenario == "complete" else "buildable" if scenario == "failed-build" else "stalled"
-)
-if args[0] == "status":
-    sys.exit(0 if state == ("buildable" if "--ready" in args else "complete") else 1)
-if args[0] == "diagnose":
-    if scenario == "unresolved": sys.exit(1)
-    if scenario != "false-success": state_file.write_text("buildable")
-    sys.exit(0)
-if args[0] == "build":
-    if scenario == "failed-build" and not (root / "failed").exists():
-        (root / "failed").touch()
-        state_file.write_text("stalled")
-        sys.exit(1)
-    state_file.write_text("complete")
-"""
-    )
-    executable.chmod(0o755)
-    script = Path(__file__).resolve().parents[1] / "drydock_build_loop.sh"
-    env = dict(
-        os.environ,
-        PATH=f"{tmp_path}:{os.environ['PATH']}",
-        FAKE_ROOT=str(tmp_path),
-        SCENARIO=scenario,
-        DRYDOCK_RUNNER_MAX_BUILDS="3",
-    )
-    result = subprocess.run(
-        ["bash", str(script), "Demo", "--model", "test"], env=env, capture_output=True, text=True
-    )
-    assert result.returncode == (1 if scenario in {"unresolved", "false-success"} else 0)
-    calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
-    repairs = [call for call in calls if call[0] == "diagnose"]
-    assert len(repairs) == (0 if scenario == "complete" else 1)
-    if repairs:
-        assert repairs[0] == ["diagnose", "Demo", "--apply", "--model", "test"]

@@ -437,6 +437,18 @@ def test_a_failed_criterion_reports_the_values_it_observed(tmp_path):
     assert acceptance.VALUES_BEGIN not in remaining
 
 
+def test_case_tally_excludes_cases_a_scoped_suite_skipped():
+    """A section filter reports unselected cases as ``skip`` against the whole corpus.
+
+    CommonMark 20261025.023211 printed the block slice as ``248/655``; it selects 286 cases.
+    """
+    stderr = "cases: pass=248 fail=38 error=0 skip=369 total=655 from=result.stdout\n"
+    assert acceptance.case_tally("", stderr) == (248, 286)
+    assert acceptance.case_tally("", "cases: pass=248 fail=38 skip=369\n") == (248, 286)
+    # A filter that selected nothing proved nothing: zero selected cases, not 655.
+    assert acceptance.case_tally("", "cases: pass=0 fail=0 skip=655 total=655\n") == (0, 0)
+
+
 def test_a_suite_tally_is_lifted_out_of_a_parsed_report(tmp_path):
     """The jq shape: the criterion asks for JSON, prints nothing, and asserts on the counts."""
     result = _run_one(
@@ -653,17 +665,15 @@ def test_a_suite_timeout_does_not_invent_a_cause():
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
 def test_the_timeout_reaps_a_grandchild_instead_of_orphaning_it(tmp_path, monkeypatch):
     """Killing only the direct child leaves the runaway that the timeout was meant to stop."""
-    monkeypatch.setattr(acceptance, "TIMEOUT_SECONDS", 2)
+    # The child records the grandchild's pid from Popen, so the timeout never has to outlast a
+    # second interpreter start-up, which a loaded parallel suite can stretch past it.
+    monkeypatch.setattr(acceptance, "TIMEOUT_SECONDS", 5)
     marker = tmp_path / "grandchild.pid"
-    (tmp_path / "sleeper.py").write_text(
-        "import os, pathlib, time\n"
-        f"pathlib.Path({str(marker)!r}).write_text(str(os.getpid()))\n"
-        "time.sleep(120)\n",
-        encoding="utf-8",
-    )
+    (tmp_path / "sleeper.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
     result = _run_one(
-        "import subprocess, sys, time\n"
-        "subprocess.Popen([sys.executable, 'sleeper.py'])\n"
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, 'sleeper.py'])\n"
+        f"pathlib.Path({str(marker)!r}).write_text(str(child.pid))\n"
         "time.sleep(120)\n",
         tmp_path,
     )
@@ -828,7 +838,7 @@ def test_a_malformed_check_is_unverified_rather_than_charged_to_the_build(tmp_pa
     assert result.outcome == acceptance.OUTCOME_UNVERIFIED
 
 
-def test_an_ordinary_assertion_failure_is_a_product_defect(tmp_path):
+def test_an_ordinary_assertion_failure_is_a_failed_check(tmp_path):
     result = _run_one("value = 1\nassert value == 2", tmp_path)
     assert result.outcome == acceptance.OUTCOME_FAIL
 
@@ -837,7 +847,7 @@ def test_a_passing_check_is_a_pass(tmp_path):
     assert _run_one("assert 1 == 1", tmp_path).outcome == acceptance.OUTCOME_PASS
 
 
-def test_the_tally_separates_harness_defects_from_product_defects(tmp_path):
+def test_the_tally_does_not_infer_defect_ownership_from_outcomes(tmp_path):
     results = (
         _run_one("assert 1 == 1", tmp_path),
         _run_one("value = 1\nassert value == 2", tmp_path),
@@ -845,8 +855,10 @@ def test_the_tally_separates_harness_defects_from_product_defects(tmp_path):
     )
     tally = acceptance.tally_outcomes(results)
     assert (tally.passed, tally.failed, tally.unverified) == (1, 1, 1)
-    assert tally.product_defects == 1
-    assert tally.harness_defects == 1
+    assert tally.defect_ownership_undetermined == 2
+    assert tally.to_dict()["defect_ownership_undetermined"] == 2
+    assert "product_defects" not in tally.to_dict()
+    assert "harness_defects" not in tally.to_dict()
     assert tally.to_dict()["total"] == 3
 
 
@@ -1471,8 +1483,8 @@ def test_an_echoed_input_literal_binds():
     assert check.binding
 
 
-def test_a_transform_expectation_does_not_bind():
-    """A renderer's output cannot be derived from its input, so it is reported, not charged."""
+def test_a_plain_transform_expectation_binds():
+    """A renderer's deterministic known answer is the point of the criterion (2026-10-21)."""
     check = _criterion(
         "import subprocess\n"
         "result = subprocess.run(['./cmark'], input='# Hello\\n',"
@@ -1480,8 +1492,20 @@ def test_a_transform_expectation_does_not_bind():
         "assert result.stdout == '<h1>Hello</h1>\\n'\n"
     )
 
+    assert check.binding
+
+
+def test_a_backslash_transform_expectation_does_not_bind():
+    """A backslash depends on how many layers escaped it, so it is reported, not charged."""
+    check = _criterion(
+        "import subprocess\n"
+        "result = subprocess.run(['./cmark'], input='C:\\\\x\\n',"
+        " capture_output=True, text=True)\n"
+        "assert result.stdout == '<p>C:\\\\\\\\x</p>\\n'\n"
+    )
+
     assert not check.binding
-    assert check.retyped_expectations == ("<h1>Hello</h1>\n",)
+    assert check.retyped_expectations == ("<p>C:\\\\x</p>\n",)
 
 
 def test_an_unparseable_criterion_reports_no_oracle_finding():
@@ -1837,3 +1861,188 @@ def test_blueprint_read_defects_tolerates_unparseable_code(tmp_path):
     blueprint = tmp_path / "blueprint"
     blueprint.mkdir()
     assert blueprint_read_defects("def (:", blueprint) == ()
+
+
+_JSON_CORPUS_RUNNER = """import argparse
+import json
+import re
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--program')
+parser.add_argument('--spec', default='wrong-path.json')
+parser.add_argument('-P', '--pattern')
+parser.add_argument('--dump-tests', action='store_true')
+args = parser.parse_args()
+pattern = re.compile(args.pattern)
+with open(args.spec) as stream:
+    selected = [case for case in json.load(stream) if pattern.search(case['section'])]
+if not args.dump_tests:
+    raise RuntimeError('probe must not launch the product')
+print(json.dumps(selected, indent=2))
+"""
+
+
+def _json_probe(tmp_path, *, pattern="ATX headings", mode="json", reordered=False):
+    import json
+
+    (tmp_path / "runner.py").write_text(_JSON_CORPUS_RUNNER)
+    (tmp_path / "corpus.json").write_text(
+        json.dumps([
+            {"section": "ATX headings"},
+            {"section": "Lists"},
+        ])
+    )
+    args = ["--program", "./missing-product", "--spec", "corpus.json", "-P", pattern]
+    if reordered:
+        args = ["--spec=corpus.json", "-P", pattern, "--program", "./missing-product"]
+    code = 'import subprocess\nimport sys\nr = subprocess.run([sys.executable, "runner.py", '
+    code += ", ".join(repr(arg) for arg in args) + "])\nassert r.returncode == 0\n"
+    return ProgrammaticAcceptance(
+        check_id="scoped",
+        source="FEATURE-Test.md",
+        intent="Scoped corpus.",
+        code=code,
+        probe="--dump-tests",
+        probe_count=mode,
+    )
+
+
+def test_probe_preserves_corpus_and_selects_real_filter_in_either_order(tmp_path):
+    for reordered in (False, True):
+        check = _json_probe(tmp_path, reordered=reordered)
+        recognized = acceptance.selector_recognition(check.code, tmp_path)
+        assert recognized[1:3] == ("-P", "ATX headings")
+        assert acceptance.selection_probe_reason(check, blueprint_dir=tmp_path) is None
+
+
+def test_json_probe_rejects_empty_section_even_when_other_sections_exist(tmp_path):
+    check = _json_probe(tmp_path, pattern="absent")
+    kind, reason = acceptance.selection_probe_reason(check, blueprint_dir=tmp_path)
+    assert kind == "empty-selection"
+    assert "0 cases" in reason
+
+
+def test_json_cannot_masquerade_as_lines_or_summary(tmp_path):
+    for mode in ("lines", "summary"):
+        for pattern in ("ATX headings", "absent"):
+            check = _json_probe(tmp_path, pattern=pattern, mode=mode)
+            kind, _ = acceptance.selection_probe_reason(check, blueprint_dir=tmp_path)
+            assert kind == "probe-failed"
+
+
+def test_program_and_corpus_paths_are_not_selectors(tmp_path):
+    (tmp_path / "runner.py").write_text(_JSON_CORPUS_RUNNER)
+    code = 'import subprocess\nsubprocess.run(["python", "runner.py", "--program", "x", "--spec", "y"])'
+    assert acceptance.selector_recognition(code, tmp_path) is None
+
+
+def test_probe_does_not_silently_drop_dynamic_corpus_arguments(tmp_path):
+    check = _json_probe(tmp_path)
+    from dataclasses import replace
+
+    check = replace(check, code=check.code.replace("'corpus.json'", "runtime_corpus()"))
+    kind, reason = acceptance.selection_probe_reason(check, blueprint_dir=tmp_path)
+    assert kind == "unresolved-probe-arguments"
+    assert "runner argument 4" in reason
+
+
+def test_dynamic_selector_is_reported_beside_literal_program_and_corpus(tmp_path):
+    from dataclasses import replace
+
+    check = _json_probe(tmp_path)
+    check = replace(check, code=check.code.replace("'ATX headings'", "runtime_pattern()"))
+    assert acceptance.dynamic_selector_advisory(check, blueprint_dir=tmp_path) is not None
+
+
+@pytest.mark.parametrize("output", ["{}", "null", "42", "invalid JSON"])
+def test_json_probe_rejects_malformed_or_non_array_output(tmp_path, monkeypatch, output):
+    check = _json_probe(tmp_path)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, stdout=output, stderr=""),
+    )
+    kind, _ = acceptance.selection_probe_reason(check, blueprint_dir=tmp_path)
+    assert kind == "probe-failed"
+
+
+@pytest.mark.parametrize("vector_binding", [False, True])
+@pytest.mark.parametrize(
+    "pattern, expected", [("ATX headings", None), ("absent", "empty-selection")]
+)
+def test_probe_resolves_literal_abspath_without_launching_candidate(
+    tmp_path, vector_binding, pattern, expected
+):
+    from dataclasses import replace
+
+    check = _json_probe(tmp_path, pattern=pattern)
+    # The candidate is deliberately executable and would leave evidence if invoked.
+    candidate = tmp_path / "missing-product"
+    candidate.write_text("#!/bin/sh\ntouch candidate-ran\nexit 99\n")
+    candidate.chmod(0o755)
+    code = "import os\n" + check.code.replace(
+        "'./missing-product'", 'os.path.abspath("missing-product")'
+    )
+    if vector_binding:
+        code = code.replace("r = subprocess.run([", "argv = [").replace(
+            "])\nassert", "]\nr = subprocess.run(argv)\nassert"
+        )
+    result = acceptance.selection_probe_reason(replace(check, code=code), blueprint_dir=tmp_path)
+    assert (result[0] if result else None) == expected
+    assert not (tmp_path / "candidate-ran").exists()
+
+
+@pytest.mark.parametrize(
+    "expression, prefix",
+    [
+        ("os.path.abspath(runtime_path())", "import os\n"),
+        ('os.path.abspath("missing-product")', ""),
+        ('os.path.abspath("missing-product")', "import os\nos = other\n"),
+        ('os.path.abspath("missing-product")', "import os\nos.path.abspath = other\n"),
+    ],
+)
+def test_probe_does_not_evaluate_unknown_or_shadowed_path_expressions(
+    tmp_path, monkeypatch, expression, prefix
+):
+    from dataclasses import replace
+
+    check = _json_probe(tmp_path)
+    code = prefix + check.code.replace("'./missing-product'", expression)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unresolved probe must not execute")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    kind, _ = acceptance.selection_probe_reason(replace(check, code=code), blueprint_dir=tmp_path)
+    assert kind == "unresolved-probe-arguments"
+
+
+def test_probe_abspath_preserves_exact_corpus_filter_and_product_path(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    check = _json_probe(tmp_path, pattern="ATX headings|Lists")
+    check = replace(
+        check,
+        code="import os\n"
+        + check.code.replace("'./missing-product'", 'os.path.abspath("missing-product")'),
+    )
+    seen = []
+
+    def listing(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, stdout='[{"section":"Lists"}]', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", listing)
+    assert acceptance.selection_probe_reason(check, blueprint_dir=tmp_path) is None
+    argv, kwargs = seen[0]
+    assert argv[2:] == [
+        "--program",
+        str(tmp_path / "missing-product"),
+        "--spec",
+        "corpus.json",
+        "-P",
+        "ATX headings|Lists",
+        "--dump-tests",
+    ]
+    assert kwargs["cwd"] == tmp_path
+    assert kwargs["shell"] is False

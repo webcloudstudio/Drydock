@@ -106,6 +106,36 @@ def test_a_driver_failure_is_translated_at_the_boundary(database):
         database.tickets.list(status="open")
 
 
+class _RefusingDriver(db.Driver):
+    """A driver whose server refuses every connection, as an unreachable PostgreSQL does."""
+
+    def connect(self):
+        raise ConnectionRefusedError("connection to server at 127.0.0.1, port 1 failed")
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_refused_connection_is_translated_at_the_boundary():
+    database = db.Database("postgresql://127.0.0.1:1/app", SCHEMA, driver=_RefusingDriver())
+
+    with pytest.raises(db.PersistenceError, match="FEATURE-TICKET-003 could not connect"):
+        database.tickets.list(status="open")
+    with pytest.raises(db.PersistenceError, match="schema could not connect"):
+        database.execute_script(DDL)
+
+
+def test_a_persistence_error_from_connect_is_not_rewrapped():
+    class MissingDriver(_RefusingDriver):
+        def connect(self):
+            raise db.PersistenceError("no driver is installed")
+
+    database = db.Database("postgresql://localhost/app", SCHEMA, driver=MissingDriver())
+
+    with pytest.raises(db.PersistenceError, match="^no driver is installed$"):
+        database.tickets.list(status="open")
+
+
 def test_an_unsafe_identifier_is_refused_before_it_reaches_sql():
     with pytest.raises(db.PersistenceError, match="unsafe identifier"):
         db.Driver.quote('tickets"; DROP TABLE tickets; --')
@@ -213,3 +243,158 @@ def test_python_postgres_round_trip_when_server_is_configured():
     finally:
         instance.execute_script(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE;')
         instance.close()
+
+
+def test_missing_delete_key_changes_no_rows(database):
+    identity = database.tickets.create(title="preserved")
+    with pytest.raises(db.PersistenceError, match="requires id"):
+        database.tickets.delete()
+    assert database.tickets.get(id=identity).title == "preserved"
+
+
+def test_schema_enforces_required_columns_and_defaults(database):
+    with pytest.raises(db.PersistenceError):
+        database.tickets.create()
+    identity = database.tickets.create(title="default status")
+    assert database.tickets.get(id=identity).status == "open"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_rollback_session_preserves_existing_rows_and_default_autocommit(database, fails):
+    existing = database.tickets.create(status="open", title="existing")
+    for _ in range(2):
+        try:
+            with database.rollback_session() as session:
+                created = session.tickets.create(status="open", title="criterion")
+                assert session.tickets.get(id=created).title == "criterion"
+                session.tickets.update(id=existing, status="closed")
+                if fails:
+                    raise AssertionError("feature assertion failed")
+        except AssertionError:
+            assert fails
+        assert [(r.id, r.status) for r in database.tickets.list(status="open")] == [
+            (existing, "open")
+        ]
+    # Default autocommit resumes after rollback.
+    committed = database.tickets.create(status="open", title="committed")
+    database.close()
+    assert database.tickets.get(id=committed).title == "committed"
+
+
+def test_rollback_session_refuses_commit_schema_close_and_driver_escape(database):
+    with database.rollback_session():
+        for sql in ["COMMIT", "ROLLBACK", "CREATE TABLE other (id INTEGER)"]:
+            with pytest.raises(db.PersistenceError, match="forbidden"):
+                database.execute_script(sql)
+        with pytest.raises(db.PersistenceError, match="forbidden"):
+            _ = database.driver
+        with pytest.raises(db.PersistenceError, match="owns"):
+            database.close()
+        with pytest.raises(db.PersistenceError, match="nested"):
+            with database.rollback_session():
+                pass
+
+
+def test_rollback_session_refuses_operations_on_another_thread(database):
+    errors = []
+
+    def use_other_thread():
+        try:
+            database.tickets.create(status="open", title="wrong thread")
+        except db.PersistenceError as exc:
+            errors.append(str(exc))
+
+    with database.rollback_session():
+        thread = threading.Thread(target=use_other_thread)
+        thread.start()
+        thread.join()
+    assert errors and "owning thread" in errors[0]
+
+
+def test_acceptance_transaction_joins_every_database_and_thread_then_rolls_back(tmp_path):
+    path = tmp_path / "app.db"
+    setup = db.Database(str(path), SCHEMA)
+    setup.execute_script(DDL)
+    setup.tickets.create(status="open", title="existing")
+    setup.close()
+    db.begin_acceptance_transaction()
+    try:
+        criterion = db.Database(str(path), SCHEMA)
+        with criterion.rollback_session() as session:
+            created = session.tickets.create(status="open", title="criterion")
+        # Leaving the fixture scope and closing roll nothing back: the harness owns both.
+        criterion.close()
+        seen = []
+
+        def request():
+            # The application opens its own Database, under another DSN spelling, on a request
+            # thread — and still reads the criterion's uncommitted setup.
+            application = db.Database(f"sqlite://{path}", SCHEMA)
+            seen.append(application.tickets.get(id=created).title)
+            application.close()
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        thread.join()
+        assert seen == ["criterion"]
+    finally:
+        db.end_acceptance_transaction()
+    after = db.Database(str(path), SCHEMA)
+    assert [row.title for row in after.tickets.list(status="open")] == ["existing"]
+    after.close()
+
+
+def test_acceptance_transaction_refuses_schema_and_driver_escape(tmp_path):
+    path = tmp_path / "app.db"
+    setup = db.Database(str(path), SCHEMA)
+    setup.execute_script(DDL)
+    setup.close()
+    db.begin_acceptance_transaction()
+    try:
+        database = db.Database(str(path), SCHEMA)
+        for sql in ["COMMIT", "CREATE TABLE other (id INTEGER)"]:
+            with pytest.raises(db.PersistenceError, match="forbidden"):
+                database.execute_script(sql)
+        with pytest.raises(db.PersistenceError, match="acceptance transaction"):
+            _ = database.driver
+    finally:
+        db.end_acceptance_transaction()
+
+
+def test_failed_rollback_is_reported_and_connection_is_discarded(tmp_path):
+    class BrokenRollbackCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def execute(self, statement, *args):
+            if statement == "ROLLBACK":
+                raise RuntimeError("rollback connection lost")
+            return self.cursor.execute(statement, *args)
+
+        def close(self):
+            self.cursor.close()
+
+        def __getattr__(self, name):
+            return getattr(self.cursor, name)
+
+    class Connection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        def cursor(self):
+            return BrokenRollbackCursor(self.raw.cursor())
+
+    class Driver(sqlite_driver.SqliteDriver):
+        def connect(self):
+            return Connection(super().connect())
+
+    driver = Driver(str(tmp_path / "app.db"))
+    instance = db.Database("unused", SCHEMA, driver=driver)
+    instance.execute_script(DDL)
+    with pytest.raises(db.PersistenceError, match="acceptance rollback failed"):
+        with instance.rollback_session():
+            instance.tickets.create(status="open", title="owned")
+    assert driver._local.connection is None
+    # Closing the failed connection rolls back its uncommitted work.
+    assert instance.tickets.list(status="open") == []
+    instance.close()

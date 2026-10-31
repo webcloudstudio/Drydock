@@ -1,25 +1,185 @@
-# DESIGN: acceptance_criteria
+# MEMORY: acceptance_criteria
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | How a Programmatic Acceptance criterion is recorded, classified, run, repaired, and counted during staged builds. |
 | Route | acceptance_criteria |
 | Modules | `acceptance.py`, `acceptance_status.py`, `ac_repair.py`, `proof_integrity.py`, `status.py`, `build_run.py` |
 | Prompts | `diagnose_ac_repair.md` |
 | Tests | `tests/test_acceptance*.py`, `tests/test_ac_repair.py` |
 | Governs | [build](../commands/build.md), [score](../commands/score.md), [plan](../commands/plan.md), [diagnose](../commands/diagnose.md), [status](../commands/status.md) |
 | Pending spec | 0 |
-| Pending impl | 2 |
+| Pending impl | 1 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 How a Programmatic Acceptance criterion is recorded, classified, run, repaired, and counted during
 staged builds. A criterion is evidence only when it binds to the product, was red before the build,
 and measured something; everything else is reported, not charged.
 
+## Guardrails
+
+- None.
+
+## Details
+
+### Current contract
+
+`2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.
+Whitespace-only blanks and blanks between metadata lines do not terminate declarations;
+repair replaces all probe declarations while retaining the original proof and other metadata.
+
+`2026-10-28` · Probe repair preserves original Intent, metadata and proof byte-for-byte while
+applying only the returned probe declarations; the original selector remains the proof target.
+
+`2026-10-28` · Plan repair can recover a matching full listing command into a flag-only probe,
+selecting the supported output protocol and retaining the existing nonempty-selection gate.
+
+`2026-10-27` · Build agents can import the shipped `database_environment` helper for local practice; only the Drydock acceptance runner owns the authoritative verdict. Weak status guidance describes an individual assertion and asks for whole-criterion review; it does not claim later assertions pass.
+
+
+| Concern | Contract |
+|---|---|
+| Authority | Source-derived behavior and independent governed evidence. |
+| Scope | Each criterion is isolated; project pytest outside the harness has different transaction ownership. |
+| Invariants | Preserve supplied published text; Plan-selected fixtures and expected results need no source provenance. |
+| Uncertainty | No static provenance check exists; a failed criterion never authorizes changing its expected value. |
+| State | Harness rollback remains canonical CRUD isolation; configuration-only SQLite tests use harness-owned disposable cwd/DSNs, without schema; agent-call stores are separately provisioned. |
+| Proof | Serialized-fixture round trips, schema/state isolation and negative oracle regressions. |
+
+`2026-10-26` · `drydock_acceptance.py` is copied beside each Python criterion and runner,
+using the Target interpreter without importing Drydock. `database_environment(url=None,
+path=None)` allocates a scratch cwd, confines configured file names to it and restores both
+DSNs/cwd even on exceptions. It provides no schema and is for configuration/open-failure
+assertions, not CRUD. Existing static direct-environment/schema guards remain intact. The
+fixture owns the permitted configuration mutation; it is not a filesystem/process sandbox.
+Absolute/remote/traversal paths are refused. Tests prove canonical bytes and parent state
+survive, including exceptions, and the fixture imports in the real acceptance subprocess.
+
+`2026-10-27` · Source-required explicit init can be exercised through the product
+interface within `database_environment`. The fixture still creates no schema; generated Python
+initialization validates and applies only CREATE TABLE/INDEX IF NOT EXISTS and participates in
+the existing harness transaction. Fresh-store/init-repeat/preservation checks may use that
+scratch store, while unrelated CRUD continues against the provisioned canonical store. Ordinary
+execute_script and driver escapes remain forbidden inside rollback. No assertion or fixture is
+weakened to accommodate the former build-only initialization restriction.
+
+Historical dated entries follow; where behavior has changed, this current contract and the
+newest dated entry describe the implemented behavior. See [stabilization](../topics/stabilization.md).
+
+`2026-10-26` · `ProgrammaticAcceptance.intent_lines` keeps each `Intent:` line exactly as authored,
+in order; `intent` remains the normalized join with ID fallback. Result types carry the lines into
+Build repair. Plan and AC repair already send the raw block (`tests/test_ac_intent.py`).
+
+`2026-10-26` · The unknown-decimal-provenance advisory is removed. Plan may select
+inputs and calculate expected results that do not appear in sources (`tests/test_acceptance_oracle.py`).
+
+`2026-10-26` · Unrecognized decimal provenance is advisory, with no semantic repair. Serialized
+fixture round trips preserve exact text. Agent test DSNs are disposable for SQLite; canonical
+acceptance still uses its harness-owned lifecycle. A private pre-call store snapshot is retained
+on detected mutation, never automatically restored over possible concurrent writers.
+
+`2026-10-26` · Staged selection probes share their executable validator between source-aware
+planning admission and `plan verify`; a rejected expression can be reauthored inside the bounded
+artifact repair loop before serialization and lineage. Mechanical repair preserves its narrower
+scope. Recovery routing is shared with execution so authoring faults recommend replanning.
+The probe contract explicitly names supported literal arguments and canonical abspath; runtime
+f-strings are not evaluated to prove selection. Prompt examples use supported path forms.
+
+`2026-10-25` · Ordered-oracle and process-readiness checks live in
+`acceptance_oracle.py` and run at admission and verification without executing proofs. Ordered
+rows are checked only when the declared keys, projected columns, and fixture values are statically
+resolvable; unsupported expressions remain unjudged. Immediate spawn-only liveness checks are
+rejected narrowly, not treated as a general proof of correct readiness. UAT receipts describe
+outcomes without automatically assigning product/harness ownership. OutcomeTally uses the same undetermined-ownership field in its serialized counts; the old
+product/harness aliases are removed rather than retaining contradictory terminology.
+
+
+`2026-10-24` · Native Go `not-run` is `VALID product-missing` at baseline, extending
+`c6a910f`'s absent-file rule. Skip and unavailable retain `ERROR environment`; post-build
+not-run stays UNVERIFIED and cannot pass. A real temporary Go module regression observes the
+missing test, runs it unverified, writes the required test, and observes a pass through the same
+acceptance executor. Repair feedback summarizes excluded criteria after actionable diagnostics;
+receipts count unverified results outside the graded PASS/FAIL denominator. CSV success-fixture
+authoring uses a serializer and preserves the declared parser contract, including quoting rules.
+
+`2026-10-24` · Build grades declared criteria after a successful provider call even when the
+agent reports failure with no file changes; verification-only steps may report SUCCESS without
+edits. Prepassed and governed attribution rules remain unchanged. Evidence distinguishes bypassed
+grading from failed assertions. Static exit checks follow a local helper's single directly
+returned runner tuple only when every caller asserts its exit, and reject an exit rebound before
+assertion. See the build and plan Memory Files for the supported helper boundary.
+
+`2026-10-24` · Staged corpus probes recognize section/selection options and options whose
+parsed values feed `re.compile`, rather than treating the first option as a selector.
+Program and corpus-path arguments remain in the probe's complete argv. A canonical,
+unmodified `import os` permits syntactic resolution of `os.path.abspath("literal-path")`
+against the criterion working directory, including argv bound to a module variable; no criterion
+expression is evaluated and the proof text is unchanged. Other unresolved arguments fail as
+`unresolved-probe-arguments`, naming their one-based runner-argument positions. `plan repair`
+reports these unchanged without a model call: declaration edits cannot repair body expressions.
+`Probe Count: json` counts JSON array items, including zero for `[]`; JSON arrays/objects are rejected under `lines`. Probe repair
+receives only the implicated runner source, preserves non-probe metadata, code and assertions,
+and changes listing flags/count formats for `probe-failed`; `empty-selection` retains scoped
+selector repair. `BLUEPRINTS_CONTRACT.md` requires flags and protocols the supplied runner
+implements. This revises `51a9c2b`; the master specification is unchanged.
+
 ### Rules
+
+`2026-10-24` · **An assembled expectation binds unless its typed text is escapable.** The text
+typed into an f-string, a `+` concatenation, a `%` template, or a `.format` receiver follows the
+literal rule: plain text binds, and a backslash other than `\"`, a carriage return, non-ASCII
+text, or a `!r`/`!a` conversion marks it re-typed. A reconstructed `/` path is still re-typed.
+This revises the 2026-10-12 Binding rule for assembled strings. Cost when broken: FxRates
+`20261024.164835` demoted `body["mean"] == f"{mean:.6f}"`, a source-mandated mean computed from
+the seeded rates, to non-binding, so a wrong mean could never fail the build.
+
+`2026-10-24` · **A string calculation compared with a literal is not an assembled expectation.**
+For either operand order of `==` or `!=`, the literal supplies the expected bytes and retains
+the existing escaping and citation checks; the computed string is not flagged as a second
+expectation. Each adjacent pair in a chained comparison is judged separately. An assembled
+string compared with a nonliteral still follows the existing binding rule. This revises the
+assembled-expression classifier retained by `b7ea20b`; it does not establish product coverage.
+Empty-tree passes remain `PREBUILD_PASSES` and cannot verify a story. Cost when broken:
+DrydockStats `20261024.155305` reports `f'{usd:.4f}'` as retyped while missing the actual
+problem: the criterion tests Python rather than Go.
+
+`2026-10-24` · **Citation validation distinguishes binding expectations from re-typed literals.**
+Every declared `Cite:` resolves inside `sources/`. Verbatim matching applies only when the
+criterion has re-typed expectations; numeric exit codes and plain ASCII expectations already
+bind and do not need literal derivation. This does not establish semantic support for an
+already-binding expectation. Citation repair receives only its referenced source files with
+one-based line numbers and changes only the existing `Cite:` declaration. Other proof and metadata
+changes, removed citations, and still-invalid citations are rejected per criterion. Missing
+source evidence yields `REPAIR_IMPOSSIBLE`. This revises `2af2661` alongside `b7ea20b`.
+A criterion may cite several ranges, one `Cite:` line each. Every range must resolve, and the
+cited text is their concatenation. The declaration is the run of consecutive `Cite:` lines, so
+repair may rewrite, add, or drop ranges within it.
+Cost when broken: DupFind `20261024.080843` rejects two runnable criteria even with correct
+citation ranges, then asks a source-free repair prompt to infer missing source lines. FxRates
+`20261024.155325` refuses two-line citations in verify, then rejects their correct repair.
+
+`2026-10-24` · **The acceptance harness owns one rollback transaction per criterion.** The
+DATABASE step emits runtime catalog/count probes, applies schema, verifies declared columns, keys,
+constraints and indexes, and records `evidence/persistence-verification.json`. Later acceptance
+runs verify without applying DDL and refuse a missing or incompatible store. `acceptance.py` sets
+`DRYDOCK_ACCEPTANCE_TRANSACTION=1`. The shipped runner removes it from the environment, calls
+`persistence.db.begin_acceptance_transaction()` before the criterion, and
+`end_acceptance_transaction()` after it. Every `Database` the process opens then shares one pinned
+connection per store (keyed by resolved path or DSN) inside `BEGIN`, serialized by a lock across
+request threads, with each operation in a savepoint. `close()` and leaving `rollback_session()` are
+no-ops, and driver access and schema SQL are refused. A rollback failure fails the criterion. A
+crash commits nothing. Outside the harness (project pytest suites), `db_session()` rolls back its
+own scope and `committed_session()` autocommits. Plan rejects recognized DSN mutations, schema
+calls, and a criterion that both imports `persistence` and launches a process (`subprocess`,
+`os.system`/`popen`/`exec*`/`spawn*`, `asyncio` subprocess). Go keeps `OpenSession(ctx, dsn)`
+rollback scopes and owned committed records. Cost when broken: setup rolled back before the request
+it seeds (FxRates `20261024.051856`: six HTTP criteria 404 against a correct product), shared
+residue, or criteria testing an unprovisioned store.
+
+
+`2026-10-19` · Native Go statuses survive the outer executor. Skip, not-run and unavailable are UNVERIFIED; compilation errors and native failures remain failures with distinct error text. The outer process group timeout terminates descendants. Breaking this rule counts a skipped test as proof.
 
 `2026-10-12` · **Records.** `SOUNDINGS.md` (from `score ac`) is the per-criterion ledger: id,
 Blueprint, result (`PASS`, `FAIL`, `UNVERIFIED`, `PREPASSED`), evidence, time, plus Binding,
@@ -33,6 +193,8 @@ classifies each criterion: pass → `PREBUILD_PASSES` (or `ALWAYS_PASSES` when v
 `ERROR malformed`; skipped/unverified → `ERROR environment`; missing product → `VALID
 product-missing`; other red → `VALID baseline-red`. Timeout and memory stay `VALID`. A resumed
 baseline never records `PREBUILD_PASSES`. *Broken:* an edited criterion inherits a stale verdict.
+
+`2026-10-20` · **An absent path at baseline is product-missing.** A pre-build observation that is unverified because the criterion's own frame raised `FileNotFoundError` records `VALID product-missing`, not `ERROR environment`, so the criterion runs after the build; a file still absent then reports `UNVERIFIED`. A declared package absent from the environment stays `ERROR environment`. *Broken:* a criterion reading a deliverable its story creates is excluded from every post-build run and never verifies.
 
 `2026-10-12` · **Vacuity is decided from source only.** Constant branches, code after
 `return`/`raise`, swallowing `try` bodies, and `suppress(...)` are pruned; undetermined means live.
@@ -48,8 +210,12 @@ by an earlier block verifies a story that did nothing.
 that measures nothing counts as evidence.
 
 `2026-10-12` · **Binding.** A criterion is non-binding when it compares against a re-typed or
-assembled string not supplied as input; a literal found verbatim at its `Cite: sources/<file>:<line>`
-counts as derived, and a bad citation is a `bad-citation` plan defect. A non-binding miss settles
+assembled string not supplied as input. Printable ASCII text with newlines and tabs, whose only
+backslash is an escaped quote `\"`, binds as a deterministic known answer (`2026-10-21`; was
+identifier-shaped tokens only). Another backslash, a carriage return, or non-ASCII text still
+marks a re-typed value. A literal found verbatim at its `Cite: sources/<file>:<line>` counts as
+derived, and a bad citation is a `bad-citation` plan defect. *Broken (2026-10-21):* LayersTesting
+`20261021.195808` demoted seven known-answer CSV criteria to non-binding. A non-binding miss settles
 `DISPUTED`: reported, never charged, never repair feedback, never a regression or progress.
 
 `2026-10-12` · **A story verifies only on its own binding criterion that passed and was red before
@@ -63,6 +229,11 @@ passed ids or a per-case tally gain over binding criteria; two flat passes stop.
 sweeps every criterion of every finished block (`2026-10-13`). *Broken:* regressions from earlier
 passes go unseen.
 
+`2026-10-25` · **A case tally counts the cases a check selected.** `acceptance.case_tally` takes the
+denominator as `total - skip` from the harness `cases:` line, so a scoped suite that reports its
+unselected corpus as `skip` reads `248/286`, not `248/655`, and a filter that selects nothing reads
+`0/0` and settles UNVERIFIED. Shared by `build` and `score ac`.
+
 `2026-10-12` · **AC repair is deterministic in selection and validated in memory.** `malformed` and
 `DISPUTED` criteria are selected; terminal ones never. One call per run with the AC, fault, spec
 text, and numbered sources — never product source or output. A repair keeps its id, must bind, must
@@ -70,8 +241,9 @@ not be vacuous, and must run `VALID` on the empty baseline; else the criterion b
 *Broken:* criteria fitted to product output, or an endless loop.
 
 `2026-10-12` · **Completion.** `status --check` is `RETRYABLE` while any criterion is `DISPUTED`;
-`UNFIXABLE` is clean. The outer loop (`drydock_build_loop.sh`) owns sequencing: build, then
-`diagnose --apply`, until `status --check` passes.
+`UNFIXABLE` is clean. The outer loop (`Lifecycle.build`, driven by `drydock run builder`; see
+[lifecycle](lifecycle.md)) owns sequencing: build, then `diagnose --apply`, until `status --check`
+passes.
 
 `2026-07-23` · **A deterministic definition of done is the complete suite, never a sample.** A
 whole-project suite sits on the block that completes the capability (`Suite: full`) and is mirrored
@@ -79,6 +251,19 @@ into Sea Trials; running it as a story criterion is required, not an error. *Bro
 suite verified a broken build.
 
 `2026-10-18` · The Python execution harness is shipped in its language bundle. Go native tests run through the staged `drydock_go.run_test` helper inside the existing AC container; skipped and absent tests cannot pass. Cost when broken: valid language resources are omitted or acceptance evidence is misclassified.
+
+`2026-10-22` · Go CLI criteria run through the staged `drydock_go.cli_runner(*args, package=None, input=None)`, which builds the single `./cmd/<name>` main package once with `go build -o` and returns `(exit_code, stdout, stderr)` from the binary. A failed build reports `execution-error`, an absent toolchain `unavailable`. Cost when broken: `go run` rewrites every non-zero exit to 1, so exit-status criteria fail a correct product or pass a wrong one.
+
+`2026-10-26` · **One Target declares one TestClient transport.** `plan verify` reports
+`test-transport` on each criterion declaring `python-package=httpx` when any criterion declares
+`httpx2` (`acceptance_requirements.transport_conflicts`); plan repair replaces only that
+`Requires:` line. A uniform `httpx` Target (older selected stack) passes. A post-provisioning
+prerequisite failure (`unavailable_requirement_detail`) names each missing requirement once, its
+declaring criteria, and an installed alternative transport. Test-scope packages stay
+auto-authorized (`a86fe78`); authorization does not install them — only `uv sync --locked`
+provisions, so a test package absent from the Target manifest still fails the block. Cost when
+broken: FxRates `20261026.153843` block-3 failed before any criterion ran, and diagnosis
+inverted the fix to `httpx`.
 
 ### Mechanism
 
@@ -91,25 +276,13 @@ See the build-loop and completion rules. Removing a criterion id is rejected; `F
 
 ## Decisions
 
-### Criteria acquire and release their own state (UAT gates §34)
-`2026-08-14` · `spec:approved` · `impl:unimplemented`
+### Criteria use the provisioned store with rollback or owned committed state
+`2026-10-22` · `spec:approved` · `impl:implemented`
 
-A criterion arrives at whatever state exists, acquires what it needs, asserts about only what it
-owns, and releases exactly that — idempotent, order-independent, against the real store. Sandboxing
-and fresh stores were rejected: both hide the class and make schema defects unreachable. Grammar:
-
-```text
-=== AC <id> ===
-=== SETUP ===      optional; acquire
-=== CHECK ===      required; the verdict
-=== TEARDOWN ===   optional; runs even after partial setup or a failed check
-=== END AC <id> ===
-```
-
-Drydock renders the control flow per language (Python `try`/`finally`, Go `defer`); the model writes
-phase bodies only. A teardown failure is a warning, never a verdict. An unsupported executable is
-`UNVERIFIED`. Closes D-027 (a criterion that inserted rows and never removed them failed itself on
-every rerun).
+Ed selected default autocommit plus explicit rollback scopes for same-connection database
+criteria. This supersedes the proposed SETUP/CHECK/TEARDOWN marker grammar: Python context
+managers and Go deferred cleanup own the lifecycle. Cross-connection and durability criteria use
+owned committed records and recover from interrupted setup/cleanup; no fresh stores or resets.
 
 ### Reject a dishonest or missing full suite at plan (conformance gate)
 `2026-07-23` · `spec:approved` · `impl:unimplemented`
@@ -119,18 +292,28 @@ that declares `Suite: full` but samples it (`--pattern`, `--number`, slices, har
 file-exists stubs), and rejects a plan where no story carries it. Deferred because detecting
 "suite present" and sampling risks false positives.
 
-## Open Questions
+## Questions
 
-1. **Where do SETUP/TEARDOWN renderers live** — in the AC executor keyed by `Requires: executable`,
-   or declared in stack guidance under `Rigging/`?
 2. **What counts as sampling?** The heuristic boundary between a sampled or stubbed suite and a
    genuine full run, in `proof_integrity` or the plan gate.
 3. **Residue observation is deferred (UAT gates §35).** Reporting files a criterion leaves in the
    build tree is diagnostic only and noisy; revisit if SETUP/TEARDOWN does not stop self-poisoning.
+4. **Criterion isolation:** resolved 2026-10-22 by rollback scopes and owned committed records.
 
-## Open Actions
+## Actions
 
--
+- `2026-10-24` · CommonMark `20261024.233753`: bounded literal-abspath resolution and
+  unresolved-argument repair routing are verified locally in `test_acceptance.py` and
+  `test_plan_repair.py`; Ed's later run must pass all scoped probes without the same failure.
+  The earlier selector/JSON/runner-context defects are fixed in this run; delimiter generation
+  remains open in `design/skills/ddk-uat.md`.
+
+- `2026-10-24` · Go criteria are not under the harness transaction: `drydock_go` runs native tests
+  in a separate process, so Go keeps `OpenSession` scopes and owned committed records. Decide
+  whether Go gets an equivalent harness-owned transaction.
+- `2026-10-24` · Re-run `drydock rigging compact` for `sqlite.md`, `postgres.md` and
+  `persistence.md`; their compacts are stale and builds fall back to the full files.
+  *Closed 2026-10-26*: all three provenance hashes match their sources.
 
 ## Working Notes
 

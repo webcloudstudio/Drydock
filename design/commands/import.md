@@ -1,8 +1,9 @@
-# DESIGN: drydock import
+# MEMORY: drydock import
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Bring the Commander's source material into the Target as a read-only snapshot under `blueprint/sources/`, and optionally normalize an intent document into `COMPASS.md`. |
 | Route | import |
 | Modules | `import_markdown.py`, `import_source.py`, `import_speckit.py`, `source_refit.py`, `compass_sources.py`, `lineage.py` |
 | Prompts | `import_compass.md` |
@@ -11,14 +12,24 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Bring the Commander's source material into the Target as a read-only snapshot under
 `blueprint/sources/`, and optionally normalize an intent document into `COMPASS.md`. The external
 authoring tree stays the product's source of truth; the snapshot is Drydock's working copy and
 changes only on an explicit import.
+
+## Guardrails
+
+- None.
+
+## Details
+
+`2026-10-24` · The shared artifact parser treats repeated filenames within one response as
+updates and selects the final body before normal command validation. Earlier drafts cannot
+reject unrelated files; an unclosed final replacement is rejected without restoring the older
+draft. Original execution evidence retains every occurrence. See [plan](plan.md) for the shared
+replacement contract.
 
 ### Syntax
 
@@ -59,6 +70,13 @@ recorded root is marked deleted in `LINEAGE.json`; the local copy is retained so
 cite what was withdrawn, and the refresh is not blocked. Drydock never deletes a Blueprint
 automatically. Cost when broken: a feature removed because a file moved.
 
+`2026-10-21` · **A reply without artifacts is retried once, with the reason.** A successful reply that holds no artifact delimiter — prose, a question, a refusal — prints
+`[import] response without artifacts, retrying once with the reason: "<excerpt>"` and reruns the
+unchanged prompt with an appended `Artifact retry` block that quotes the reply and forbids asking,
+refusing, or explaining (`--format compass` only). A second such reply fails the ordinary parse. Shared mechanism:
+`artifact_blocks.retry_reply_without_artifacts`. *Broken:* LayersTesting `20261021.180733`
+ended at analyze when Haiku asked which output form to use instead of emitting.
+
 `2026-07-29` · **A Compass import is one normalization call.** `--format compass` (alias `intent`)
 reads one non-empty file, normalizes it into `COMPASS.md` at the Target root with its guardrail,
 and refuses an existing `COMPASS.md` unless `--force`. Cost when broken: Commander guidance
@@ -89,11 +107,11 @@ overwritten by a re-import.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

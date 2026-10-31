@@ -1,18 +1,8 @@
-"""Apply the generated ``schema.sql`` to the Target's configured store.
-
-The DATABASE step generates the DDL, and Rigging forbids the application from creating schema at
-startup, so Drydock owns applying it. It applies it at the DATABASE step and again before every
-acceptance run, so a criterion that drives the application through its own client finds the
-declared tables in any later step, after a resume, or after the store was deleted. The DDL is
-``CREATE ... IF NOT EXISTS`` throughout, so reapplying is a no-op.
-
-The schema is applied through the build's own ``persistence`` package under the Target
-interpreter, so the engine is the one the DSN selects (SQLite, PostgreSQL, or any driver the
-package carries) and the driver is the one the application itself imports.
-"""
+"""Provision schema at the DATABASE step; verify existing stores without mutation thereafter."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +14,10 @@ from drydock.paths import get_language_dir
 from drydock.target_environment import resolve_target_environment
 
 SCHEMA_FILENAME = "schema.sql"
+VERIFICATION_FILENAME = "schema-verification.json"
+#: Written by Drydock when it emits persistence from ``DATABASE.md``. No agent prompt names it, so
+#: it, not the presence of files an agent can also write, says the DATABASE step has run.
+PROVENANCE_FILENAME = ".drydock-persistence.json"
 #: The store the application opens when nothing overrides it; ``Rigging/stack/persistence.md``.
 DEFAULT_DSN = "data/app.db"
 APPLY_TIMEOUT_SECONDS = 120
@@ -37,28 +31,58 @@ class SchemaApplication:
     detail: str
 
 
-def apply_schema(build_dir: Path, *, env: dict[str, str] | None = None) -> SchemaApplication | None:
-    """Apply ``schema.sql`` to the configured store. ``None`` when the build declares no schema.
+def apply_schema(
+    build_dir: Path, *, env: dict[str, str] | None = None, verify_only: bool = False
+) -> SchemaApplication | None:
+    """Apply and verify the schema, or only verify it when ``verify_only`` is true.
+
+    ``None`` means there is nothing to apply or verify: the build declares no schema, or, for
+    verification, Drydock has not emitted persistence yet. Verification starts at Drydock's
+    provenance record, not at ``schema.sql``: a step ordered before DATABASE may write the
+    DATABASE-owned files itself, and the DATABASE step regenerates them. Verification never
+    provisions a store.
 
     Runs from ``build_dir``, as the application and its criteria do, so a relative SQLite path
     resolves to the same file they open.
     """
     schema = build_dir / SCHEMA_FILENAME
-    if not schema.is_file() or not (build_dir / "persistence").is_dir():
+    package = build_dir / "persistence"
+    manifest = build_dir / VERIFICATION_FILENAME
+    if verify_only and not (build_dir / PROVENANCE_FILENAME).is_file():
         return None
+    if not schema.exists() and not manifest.exists():
+        return None
+    missing = [
+        name
+        for name, present in (
+            (SCHEMA_FILENAME, schema.is_file()),
+            ("persistence/", package.is_dir()),
+            (VERIFICATION_FILENAME, manifest.is_file()),
+        )
+        if not present
+    ]
+    if missing:
+        return SchemaApplication(
+            False,
+            "persistence artifacts missing after the DATABASE step: "
+            + ", ".join(missing)
+            + "; rebuild the DATABASE step",
+        )
+    child_env = {**(os.environ if env is None else env)}
+    child_env["DRYDOCK_SCHEMA_VERIFY_ONLY"] = "1" if verify_only else "0"
     if (build_dir / "persistence" / "go.mod").is_file():
-        return _apply_go_schema(build_dir, env=env)
+        return _apply_go_schema(build_dir, env=child_env)
     environment = resolve_target_environment(build_dir)
     if environment.interpreter is None:
         return SchemaApplication(False, f"schema not applied: {environment.detail}")
-    child_env = {**(os.environ if env is None else env)}
     child_env["PYTHONPATH"] = os.pathsep.join(
         part for part in (str(build_dir), child_env.get("PYTHONPATH", "")) if part
     )
     with tempfile.TemporaryDirectory(prefix="drydock-schema-") as tmp:
         script = Path(tmp) / "apply_schema.py"
         script.write_text(
-            _APPLY_SCRIPT.format(default=DEFAULT_DSN, schema=str(schema)), encoding="utf-8"
+            _APPLY_SCRIPT.format(default=DEFAULT_DSN, schema=str(schema.resolve())),
+            encoding="utf-8",
         )
         try:
             completed = subprocess.run(
@@ -81,10 +105,40 @@ def apply_schema(build_dir: Path, *, env: dict[str, str] | None = None) -> Schem
         return SchemaApplication(
             False, f"schema not applied: {lines[-1] if lines else f'exit {completed.returncode}'}"
         )
-    return SchemaApplication(True, f"schema applied to {completed.stdout.strip() or 'store'}")
+    return SchemaApplication(True, completed.stdout.strip())
 
 
-__all__ = ["DEFAULT_DSN", "SchemaApplication", "apply_schema"]
+def record_provenance(build_dir: Path, written: tuple[Path, ...]) -> Path:
+    """Record that Drydock emitted ``written`` from ``DATABASE.md`` into ``build_dir``."""
+    path = build_dir / PROVENANCE_FILENAME
+    files = sorted(item.relative_to(build_dir).as_posix() for item in written)
+    path.write_text(
+        json.dumps({"source": "DATABASE.md", "files": files}, indent=2) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def premature_artifacts(build_dir: Path) -> tuple[str, ...]:
+    """Name DATABASE-owned files present before Drydock has emitted persistence.
+
+    A ``persistence/`` package alone is not named: a step ordered before DATABASE may stand one
+    up for the application factory to import.
+    """
+    if (build_dir / PROVENANCE_FILENAME).is_file():
+        return ()
+    return tuple(
+        name for name in (SCHEMA_FILENAME, VERIFICATION_FILENAME) if (build_dir / name).exists()
+    )
+
+
+__all__ = [
+    "DEFAULT_DSN",
+    "PROVENANCE_FILENAME",
+    "SchemaApplication",
+    "apply_schema",
+    "premature_artifacts",
+    "record_provenance",
+]
 
 
 def _apply_go_schema(build_dir: Path, *, env: dict[str, str] | None) -> SchemaApplication:
@@ -98,6 +152,8 @@ def _apply_go_schema(build_dir: Path, *, env: dict[str, str] | None) -> SchemaAp
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=APPLY_TIMEOUT_SECONDS,
             check=False,
         )

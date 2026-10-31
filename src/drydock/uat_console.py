@@ -1,22 +1,22 @@
 """Live console framing for the child commands a UAT run executes.
 
-A UAT run is a long sequence of full Drydock commands. Reporting only the stage name leaves an
-operator unable to tell progress from a stall, so every child's output is written through to the
-terminal as it arrives, framed by a header and a footer that name the stage and time it.
-
-Fidelity is the constraint: a chunk is written exactly as the child produced it. The gutter is
-inserted only at the start of a line, so a progress line that redraws itself with a carriage
-return still redraws, and a line without a trailing newline still appears.
+Child evidence remains verbatim on disk. The terminal suppresses housekeeping and duplicate
+status views, condenses plan progress, and highlights failures independently of color.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 import threading
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Protocol, TextIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, TextIO
+
+if TYPE_CHECKING:
+    from drydock.uat import UATResult
 
 from drydock import console
 from drydock.execution import format_ms
@@ -24,8 +24,61 @@ from drydock.execution import format_ms
 _MAX_RULE_WIDTH = 96
 _MAX_ARGV_WIDTH = 140
 _RED = "\x1b[31m"
+_GREEN = "\x1b[32m"
+_BLUE = "\x1b[34m"
+_YELLOW = "\x1b[33m"
 _DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
+# A framed child banner carries its own left edge; a gutter would break the frame.
+_FRAME_EDGES = frozenset("╭│╰+|")
+
+
+def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
+    """Final recorded verdict, after checkpointing; failed probes are not run verdicts."""
+    from drydock.uat import result_blockers
+
+    details = [
+        f"Run: {result.run_id} | Execution: {result.execution_status} | "
+        f"Acceptance: {result.acceptance_status}",
+        f"Verdict: expected {result.expected_verdict}, observed {result.observed_verdict}",
+    ]
+    if blockers := result_blockers(result):
+        details.append(f"BLOCKED: {result.target} | {blockers.summary}")
+    if result.status != "passed":
+        failed = next(
+            (
+                command
+                for command in reversed(result.commands)
+                if command.returncode and not command.label.endswith(("-status", "-ready"))
+            ),
+            None,
+        )
+        if failed:
+            details.append(
+                f"Last failed command: {format_label(failed.label)} (exit {failed.returncode})"
+            )
+            details.append(format_argv(failed.argv))
+            if failed.stderr_path:
+                try:
+                    with Path(failed.stderr_path).open(
+                        encoding="utf-8", errors="replace"
+                    ) as handle:
+                        diagnostic = handle.read(4096)
+                    details.extend(
+                        line.strip() for line in diagnostic.splitlines()[:3] if line.strip()
+                    )
+                except OSError:
+                    pass  # The recorded run error remains authoritative when a log is absent.
+    if result.error:
+        details.append(f"{'Reported' if result.status == 'passed' else 'Error'}: {result.error}")
+    details.extend(result.degraded)
+    details.extend(f"MANUAL TEST REQUIRED: {item}" for item in result.attestations)
+    return console.box(
+        f"UAT {result.status.upper()}: {result.target}",
+        details,
+        tone=console.GREEN if result.status == "passed" else console.RED,
+        stream=stream if stream is not None else sys.stdout,
+    )
 
 
 class StepSink(Protocol):
@@ -68,6 +121,15 @@ def format_label(label: str) -> str:
     return label
 
 
+def command_heading(argv: Sequence[str]) -> str:
+    """Uppercase command and positional arguments, without invocation options."""
+    parts = list(argv)
+    if len(parts) >= 3 and parts[1:3] == ["-m", "drydock"]:
+        parts = ["drydock", *parts[3:]]
+    end = next((i for i, part in enumerate(parts) if i and part.startswith("-")), len(parts))
+    return format_argv(parts[:end]).upper()
+
+
 class StepConsole:
     """Frame and stream the output of each UAT child command onto one stream."""
 
@@ -88,9 +150,19 @@ class StepConsole:
         self._color = console.color_enabled(self._stream)
         self._kit = ""
         self._label = ""
+        self._heading = ""
+        self._occurrences: dict[str, int] = {}
         self._at_line_start = True
+        self._framing = False
         self._open_source: str | None = None
         self._last_was_cr = False
+        self._pending: dict[str, str] = {}
+        self._emitted: dict[str, int] = {}
+        self._snapshot = False
+        self._hidden = False
+        self._blocker_dump = False
+        self._plan: dict[str, str] = {}
+        self._errors: list[str] = []
 
     # -- context ----------------------------------------------------------------
 
@@ -103,6 +175,8 @@ class StepConsole:
         """
         with self._lock:
             kit, _, _stage = text.partition(": ")
+            if kit != self._kit:
+                self._occurrences.clear()
             self._kit = kit or text
             if self._quiet:
                 self._write(f"UAT: {text}\n")
@@ -112,28 +186,184 @@ class StepConsole:
     def step(self, argv: Sequence[str], label: str) -> None:
         with self._lock:
             self._label = label
-            if self._quiet:
+            self._snapshot = label.endswith("-build-status")
+            self._hidden = label.endswith(("-target-status", "-workspace-status"))
+            self._pending.clear()
+            self._emitted.clear()
+            self._plan.clear()
+            self._errors.clear()
+            self._blocker_dump = False
+            self._heading = command_heading(argv)
+            if self._quiet or self._hidden:
                 return
+            heading = self._heading
+            count = self._occurrences.get(heading, 0) + 1
+            self._occurrences[heading] = count
+            self._heading = heading + (f" [{count}]" if count > 1 else "")
             self._close_open_line()
             stamp = self._clock().strftime("%H:%M:%S")
-            self._write("\n" + self._rule(self._title(), stamp) + "\n")
+            self._write("\n" + self._paint(self._rule(self._title(), stamp), _BLUE) + "\n")
             self._write(self._paint(f"   {format_argv(argv)}\n", _DIM))
 
     def chunk(self, source: str, text: str) -> None:
         if self._quiet or not text:
             return
         with self._lock:
+            pending = self._pending.get(source, "") + text
+            parts = re.split(r"(\r\n|\r|\n)", pending)
+            emitted = self._emitted.get(source, 0)
+            for index in range(0, len(parts) - 1, 2):
+                line = parts[index] + parts[index + 1]
+                if emitted:
+                    self._chunk(source, line[emitted:])
+                    self._remember_error(source, line)
+                else:
+                    self._line(source, line)
+                emitted = 0
+            tail = parts[-1]
+            # Unknown output streams immediately, including unfinished progress lines. Only
+            # recognized presentation records wait for a newline before being compacted.
+            candidates = (
+                ("Contents of ", "=")
+                if source == "stderr"
+                else ("Drydock ", "Target - ", "git:", "Claude session: start id=", "Next:")
+            )
+            stripped = tail.lstrip()
+            hold = source == "stdout" and (self._snapshot or self._hidden or "plan" in self._label)
+            hold = hold or (source == "stderr" and self._blocker_dump)
+            hold = hold or any(
+                prefix.startswith(stripped) or stripped.startswith(prefix) for prefix in candidates
+            )
+            if tail and (emitted or not hold):
+                self._chunk(source, tail[emitted:])
+                emitted = len(tail)
+            self._pending[source] = tail
+            self._emitted[source] = emitted
+
+    def _remember_error(self, source: str, text: str) -> None:
+        if source == "stderr" and text.strip() and len(self._errors) < 4:
+            self._errors.append(text.strip())
+
+    def _line(self, source: str, text: str) -> None:
+        line = text.strip()
+        if source == "stderr":
+            if (self._snapshot or self._hidden) and line.startswith("Contents of "):
+                self._blocker_dump = True
+            if self._blocker_dump:
+                return
+            if line and not set(line) <= {"="}:
+                self._remember_error(source, text)
+                self._chunk(source, text)
+            return
+        if self._hidden:
+            return
+        if line.startswith("Next:"):
+            return
+        if (line.startswith("Drydock ") and "Copyright (c)" in line) or line.startswith((
+            "Target - setup project workspace git store",
+            "Target - committed project workspace git store",
+            "git:",
+            "Claude session: start id=",
+        )):
+            return
+        if self._snapshot:
+            if (
+                line.startswith(("Steps:", "Buildable now:", "BLOCKED:", "STOPPED:", "Failed ("))
+                or "[failed]" in line.lower()
+                or any(
+                    marker in line
+                    for marker in (
+                        "[done]",
+                        "[built]",
+                        "[review]",
+                        "[pending]",
+                        "[QUESTIONS]",
+                        "[FAILED]",
+                    )
+                )
+            ):
+                self._chunk(source, self._paint_status_line(text))
+            return
+        if "plan" in self._label:
+            if line and set(line) == {"="}:
+                return
+            if line.startswith("PLAN PROGRESS"):
+                self._plan = {"stage": line.removeprefix("PLAN PROGRESS").strip(" ·")}
+                return
+            key, separator, value = line.partition(":")
+            if (
+                separator
+                and key
+                in {
+                    "Topology Created",
+                    "Blueprints Created",
+                    "Manifest Created",
+                    "Blueprints Remaining",
+                    "Batch Result",
+                }
+                and self._plan
+            ):
+                self._plan[key] = value.strip()
+                if key == "Batch Result":
+                    self._chunk(
+                        source,
+                        self._paint(
+                            f"Plan: {self._plan['stage']} | "
+                            f"Blueprints {self._plan.get('Blueprints Created', '?')} | {value.strip()}\n",
+                            _BLUE,
+                        ),
+                    )
+                    self._plan.clear()
+                return
+        self._chunk(source, text)
+
+    def _paint_status_line(self, text: str) -> str:
+        """Add terminal-only status marks to the compact build snapshot."""
+        line = text.lstrip()
+        indent = text[: len(text) - len(line)]
+        if line.startswith(("BLOCKED:", "STOPPED:", "Failed (")):
+            return indent + self._paint("✗ " + line, _RED)
+
+        replacements = (
+            ("[done]", "✓ done", _GREEN),
+            ("[built]", "✓ built", _GREEN),
+            ("[review]", "~ review", _BLUE),
+            ("[pending]", "· pending", _DIM),
+            ("[QUESTIONS]", "⚠ QUESTIONS", _YELLOW),
+            ("[FAILED]", "✗ FAILED", _RED),
+            ("[failed]", "✗ failed", _RED),
+        )
+        for token, replacement, color in replacements:
+            if token in line:
+                rendered = line.replace(token, self._paint(replacement, color))
+                return indent + rendered
+        return text
+
+    def _chunk(self, source: str, text: str) -> None:
+        if self._quiet or not text:
+            return
+        with self._lock:
             if self._open_source is not None and self._open_source != source:
                 # The other stream left a line open; close it so the two never tangle mid-line.
-                self._write("\n")
+                self._write(_RESET + "\n" if self._framing else "\n")
+                self._framing = False
                 self._at_line_start = True
                 self._last_was_cr = False
             gutter = self._gutter(source)
             out: list[str] = []
             for char in text:
                 if self._at_line_start and not (char == "\n" and self._last_was_cr):
-                    out.append(gutter)
+                    if source == "stderr" and char in _FRAME_EDGES:
+                        # A child's banner reaches the pipe plain; the terminal shows it red.
+                        if self._color:
+                            out.append(_RED)
+                            self._framing = True
+                    else:
+                        out.append(gutter)
                     self._at_line_start = False
+                if char in "\n\r" and self._framing:
+                    out.append(_RESET)
+                    self._framing = False
                 out.append(char)
                 self._last_was_cr = char == "\r"
                 if char in "\n\r":
@@ -143,19 +373,36 @@ class StepConsole:
 
     def finish(self, returncode: int, elapsed_ms: int) -> None:
         with self._lock:
+            for source, pending in self._pending.items():
+                if pending:
+                    if self._emitted.get(source):
+                        self._remember_error(source, pending)
+                    else:
+                        self._line(source, pending)
+            self._pending.clear()
             if self._quiet:
                 return
             self._close_open_line()
-            outcome = f"exit {returncode}   {format_ms(elapsed_ms)}"
-            line = self._rule(self._title(), outcome)
-            self._write(self._paint(line, _RED) if returncode else line)
-            self._write("\n")
+            if returncode:
+                detail = [f"Command exited {returncode} | {format_ms(elapsed_ms)}", *self._errors]
+                ready = self._label.endswith("-ready")
+                box = console.box(
+                    f"{'NOT READY' if ready else 'STEP ERROR'}: {self._title()}",
+                    detail,
+                    width=self._width or min(shutil.get_terminal_size((88, 24)).columns, 88),
+                )
+                tone = _YELLOW if ready else _RED
+                self._write("\n".join(self._paint(line, tone) for line in box.split("\n")) + "\n")
+            elif not self._hidden:
+                self._write(
+                    self._paint(self._rule(self._title(), f"OK   {format_ms(elapsed_ms)}"), _GREEN)
+                    + "\n"
+                )
 
     # -- rendering --------------------------------------------------------------
 
     def _title(self) -> str:
-        parts = [part for part in (self._kit, format_label(self._label)) if part]
-        return console.render(" · ", self._tier).join(parts) or "step"
+        return self._heading or "STEP"
 
     def _rule(self, title: str, right: str) -> str:
         dash = console.render("─", self._tier)
@@ -177,7 +424,8 @@ class StepConsole:
 
     def _close_open_line(self) -> None:
         if not self._at_line_start:
-            self._write("\n")
+            self._write(_RESET + "\n" if self._framing else "\n")
+            self._framing = False
             self._at_line_start = True
             self._open_source = None
             self._last_was_cr = False

@@ -1,8 +1,9 @@
-# DESIGN: drydock score
+# MEMORY: drydock score
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Close out a project: audit the imported specification, verify story acceptance, report build evidence, judge release readiness against Sea Trials, and publish a sealed receipt. |
 | Route | score |
 | Modules | `score.py`, `score_spec.py`, `score_report.py`, `score_drydock.py`, `scorecard.py`, `sea_trials.py`, `acceptance.py`, `llm_usage.py` |
 | Prompts | `score_spec.md`, `score_release.md`, `score_drydock.md` |
@@ -11,13 +12,22 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Close out a project: audit the imported specification, verify story acceptance, report build
 evidence, judge release readiness against Sea Trials, and publish a sealed receipt. Each command
 stamps its verdict onto one regenerated `SCORECARD.md`, which is the project's retrospective.
+
+## Guardrails
+
+- None.
+
+## Details
+
+`2026-10-25` · Scoring console progress accepts only explicit heartbeat, auto-compaction,
+workspace, and output-cleanup telemetry prefixes. Raw grader JSON deltas, including chunks
+starting with hyphens, equals signs, or indentation, are suppressed. The final parsed verdict
+listing and provider call headers remain visible; raw provider output remains in LLM artifacts.
 
 ### Syntax
 
@@ -35,6 +45,38 @@ drydock score <Target>                           read-only summary of the last r
 `--step` is accepted only with `score ac`.
 
 ### Rules
+
+`2026-10-22` · Acceptance scoring and governed gates verify the existing persistence schema
+without provisioning it; missing or incompatible stores produce a persistence failure diagnostic.
+Database criteria use the rollback/committed lifecycle in [acceptance_criteria](../topics/acceptance_criteria.md).
+Cost when broken: scoring silently repairs or substitutes the store being evaluated.
+
+
+`2026-10-22` · **Structured model calls declare their output format to `llm.run_prompt`.**
+The adapter strips only bounded plain narration around intact artifact envelopes or one complete
+JSON object/array; it also removes a surrounding JSON code fence. It preserves artifact bodies,
+JSON values, and original execution output. The execution record reports removed spans, cleanup
+defects, and the normalized payload hash. Ambiguous output remains unchanged for the command's
+validators and existing bounded recovery; the adapter does not add model calls. JSON consumers
+reject duplicate keys, non-JSON numeric constants, and content-shaped surrounding text. Format
+cleanup does not replace the command's schema or semantic checks. *Broken:* wrapper narration
+pollutes an artifact, or broad substring extraction silently hides malformed output.
+
+`2026-10-23` · **A JSON reply is the final turn when the stream fails cleanup.** For a Claude run,
+JSON cleanup that finds a defect in the streamed text retries on the `result` event's final-turn
+text and records `earlier-turn text` as removed. Artifact output never narrows to the final turn.
+*Broken:* a tool-using grader's valid JSON is rejected behind its turn narration (ReadingList
+`20261023.022430`).
+
+`2026-10-23` · **Unreadable grader output is `ERROR`, recorded.** Invalid JSON, an unknown,
+duplicate, or missing trial, or an invalid trial verdict becomes a kit fault, and `score release`
+writes `ERROR` to `evidence/score-release.json` and exits `1`. A failed or empty provider execution
+still raises. *Broken:* no verdict is written and UAT charges the product an acceptance FAIL from
+the exit code.
+
+`2026-10-19` · **`score ac` and `score release` require `postgres_dsn` for a `postgres.md`
+stack** and export it as `DATABASE_URL`, as build does. Cost when broken: scoring observes a
+SQLite store the stack did not select.
 
 `2026-08-13` · **Release observes the finished tree; build history is not evidence.** `score
 release` runs the governed gate and every command a trial names, reads the files trials cite, and
@@ -105,7 +147,7 @@ convention; a command documents its own meaning in its exit table, as `status --
 
 -
 
-## Open Questions
+## Questions
 
 1. **Two release verdict channels.** `score report` carries a `LABEL_LADDER` workflow stamp and a
    separate `_receipt_checks()` exit-code table. Unify them?
@@ -115,7 +157,7 @@ convention; a command documents its own meaning in its exit table, as `status --
 3. **Is the ephemeral probe stored as evidence?** It must be, to serve as a `NOT MET` citation:
    per-run under `evidence/`, or inlined in the verdict?
 
-## Open Actions
+## Actions
 
 -
 

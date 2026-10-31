@@ -18,8 +18,8 @@ The model decides everything requiring judgment and states what each story requi
 this module proves the result is internally consistent and refuses it otherwise. A contradiction
 becomes a deterministic defect with a precise message instead of a shape failure.
 
-The model never sorts, never checks its own consistency, and never reasons about a position in an
-order it has not computed.
+The model reviews source semantics and declares relationships. Python validates consistency and
+computes the schedule; the model never assigns computed positions or groups.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 #: The Manifest is a list of stories; ``type`` is the only variation.
 #:
 #: ``foundational`` — foundation and scaffolding; runs early because work depends on it.
-#: ``service``      — everything that does work; reorderable, carries no structural debt.
+#: ``service``      — everything that does work; ordered by declared prerequisites.
 #: ``feature``      — an assembly story: acceptance plus assembly and intent, no implementation
 #:                    instructions; runs after its members.
 #:
@@ -99,11 +99,6 @@ class PlannedStory:
     #: an irreducible specification makes every story over target by construction, and those
     #: stories build.
     over_target: bool = False
-    #: Number of Programmatic Acceptance criteria the story must satisfy. Measured, never
-    #: authored. Blocks are packed against this as well as against token cost, because the two
-    #: are unrelated: a block can be cheap to assemble and still owe more proof than one repair
-    #: budget can drive green.
-    acceptance_count: int = 0
     #: Assigned by :func:`assign_stack_modes`; never authored by the model.
     stack_mode: str = ""
     #: Assigned by :func:`group_blocks`; ephemeral, Manifest-only, regenerated every run.
@@ -277,6 +272,44 @@ def verify_graph(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
             )
 
     defects.extend(verify_two_topologies(stories))
+    defects.extend(interface_dependency_defects(stories))
+    return tuple(defects)
+
+
+def interface_dependency_defects(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
+    """A declared product interface must be delivered through a prerequisite path.
+
+    Compare exact interface names only. External inputs without a declared provider remain
+    legal; no prose, filename or domain heuristic invents edges. A story may use its own
+    interface, and any reachable provider satisfies an interface with several providers.
+    """
+    known = _index(stories)
+    providers: dict[str, set[str]] = {}
+    for story in stories:
+        for interface in story.provides:
+            providers.setdefault(interface, set()).add(story.story_id)
+    defects = []
+    for story in stories:
+        reachable = {story.story_id}
+        pending = list(story.depends)
+        while pending:
+            dependency = pending.pop()
+            if dependency in reachable or dependency not in known:
+                continue
+            reachable.add(dependency)
+            pending.extend(known[dependency].depends)
+        for interface in dict.fromkeys(story.consumes):
+            owners = providers.get(interface, set())
+            if owners and not owners & reachable:
+                defects.append(
+                    GraphDefect(
+                        "interface-dependency",
+                        story.story_id,
+                        f"consumes {interface!r}, provided by {', '.join(sorted(owners))}, "
+                        "without a depends path to a provider; declare the prerequisite before "
+                        "grouping or correct the interface ownership",
+                    )
+                )
     return tuple(defects)
 
 
@@ -354,6 +387,8 @@ def order_stories(stories: Sequence[PlannedStory]) -> tuple[PlannedStory, ...]:
 
 def assign_stack_modes(
     ordered: Sequence[PlannedStory],
+    *,
+    guidance_stacks: frozenset[str] = frozenset(),
 ) -> tuple[tuple[PlannedStory, ...], tuple[GraphDefect, ...]]:
     """Assign each story's stack mode from first use in the computed order.
 
@@ -375,7 +410,7 @@ def assign_stack_modes(
     defects: list[GraphDefect] = []
     assigned: list[PlannedStory] = []
     for story in ordered:
-        builds = [name for name in story.stack if name not in seen]
+        builds = [name for name in story.stack if name not in seen and name not in guidance_stacks]
         for name in builds:
             seen.add(name)
             if story.story_type != "foundational":
@@ -416,14 +451,6 @@ DEFAULT_BLOCK_TARGET_TOKENS = 70_000
 #: by overspending; it is a target.
 DEFAULT_BLOCK_BUDGET_TOKENS = DEFAULT_BLOCK_TARGET_TOKENS
 DEFAULT_BLOCK_LIMIT_TOKENS = 120_000
-#: Most acceptance criteria one build block may own. Repair budget is per block and flat, and the
-#: stories in a block share a single execution, so packing two heavily-specified stories together
-#: halves what each gets. The CommonMark regression is the shape: leaf blocks (4 criteria) and
-#: containers-and-lists (4) merged because they were cheap in tokens and shared context, and the
-#: resulting block owed 8 criteria against 3 repair passes. It reached 6 and stopped, third of
-#: five, starving every block behind it. Five leaves every previously observed block untouched.
-DEFAULT_BLOCK_ACCEPTANCE_LIMIT = 5
-
 #: Least shared context, in tokens, that justifies merging a story into a block. Ranking merges by
 #: savings alone makes any overlap above zero worth taking, so two stories sharing nothing but a
 #: compacted language file merge for a few hundred tokens — a saving nobody can spend, bought by
@@ -466,6 +493,9 @@ def _work_kind(story: PlannedStory) -> str:
 
 
 def _partition_key(story: PlannedStory) -> tuple[int, str, str]:
+    # Language initialization must finish before deterministic persistence emission.
+    if story.fields.get("initializes_language") == "yes":
+        return (story.phase, story.story_type, story.story_id)
     return (story.phase, story.story_type, _work_kind(story))
 
 
@@ -474,7 +504,6 @@ def group_blocks(
     *,
     target_tokens: int = DEFAULT_BLOCK_TARGET_TOKENS,
     limit_tokens: int = DEFAULT_BLOCK_LIMIT_TOKENS,
-    acceptance_limit: int = DEFAULT_BLOCK_ACCEPTANCE_LIMIT,
     min_savings: int = DEFAULT_BLOCK_MIN_SAVINGS,
     block_size_fn: Callable[[Sequence[PlannedStory]], int] | None = None,
     preserve_existing: bool = False,
@@ -485,14 +514,13 @@ def group_blocks(
     deliberately not: a block receives their union and pays for shared files once. Selection is
     deterministic by shared-context savings, incremental cost, then declaration order.
 
-    Nothing else is forbidden. A merge that pays is taken and a merge that does not is declined
+    Only stories ready before this block starts may merge. A dependency is a delivery gate,
+    not work to assume finished inside the same agent call. A merge that does not pay is declined
     on its arithmetic, which is why ``min_savings`` exists: a merge saving less than that buys
     nothing and widens the context one model call must hold, so it is no merge at all.
 
-    Two independent budgets bound a block: assembled token cost, and the number of acceptance
-    criteria it owes. Cost is the wrong proxy for the second — the cheapest merge on offer is
-    often two stories that each carry a full conformance section, and the merged block then owes
-    both against one flat repair budget.
+    Assembled token cost bounds independent ready work. The number of acceptance criteria
+    a block owes is not a reason to split it.
 
     ``preserve_existing`` retains every block containing non-pending work as an indivisible
     dependency barrier. Only wholly pending blocks are regrouped; new numbers follow the
@@ -565,24 +593,15 @@ def group_blocks(
             )
 
         while True:
-            active_done = completed | current_ids
             candidates = [
                 known[sid]
                 for sid in remaining - current_ids
                 if sid not in frozen
                 and _partition_key(known[sid]) == key
-                and all(dep in active_done or dep not in known for dep in known[sid].depends)
+                and all(dep in completed or dep not in known for dep in known[sid].depends)
             ]
             ranked: list[tuple[int, int, int, PlannedStory, int]] = []
-            current_acceptance = sum(story.acceptance_count for story in current)
             for candidate in candidates:
-                # An irreducible seed above the ceiling still builds alone, exactly as one above
-                # ``limit_tokens`` does; what it may not do is absorb further proof obligations.
-                if (
-                    acceptance_limit
-                    and current_acceptance + candidate.acceptance_count > acceptance_limit
-                ):
-                    continue
                 combined = max(0, block_size_fn((*current, candidate)))
                 if limit_tokens and combined > limit_tokens:
                     continue
@@ -657,12 +676,11 @@ def compute_plan(
     *,
     target_tokens: int = DEFAULT_BLOCK_TARGET_TOKENS,
     limit_tokens: int = DEFAULT_BLOCK_LIMIT_TOKENS,
-    acceptance_limit: int = DEFAULT_BLOCK_ACCEPTANCE_LIMIT,
     min_savings: int = DEFAULT_BLOCK_MIN_SAVINGS,
     size_fn: Callable[[PlannedStory], int] | None = None,
-    acceptance_count_fn: Callable[[PlannedStory], int] | None = None,
     block_size_fn: Callable[[Sequence[PlannedStory]], int] | None = None,
     preserve_existing: bool = False,
+    guidance_stacks: frozenset[str] = frozenset(),
 ) -> PlanComputation:
     """Verify, order, assign stack modes, size, and block a declared plan.
 
@@ -678,20 +696,15 @@ def compute_plan(
     if any(defect.fatal for defect in defects):
         return PlanComputation(stories=declared, blocks=(), defects=defects)
     ordered = order_stories(declared)
-    ordered, mode_defects = assign_stack_modes(ordered)
+    ordered, mode_defects = assign_stack_modes(ordered, guidance_stacks=guidance_stacks)
     size_defects: tuple[GraphDefect, ...] = ()
     if size_fn is not None:
         ordered, size_defects = measure_stories(ordered, size_fn, target_tokens=target_tokens)
-    if acceptance_count_fn is not None:
-        ordered = tuple(
-            replace(story, acceptance_count=max(0, acceptance_count_fn(story))) for story in ordered
-        )
     try:
         stamped, blocks = group_blocks(
             ordered,
             target_tokens=target_tokens,
             limit_tokens=limit_tokens,
-            acceptance_limit=acceptance_limit,
             min_savings=min_savings,
             block_size_fn=block_size_fn,
             preserve_existing=preserve_existing,

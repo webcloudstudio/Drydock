@@ -23,6 +23,12 @@ Enterprise guardrails.
 
 ## Overview
 
+Target generation supports Python and Go. Select the language and optional database in
+`TECHNOLOGY_STACK.md`, approve the stack in QuarterDeck, then plan and build. SQLite and
+PostgreSQL use shipped persistence libraries. Go uses standard-library CLI/HTTP layouts and
+native tests; SQLite requires CGO and a C compiler. Start a fresh Target to change languages
+after planning. Planning and building reject an invalid or unapproved stack before an LLM call.
+
 **Drydock is a repeatable method to turn messy specifications into tested working software.**
 
 Drydock imports your source material, defines stories using agile best practices, and then decomposes your sources into typed blueprints (stories) related using a graph database.  Drydock builds with a context aware compression based algorithm and tests stories with deterministic test driven acceptance criteria.
@@ -51,6 +57,23 @@ Drydock imports your source material, defines stories using agile best practices
 | [CONTRIBUTING.md](CONTRIBUTING.md) | — |
 
 ## Drydock UAT Examples
+
+UAT console output condenses plan progress and shows one build-status summary in place of the
+three captured status views. Copyright banners, Git housekeeping, and session ids are suppressed
+in the terminal; complete child stdout/stderr remain in `evidence/commands/`. Failed commands
+appear in `#`-bordered boxes. After report links and checkpointing, each kit ends with a boxed
+recorded verdict, execution/acceptance states, and any blocked state, failed command, or error.
+The final verdict also appears with `--quiet`; a failed readiness probe is labelled `NOT READY`.
+
+Read-only listing: `bash helpers/list_failed_uat_runs.sh` prints failed-run paths, one per line.
+Use `--uat-root <path>` for another kit root. Counts and unreadable-receipt warnings go to stderr.
+It uses the same exact `status: "failed"` selection as the cleanup helper below.
+
+Operator cleanup: `bash helpers/delete_failed_uat_runs.sh` previews runs whose `result.json`
+records `status: "failed"`; add `--delete` to remove them, or `--uat-root <path>` to select
+another kit root. Requires Python 3. Stop UAT before deleting. Passed, degraded, incomplete,
+and unreadable runs are retained. Kit indexes, checksums, latest-run pointers, and Git histories
+are not updated by cleanup and require operator reconciliation.
 
 The following are 4 WORKING applications built as part of the Drydock Uat Cycle - **BUILD EVIDENCE STORED IN SEPARATE REPOS**
 
@@ -98,6 +121,12 @@ drydock config set drydock_build_directory "$PROJECTS"
 drydock config show
 ```
 
+Build progress reports checks under their owning story. A suite's `cases=passed/selected`
+and signed `change` belong to that check; scoped and full-suite case counts may overlap.
+Newly planned dependent stories build after their prerequisites have been graded; independent
+ready stories may share a block. Started blocks retain their grouping when resumed.
+The build agent diagnoses and runs targeted tests; Drydock executes the declared acceptance gates.
+
 Bounds on a build's acceptance runs are configurable, and each is also a `drydock build` and
 `drydock uat` flag that overrides the configured value for one run.
 
@@ -121,20 +150,83 @@ replaces any value inherited from the shell.
 | `max_output_tokens` | 128000 | Output tokens per response (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`); the CLI caps it at the model maximum (Haiku 64000) |
 | `haiku_thinking_tokens` | 16000 | Haiku 4.x thinking budget (`MAX_THINKING_TOKENS`), drawn from the output limit; 0 disables it. Other models, including Haiku 5.5 and the `haiku` alias, size thinking from `--effort` |
 
+A Target whose stack selects `postgres.md` builds against the server named by `postgres_dsn`
+(`drydock config set postgres_dsn postgresql://<user>:<password>@<host>:<port>/<database>`).
+`drydock build`, `drydock score ac` and `drydock score release` stop with exit 1 when it is not
+set; `drydock config show` masks the password. See `docs/HOW_TO_SETUP_POSTGRES.md`.
+
 A text-only command whose response reaches the output limit fails with exit 1 and a
 `FATAL ERROR - LLM OUTPUT TRUNCATED` block naming the limit, the thinking spent, the artifact
 that was cut, and the setting to change. Nothing from the response is written.
+
+Structured model responses are normalized at the shared CLI adapter when the caller declares
+`output_format="artifacts"` or `output_format="json"`. Analyze and planning artifact calls,
+score spec/release/drydock, and prompt review use this contract. Short wrapper narration is
+removed only around complete payloads; JSON code fences are removed as well. Bodies remain
+unchanged. Raw output remains in execution evidence, and `logs/llm.jsonl` records removals and
+cleanup defects. An exact final `=== END ARTIFACT` missing its trailing ` ===` is completed only
+when the artifact envelopes are otherwise unambiguous; the record's `output_contract.repaired`
+field names the repair, and `drydock plan` prints it. Other incomplete planning artifacts remain subject
+to validation and bounded retry with the filename and closing-token requirement.
+Existing command validators and retry budgets still govern acceptance; malformed
+JSON, duplicate keys, and ambiguous extra content are not silently extracted away.
+
+Within one artifact response, a later block with the same filename is a complete replacement
+for its earlier draft. The final body receives normal validation; unrelated files are retained.
+An unclosed final update requires recovery rather than restoring the earlier draft. All drafts
+remain in the original execution evidence, and artifacts accepted in earlier batches stay frozen.
+
 ## Build workflow
 
+`plan` prints warning details in both normal and debug output. CSV success fixtures are authored
+with `csv.writer` so quoted values and padding obey the source's parser contract.
+A native Go test absent at baseline stays eligible to run after implementation; it cannot pass
+while absent. Build repair feedback places actionable failures before a summary of excluded
+checks. UAT receipts count failed assertions against the graded denominator and report unverified
+checks separately.
+
 `init` → `import` → `analyze` → `plan` → `build` → `refit` → `build`
+
+`plan verify` checks whether acceptance criteria can run; it does not establish product coverage.
+Unrecognized decimal provenance is advisory: values may come from serialized fixtures or
+source-defined computations that static analysis cannot recognize. It neither blocks the plan nor
+triggers a rewrite. Preserve published text exactly; apply only source-required transformations. Failure banners and stderr identify the story
+owning the failed criterion when several stories share one execution.
+
+Staged corpus probes preserve literal corpus paths and section filters. `Probe Count: json` counts
+JSON array elements; use it with runners whose listing mode emits JSON, rather than counting output
+lines. Probes also resolve `os.path.abspath("literal-path")` against the criterion working
+directory without evaluating criterion code. Other unresolved command expressions fail as
+`unresolved-probe-arguments` and are reported without a model repair call. Probe repairs receive
+the implicated runner source and preserve the criterion's scope. Planning now applies this same
+probe validator before finalizing the plan and sends rejected criteria through bounded source-aware
+artifact repair. An exhausted authoring repair leaves the Manifest draft. Recovery advice directs
+source/ordering defects to `drydock plan <Target>` and mechanical defects to `plan repair`.
+
+Declared product interfaces also constrain the work graph: when `consumes:` exactly matches a
+`provides:` entry, the consumer needs a direct or transitive prerequisite path to a provider.
+External inputs remain valid, and independent stories may still share a block. The planner must
+carry source-required stages into these declarations; static validation cannot infer omitted
+semantics. Executable criteria live in each owning Blueprint's Programmatic Acceptance section;
+the Manifest references them through `implements:` and `acceptance:`.
+Criteria must observe the delivered application through its declared interfaces. A check that
+passes without the product remains `PREBUILD_PASSES` and cannot verify its story. String
+calculations compared with literal known answers are not flagged as retyped expressions;
+escaping checks still apply to the literal expectation.
+
+Verification steps can complete without file changes: `build` runs their declared checks even
+when the agent reports a no-op failure. Already-green criteria retain PREPASSED attribution;
+governed story gates retain their authority. Evidence labels bypassed grading as not executed.
+`plan verify` also recognizes a local helper that directly returns `cli_runner` when every caller
+asserts the returned exit code.
 
 | Stage | Command | What it does |
 |---|---|---|
 | **init** | `drydock init <Target>` | Initialize Workspace<br>**Creates:** `targets/<Target>` |
 | **import** | `drydock import <Target>` | import source material<br>**Creates:** `targets/<Target>/sources` |
 | **analyze** | `drydock analyze <Target>` | Decompose into stories, acceptance criteria, questions, and blockers.<br>**Creates:** `ANALYSIS.md`, `SEA_TRIALS.md`, `BLOCKERS.md`, questionnaires. |
-| **plan** | `drydock plan <Target>` | Create story blueprints and a graph datbase.<br>**Creates:** `blueprints/` and `MANIFEST.md`.<br>`drydock plan verify <Target>` reports acceptance criteria that cannot run; `drydock plan repair <Target>` makes them runnable in one pass. |
-| **build** | `drydock build <Target>` | Executes the refit-reconciled Manifest frontier, gated by deterministic acceptance criteria. It exits with an error when any applied Blueprint changed or disappeared; run `drydock refit <Target>` first. Test-scoped Python acceptance dependencies are automatically authorized; runtime dependencies and external executables remain governed.<br>**Creates:** `\$drydock_build_directory/<Target>` with working software. |
+| **plan** | `drydock plan <Target>` | Create story blueprints and a graph datbase.<br>**Creates:** `blueprints/` and `MANIFEST.md`.<br>`drydock plan verify <Target>` reports acceptance criteria that cannot run; `drydock plan repair <Target>` repairs supported mechanical faults; source-authoring and dependency faults require replanning. Citation repair receives numbered source context, preserves the proof, and revalidates the citation; already-binding numeric and plain-text expectations require resolving citations without literal derivation. Go CLI criteria use `drydock_go.cli_runner(*args)` with separate string arguments; planning routes `go run`, direct package-directory launches, and invalid list/tuple arguments through artifact repair before writing the plan. Structured CLI output criteria parse CSV/JSON and assert declared data against fixture inputs. |
+| **build** | `drydock build <Target>` | Executes the refit-reconciled Manifest frontier, gated by deterministic acceptance criteria. Failure reports show the complete block acceptance tally and retain criterion disputes across repairs, directing verification before another build. It exits with an error when any applied Blueprint changed or disappeared; run `drydock refit <Target>` first. Test-scoped Python acceptance dependencies are automatically authorized; runtime dependencies and external executables remain governed.<br>**Creates:** `\$drydock_build_directory/<Target>` with working software. |
 | **refit** | `drydock refit <Target>` | Reconcile edited Blueprints to the Manifest dependency graph; reset only their affected build frontier. Change tickets remain available for additive work. `drydock refit add <Target> <Blueprint> <File>` appends the next REFIT ticket, `blueprint/<Blueprint>_refit_<NNN>.md`, and its Manifest story with inherited context, stack, and Rigging rules. Both commands automatically optimize unbuilt work in computed Manifests by shared context savings, including tickets from earlier calls. Started blocks retain their membership and numbering.<br>**Updates:** `MANIFEST.md`; continue with a `build`. |
 
 ## The Drydock CLI
@@ -153,6 +245,8 @@ that was cut, and the setting to change. Nothing from the response is written.
     drydock report token     MyApp             # Prompt size, model, and run time per LLM call
     drydock report --all                       # Write all reports for all Targets
     drydock report --all     MyApp             # Write all reports under targets/MyApp/reports/
+    drydock report uat_report                  # Passed UAT runs: calls, tokens, tools, time
+    drydock report uat_summary                 # 30-day passed-kit matrix: Claude / Codex
 
 # ── A ── ANALYZE ─────────────────────────────────────────────────────────
     drydock import            MyApp <file|dir> # Import sources into the workspace
@@ -175,6 +269,10 @@ ai  drydock refit             MyApp            # Blueprint drift -> affected bui
 ```
 
 `drydock plan` freezes the topology before authoring Blueprints in batches of at most five.
+Before any model call or plan rewrite, it prechecks the plan validator's imports. An import
+failure exits 1 with `PRECHECK FAILURE` and an `ERRORS.md` record identifying an internal planning
+failure. Import failures during validation also stop model repair and direct the operator to
+repair the installation and retry in a fresh process from a consistent checkout.
 Each Claude Blueprint batch starts with the original planning inputs, frozen topology and
 decisions, current work ledger, and cumulative database declaration where present. Earlier
 batch conversations are not carried forward. Stage 1 corrective calls still resume their session.
@@ -189,19 +287,58 @@ verifies behavior. Routine corrections are annotated in the diagnosis report. Co
 choices are recorded in `DECISIONS.json` for QuarterDeck review without blocking execution.
 Commander answers remain binding. An unresolved stall or failed repair returns exit 1.
 
-Use the recovery loop for unfinished Targets, including those already stalled before build:
+`drydock run builder` starts or continues a Target through to a complete build, including
+Targets already stalled before build:
 
 ```bash
-bash drydock_build_loop.sh "$PROJECT" --model gpt-5.6-luna
+drydock run builder "$PROJECT" --model gpt-5.6-luna \
+    --infile compass=INTENT.md --indir specs/ --infile markdown=DATABASE.md
 ```
 
-The loop builds available work and invokes diagnosis after a failed build or an unfinished
-Target with no buildable frontier. It stops if diagnosis fails or leaves the Target stalled.
-`DRYDOCK_RUNNER_MAX_BUILDS` bounds iterations (default 5). Provider/model flags reach both
-commands. `drydock_runner.sh` uses this loop after preparing the Target, and accepts only a
-fixed list of models, printing that list with each model's cost when given anything else.
-The loop ends at verified build completion; scoring is separate. `status --ready` retains its
-boolean buildability contract, and `status --check` supplies the separate completion check.
+It runs the same lifecycle as `drydock uat`: init, import, analyze, plan, plan verification, and
+the build loop. Every stage the Target has already established is skipped. The console is the
+UAT step console. Repeated `--infile` (default format `auto`) and `--indir` (default `markdown`)
+arguments, each optionally prefixed `<format>=`, import in command-line order while the Target
+has no sources. After a failed build or an unfinished Target, `drydock diagnose --apply` repairs
+the work up to `--diagnose-attempts` times (default 3). The run ends with `BUILD COMPLETE` (exit
+0); scoring is separate. Each run is journaled to `<Target>/logs/runs/<run-id>/RUN.jsonl`, one
+record per step. `drydock_runner.sh` is a deprecated shim for `drydock run builder <target>
+--model <model>`; `Import_Marina.sh` shows the import-list form.
+
+`<Target>/BLOCKERS.md` is the one file that blocks a Target. A rate or usage limit, expired
+login, timeout, outage, invalid model, or unrunnable provider CLI writes an environmental blocker
+owned by the command that hit it; `analyze` and `refit` write decision blockers that ask the
+Commander a question. While the file exists only its owner runs, and `status`, `run`, and `uat`
+are exempt. `status --ready` prints `BLOCKED: <Target>` and exits 1, and `drydock status <Target>`
+ends with the blockers banner. At a terminal a blocked command asks `How should we proceed?` per
+blocker, writes the answer as its `Commander Resolution`, reruns the owner with the resolutions
+as its primary instruction, then continues. Unattended, the owner reruns only when every decision
+is resolved and every environmental blocker may auto-continue (a timeout, an outage, or a rate
+limit past its stated reset), once. `plan --override` passes an analysis decision only.
+
+Blocker messages show local timestamps, the error, a separate explanation when supplied, and
+the command to rerun after resolution. Internal ownership, execution, and retry counters are
+stored in a machine-readable comment rather than displayed as header fields. Refused commands
+link to `BLOCKERS.md` without repeating its contents. A failed UAT build retains the child's
+diagnostic output and stdout/stderr evidence paths and explains why acceptance and scoring stop.
+
+Fatal provider failures exit `1` with the recorded blocker and error last on the console;
+planning does not turn them into generation stalls. UAT reports show recorded blockers and
+failed workflow attempts explicitly and distinguish conformance that was not executed from
+missing configuration. UAT stops even when the failing child is an optional verification or
+repair step, and an environmental halt ends a multi-kit sweep before
+the next kit starts. Receipts, report links, and checkpoints precede the final blocker error,
+including with `--quiet`. The UAT repair loop also stops without starting a repair session and
+ends by repeating the recorded failure.
+
+Live UAT headers show uppercase commands, followed by the exact invocation. Repeated commands
+within a kit append `[2]`, `[3]`, and so on; the first occurrence has no suffix. Batch output
+omits `Next:` guidance. Terminals use blue for headers/progress, green for success, and red for
+failure; redirected output and `NO_COLOR` remain plain.
+
+`drydock run builder` settles `BLOCKERS.md` before each pass and after any failing step. At a
+terminal it asks `How should we proceed?` and reruns the owner. Unattended, it reruns the owner
+only when the file admits it. Otherwise it ends `BLOCKED` with exit `1`.
 
 `drydock build` checkpoints the application and Target Git repositories after each agent
 execution (including repairs and failures) and completed step. Existing changes receive a
@@ -241,7 +378,7 @@ ai  drydock document          MyApp            # Project documentation automatio
 ai  drydock document generate MyApp            # AI pass only
     drydock document assemble MyApp            # Assembly only
     drydock publish           <Source.md>      # Render Markdown to HTML/PDF
-ai  drydock rigging compact                    # Automanage compaction
+ai  drydock rigging compact [MyApp]            # Refresh stale shipped Rigging; add Target if given
     drydock rigging verify                     # Verify rigging compliance
     drydock score ac          MyApp            # Verify Story acceptance criteria
     drydock score build       MyApp            # Post-build report: repairs, tokens, cache
@@ -259,6 +396,11 @@ exit. Git checkpoint failures are silent and do not change the command's result.
 UAT run receipts report the models recorded for executed LLM calls; a requested `--model` is
 retained separately in `result.json`. A run that used multiple models lists each in first-use order.
 
+`$ddk-uat <Target>` investigates warnings and recovered errors as well as terminal failures,
+including in successful or running UAT runs. Its diagnosis reports operational success and clean
+execution separately, traces upstream warnings through later artifacts and failures, and keeps
+recovered defects open until a corrected run reaches the affected stage without recurrence.
+
 ## Target reports
 
 `drydock report help` lists report names, commands, and descriptions. `drydock report <name>
@@ -268,6 +410,13 @@ Target under `targets/<Target>/reports/`; `--all <Target>` limits the run to one
 prints each path relative to the current directory when it can. These reports read recorded
 evidence and do not run models, builds, acceptance checks, or UAT. Existing QuarterDeck views
 and published receipts remain available through their current commands.
+
+`drydock report uat_summary` prints `# 30 Day UAT Summary Report` followed by an aligned
+kit matrix with Claude and Codex columns. `Y` means at least one passed run completed in the
+preceding 30 days (UTC); otherwise the cell is blank. Older receipts without completion time
+use the UTC run id. Every kit directory is listed, including kits without recent passes; files
+such as `README.md` are excluded. The report reads only `result.json` receipts under
+`<workspace>/uat/`, writes no files, takes no Target, and is excluded from `--all`.
 
 ## The QuarterDeck Web Server
 
@@ -296,6 +445,10 @@ drydock run quarterdeck <Target>
 ## Contributing
 
 Help test Drydock on real projects. Open [issues](https://github.com/webcloudstudio/Drydock/issues). See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Release verification uses `uv build` to build the source distribution and then its wheel.
+Both distributions include the shipped `model_config.jsonl` seed. Run
+`python scripts/check_wheel_rigging.py` against the built wheel before publishing.
 
 ## License (See LICENSE)
 
@@ -331,7 +484,81 @@ Go tests execute through `drydock_go.run_test` inside Blueprint ACs; skipped or 
 not pass. Persistence implementation files are described by each language's contract.
 
 Python and Go both generate persistence from `DATABASE.md`, using bundled SQLite/PostgreSQL
-libraries. Go requires an existing `go.mod`, downloaded pinned drivers, CGO and a C compiler for
+libraries. Plan authors the database declaration separately and freezes it before dependent
+Features consume its compact contract. Missing source-declared tables, columns, and composite
+constraints are restored; changed source column contracts are rejected during planning.
+Output DTO names have one ordered field/type definition across the declaration, including
+normalized Python class names. Planning rejects conflicting definitions before freezing
+`DATABASE.md`, supplies the rejected draft and an operation-derived naming suggestion for repair,
+and `drydock plan verify` reports any remaining conflict before build.
+Go requires an existing `go.mod`, downloaded pinned drivers, CGO and a C compiler for
 SQLite. Drydock links the generated `persistence/` module and applies schema through its command.
-Select exactly one language and zero or more persistence engines. Existing-table migrations and
+Select exactly one language and zero or one database engine. Existing-table migrations and
 automatic per-criterion code tracing remain separate capabilities.
+
+### Persistence acceptance lifecycle
+
+The DATABASE build step provisions the configured application store and records runtime schema
+verification in `evidence/persistence-verification.json`: every declared table is readable with a
+nonnegative row count, and declared columns, constraints and indexes pass catalog checks.
+Subsequent acceptance runs verify that store without recreating it. Missing or incompatible schema
+fails the build with a persistence diagnostic; rebuild the DATABASE step after correcting its cause.
+
+Explicit Python initialization uses `persistence.initialize_database(dsn) -> Database`. It applies
+the generated `schema.sql` to the selected store, creates missing tables and indexes, and
+preserves existing records and table definitions. Callers close the returned database. The
+script is resolved relative to the generated package, independently of the working directory.
+Ordinary `open_database` calls do not initialize schema. Init commands delegate to this API;
+application code does not author DDL. Initialization does not reset data or migrate tables.
+
+Application operations retain autocommit. The acceptance harness owns isolation: it begins one
+transaction before each Python criterion and rolls it back when the criterion ends, pass or fail.
+Every database the criterion's process opens joins that transaction, including
+`persistence.testing.db_session()`, the application behind `web_client()`, and commands run
+through `cli_runner()`, so setup, behavior and readback see one another's writes and none
+persists. Criteria never commit or clean up, and assert relative to data already in the store. A
+process a criterion launches cannot see the transaction, so `drydock plan verify` rejects a
+criterion that both opens the store and launches a process. Go criteria use `OpenSession(ctx, "")`
+and check the deferred cleanup error. `drydock plan verify` also rejects recognized DSN overrides
+and schema application in criteria. `VERIFICATION.md` is an accepted standard release-gate Blueprint filename.
+
+SQLite configuration acceptance can use the harness-owned
+`drydock_acceptance.database_environment(url=None, path=None)` context manager. It tests
+`DATABASE_URL` precedence/prefix handling, `DATABASE_PATH` fallback, default paths and
+source-required open failures in a disposable directory, restoring cwd and both variables on
+exit. Arguments are relative SQLite file names; the fixture creates no schema. Ordinary
+persistence criteria continue using the provisioned application store. Source-required init
+acceptance may call the product initializer inside the scratch context and verify creation,
+repeated init, and preservation; the fixture itself still creates no schema.
+
+### Acceptance authoring checks
+
+Story acceptance uses interfaces available in the same build block or earlier. `drydock plan verify`
+rejects statically resolved CLI invocations whose declared `provides: <executable> <subcommand>`
+provider builds later (`acceptance-order`). Local forwarding helpers and literal command loops are
+recognized; unknown calls are left unresolved and explicit nonzero-exit checks remain allowed.
+Test lower-level functions directly and retain CLI
+integration checks on later stories after those commands exist. Same-block providers are allowed.
+Mechanical `drydock plan repair` preserves these criteria and requires replanning their placement.
+
+Planning and `drydock plan verify <Target>` reject statically resolvable expected repository rows
+that contradict declared `Order` keys (`ordered-oracle`), and immediate spawn-only server checks
+(`process-readiness`). Author ordered expectations from fixture data and verify service readiness
+with a bounded endpoint/port probe. Mechanical `drydock plan repair` preserves acceptance intent;
+it does not select a new order or invent a readiness contract. Re-emitted artifacts are checked
+for missing criterion imports before admission.
+
+Lineage retries invalid story identifiers once while preserving source text and valid links.
+Untiered additive guidance does not require a runtime foundation. FastAPI test criteria declare
+both FastAPI and the compatible TestClient transport (`httpx2` for Starlette >=1.2), with resolved
+versions recorded in the application lockfile.
+
+New UAT receipts expose `assertions.passed`, `failed`, `unverified`, and
+`defect_ownership_undetermined`; the last counts failed plus unverified checks. Check outcomes alone
+do not establish whether a product, criterion, source, or environment is defective.
+
+Planning/build reliability work is tracked in [the stabilization pass](design/topics/stabilization.md).
+The assistant owns assumptions review. SQLite build-agent calls receive fresh disposable test
+stores; detected canonical-store changes stop the block and retain a private recovery snapshot.
+Recovery never automatically overwrites possible concurrent state. Per-test fixture isolation,
+PostgreSQL and other external resources remain separate obligations documented in that plan.

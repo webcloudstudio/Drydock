@@ -1,7 +1,7 @@
 ---
 name: Blueprints Contract
 description: Contract governing the layout, file types, header format, and dependency conventions for Drydock Blueprint files.
-version: 20261012 V22
+version: 20261027 V45
 ---
 
 ## Overview
@@ -14,6 +14,8 @@ project is, what it must do, and how it is built.
 ---
 
 ## Specification File Types
+
+`VERIFICATION.md` is the standard optional release-verification Blueprint, with a FEATURE header and the terminal full-suite acceptance gate.
 
 | File | Purpose | Required |
 |------|---------|----------|
@@ -34,7 +36,8 @@ project is, what it must do, and how it is built.
 | `changes/TICKET-NNN-{Name}.md` | Post-baseline change, defect, or spike request | As needed |
 
 Every authored Specification file ends with `## Programmatic Acceptance`, `## User Acceptance`,
-and `## Guardrails`. Use `- None.` when no entries apply. Planning disclosures and Commander
+and `## Guardrails`. Use `- None.` when no entries apply, except that a spec a story implements
+carries at least one Programmatic Acceptance criterion. Planning disclosures and Commander
 responses are records in the target's `DECISIONS.json`.
 
 `ARCHITECTURE_compact.md` is a compact derivative of `ARCHITECTURE.md` produced by
@@ -149,7 +152,7 @@ file completes:
 
 ```
 === AC {check-id} ===
-Intent: One sentence stating what the check proves.
+Intent: One or two lines stating what the check proves and why its fixtures exercise it.
 Suite: scoped
 Requires: executable=python3; scope=test
 Probe: --list
@@ -164,19 +167,56 @@ from a nearby heading. Declarations are the `Key: value` lines at the top of the
 the first blank line; `Intent:` is required and the rest are optional. Everything after that blank
 line is the proof body, taken character for character to the matching end marker.
 
+Every criterion declares one or two nonblank `Intent:` lines: the behavior it proves, the expected
+relationship, and, where useful, why its example inputs exercise that behavior. A table of cases
+shares one explanation. Plan selects the inputs and calculates the expected results from the
+specification; those constants need not appear in source material and need no citation. Repair
+quotes these lines verbatim, and a failing criterion never authorizes changing its expected result.
+
 `Probe:`/`Probe Count:` are required together whenever the body invokes a staged runner with a
 literal selection option (a flag choosing a subset of an imported corpus, such as `--sections` or
-`--select`). Drydock re-invokes that same runner with the same selector option and value, plus the
-`Probe:` flag(s) appended — flags that make the runner list or count the matched cases with no
+`--select`). All runner arguments after the staged script must be statically resolvable: use
+string literals or module-level literal string bindings for the product, corpus and selector.
+Canonical `os.path.abspath("literal-path")` is supported with an unmodified `import os`.
+Do not use getcwd f-strings, dynamic imports or runtime argument construction; they can run in
+Python but Drydock cannot use them to prove the selected corpus before Build.
+Drydock re-invokes that same runner with all literal arguments, including corpus
+paths and selector options, plus the `Probe:` flag(s) appended — flags that make the runner list or count the matched cases with no
 candidate present, e.g. `--list`. `Probe Count:` names how to read the probe's stdout: `lines`
 (one selected case per non-blank line) or `summary` (the count is the leading integer of the
 trailing non-blank line, e.g. `27 cases, 2 excluded`). Drydock runs the declared probe before
 build and refuses the plan if the selector proves to match nothing.
+Use only flags and output formats the supplied runner actually implements; the `--list` example
+is not a default. `Probe Count: json` counts elements of a JSON array, including zero for `[]`.
+For a runner whose `--dump-tests` emits a JSON array, declare `Probe: --dump-tests` and
+`Probe Count: json`. Never count pretty-printed JSON lines as cases or declare a summary for JSON.
+Program and corpus-path options do not select cases. Preserve the criterion's actual section
+filter and corpus path when declaring its probe; never change supplied read-only runners to
+accommodate a probe protocol.
+
+Put each `Requires:` declaration inside its `=== AC ... ===` block, before the Python body;
+repeat it for each criterion that needs it. A declaration before the opener belongs to no
+criterion. Selecting a framework in TECHNOLOGY_STACK.md does not declare the criterion's tools. Each criterion declares every imported
+external package and its test transport. For FastAPI TestClient on Starlette 1.2 or newer, declare
+`fastapi` and `httpx2` with `scope=test`; use `httpx` only for a compatible older selected stack.
+Pin the resolved compatible dependency set in the application lockfile. Import every name inside
+each criterion, including a criterion re-emitted by artifact repair.
+A foundation criterion verifies its factory/client interface without invoking an endpoint owned
+by a later service story; endpoint criteria assert the exact required status, never 200-or-404.
 
 Nothing inside the body can move a boundary. A Markdown fence, a `##` line, a `###` line, or a
 `Requires:` line inside a string is ordinary content — which matters, because a target that
 processes markup will legitimately embed all of them in its proof. Write the body as plain Python;
 do not wrap it in a fence.
+
+Generate valid structured input with its standard serializer. For CSV success cases, use
+`csv.writer` with `lineterminator="\n"`; do not concatenate or replace quote characters to
+construct records. To test trimming and quoting together, pass padded values such as
+`"  red, green  "` to the writer so the padding stays inside the quoted field. Spaces outside
+quotes are CSV syntax, not decoded value padding. A success criterion follows the source's
+parser contract (including RFC 4180 when required); it never demands permissive parsing to
+accept a malformed fixture. For a strict CSV source contract, construct malformed records
+explicitly only in rejection criteria.
 
 Write `=== END AC {check-id} ===` for every `=== AC {check-id} ===` you open, with the same id.
 The end marker is not optional and the next opening marker does not stand in for it. Where the
@@ -208,6 +248,44 @@ A state oracle cannot pass against a stub and cannot fail because a runner print
 a string in captured output.
 
 ### The expected value must be one you could not get wrong
+
+An expected sequence follows its declared sort keys, including secondary keys and mixed directions.
+Derive the expected rows from fixture inputs, then sort by those keys; never copy insertion order
+into a sorted-output assertion. For `date asc, currency asc`, `YYY` precedes `ZZZ` on one date.
+Plan and verify reject a statically resolvable expected row sequence that contradicts a declared
+repository `Order` (`ordered-oracle`). This check does not execute proof code or prove arbitrary
+ordering expressions correct. Mechanical `plan repair` preserves these assertions for source-based
+authoring rather than choosing a new expected order.
+
+A service-start criterion waits within a fixed deadline for the required endpoint or port at the
+configured address. It asserts the source's exact response, fails if the process exits or the
+deadline expires, retains startup diagnostics, and terminates and reaps the child in `finally`.
+An immediate `Popen.poll() is None` proves only process creation and is rejected as
+`process-readiness`. Do not substitute a sleep for a readiness probe or use the probe to require
+an endpoint owned by a later story; give the criterion the dependency it actually exercises.
+
+
+For computed numeric output, derive the oracle from the fixture inputs using the source formula.
+Never hand-calculate a formatted decimal answer. Use `Decimal` for decimal contracts, preserve
+unrounded intermediate values, and apply the specified rounding only at the stated boundary.
+For example, with amount `"2.00"`, source rate `"2"`, and target rate `"5"`:
+
+```
+from decimal import Decimal, ROUND_HALF_EVEN
+expected = (Decimal(amount) * Decimal(target_rate) / Decimal(source_rate)).quantize(
+    Decimal("0.01"), rounding=ROUND_HALF_EVEN
+)
+assert body["result"] == f"{expected:.2f}"
+```
+
+Read `body` from the application response. This oracle is `5.00`; typing `10.00` invents a
+requirement. Preserve published text exactly when the source requires a round trip; do not add
+rounding or normalization merely to make an oracle look derived. Static analysis reports
+unrecognized decimal provenance as an advisory, never as proof of an invalid expectation or a
+reason to rewrite it. Known fixture values may be embedded in CSV, JSON, ZIP members or other
+serialized inputs. A derived expression is also not proof of a correct formula: source intent
+remains the authority. Moving a guessed answer into a variable does not establish correctness.
+
 
 Reading state back is half the rule. The other half is what you compare it *to*.
 
@@ -353,6 +431,15 @@ code is supposed to pass, so the result is a verdict about the story rather than
 schedule. This is what makes build progress visible — the corpus goes green in the order the plan
 builds it, and a regression in an earlier story is caught by the later story that re-runs it.
 
+A section title is not a prerequisite boundary. Review the supplied selected examples for
+cross-feature interactions and preserve the frozen topology's coverage assignments. A nonempty
+probe does not establish that every selected capability is available. Use only documented
+runner options to select an implementable slice. If the runner supports only a mixed section
+that requires future work, test the current story's own API directly (without restating corpus
+examples), then assign that entire section to a later integration with all required providers.
+That integration runs the real corpus before the terminal gate. No case is dropped, expected
+result changed, or dependency cycle introduced; the early gate measures the delivered capability.
+
 Executing is the whole point, so:
 
 - The slice **runs cases**. A criterion that invokes the runner's list or dry-run mode executes
@@ -465,7 +552,7 @@ Rigging or `TECHNOLOGY_STACK.md`, declared once by the Commander and true for ev
 project. A per-check declaration is also accepted and is recorded as a report:
 
 ```markdown
-Requires: python-package=httpx; scope=test
+Requires: python-package=httpx2; scope=test
 Requires: executable=node; scope=test
 ```
 
@@ -536,6 +623,55 @@ its own process from the build directory. Checks in the same file share no impor
 and no execution order. A snippet that reads a name another snippet bound raises `NameError` on
 every run — it reports UNVERIFIED rather than failing the build, which means it verifies nothing
 and buys nothing. Each snippet imports what it uses and binds every name it reads.
+
+**Every check creates the state it depends on.** A check starts from the existing provisioned application store. Before
+the action under test, it creates every row, file, or record that its input refers to and that a
+source rule requires to exist. A check that loads a transaction for account `A` first loads account
+`A`. Without that setup, a correct product rejects the input: an expected success fails, and an
+expected rejection passes for the wrong reason. Every setup call asserts the success its source
+declares: a valid staged asset loads with exit `0`, never `1`. A setup call that expects failure
+creates nothing, and the action under test then runs against the empty application.
+
+Every `cli_runner` invocation asserts its expected exit status before its result is consumed
+or another command runs. This includes setup, the action under test, and final readback calls.
+Successful setup and readback calls assert exit `0`; rejection calls assert the required rejection
+exit. A parsed output assertion never replaces the exit-status assertion.
+
+For example, set up an account, reject a deletion that would make its balance negative, then
+read back the account. This excerpt omits fixture details: choose `acct`, create the deposit and
+later outflow where indicated, and bind `deposit_id` from the successful deposit result. The
+remaining criterion asserts the source-defined unchanged state:
+
+```python
+code, out, err = cli_runner("account", "add", acct, "Delete Probe")
+assert code == 0
+# Create the deposit and later outflow here; assert each setup call's exit is 0.
+code, out, err = cli_runner("txn", "delete", deposit_id)
+assert code == 3
+assert out == ""
+code, out, err = cli_runner("account", "get", acct)
+assert code == 0
+row = parse(out)[1]
+```
+
+Incorrect final readback (the exit is unchecked):
+
+```python
+code, out, err = cli_runner("account", "get", acct)
+row = parse(out)[1]
+```
+
+Correct final readback:
+
+```python
+code, out, err = cli_runner("account", "get", acct)
+assert code == 0
+row = parse(out)[1]
+```
+
+Before returning each AC, inspect every `cli_runner` call, including the last call and calls
+inside loops or helpers. Each exit is asserted before output parsing, output assertions, or the
+next command; a helper returning the runner result requires its caller to assert the exit.
 
 **A check exercises the built application through the client its foundation publishes.** The
 Rigging file for the Target's web server, database and CLI publishes a `## Foundation Contract`
@@ -624,7 +760,7 @@ import sys
 result = subprocess.run(
     [sys.executable, "tests/run_suite.py", "--sections", "headings,lists"],
     capture_output=True, text=True,
-    env={**os.environ, "RUNNER": f"{os.getcwd()}/program"},
+    env={**os.environ, "RUNNER": os.path.abspath("program")},
 )
 print(result.stdout)
 print(result.stderr, file=sys.stderr)
@@ -804,6 +940,11 @@ ids through a `## Database Interface` section, including only fields they supply
 do not cite a physical store. Persistence interfaces name the repository, module location, and
 allowed callers.
 
+A Feature cites only access patterns whose Owner names that exact Feature or the shared owner
+`DATABASE.md`. When several Features use an operation, declare the shared owner in `DATABASE.md`;
+never claim another Feature's private pattern. Derive each interface's DTO field list from the
+current `DATABASE.md` rather than from a remembered draft.
+
 `## Database Interface` is required, not optional, for every Blueprint that `DATABASE.md` names
 as the `Owner` of an access pattern. Ownership is read from the declaration, never guessed from a
 story's `stack:`: a stack selection says which technology the story is built with, not whether it
@@ -818,7 +959,11 @@ reaches a repository. Each citation is one bullet on one line, in this exact for
 
 The id is an `## Access Patterns` id in backticks, the em dash is literal, the access is `read`,
 `write`, or `read-write`, and `supplies:` and `returns:` carry comma-separated backticked field
-names from that pattern's Input and Output DTOs. A Blueprint that reaches no repository — a Screen
+names from that pattern's Input and Output DTOs. Author an empty list explicitly as `—`:
+`- supplies: — - returns: —`. The reader also accepts an omitted `supplies:` or `returns:`
+as an empty claim when the other field clause is present. Required inputs, declared fields
+and access grants remain validated against DATABASE.md; omission never supplies a required input.
+A Blueprint that reaches no repository — a Screen
 that delegates to a Feature's service routes — writes one bullet and no other:
 
 ```text
@@ -846,6 +991,15 @@ Each access pattern is its own `### FEATURE-<DOMAIN>-<NNN> — <Operation>` sect
 by an `Input: <DTO>` and an `Output: <DTO>` field table. Never collapse the operations into one
 table of rows.
 
+An Output DTO name has one ordered field/type definition throughout `DATABASE.md`. Reuse a
+name only for the same record shape. For a distinct projection, derive a descriptive name
+from the complete repository operation: `rates.get` becomes `RatesGetOutput`, and
+`rates.delete` becomes `RatesDeleteOutput`. The latter may carry only `date` and `currency`
+while the former also carries `rate`; they never both use `Rate`. Preserve the required fields
+and caller expectations when repairing a name conflict. Do not add a field to a delete output
+merely to match another DTO, and do not add arbitrary numeric suffixes. Python class-name
+normalization also applies: spellings such as `Rate` and `R-ate` name the same generated class.
+
 `Owner` is the file name of the Feature that reaches this pattern — `FEATURE-ORDER.md` — and
 never a service, module, or layer name. Only a Feature owns data: a Screen renders it through a
 Feature's service and never holds a repository. It is the only place the plan says which Feature
@@ -859,12 +1013,86 @@ declared here and no Feature claims it. Any Blueprint may cite a shared pattern,
 required to, and `DATABASE.md` cites nothing itself. Never invent a Blueprint file name for a
 surface that has no Feature; name `DATABASE.md` instead.
 
-`Repository operation` names one declared table and one verb as `<table>.<verb>`, lowercase:
-`` `settings.get` ``. The verb is one of `get`, `list`, `create`, `update`, or `delete`, and no
-other. One access pattern declares exactly one operation, because it carries exactly one `Input:`
-and one `Output:` table — a cell naming two operations leaves which fields belong to which
+`Repository operation` names one declared table and one operation as `<table>.<name>`,
+lowercase snake_case: `` `settings.get` `` or `` `rates.replace_rate` ``. The name is the method
+callers use, `db.<table>.<name>(...)`, and it is the contract they depend on. Its `| Kind |` row
+says how it runs: `get`, `list`, `create`, `update`, `upsert`, or `delete`, and no other. A name
+that is itself one of those words is its own Kind and needs no Kind row, so a simple table
+declares `rates.get` and `rates.update`. Any other name declares its Kind:
+
+```markdown
+| Repository operation | `rates.reprice_currency` |
+| Kind | update |
+| Match | `currency` |
+```
+
+One access pattern declares exactly one operation, because it carries exactly one `Input:` and
+one `Output:` table — a cell naming two operations leaves which fields belong to which
 undeclared. Give each operation its own `### <FEATURE-DOMAIN-NNN>` section with its own DTO
-tables. It is the only place the declaration says which table a pattern reaches, so the form is
+tables. A table may hold several operations of one Kind under different names, such as
+`rates.update` by `PK` and `rates.reprice_currency` by currency. Each name is declared once, and
+two names that run the same Kind, Match, Sets, and Output are synonyms: declare one and cite it
+everywhere.
+
+An optional `| Match | `a`, `b` |` row names the Input fields that select the rows an operation
+reaches. Every Match field is an Input field, required at call time except on a `list`, and the
+terms are joined with AND. A bare field is compared by equality with the column of its own name.
+A term `<column> <op> <field>`, with op one of `=`, `<`, `<=`, `>`, `>=`, compares an Input field
+that is not a column with that column, so a range is two terms on one column:
+`` `date >= start_date`, `date <= end_date` ``. A comparison term belongs to a `list`, `update`,
+or `delete`; `get` and `upsert` match a unique key by equality. Every Input field is a column of
+the table or the field of a comparison term, and a field appears in one term only. No other
+operator, no OR, no join, and no SQL exist. A Match whose equality fields cover the `PK` or a
+declared `UNIQUE` reaches at most one row; any other Match reaches many. Each Kind uses Match
+exactly as follows:
+
+| Kind | Match | Input fields | Rows | Returns |
+|---|---|---|---|---|
+| `get` | a unique key; defaults to every Input field | exactly the Match | 0..1 | the Output row, or none |
+| `list` | optional; states how each filter compares, and every filter, bound included, is optional | the filters | 0..n | a list of Output rows |
+| `create` | not declared | the values inserted | 1 | the Output row |
+| `update` | any Input fields; defaults to the `PK` | the Match plus at least one column to set | 0..1 on a unique key, else 0..n | the Output row, or none; a count when it reaches many |
+| `upsert` | required; exactly one declared unique key | the Match plus the columns to set, including every `NOT NULL` column without a `DEFAULT` | 1 | the Output row |
+| `delete` | defaults to every Input field | exactly the Match | 0..1 on a unique key, else 0..n | the Output built from the Match, or none; a count when it reaches many |
+
+A `list` returns its rows in no stated order unless it declares `| Order | `date` asc |`: one or
+more columns of the table, each `asc` (the default) or `desc`, the first the primary sort key.
+Declare an Order whenever a story states one, such as "points in ascending date order"; Order
+belongs to a `list` only.
+
+```markdown
+| Repository operation | `rates.history` |
+| Kind | list |
+| Match | `currency`, `date >= start_date`, `date <= end_date` |
+| Order | `date` asc |
+```
+
+An `update` or `delete` that reaches many rows declares its Output with no fields, because it
+returns the number of rows changed. `upsert` inserts the row its Match identifies, or replaces
+that row's other Input columns when it exists, in one atomic statement. It is the operation for a
+source rule such as "a stored (date, currency) is replaced". A `get` on a non-unique field is a
+`list`. A pattern that breaks one of these rules fails the plan with the rule named.
+
+```markdown
+### FEATURE-RATE-004 — Store a rate, replacing the stored one
+
+| Field | Value |
+|-------|-------|
+| Owner | FEATURE-RateStorage.md |
+| Access | write |
+| Repository operation | `rates.replace_rate` |
+| Kind | upsert |
+| Match | `date`, `currency` |
+| Compatibility | unchanged |
+```
+
+Drydock derives each operation's contract from the declaration: its call, Kind, Match, Sets,
+rows, Input and Output as JSON with caller types (`str`, `int`, `float`, `bool`, `bytes`), the
+SQL the runtime executes, and a contract fingerprint. Only a change a caller can see moves the
+fingerprint: the name, Kind, Match terms, Order, rows, return shape, or a field's name or caller
+type. A
+column's length, nullability, `DEFAULT`, an index, or the SQL never does, so changing them
+rebuilds nothing beyond `DATABASE.md`. It is the only place the declaration says which table a pattern reaches, so the form is
 checked rather than advisory, and free text there fails the plan. Every table in `## Schema` is reached by at least one access
 pattern, and every operation names a table `## Schema` declares. A table nothing reaches is
 storage no story can use; an operation on a table that is not declared builds a repository against
@@ -872,13 +1100,13 @@ nothing. Declare the pattern in the same batch as the table. A `DATABASE.md` who
 Build reads that surface to fingerprint the persistence contract, and an unparseable one stops the
 build after a block has already been spent.
 
-`DATABASE.md` is the one cumulative Blueprint. Drydock opens it before the first Blueprint batch,
-seeded from the Rigging template and every table the imported source specification already
-declared, and keeps it open for the whole planning run. Emit it in a batch only when a Blueprint in
-that batch needs storage the declaration does not yet hold, and then emit only the additions: the
-new `` ## `table_name` `` sections, the new field rows for a table already declared, and the new
-`## Access Patterns` entries. Drydock appends what you emit and keeps everything already declared,
-so never restate a table, column, or operation already held.
+`DATABASE.md` is authored in one step: its own Blueprint batch, complete, and then frozen like
+every other Blueprint. That batch starts from a seed of the Rigging template and every table the
+imported source specification already declared; keep every seeded table. Declare every table and
+one access pattern for each repository operation any story in the frozen topology needs. Later
+batches receive the frozen declaration as `DATABASE_compact.md` and cite its access patterns. Its
+generated `## Operation Surface` gives, per table, each operation's contract: call, Kind, Match,
+Sets, rows, Input and Output JSON, and SQL. Author criteria and callers against it.
 
 Each table is a top-level `` ## `table_name` `` section — lowercase snake_case in backticks — over
 a `| Field | Type | Notes |` table. A type cell is
@@ -890,6 +1118,12 @@ Brackets mark optional entries and are not written: `TEXT NOT NULL UNIQUE`, neve
 read is a constraint the built database would not have. Declare a length where one matters —
 PostgreSQL enforces `VARCHAR(<n>)` and SQLite accepts the same declaration and ignores it, so one
 spelling serves both. A foreign key names a table and column this same file declares.
+
+Every table declares exactly one `PK` column, such as `| id | INTEGER PK | |`. A natural key
+spanning several columns, such as `(date, currency)`, is a `- UNIQUE (date, currency)` bullet
+beside the `PK`, never a second `PK`. An operation reaches a row by its natural key through
+`| Match |`, so declaring the `UNIQUE` is what makes `get`, `update`, `upsert`, or `delete` by
+`(date, currency)` reach exactly one row. A table with no `PK` column, or with two, fails the plan.
 
 A constraint spanning more than one column cannot live in a per-column row, so it is declared as a
 bullet directly under that table's field table, one per line:
@@ -911,7 +1145,11 @@ repository. A Target declaring a `DATABASE.md` in a language Drydock ships no ad
 before planning rather than reaching a build with no persistence layer to write. A Blueprint
 migration ledger record lives at `blueprint/migrations/MIGRATION-<AccessPatternId>.md`; it holds
 `upgrade` and `downgrade` snippets and is `planned` until the DATABASE build story completes, then
-`built`. Within a release the schema is built once and never migrated.
+`built`. The declaration is generated at DATABASE. An explicit source-required Python init command
+calls `persistence.initialize_database(dsn)` to create missing tables/indexes from generated
+`schema.sql`, preserves existing records, and closes the returned store. Initialization may run
+against a newly selected store; it never resets data or migrates existing tables. Do not replace
+source-required initialization with DELETE against an assumed pre-existing schema.
 
 `ARCHITECTURE.md` includes a module ownership table for persistence, configuration, file-store, and
 external-service boundaries. It states which module owns each boundary and which low-level APIs that
@@ -951,3 +1189,42 @@ finding is written into the named file, resolving the matching `## Open Question
 **Feature specifications:** all feature purpose, status, triggers, sequences, routes, reads,
 writes, acceptance criteria, and guardrails belong in individual `FEATURE-*.md` files. README,
 METADATA, and generated files do not contain feature specifications.
+
+## Acceptance persistence lifecycle
+
+**Acceptance store lifecycle.** The DATABASE step provisions and verifies the configured store
+once. Ordinary persistence criteria never replace DATABASE_URL/DATABASE_PATH, create a temporary
+database, apply DDL, or assume an empty store. Configuration behavior uses the isolated harness
+fixture below. The store may hold data before any criterion runs: assert on records the
+criterion created, or on a count read before setup (`after == before + 5`), never on an absolute
+table count.
+
+For SQLite configuration selection and source-required open-failure tests, use
+`from drydock_acceptance import database_environment` in the Python criterion. Its context
+manager takes `url=None, path=None`: None unsets, empty string sets empty, and other values
+are relative file names. `url` alone accepts the `sqlite://` prefix. Inside
+`with database_environment(url="sqlite://primary.db", path="fallback.db") as root:`, the
+variables name absolute paths under the yielded scratch `Path`, and cwd is that directory.
+Assert that the product resolves `str(root / "primary.db")`; repeat separate contexts for URL
+without prefix, unset/empty URL fallback, and both unset for `data/app.db`. The fixture creates
+no schema or parent directories; `url="missing/app.db"` permits real open-failure assertions.
+It restores cwd and both variables even on assertion failure. Use this for configuration,
+failure behavior, or source-required product initialization. For init acceptance call the declared
+product init interface in the scratch context, then verify fresh creation, repeated init and
+preservation of its own seeded records. Never author DDL or use this for unrelated CRUD. Direct environment replacement remains
+forbidden. Declare only exits and behavior supported by governed sources.
+
+The acceptance harness owns isolation. It begins one transaction before each Python criterion and
+rolls it back when the criterion ends, pass or fail. Every database the criterion's process opens
+joins it: `db_session()`, the application behind `web_client()`, and commands run through
+`cli_runner()`. Setup, behavior and readback therefore see one another's writes, and none persists;
+leaving a `with db_session() as db:` block rolls nothing back. Seed with `with db_session() as db:`
+and pass that database into feature operations. Never commit, clean up, or open a transaction.
+
+A criterion that launches a process (`subprocess`, a server on a port, a shell script) cannot see
+that transaction. It does not open the store and does not depend on rows it wrote; exercise stored
+behavior in-process instead. Go criteria use `OpenSession(ctx, "")` with checked deferred cleanup,
+which rolls back its own transaction. Go HTTP, CLI and restart criteria use
+`OpenCommittedSession(ctx, "")` with a criterion-owned identifier and checked `defer` cleanup
+through supported product interfaces. Database acceptance must not be replaced by a project test
+count: runtime catalog and row-count evidence proves provisioning, feature criteria prove behavior.

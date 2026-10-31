@@ -9,7 +9,12 @@ import subprocess
 from pathlib import Path
 from string import Template
 
-from drydock.database_contract import parse_database_contract, schema_sql, sqlite_schema_tables
+from drydock.database_contract import (
+    parse_database_contract,
+    resolve_operation,
+    schema_sql,
+    sqlite_schema_tables,
+)
 from drydock.errors import SpecificationError
 from drydock.paths import get_language_dir
 
@@ -39,10 +44,23 @@ def _type(name: str) -> str:
         "bytes": "[]byte",
         "any": "any",
         "object": "any",
+        "varchar": "string",
+        "char": "string",
+        "character varying": "string",
+        "date": "string",
+        "timestamp": "string",
+        "bigint": "int64",
+        "smallint": "int64",
+        "real": "float64",
+        "double precision": "float64",
+        "numeric": "float64",
+        "decimal": "float64",
     }
     value = name.strip().lower()
     if value.endswith(" | none"):
         return "*" + _type(value.removesuffix(" | none"))
+    # A SQL column type such as VARCHAR(12) maps by its base name; the length is the schema's.
+    value = re.sub(r"\s*\(.*\)$", "", value)
     if value not in types:
         raise SpecificationError(
             f"Unsupported Go persistence field type {name!r}; declare a scalar type"
@@ -52,6 +70,23 @@ def _type(name: str) -> str:
 
 def _strings(values) -> str:
     return "[]string{" + ",".join(json.dumps(v) for v in values) + "}"
+
+
+def _comparisons(pattern) -> str:
+    """The Compare and Order members of one generated Operation, or ``""`` when undeclared."""
+    members = ""
+    if pattern.compare:
+        terms = ", ".join(
+            f"{{Field:{json.dumps(f)}, Op:{json.dumps(o)}, Column:{json.dumps(c)}}}"
+            for f, o, c in pattern.compare
+        )
+        members += f", Compare:[]Comparison{{{terms}}}"
+    if pattern.order:
+        keys = ", ".join(
+            f"{{Column:{json.dumps(c)}, Direction:{json.dumps(d)}}}" for c, d in pattern.order
+        )
+        members += f", Order:[]Ordering{{{keys}}}"
+    return members
 
 
 def render_go_schema(text: str) -> str:
@@ -76,18 +111,27 @@ def render_go_schema(text: str) -> str:
 
     for pattern in patterns:
         for operation in pattern.operations:
-            table, verb = operation.split(".")
+            table, name = operation.split(".")
+            verb = pattern.kind
             if table not in table_map:
                 raise SpecificationError(f"Go operation {operation} refers to an undeclared table")
             declared = table_map[table]
             column_names = {column.name for column in declared.columns}
-            for field in (*pattern.inputs, *(pattern.outputs if verb in ("get", "list") else ())):
-                if field.name not in column_names:
+            # A keyed create or update returns its declared Output row, read back by key, as a
+            # get does, and a keyed delete returns its Output built from the key.
+            keyed = any(column.primary_key for column in declared.columns)
+            returns_row = verb in ("get", "list") or (
+                verb in ("create", "update", "upsert", "delete") and keyed and bool(pattern.outputs)
+            )
+            bound = [pattern.column_of(field.name) for field in pattern.inputs]
+            returned = [field.name for field in (pattern.outputs if returns_row else ())]
+            for column in (*bound, *returned, *(column for column, _ in pattern.order)):
+                if column not in column_names:
                     raise SpecificationError(
-                        f"Go operation {operation} refers to undeclared column {field.name}"
+                        f"Go operation {operation} refers to undeclared column {column}"
                     )
             repo = _export(table) + "Repository"
-            input_type = _export(table) + _export(verb) + "Input"
+            input_type = _export(table) + _export(name) + "Input"
             members, args = [], []
             used = set()
             for field in pattern.inputs:
@@ -111,7 +155,7 @@ def render_go_schema(text: str) -> str:
                 f.name for f in pattern.outputs if f.name in {c.name for c in declared.columns}
             ]
             native = "any"
-            if verb in ("get", "list"):
+            if returns_row:
                 row = _export(pattern.output_name or table + "Row")
                 declare(
                     row,
@@ -120,8 +164,11 @@ def render_go_schema(text: str) -> str:
                         for f in pattern.outputs
                     ],
                 )
-                native = "*" + row if verb == "get" else "[]" + row
-                if verb == "get":
+                native = "[]" + row if verb == "list" else "*" + row
+                if verb == "delete":
+                    # The declared Output, built from the key it was given; nil when nothing matched.
+                    finish = f"if result.Count==0 {{return nil,nil}}; row,err:=Decode[{row}](args); return &row,err"
+                elif verb != "list":
                     finish = f"if len(result.Rows)==0 {{return nil,nil}}; row,err:=Decode[{row}](result.Rows[0]); return &row,err"
                 else:
                     finish = f"return Decode[[]{row}](result.Rows)"
@@ -136,19 +183,21 @@ def render_go_schema(text: str) -> str:
             else:
                 native, zero, finish = "int64", "0", "return result.Count,nil"
             body = (
-                f"func (repo {repo}) {_export(verb)}(ctx context.Context, input {input_type}) ({native},error) {{\n"
+                f"func (repo {repo}) {_export(name)}(ctx context.Context, input {input_type}) ({native},error) {{\n"
                 "args:=map[string]any{}\n" + "\n".join(args) + "\n"
-                f"result,err:=repo.db.Run(ctx,{json.dumps(table)},{json.dumps(verb)},args)\n"
+                f"result,err:=repo.db.Run(ctx,{json.dumps(table)},{json.dumps(name)},args)\n"
                 f"if err!=nil {{return {zero},err}}\n{finish}\n}}"
             )
-            if (table, verb) in methods:
-                if methods[table, verb] != body:
+            if (table, name) in methods:
+                if methods[table, name] != body:
                     raise SpecificationError(f"Conflicting Go operation declaration {operation}")
                 continue
-            methods[table, verb] = body
+            methods[table, name] = body
+            match = resolve_operation(pattern, declared).match
             operations.append(
                 "{"
-                + f"ID:{json.dumps(pattern.identifier)}, Table:{json.dumps(table)}, Verb:{json.dumps(verb)}, Inputs:{_strings(f.name for f in pattern.inputs)}, Columns:{_strings(columns)}"
+                + f"ID:{json.dumps(pattern.identifier)}, Table:{json.dumps(table)}, Verb:{json.dumps(verb)}, Name:{json.dumps(name)}, Inputs:{_strings(f.name for f in pattern.inputs)}, Columns:{_strings(columns)}, Match:{_strings(match)}"
+                + _comparisons(pattern)
                 + "},"
             )
     fields, initializers, repositories, entries = [], [], [], []
@@ -225,6 +274,7 @@ def write_go_persistence(text: str, build_dir: Path) -> tuple[Path, ...]:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
         )
         subprocess.run(
@@ -232,6 +282,7 @@ def write_go_persistence(text: str, build_dir: Path) -> tuple[Path, ...]:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -240,4 +291,7 @@ def write_go_persistence(text: str, build_dir: Path) -> tuple[Path, ...]:
     lines = set(sums.read_text().splitlines()) if sums.exists() else set()
     lines.update((package / "go.sum").read_text().splitlines())
     sums.write_text("\n".join(sorted(lines)) + "\n")
+    from drydock.database_verification import write_verification
+
+    written.append(write_verification(text, build_dir))
     return tuple([*written, build_dir / "go.mod", sums])

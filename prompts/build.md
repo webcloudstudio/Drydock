@@ -1,7 +1,7 @@
 ---
 name: build
 description: Implement one MANIFEST.md build step into the build working directory.
-version: 20261005 V8
+version: 20261026 V14
 intent: Execute a single executable build step (story or spike) using only the stacked context, writing working application files into the build directory and reporting concise evidence.
 command: drydock build
 output: evidence summary
@@ -22,7 +22,10 @@ Operating contract:
 
 1. Follow the write authorization and protected paths in the stacked `COMPASS.md` exactly.
    That persisted guardrail is the sole authority for paths this build may modify.
-2. Start by inspecting the build working directory. Preserve existing application
+2. Start by inspecting the build working directory. Read the current contents of each file before
+   applying a contextual patch. If patch verification fails, re-read that file and rebuild the
+   patch against its current text; do not repeat stale context or overwrite unrelated changes.
+   Preserve existing application
    files unless this step's specifications require a change.
    Its `sources/` subdirectory holds staged build assets — imported test corpora,
    conformance harnesses, and fixtures — placed there for you. They are read-only
@@ -56,10 +59,15 @@ Operating contract:
    scope the specification states and never widen it: scan production source only,
    exclude `.venv/`, `site-packages`, and vendored or generated code, and do not
    flag test doubles or fixtures that use the guarded dependency.
-   Run every declared acceptance assertion before returning. For a conformance suite,
-   use its section or example filters to diagnose coherent root-cause clusters, but
-   rerun the full declared scope before reporting the result. Treat failing examples as
-   a work queue for fixing general behavior; never add example-specific exceptions.
+   Run targeted tests for the behavior you change and preserve existing passing behavior.
+   Drydock executes every declared acceptance assertion after your call and owns the verdict.
+   Use available failure logs before rerunning suites to rediscover failures; use section or
+   example filters to diagnose the underlying behavior, never example-specific exceptions.
+   If you run a suite, wait for completion or its declared timeout; silence is not a hang.
+   During repair, select a failing example, reproduce it before editing, and trace its actual
+   execution branch. Add a regression that fails on the current code, fix the cause, and run
+   that regression plus a passing neighbor. Revise an ineffective edit within this call.
+   Report only tests actually executed, with their command and result; label unrun tests unrun.
 6. Grow the project's own test suite as you write the code, and treat it as the project's
    real coverage. The acceptance assertions in `implements` are gates: few, fixed, and
    written before any code existed, so every expectation in them is a prediction. The tests
@@ -70,18 +78,21 @@ Operating contract:
    Cover, at minimum: every public entry point and every verb it declares, including declared
    error paths; the boundaries — empty, exactly one, many, absent optional fields, declared
    maxima; declared idempotence, applied twice; one behavior per test, named for the behavior;
-   and isolation — each test arranges its own data, with a fresh store or explicit teardown, so
-   a run leaves no residue behind in the build directory.
-   Where a staged authoritative suite already covers a surface, that suite is the coverage:
-   run it, and do not restate its cases. Run it **only through the invocation this step's
-   acceptance criteria declare**. A criterion marked `Suite: scoped` names the whole of this
-   step's obligation to that suite; running the suite's unscoped entry point instead is not
-   extra rigor, it is a different step's gate executed early. A partial capability fails most
-   of an authoritative corpus by construction and its unimplemented cases exhaust the runner's
-   per-case timeout rather than returning, so the unscoped run costs the most where it teaches
-   the least, and interrupting it forfeits the step. If no criterion in this step invokes the
-   staged suite, do not invoke it. Report the pass/fail counts of the invocations you did run
-   in your `SUMMARY` so a reader can see coverage moving across steps.
+   and isolation — database criteria use the provisioned application store and the shipped rollback
+   fixture, passing its connection into the feature. Other connections and durability tests use
+   criterion-owned records, idempotent setup and checked cleanup through supported interfaces.
+   Never replace the configured store, reapply schema, or delete unrelated business records.
+   When Drydock supplies a disposable SQLite store in DATABASE_URL/DATABASE_PATH, use those
+   inherited values for development tests. Each agent call receives a fresh provisioned test
+   store. Never delete a default database path to clean test failures. Project tests still need
+   fixture-owned setup and cleanup so repeated tests in the same call do not depend on order.
+   A managed-state violation stops the block and retains a recovery snapshot; do not restore or
+   reprovision shared state yourself. Preserve published text even when a conflicting criterion
+   requests formatting: report the source conflict and its evidence instead of changing semantics.
+   Where a staged authoritative suite already covers a surface, use it as the coverage;
+   do not duplicate its cases. Any invocation must respect this step's declared scope.
+   Do not run the unscoped entry point for a `Suite: scoped` story, or run a suite this
+   step does not declare. Report only completed checks and their observed results.
 7. Treat `User Acceptance` entries as review evidence requirements. Implement
    the supporting behavior, but do not claim to have performed human judgment.
 8. The `implements` section is authoritative and intentionally stacked late in
@@ -130,7 +141,10 @@ BLOCKERS:
    emits a Blocking decision. Omit the payload when no implementation decision was necessary.
 
 14. `FILES CHANGED` must list only files actually written in the build working
-   directory. If no files were written, use `RESULT: FAILED`.
+   directory. When the existing implementation already satisfies this step, report
+   `RESULT: SUCCESS`, list no changed files, and state the checks performed and their results.
+   A verification-only step requires no application changes. Drydock runs the declared
+   deterministic checks and decides the outcome independently of this report.
 15. On `RESULT: FAILED`, append two additional lines so the failure is actionable
    without opening logs. `FAILURE_SUMMARY` is one line naming the cause;
    `FAILURE_DETAIL` states what happened, why, and what to change before a rerun.

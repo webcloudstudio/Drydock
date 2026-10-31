@@ -1,8 +1,9 @@
-# DESIGN: drydock rigging
+# MEMORY: drydock rigging
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Manage the governed rules every build reads. |
 | Route | rigging |
 | Modules | `rigging_compact.py`, `rigging_update.py`, `rigging_verify.py`, `rigging_manifest.py`, `rigging_contract.py`, `paths.py` |
 | Prompts | `rigging_compact_architecture.md`, `rigging_compact_contracts.md`, `rigging_compact_database.md` |
@@ -11,14 +12,29 @@
 | Pending spec | 0 |
 | Pending impl | 1 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Manage the governed rules every build reads. `compact` derives the caller-facing usage surface
 of a specification into a `*_compact.md` sibling so consumer stories carry the contract, not the
 whole file. `update` and `verify` propagate and check business rules in a built Target. `--add`
 catalogs new Rigging files for Analyze.
+
+## Guardrails
+
+- None.
+
+## Details
+
+### Current contract
+
+`2026-10-27` · SQLite and persistence full/compact references provide matching task-oriented Python setup, DDL paths, initialization, test isolation and inspection instructions. Compact provenance hashes match source.
+
+
+The full and compact shipped persistence/SQLite/PostgreSQL/Python references publish the Python
+initializer consistently. Their provenance hashes match the updated full sources without a
+provider call. Generated schema and shipped engines remain DATABASE-owned. The initializer is
+an explicit creation API, not startup migration or canonical test cleanup.
+
 
 ### Syntax
 
@@ -32,11 +48,14 @@ drydock rigging verify <Target>
 
 ### Rules
 
-`2026-09-19` · **Compaction has two independent scopes.** A `<Target>` selects that Target's
-`blueprint/`. `--all` selects Drydock's shipped `Rigging/` tree and needs no `<Target>`; given both,
-the scopes are unioned. `--include-file` / `--include-dir` add explicit paths and need no `<Target>`;
-with no `<Target>` the Blueprint scan is suppressed and cwd is the anchor. No scope at all is a
-usage error. Cost when broken: refreshing Rigging recompacts an unrelated Blueprint and bills for it.
+`2026-10-19` · Each Target compaction role receives the selected language in its job context. Shipped Rigging compaction and source freshness rules remain unchanged. Breaking this rule emits interfaces for the wrong language.
+
+`2026-10-24` · **Every CLI compaction refreshes shipped Rigging.** A bare `compact` scans
+Drydock's shipped `Rigging/` tree; a `<Target>` adds that Target's `blueprint/` scope.
+`--all` remains accepted and is redundant. Explicit include paths add sources; exclusions remove
+sources from either scope. With no Target, cwd anchors paths but is never scanned. Internal
+build-time `ensure_compact_files` remains restricted to its explicit sources. Cost when broken:
+stale shipped contracts such as SQLite guidance survive an ordinary maintenance run.
 
 `2026-09-19` · **Discovery is refresh-biased.** Blueprint scope takes `DATABASE.md`,
 `BUSINESS_RULES.md`, and any `*.md` that already has a `_compact.md` or `_compact.skip.md` sibling.
@@ -84,18 +103,23 @@ Rigging file whose purpose was invented.
 3. **verify** — evaluate each check, print ✓/✗ per check and `RESULT: PASS|FAIL`.
 4. **--add** — validate paths under `Rigging/`, append catalog rows.
 
+`2026-10-26` · **Freshness gate.** A derivative whose provenance records a source sha256 is fresh
+only when that sha matches the current source bytes; mtime cannot override it (checkout, copy or
+same-second edits leave changed bytes older than the derivative). A derivative without provenance
+keeps the mtime test. `compact` and `status` share `_is_stale`. Stabilization F23.
+
 ### Exit codes
 
 | Code | Condition |
 |---|---|
 | `0` | `compact`: no `failed` file (`no-surface` is success). `update`: done. `verify`: all checks pass. `--add`: always. |
 | `1` | `compact`: any file `failed`. `update`: failed. `verify`: any check fails. |
-| `2` | Usage error, including `compact` with no scope and invalid `--add` paths. |
+| `2` | Usage error, including invalid `--add` paths. |
 
 ### Spec divergence
 
-- The specification shows `drydock rigging compact <Target>` with a required `<Target>`; `--all`
-  and the include options need none.
+- The specification shows `drydock rigging compact <Target>` with a required `<Target>`; the
+  CLI permits no Target and always refreshes shipped Rigging alongside any requested sources.
 - The specification says `--add` takes `--file`/`--dir`; it does not say the paths must lie under
   `Rigging/` or that it only edits `Rigging/MANIFEST.md`.
 
@@ -107,11 +131,11 @@ Rigging file whose purpose was invented.
 Injecting branding/voice content (e.g. `BRANDING_VOICE.md` equivalent) into the target
 `AGENTS.md` is explicitly deferred. Current scope: business rules compact only.
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

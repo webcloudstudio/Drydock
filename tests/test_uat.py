@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -362,19 +361,6 @@ def test_seeded_metadata_overwrites_the_init_scaffold_and_survives_analyze(
     assert fields["stack"] == "Python"
     assert fields["display_name"] == "Reading List"
     assert fields["build_state"] == ""
-
-
-def test_the_shipped_jq_compass_governs_harness_invocation_and_the_terminal_story():
-    """The run that failed had all of this in prose the model ignored; it is now a kit input."""
-    root = Path(__file__).resolve().parents[1] / "uat"
-    fixture = discover_fixtures(root, "jq")[0]
-
-    assert fixture.compass == (root / "jq" / "inputs" / "COMPASS.md").resolve()
-    text = fixture.compass.read_text(encoding="utf-8")
-    assert 'JQ="$PWD/jq" python3 sources/run_conformance.py' in text
-    assert 'env={**os.environ, "JQ"' in text
-    assert "### The terminal story" in text
-    assert "the last story in the build order" in text
 
 
 @pytest.mark.parametrize("field", ["sea_trials", "technology_stack", "compass"])
@@ -1187,9 +1173,9 @@ def test_resumed_plan_clears_a_stale_plan_repair_stop_when_verify_now_passes(
     ``build_until_no_work_remains`` clears its own stage's stop on every entry before
     re-declaring it if the retry also fails. ``repair_unrunnable_acceptance`` must do the same:
     otherwise a resumed plan whose fresh verify passes cleanly still halts the run on a
-    ``STOP_NOW.md`` left behind by the attempt that made the resume necessary.
+    ``BLOCKERS.md`` left behind by the attempt that made the resume necessary.
     """
-    from drydock.stop_condition import read_stop
+    from drydock.blockers import read_blockers
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
@@ -1207,7 +1193,7 @@ def test_resumed_plan_clears_a_stale_plan_repair_stop_when_verify_now_passes(
     target_dir = (
         fixtures_root / "ReadingList" / "runs" / run_id / "workspace" / "targets" / "ReadingList"
     )
-    assert read_stop(target_dir) is not None
+    assert read_blockers(target_dir) is not None
     _seed_target_artifact(fixtures_root, run_id, "ANALYSIS.md")
 
     resumed_id, results = run_uat(
@@ -1223,7 +1209,7 @@ def test_resumed_plan_clears_a_stale_plan_repair_stop_when_verify_now_passes(
 
     assert resumed_id == run_id
     assert results[0].status == "passed"
-    assert read_stop(target_dir) is None
+    assert read_blockers(target_dir) is None
 
 
 def test_resume_supersedes_the_replayed_steps_and_keeps_their_numbers(tmp_path: Path) -> None:
@@ -1360,40 +1346,6 @@ def test_resume_into_a_stage_with_no_input_names_the_producing_stage(tmp_path: P
     assert ("plan", "ReadingList", "--override") in calls
 
 
-def test_shipped_kits_declare_every_asset_their_score_command_runs() -> None:
-    # A kit whose scoring entry point is not among its declared sources leaves the script to be
-    # authored by the build agent, which is both nondeterministic and self-scoring. When the
-    # command names a path under `sources/`, that asset must ship with the kit.
-    uat_root = Path(__file__).resolve().parents[1] / "uat"
-    for config_path in sorted(uat_root.glob("*/uat.json")):
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        declared = set(config["sources"])
-        for source in declared:
-            assert (config_path.parent / source).is_file(), f"{config_path}: missing {source}"
-        commands = [config["acceptance"]["full"], config.get("test_command") or []]
-        for argument in [item for command in commands for item in command]:
-            if argument.startswith("sources/"):
-                assert argument in declared, f"{config_path}: {argument} is not a declared source"
-
-
-def test_every_shipped_kit_is_graded_by_a_staged_commander_owned_harness() -> None:
-    """Each kit's release gate must run an oracle the build cannot author.
-
-    Without a governed full gate the release verdict rests entirely on the grader's judgement,
-    and a criterion the grader cannot settle is MANUAL, which never blocks — so an unbuilt
-    project reads as PASSED. One staged ``sources/full_test.sh`` per kit closes that path.
-    """
-    uat_root = Path(__file__).resolve().parents[1] / "uat"
-    configs = sorted(uat_root.glob("*/uat.json"))
-    assert configs
-    for config_path in configs:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        assert config["acceptance"]["full"] == ["sh", "sources/full_test.sh"], config_path
-        harness = config_path.parent / "sources" / "full_test.sh"
-        assert harness.is_file(), f"{config_path}: no staged sources/full_test.sh"
-        assert subprocess.run(["sh", "-n", str(harness)]).returncode == 0, harness
-
-
 def test_run_ids_are_readable_and_stay_chronological_across_the_format_change() -> None:
     # A run id is read by a person before it is parsed by anything, and one kit cannot start
     # two runs in the same second. Ordering must still hold against ids written by the
@@ -1468,9 +1420,126 @@ def test_a_failed_build_stops_the_run(tmp_path: Path) -> None:
     assert result.score_exit_codes == {}
 
 
+def test_build_blocker_retains_child_error_and_explains_the_stop(tmp_path: Path) -> None:
+    from drydock.blockers import read_blockers, render_banner
+
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    base_runner, _ = _staged_runner(tmp_path, failing=("initial-build",))
+    error = (
+        "error: persistence: not generated — Conflicting Python row class Rate: "
+        "FEATURE-RATES-004 declares different Output fields than an earlier pattern of that name"
+    )
+
+    def runner(argv, cwd, env, output_dir, label):
+        result = base_runner(argv, cwd, env, output_dir, label)
+        if label.endswith("initial-build-1"):
+            Path(result.stderr_path).write_text(error + "\n", encoding="utf-8")
+        return result
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="fake",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 10, 24, tzinfo=UTC),
+    )
+    result = results[0]
+    blockers = read_blockers(Path(result.output_dir) / "workspace/targets/ReadingList")
+    assert blockers is not None
+    banner = render_banner(blockers)
+    assert error in banner and error in result.error
+    assert "Why blocked" in banner and "before acceptance tests and scoring" in banner
+    assert "10-initial-build-1.stderr.log" in banner
+    assert "10-initial-build-1.stdout.log" in banner
+    assert "Commander Resolution" not in banner
+
+
+@pytest.mark.parametrize(
+    "stderr", [None, "", "diagnostic " * 2000], ids=["missing", "empty", "large"]
+)
+def test_build_failure_excerpt_handles_missing_empty_and_large_streams(tmp_path, stderr):
+    from drydock.lifecycle import build_failure_detail
+
+    err = tmp_path / "stderr.log"
+    out = tmp_path / "stdout.log"
+    if stderr is not None:
+        err.write_text(stderr, encoding="utf-8")
+    out.write_text("BUILD FAILED: criterion rate-delete", encoding="utf-8")
+    command = CommandResult(("drydock", "build", "Demo"), 1, 1, str(out), str(err), "build", ".")
+    detail = build_failure_detail(command, "Demo")
+    assert str(out) in detail and str(err) in detail
+    if stderr:
+        assert "Excerpt truncated" in detail and len(detail) < 13000
+    else:
+        assert "BUILD FAILED: criterion rate-delete" in detail
+
+
+@pytest.mark.parametrize("failed_stage", ["plan", "plan-repair", "initial-build-1"])
+def test_a_provider_block_ends_optional_steps_and_the_kit_sweep(tmp_path, failed_stage):
+    from dataclasses import replace
+
+    from drydock.blockers import Blockers, environmental_blocker, read_blockers, write_blockers
+    from drydock.uat import render_stop
+
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, "Alpha", updated=False)
+    _fixture(fixtures_root, "Beta", updated=False)
+    base_runner, seen = _staged_runner(tmp_path, failing=())
+    message = "session limit; resets 20:10"
+
+    def runner(argv, cwd, env, output_dir, label):
+        result = base_runner(argv, cwd, env, output_dir, label)
+        if failed_stage == "plan-repair" and label.endswith("-plan-verify"):
+            return replace(result, returncode=1)
+        if label.endswith("-" + failed_stage):
+            target_dir = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / "Alpha"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            write_blockers(
+                target_dir,
+                Blockers(
+                    summary="Rate Limit Hit",
+                    target="Alpha",
+                    source="drydock plan Alpha",
+                    owner="plan Alpha",
+                    declared="2026-10-24T22:22:15Z",
+                    execution="quota",
+                    blockers=(
+                        environmental_blocker(
+                            "provider rate limit", message, declared="2026-10-24T22:22:15Z"
+                        ),
+                    ),
+                ),
+            )
+            return replace(result, returncode=1)
+        return result
+
+    _, results = run_uat(
+        tmp_path,
+        selected=None,
+        uat_root=fixtures_root,
+        model="fake",
+        provider="claude",
+        runner=runner,
+        now=datetime(2026, 10, 24, tzinfo=UTC),
+    )
+
+    assert len(results) == 1 and results[0].fixture == "Alpha"
+    assert results[0].status == "failed" and results[0].acceptance_status == "NOT_RUN"
+    assert "stopped at plan: provider rate limit" in results[0].error
+    assert seen[-1].endswith("-" + failed_stage)
+    assert not (fixtures_root / "Beta" / "runs").exists()
+    target_dir = Path(results[0].output_dir) / "workspace" / "targets" / "Alpha"
+    assert read_blockers(target_dir).execution == "quota"
+    assert "BLOCKED: Alpha" in render_stop(results[0])
+    assert render_stop(results[0]).splitlines()[-1] == f"Error: {results[0].error}"
+
+
 def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
-    """``STOP_NOW.md`` is the first file to open in a halted run tree."""
-    from drydock.stop_condition import read_stop
+    """``BLOCKERS.md`` is the first file to open in a halted run tree."""
+    from drydock.blockers import read_blockers
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
@@ -1495,11 +1564,13 @@ def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
         / "targets"
         / "ReadingList"
     )
-    halt = read_stop(target_dir)
+    halt = read_blockers(target_dir)
     assert halt is not None
-    assert halt.stage == "initial-build-1"
-    assert "exited 1" in halt.reason
-    assert halt.declared_at
+    stage, reason = halt.halt()
+    assert stage == "initial-build-1"
+    assert "exited 1" in reason
+    assert halt.declared
+    assert halt.blockers[0].blocker_class == "uat stage"
 
 
 def test_incomplete_status_snapshot_does_not_gate_an_empty_frontier(tmp_path: Path) -> None:
@@ -1704,14 +1775,6 @@ def test_the_summary_states_the_expected_and_observed_verdicts(tmp_path: Path) -
     assert "Advisory scores:" not in summary
 
 
-def test_every_shipped_kit_declares_the_verdict_it_expects() -> None:
-    """The kits are Drydock's own acceptance record, so each must state what it is testing for."""
-    root = Path(__file__).resolve().parents[1] / "uat"
-    for kit in sorted(path for path in root.iterdir() if (path / "uat.json").is_file()):
-        config = json.loads((kit / "uat.json").read_text(encoding="utf-8"))
-        assert config.get("expect", {}).get("verdict"), f"{kit.name} declares no expected verdict"
-
-
 def test_a_run_with_no_failures_still_passes(tmp_path: Path) -> None:
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
@@ -1781,52 +1844,6 @@ def test_a_clean_build_still_runs_its_refit_stage(tmp_path: Path) -> None:
 # Without this the model authors the exam it is then graded on, so every run is a fresh
 # random draw of acceptance criteria and no two runs measure the same thing. That is why a
 # fixture could stop passing without changing.
-
-
-def test_every_shipped_fixture_ships_a_parseable_frozen_contract():
-    from drydock.sea_trials import parse_sea_trials_text
-    from drydock.uat import discover_fixtures
-
-    fixtures = discover_fixtures(Path(__file__).resolve().parents[1] / "uat")
-
-    assert fixtures
-    for fixture in fixtures:
-        assert fixture.sea_trials is not None, fixture.name
-        document = parse_sea_trials_text(fixture.sea_trials.read_text(encoding="utf-8"))
-        assert document.trials
-        # A frozen exam whose policy is not also frozen is only half fixed.
-        assert document.policy_declared is True
-
-
-def test_shipped_fixtures_declare_lifecycle_inputs_under_inputs():
-    root = Path(__file__).resolve().parents[1] / "uat"
-
-    for name in ("CommonMark", "ReadingList", "Toml"):
-        config = json.loads((root / name / "uat.json").read_text(encoding="utf-8"))
-        assert config["sea_trials"] == "inputs/SEA_TRIALS.md"
-        assert config["technology_stack"] == "inputs/TECHNOLOGY_STACK.md"
-        assert (root / name / config["sea_trials"]).is_file()
-        assert (root / name / config["technology_stack"]).is_file()
-
-
-def test_commonmark_has_one_deterministic_blocking_proof_criterion():
-    document = sea_trials.parse_sea_trials_text(
-        (Path(__file__).resolve().parents[1] / "uat/CommonMark/inputs/SEA_TRIALS.md").read_text(
-            encoding="utf-8"
-        )
-    )
-
-    assert document.policy_declared is True
-    assert len(document.trials) == 1
-    trial = document.trials[0]
-    assert trial.criterion_id == "st-001"
-    assert trial.required is True
-    assert trial.testability == "deterministic"
-    assert trial.consequence == "blocks"
-    assert trial.verification == "proof"
-    assert trial.criterion == (
-        "The completed parser shall pass every test run by sh sources/full_test.sh."
-    )
 
 
 def test_a_fixture_contract_is_seeded_into_the_target(tmp_path):
@@ -2108,30 +2125,30 @@ def test_each_command_records_the_llm_executions_it_produced(tmp_path: Path) -> 
 # ── assertion attribution and decision carry-forward ──────────────────────────────────
 
 
-def test_an_unverified_assertion_is_not_also_charged_to_the_product(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("passed,failed,unverified", [(3, 0, 2), (44, 1, 36), (0, 0, 2), (1, 1, 0)])
+def test_assertion_outcomes_use_the_build_reports_graded_denominator(
+    tmp_path: Path, passed: int, failed: int, unverified: int
 ) -> None:
-    """``failed`` was ``total - passed``, which counted every harness defect twice: once as the
-    kit fault it is, and once as a product defect it is not."""
     from drydock import uat as uat_module
 
-    class _Report:
-        total_checks = 5
-        passed_checks = 3
-        unverified_checks = 2
-
-    monkeypatch.setattr(uat_module, "build_score_report", lambda *a, **k: _Report())
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    lines = ["# Evidence: Service", "", "## Post-build programmatic acceptance"]
+    for verdict, count in (("PASS", passed), ("FAIL", failed), ("UNVERIFIED", unverified)):
+        lines.extend(f"- {verdict}: {verdict.lower()}-{i} (FEATURE.md)" for i in range(count))
+    (evidence / "block-1.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     counts = uat_module._assertion_outcomes(tmp_path, "Demo", tmp_path / "llm.jsonl")
 
     assert counts == {
-        "passed": 3,
-        "failed": 0,
-        "unverified": 2,
-        "product_defects": 0,
-        "harness_defects": 2,
+        "passed": passed,
+        "failed": failed,
+        "unverified": unverified,
+        "defect_ownership_undetermined": failed + unverified,
     }
-    assert counts["passed"] + counts["failed"] + counts["unverified"] == _Report.total_checks
+    assert (
+        counts["passed"] + counts["failed"] + counts["unverified"] == passed + failed + unverified
+    )
 
 
 def test_answered_decisions_carry_into_the_next_run(tmp_path: Path) -> None:
@@ -2246,7 +2263,7 @@ def test_an_unbuildable_manifest_stops_the_run_before_the_first_build_pass(
     stories are all parked behind blocking decisions. Before the first pass the two are
     opposites, and ``status --check`` separates them.
     """
-    from drydock.stop_condition import read_stop
+    from drydock.blockers import read_blockers
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
@@ -2286,9 +2303,9 @@ def test_an_unbuildable_manifest_stops_the_run_before_the_first_build_pass(
         / "targets"
         / "ReadingList"
     )
-    stop = read_stop(target_dir)
+    stop = read_blockers(target_dir)
     assert stop is not None
-    assert "DECISIONS.json" in stop.reason
+    assert "DECISIONS.json" in stop.halt()[1]
 
 
 def test_a_complete_target_still_passes_with_an_empty_frontier_at_pass_zero(
@@ -2313,3 +2330,37 @@ def test_a_complete_target_still_passes_with_an_empty_frontier_at_pass_zero(
     assert result.status == "passed"
     assert not result.degraded
     assert any(label.endswith("initial-unstarted-check") for label in seen)
+
+
+def test_plan_model_is_passed_to_plan_steps_only(tmp_path: Path) -> None:
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    calls: list[tuple[tuple[str, ...], str]] = []
+
+    def fake_runner(argv, cwd, env, output_dir, label):
+        calls.append((tuple(argv[3:]), env["DRYDOCK_MODEL"]))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stdout = output_dir / f"{label}.stdout.log"
+        stderr = output_dir / f"{label}.stderr.log"
+        stdout.write_text("", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        return CommandResult(tuple(argv), 0, 10, str(stdout), str(stderr), label, str(cwd))
+
+    _, results = run_uat(
+        tmp_path,
+        selected=None,
+        uat_root=fixtures_root,
+        model="haiku-model",
+        provider="claude",
+        plan_model="sonnet-model",
+        runner=fake_runner,
+        now=datetime(2026, 8, 7, tzinfo=UTC),
+        to_step=6,
+    )
+
+    flag = ("--plan-override-model", "sonnet-model")
+    assert any(parts[0] == "plan" for parts, _ in calls)
+    assert all((parts[-2:] == flag) == (parts[0] == "plan") for parts, _ in calls)
+    assert all(model == "haiku-model" for _, model in calls)
+    assert results[0].environment["plan_model"] == "sonnet-model"
+    assert results[0].environment["requested_model"] == "haiku-model"

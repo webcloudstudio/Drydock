@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Protocol
 
 from drydock.compass_sources import is_compass_file
+from drydock.database_contract import operation_surface
 from drydock.errors import SpecificationError
 from drydock.llm import run_prompt
 from drydock.paths import get_rigging_root
@@ -251,23 +252,23 @@ def _sibling_source_sha(sibling: Path) -> str | None:
 def _is_stale(source: Path) -> bool:
     """True when no sibling derivative is fresh for the source.
 
-    A sibling is fresh when it is at least as new as the source (mtime fast
-    path) or when its provenance records the source's current content sha256 —
-    a rewrite that did not change the source's bytes never re-triggers
-    compaction.
+    A sibling whose provenance records a source sha256 is fresh only when that sha matches the
+    source's current content; timestamps cannot override it, because a checkout, copy or same-
+    second edit can leave changed bytes older than their derivative. A sibling without recorded
+    provenance falls back to the mtime test.
     """
-    source_mtime = source.stat().st_mtime
     source_sha: str | None = None
     for sibling in (_compact_path(source), _skip_path(source)):
         if not sibling.exists():
             continue
-        if sibling.stat().st_mtime >= source_mtime:
-            return False
+        recorded = _sibling_source_sha(sibling)
+        if recorded is None:
+            if sibling.stat().st_mtime >= source.stat().st_mtime:
+                return False
+            continue
         if source_sha is None:
             source_sha = _sha256_text(source.read_text(encoding="utf-8"))
-        if _sibling_source_sha(sibling) == source_sha:
-            # Refresh mtime so the fast path answers without re-hashing next time.
-            os.utime(sibling)
+        if recorded == source_sha:
             return False
     return True
 
@@ -379,6 +380,7 @@ def _assemble_prompt_assembly(
     objective: str,
     source_text: str,
     existing_compact: str | None = None,
+    language: str | None = None,
 ) -> PromptAssembly:
     _ = existing_compact
     return PromptAssembly(
@@ -387,7 +389,21 @@ def _assemble_prompt_assembly(
             section_heading_part("# Input Context"),
             lines_part(
                 "Compaction job",
-                ["## Compaction job", "", f"- SOURCE_PATH: {rel_source}", f"- DATE: {today}", ""],
+                [
+                    "## Compaction job",
+                    "",
+                    f"- SOURCE_PATH: {rel_source}",
+                    f"- DATE: {today}",
+                    *(
+                        [
+                            f"- TARGET_LANGUAGE: {language}",
+                            "- Describe all interfaces in the selected Target language.",
+                        ]
+                        if language
+                        else []
+                    ),
+                    "",
+                ],
                 kind="job",
             ),
             lines_part(
@@ -541,6 +557,12 @@ def compact(
         source_bytes = len(source_text.encode("utf-8"))
         # The foundation contract is withheld from the model and spliced back into the output.
         model_text, foundation = _split_foundation_contract(source_text)
+        if role is _DATABASE_ROLE:
+            # The per-table operation surface is generated, never summarized: a builder reads
+            # from it exactly which rows each call reaches and what it returns.
+            surface = operation_surface(source_text)
+            if surface:
+                foundation = f"{foundation.strip()}\n\n{surface}" if foundation else surface
         existing_compact = (
             compact_path.read_text(encoding="utf-8") if compact_path.is_file() else None
         )
@@ -551,6 +573,13 @@ def compact(
                 f"[{role.label} via {role.prompt_name}.md] "
                 f"{source_bytes} B"
             )
+        from drydock.technology_stack import declared_language
+
+        language = (
+            declared_language(blueprint_dir.parent)
+            if source.is_relative_to(blueprint_dir)
+            else None
+        )
         prompt_assembly = _assemble_prompt_assembly(
             prompt.body,
             rel_source=rel_source,
@@ -558,6 +587,7 @@ def compact(
             objective=role.objective,
             source_text=model_text,
             existing_compact=existing_compact,
+            language=language,
         )
         result = run(
             prompt_assembly.rendered_text,

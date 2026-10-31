@@ -8,7 +8,889 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Added
+
+- 2026-10-29: Documentation: three Reddit posts adapt
+  `docs/posts/20261029.specdrivendevelopment.md` for r/codex, r/ClaudeCode, and
+  r/ClaudeWorkflows. They explain Drydock's software-building workflow, its correction
+  of acceptance criteria, code, and Blueprints, and reported UAT results. Each includes
+  archived lessons on incorrect tests, recoverable build failures, planning model choice,
+  and database encapsulation. A short specification-first rationale introduces the
+  workflow; the Codex post explains Luna's staged Analyze/Plan/Build execution and
+  repair before its command example. Provider-specific UAT results support the claims. Publication
+  and moderation acceptance remain unverified. The Codex article also covers varied
+  application test styles, memory files for code drift, dependency-selected XML context,
+  cache-prefix reuse, and a compact shell loop. Diagnosis is described as recovery from
+  faulty acceptance criteria, partial agent output, and environmental failures, rather
+  than a presumption that specifications are wrong.
+
+- 2026-10-25: `drydock run builder <Target>` starts or continues one Target through to a complete
+  build in place. It is the lifecycle `drydock uat` runs (init, import, analyze, plan, plan
+  verification, build loop), now defined once in `lifecycle.py` and shown with the same step
+  console. The position is derived from the Target directory, so completed stages are skipped and
+  a complete Target reports `BUILD COMPLETE` and exits 0. Repeated `--infile` and `--indir`
+  arguments, each optionally prefixed `<format>=`, import in command-line order while the Target
+  has no sources. Unfinished work is repaired with `diagnose --apply` up to `--diagnose-attempts`
+  times (default 3). `BLOCKERS.md` is settled before each pass and after any failing step: at a
+  terminal the run asks per blocker and reruns the owner, and unattended it ends `BLOCKED`
+  (exit 1) unless the file admits the owner. Each run is journaled to
+  `<Target>/logs/runs/<run-id>/RUN.jsonl`, with the stage topology, one record per step, blocker
+  settlements, and the outcome. `--plan-override-model` is accepted.
+
+- 2026-10-24: UAT build-status snapshots color verified and built rows green with check marks,
+  question-blocked rows yellow with a warning mark, and failed or blocked rows red with a fail
+  mark. Color remains terminal-only; recorded child stdout and stderr remain plain text.
+
+- 2026-10-24: `helpers/list_failed_uat_runs.sh` lists runs with exact `result.json` status
+  `failed` without changing evidence. It accepts `--uat-root`, prints sorted paths to stdout,
+  and sends the count and unreadable-receipt warnings to stderr.
+
+- 2026-10-24: Operator helper `helpers/delete_failed_uat_runs.sh` previews failed-run cleanup
+  from `uat/*/runs/*/result.json`; `--delete` removes only explicit `failed` runs.
+  `--uat-root` selects another kit root. Passed, degraded, incomplete, and unreadable runs
+  are retained. Kit indexes, checksums, pointers, and Git histories require operator reconciliation.
+
+- 2026-10-24: `DATABASE.md` access patterns express ranges and list order. A `| Match |` term
+  `<column> <op> <field>` (`=`, `<`, `<=`, `>`, `>=`) compares an Input field that is not a column
+  with that column, as `date >= start_date`, on a `list`, `update`, or `delete`. A `list` declares
+  `| Order | <column> [asc|desc], ... |`. Plan validates both, the generated Operation Surface shows
+  the terms, the order, and the SQL, and the shipped Python and Go persistence runtimes execute
+  them as bound parameters. Terms and Order enter the contract fingerprint only when declared, so
+  existing operations keep their fingerprints.
+- 2026-10-24: `drydock plan` and `plan verify` refuse a criterion that calls a repository
+  operation `DATABASE.md` does not declare (`operation-undeclared`): Python
+  `db.<table>.<verb>(`, Go `db.<Table>.<Verb>(`, judged only on declared tables. The generated
+  package raises `UnknownOperation` for such a call on every run, so the criterion could never
+  pass; Stage 2 now routes it to artifact repair and the defect names the table's declared
+  operations. Build failure blocks also print exception lines whose class does not end in
+  `Error` or `Exception`, such as `persistence.db.UnknownOperation`. This closes FxRates
+  `20261024.145257`, whose `rates-upsert` criterion read back through an undeclared
+  `db.rates.get`.
+
+- 2026-10-23: `DATABASE.md` operations are named methods with a Kind. `Repository operation` is
+  `<table>.<name>`, called as `db.<table>.<name>(...)`; a `| Kind |` row (`get`, `list`,
+  `create`, `update`, `upsert`, `delete`) says how it runs, and a name that is itself a Kind needs
+  none. A table may hold several operations of one Kind, such as `rates.update` by `PK` and
+  `rates.reprice_currency` by currency; a synonym (same Kind, Match, Sets, and Output) fails the
+  plan. The generated `## Operation Surface` now gives each operation's full contract: call,
+  Kind, Rows, Match, Sets, Input and Output JSON in caller types, the exact SQL the runtime
+  executes, and a contract fingerprint.
+
+- 2026-10-23: `DATABASE.md` access patterns declare the rows each operation reaches. An optional
+  `| Match |` row names the Input fields that select rows (equality, AND, all required), and
+  the new `upsert` verb inserts the row a declared unique key identifies or replaces its other
+  columns in one `INSERT … ON CONFLICT` statement. A Match covering the `PK` or a declared
+  `UNIQUE` reaches one row; any other reaches many, and a many-row `update` or `delete` returns
+  a count. `get` must match a unique key, `upsert` must match exactly one, and a table grants
+  each verb once; each breach fails the plan with the rule named. The Python and Go runtimes
+  update by any Match rather than only the `PK`. `DATABASE_compact.md`, both from Plan and from
+  `drydock rigging compact`, carries a generated `## Operation Surface`: per table, each call's
+  Match, Sets, Rows, and Returns. This closes FxRates `20261023.234755`, where "a stored (date,
+  currency) is replaced" had no operation to express it.
+
+- 2026-10-23: Documentation: `docs/posts/devlog_2026-10-23.md` and its Slate HTML rendering
+  consolidate the unannounced September development post into a 0.8 beta announcement draft:
+  the acceptance-criteria verify-and-repair loop, Full UAT Harness, generated persistence,
+  diagnosis, REFIT changes, model controls, and delivery evidence. The announcement describes
+  the UAT Harness's 10 projects scored on Haiku and Luna. Publication follows UAT.
+
+- 2026-10-23: `drydock report uat_summary` prints a read-only 30-day UAT pass matrix,
+  with every kit directory and Claude/Codex columns. `Y` marks at least one passed run
+  completed in the preceding 30 days; older receipts fall back to the UTC run id.
+  The report takes no Target, writes no files, and is excluded from `report --all`.
+
+- 2026-10-23: `model_config.jsonl` provider rows name the models each provider accepts and the
+  aliases that select the newest one. Codex aliases `sol`, `luna`, `astra`, and `terra` resolve to
+  the highest-versioned match in `~/.codex/models_cache.json`, falling back to the row's `models`
+  list. Claude and Gemini aliases pass through to their CLIs. An invalid model is a fatal
+  `invalid model` stop that writes `STOP_NOW.md` before any call is sent, and a provider
+  response rejecting the model is the same stop. Both name every allowed model.
+  `drydock config set drydock_model` refuses an invalid model, and `drydock config show` shows
+  alias resolution, flags an invalid model, and lists each provider's allowed models. The seed
+  moved from `Rigging/model_config.jsonl` to the repository root.
+
+- 2026-10-22: Every story must carry at least one Programmatic Acceptance criterion, `DATABASE.md`
+  included. `drydock plan` refuses a Stage 2 response whose story Blueprints declare none
+  (`criteria-missing`, sent to artifact repair). `drydock plan verify` reports the same defect,
+  so a plan that still lacks criteria ends `unbuildable` with a `draft` Manifest. `- None.` is no
+  longer an exemption. `DATABASE.md` criteria exercise each repository operation through
+  `persistence.testing.db_session()` and are no longer replaced by an invariant statement. A
+  criterion opening `sqlite3.connect(":memory:")` is an `acceptance-store` defect.
+  `plan_create.md` V44, `BLUEPRINTS_CONTRACT.md` V27, and the `DATABASE.md` template state the
+  rule.
+
+- 2026-10-22: Fatal provider failures halt the Target through `STOP_NOW.md`. A rate or usage
+  limit, expired login, timeout, outage, or unrunnable provider CLI ends the command's provider
+  work: later calls in the same process are not sent, the standoff diagnosis is skipped, and the
+  command writes `STOP_NOW.md` with its stage, the provider message, the execution id, and a
+  Recovery section naming the operator action and the command to rerun. Every LLM-assisted command
+  and `drydock diagnose` refuse while the file exists; at a terminal they offer
+  `Clear this stop and continue? [y/N]`. `drydock status <Target> --ready` prints
+  `STOPPED: <Target>` and exits `1`, `drydock status <Target>` ends with the stop banner,
+  `drydock build` prints `BUILD STOPPED` instead of `BUILD STALLED`, and `drydock uat` reports the
+  recorded provider cause. Malformed or truncated responses remain recoverable.
+
+- 2026-10-22: Go CLI acceptance criteria run the built executable through
+  `drydock_go.cli_runner(*args, package=None, input=None)`, which builds the single `./cmd/<name>`
+  main package once with `go build` and returns `(exit_code, stdout, stderr)`. A build failure
+  settles the criterion as `execution-error`. `drydock plan verify` reports a `go-run` defect for
+  any criterion that launches the application with `go run`, which reports every non-zero exit as
+  `1`, and `plan_repair.md` V12 rewrites such calls to `cli_runner`. The harness-exit,
+  unchecked-call and staged-value checks now apply to Go criteria.
+
+- 2026-10-22: DATABASE builds record runtime table-count and catalog verification in
+  `evidence/persistence-verification.json`, backed by generated `schema-verification.json`.
+  Python and Go database acceptance fixtures use the configured store in an explicit rollback
+  transaction; normal application operations retain autocommit. Criteria no longer receive a
+  fresh database or automatic schema application. Missing or incompatible stores fail validation;
+  committed HTTP, subprocess and durability checks use owned records and idempotent recovery.
+  `plan verify` rejects recognized criterion DSN overrides and schema provisioning calls.
+
+- 2026-10-22: `--plan-override-model <model>` runs the plan stage on its own model.
+  `drydock plan` uses it in place of `--model` and the configured default. `drydock uat` passes it
+  to every `drydock plan` step while the other steps use `--model`, so a model can be measured on
+  build with a plan authored by a stronger one, and `result.json` records it as
+  `environment.plan_model`. Every other command refuses the flag with exit `2`.
+- 2026-10-22: `drydock plan` Stage 2 accepts `BLUEPRINT_BLOCKED.txt`, a structured report of a
+  Current-batch Blueprint the model cannot author: `Blueprint`, `Error type` (`missing-input`,
+  `conflict`, `insufficient-specification`, `other`), `Cited input`, `Details`, and
+  `Required action`. Drydock refutes claims its own prompt disproves, such as a "missing" input
+  that is present or an accepted Blueprint withheld by design. The next batch receives each entry
+  and finding as `Prior run error type` and `Prior run error details`. Prose refusals are fed back
+  the same way as `unstructured-refusal`. A block never stops planning on its own. A `conflict` or
+  `insufficient-specification` block still standing when retries run out is recorded as a deferred
+  product decision (exit `2`). Other standing blocks are named in the `plan generation stalled`
+  record.
+- 2026-10-21: `/ddk-uat` keeps a diagnosis ledger at `design/uat_diagnoses.md`: one row per
+  diagnosed UAT run and root cause, with the implicated Area, the Fix commit, and an Outcome of
+  `open`, `unverified`, `fixed`, or `recurred`. `uat_diagnostic.md` V4 reads it before diagnosing,
+  updates earlier Outcomes from the new run, recommends revising a recurred fix instead of adding
+  another beside it, and appends its own rows. This ledger is the only file the diagnostic writes.
+  Seeded with the LayersTesting runs of 2026-10-21.
+- 2026-10-20: `drydock report uat_report` prints a read-only `UAT RUN REPORT` comparing every
+  passed UAT run under `<workspace>/uat`, newest first, by project, date, and executed model. It
+  counts Drydock LLM calls by category (Build, Repair, Plan, Plan Rep, Other) beside the
+  Manifest's story count, splits tokens into fresh input, cache read, and output,
+  counts agent tool calls as Shell, Edit, and Other across Claude and Codex transcripts, and sums
+  LLM minutes over every execution including resumes. Exits `1` when `<workspace>/uat` is absent.
+- 2026-10-20: `drydock plan verify` reports a `harness-exit` defect when a Programmatic Acceptance
+  call that passes a staged source file asserts an exit status that no line of a staged
+  `sources/*.sh` harness expects for the same command and file. Only the first such call in a
+  criterion is compared, and harness lines are read only in the `<exit> [<program>] <args...>`
+  shape. `drydock plan repair` (`plan_repair.md` V9) may change that one expected exit to the
+  harness value and correct later assertions that followed from it. `drydock plan` leaves such a
+  Manifest `draft`/`unbuildable` and exits `1`.
+
+### Changed
+
+- 2026-10-28: `/ddk-uat` handoffs explain the failure and proposed repair in plain English, identify the scope and purpose of unfamiliar mechanisms, and distinguish recommendations from implemented fixes.
+
+- 2026-10-28: Build repair feedback directs agents to diagnose and fix related failure clusters
+  within each call, using representative examples and regression checks instead of a single-example
+  instruction. Acceptance and stall limits remain unchanged.
+
+- 2026-10-27: Build agents receive the SQLite configuration-test helper and task-oriented
+  persistence Rigging, including generated schema and initializer paths. Managed SQLite changes
+  are compared against the retained logical backup so WAL checkpointing does not alone block a
+  build; changed or unverifiable data still stops with the backup preserved. Planning warnings
+  describe weak individual HTTP assertions without claiming the full criterion passes.
+
+- 2026-10-26: `drydock plan` instructs Stage 1 to close each artifact before opening the next.
+  Its malformed-output retry revises and completes the existing draft, retaining valid work
+  while returning both complete updated artifacts. The one-retry budget and validation gates
+  remain unchanged; the retry permits necessary content corrections rather than only inserting
+  closing markers.
+
+- 2026-10-26: Acceptance criteria intent is a governed contract. `drydock plan` requires one or
+  two nonblank `Intent:` lines per newly authored criterion (`missing-intent`, corrected in the
+  bounded artifact repair loop and forgiven on exhaustion); `plan verify` does not check it, so
+  existing Blueprints still build. `drydock build` repair prompts quote each failing criterion's
+  `Intent:` lines verbatim in a `### Criterion intent` section that is never truncated, and state
+  that Plan-selected fixtures are intentional and a failure never authorizes changing an expected
+  result. `BLUEPRINTS_CONTRACT.md` V41.
+
+- 2026-10-26: `drydock plan verify` no longer emits the unknown-decimal-provenance warning.
+  Plan is authorized to choose fixtures and calculate expected results; a decimal expectation
+  absent from source material is ordinary test design, not a review item. Dependency, oracle,
+  readiness and citation checks are unchanged.
+
+- 2026-10-26: `python tests/uat_corpus.py <corpus-root>` regenerates the gate-policy corpus only
+  from the directory named on the command line; nothing reads published `uat/` implicitly.
+
+- 2026-10-26: Documentation and `/ddk-uat`: stabilization applies to any Target through
+  deterministic acceptance/TDD audit slices and Ed's manual diagnosis, repair-review and rerun
+  workflow. No fixed kit roster or provider matrix defines completion. Diagnoses persist in one
+  memory per Target, resolved using actual on-disk casing; the central ledger remains historical.
+  Compact reports retain full evidence and explicit repair authorization. PostgreSQL live testing
+  and scoring changes remain outside this stabilization effort.
+
+- 2026-10-26: Planning preserves delivery gates when grouping work: only independent ready
+  stories share a new build block, while started blocks retain their resume identity. Token-cost
+  packing still applies within the ready frontier without an acceptance-count cap. Planning
+  guidance retains source-defined algorithms and interfaces in the owning stories. Build progress
+  groups checks by story and labels per-check case counts and deltas explicitly. Repair feedback
+  prioritizes measured case losses; the agent runs targeted tests and Drydock owns complete
+  deterministic acceptance, removing duplicate mandatory suite runs from the build contract.
+
+- 2026-10-25: `drydock build` prints one `status` line per LLM call after grading, replacing the
+  pre-call `fixing=` line and the post-call `acceptance=` line:
+  `status  2/5  block-parsing-conformance(248/286 +16),...`. Each failed check shows cases passing,
+  cases that check selected, and the change since the last measured call. In the `BUILD FAILED`
+  report, a criterion whose own `assert` failed prints `AC FAILED  <id>  <passed>/<selected> passed
+  (<n> failed)` with its intent and source instead of an exit code, `Error: AssertionError`, and a
+  traceback.
+
+- 2026-10-25: The blocker banner printed by blocked commands, refusals, and UAT stops is a rounded
+  box with the `BLOCKED: <Target> · <declared>` heading in its top edge, replacing the `=` rules.
+  Long lines wrap at spaces under their indent, paths are never split, and the ASCII glyph tier
+  draws the frame with `+-|`. Boxes are colored by outcome: an environmental blocker is red, a
+  decision-only blocker yellow. `drydock build` closes a run that completes the Target with a green
+  `BUILD COMPLETE: <Target>` box. The UAT verdict box is green when passed and red otherwise,
+  `STEP ERROR` is red, and `NOT READY` is yellow. All of these replace `#` frames. A child's banner
+  shows red in the UAT live console without the stderr `!` gutter. Color is written only to a color
+  terminal; redirected output, pipes, captured evidence, and `NO_COLOR` remain plain text.
+
+- 2026-10-24: Live UAT step headers use uppercase commands and positional arguments, with
+  the exact invocation below. The first occurrence has no suffix; repeats within a kit append
+  `[2]`, `[3]`, and so on. Batch output omits child `Next:` guidance. Terminal headers and plan
+  progress are blue, successful completions and final verdicts green, and failures red;
+  redirected output and `NO_COLOR` remain plain. Evidence and execution labels are unchanged.
+
+- 2026-10-24: `drydock uat` shortens terminal output: plan progress uses one line per batch,
+  redundant status views and housekeeping stay in evidence, and failed steps receive bordered
+  error boxes. After reports and checkpointing, each kit ends with a prominent recorded verdict,
+  blocked state, failed command, and diagnostic, including with `--quiet`. Readiness probes are
+  labelled `NOT READY`. Full stdout/stderr logs and run behavior are preserved.
+
+- 2026-10-24: `design/` is redefined as Drydock's Memory Files, the persistent project memory
+  shared by every session and provider. AGENTS.md `## Memory Files` replaces `## Design` with an
+  index, one format, and completion gates. Every Memory File is `# MEMORY: <name>`, a Field/Value
+  table, then `## Intent`, `## Guardrails`, `## Details` (formerly `## Behavior`), `## Decisions`,
+  `## Questions`, `## Actions`, and `## Working Notes`. A `design/skills/` kind holds state a skill
+  keeps across runs. The `/ddk-uat` ledger moves from `design/uat_diagnoses.md` to
+  `design/skills/ddk-uat.md` (`uat_diagnostic` prompt V7). The language-agnostic and planner
+  step-validation plans move to `design/topics/`. Every operation closes four gates before it
+  reports completion: Details updated, open questions and actions written to the Memory File,
+  `CHANGELOG.md` entry, commit. `docs/Drydock_Specification.md` must be correct but need not be
+  complete or explanatory. `tests/test_design_coverage.py` enforces the index and the format.
+- 2026-10-24: `BLOCKERS.md` is the one file that blocks a Target; `STOP_NOW.md` and its
+  `Clear this stop and continue? [y/N]` prompt are removed. Drydock writes the file in one format
+  (`# Blockers: <summary>`, `target`, `source`, `owner`, `declared`, `execution`, `attempts`, then
+  `## blocker-NNN` entries of kind `environmental` or `decision`, each ending in `### Commander
+  Resolution`). A fatal provider failure writes an environmental blocker owned by the command
+  that hit it; `analyze` and `refit` write decision blockers, and only they may. While the file
+  exists every Target command except `status`, `run`, and `uat` is refused unless it is the
+  owner. At a terminal a blocked command asks `How should we proceed?` per blocker, records the
+  answer as its Commander Resolution, reruns the owner with the resolutions prepended to every
+  prompt as its primary instruction, then continues. Unattended, the owner reruns only when every
+  decision is resolved and every environmental blocker may auto-continue (timeout, outage, or a
+  rate limit past the reset its message states), once. Owner success archives the file to
+  `logs/blockers.md` and deletes it. An ordinary failure clears environmental blockers and writes
+  `ERRORS.md`. `plan --override` now passes an `analyze` decision-only file, recording
+  `analysis-blocker` waivers. `status --ready` prints `BLOCKED: <Target>`. The Chair stop view,
+  `drydock uat` halts (class `uat stage`), and `scripts/uat_repair_loop.sh` read `BLOCKERS.md`.
+- 2026-10-24: Repository pytest runs cap each invocation at eight workers, including
+  `python -m pytest -n auto` and `bash bin/test.sh`, to bound concurrent test load.
+
+- 2026-10-24: `ddk-uat` investigates warnings, rejected artifacts, repairs, and defective-output
+  retries in successful and running runs as well as failed runs. Diagnoses assess clean execution
+  separately from the recorded result, trace upstream findings through later failures, and keep
+  recovered defects open until a corrected run reaches the affected stage without recurrence.
+  The FxRates kit brief specifies uniqueness of `(date, currency)` rather than prescribing a
+  composite primary key; historical run inputs remain unchanged.
+
+- 2026-10-24: `drydock plan` Stage 2 progress no longer prints `Rejected:` for a refused
+  Blueprint batch that will be retried. `Batch Result:` reads `Retrying (<n> left): <reason>`,
+  then `Retries exhausted: <reason>` on the refusal that ends the no-progress allowance, and
+  `Failed:` when the model call itself fails.
+- 2026-10-24: `drydock rigging compact` always refreshes stale compact and no-surface siblings
+  throughout shipped `Rigging/`, including SQLite guidance. A bare run needs no Target; a Target
+  or explicit include paths add sources to the same run. `--all` remains accepted but is
+  redundant. Fresh derivatives and Rigging files without existing siblings remain untouched;
+  explicit exclusions and `--force` retain their behavior. Internal build compaction keeps its
+  explicit source scope.
+
+- 2026-10-24: Acceptance isolation is owned by the harness, not the criterion. Each Python
+  Programmatic Acceptance criterion runs inside one store transaction that the acceptance runner
+  begins before the criterion and rolls back when it ends, pass or fail. Every `Database` the
+  criterion's process opens joins it, including `persistence.testing.db_session()`, the
+  application behind an in-process `web_client()`, and commands run through `cli_runner()`, so a
+  request made after a `with db_session()` block now sees its setup. Criteria no longer commit or
+  clean up, and `committed_session()` is for project test suites. Processes a criterion launches
+  do not inherit the transaction, and `drydock plan verify` reports an `acceptance-store` defect
+  for a criterion that both imports `persistence` and launches a process. Go criteria keep their
+  `OpenSession` rollback scopes.
+
+- 2026-10-23: `drydock plan` exits `0` when it writes a plan that `plan verify` rejects. The
+  Manifest stays `draft` with sub-state `unbuildable`, so Build still refuses it; `ERRORS.md`
+  records the defects, and the command prints the report and
+  `drydock plan verify <Target> || drydock plan repair <Target>`. `plan` writes, `plan verify`
+  judges, `plan repair` fixes. Exit `1` now means no plan was written. `drydock uat` reaches its
+  verify-and-repair stage instead of halting on the plan's exit (FxRates `20261024.015228`).
+
+- 2026-10-23: The `DATABASE.md` operation fingerprint recorded in the Manifest hashes only what a
+  caller depends on: name, Kind, Match, rows, return shape, and each field's name and caller
+  type. A column length, nullability, `Required`, `DEFAULT`, or index change no longer makes Refit
+  rebuild the Features citing the operation. Manifests recorded with the earlier fingerprint read
+  an unchanged declaration as unchanged. The Go runtime's `get` no longer appends `LIMIT 1`; a
+  `get` matches a unique key, and both runtimes now build identical statements.
+
+- 2026-10-23: Package version advances to `0.8.0`; the project remains beta. The version
+  prepares the next announcement and does not mark the unreleased changes as shipped.
+
+- 2026-10-23: Every `DATABASE.md` table declares exactly one `PK` column. `drydock plan`
+  refuses a table with no `PK` or with two, naming `id | INTEGER PK` as the fix and a
+  `- UNIQUE (a, b)` bullet for a natural key over several columns. The generated persistence
+  package reads, updates, and deletes a row by that key, so a keyless table previously planned
+  cleanly and then failed every update at the DATABASE build step. `BLUEPRINTS_CONTRACT.md` V28
+  and the `DATABASE.md` template state the rule.
+
+- 2026-10-23: `model_config.jsonl` model rows accept an optional `effort` that applies when no
+  effort is requested by `--effort`, `drydock_effort`, or prompt frontmatter. The seed gives
+  `opus` and `sol` rows `effort: low`. Opus is split from the `fable|claude` row. `sol` selects
+  the `codex` provider. An existing live `model_config.jsonl` keeps its rows until it is replaced
+  from the seed.
+
+- 2026-10-23: `drydock plan` packs build blocks by assembled token cost alone. The per-block
+  cap of 5 Programmatic Acceptance criteria (`DEFAULT_BLOCK_ACCEPTANCE_LIMIT`) is removed. Once
+  every story carried criteria, typically 3–8 each, the cap forbade every merge: ReadingList
+  planned 14 single-story blocks of 3–11K tokens against a 70K target, with one model call per
+  story. Stories now merge while the block stays under `prompt_target_tokens` and the merge
+  saves at least `block_min_savings`.
+
+- 2026-10-23: `drydock plan` keeps every block under the model's escalation limit. For a model
+  row that sets `prompt_limit_tokens`, the absolute block ceiling is 90% of that limit less the
+  row's build overhead, in place of `prompt_warning_tokens`. For Haiku that is 82,563 planned
+  tokens, about a 90K request, against the 98K point where a call escalates to Sonnet. The
+  multi-story target is clamped to the ceiling, and a single story over it fails planning instead
+  of building on `escalate_model`.
+
+- 2026-10-22: Every built story is guaranteed a criterion. `drydock build` now refuses, before any
+  model call, a story whose implemented Blueprints carry no Programmatic Acceptance
+  (`criteria-missing`) instead of leaving that refusal to `drydock plan` alone. A story naming no
+  Blueprint, or a file outside `blueprint/` such as a Rigging stack file, now counts as having
+  none, and a Refit ticket under `blueprint/changes/` is counted from the ticket itself.
+  `plan verify`, Plan's Stage 2 gate, and Build also refuse a `DATABASE.md` whose criteria never
+  call a declared repository operation (`operation-untested`; Python `db.<table>.<verb>(...)`, Go
+  `db.<Table>.<Verb>(ctx, ...)`). `plan_create` V45 requires one criterion per operation. The
+  buildable `Rigging/spec_template/` files (ARCHITECTURE, DATABASE, FEATURE, HOMEPAGE, SCREEN, UI,
+  UI-Component) seed a required-acceptance note in place of `- None.`.
+
+- 2026-10-22: `drydock build` grades a DATABASE-only step without a model call. When every story
+  in the step implements only `DATABASE.md` and the persistence package was generated, the step's
+  criteria run against the generated package and close it `closed/verified`,
+  `closed/implemented`, or `closed/failed`. Persistence is now generated after the criteria
+  baseline, so those criteria are red before the step and can verify it. The runtime probes in
+  `evidence/persistence-verification.json` no longer verify the persistence story on their own.
+  Previously the agent had nothing to write, reported `RESULT: FAILED`, and spent every repair
+  on the same report.
+
+- 2026-10-22: `/ddk-uat` records every failed run it diagnoses. `uat_diagnostic.md` V5 appends a
+  `design/uat_diagnoses.md` row even when no cause is established (`undetermined:` plus the missing
+  evidence), and a row for each contributing, independent, or reporting defect, marked in Stopped.
+  The report closes with the rows appended and the Outcomes changed.
+- 2026-10-22: `drydock plan` Stage 2 refutes three more kinds of `BLUEPRINT_BLOCKED.txt` claim, so
+  a block that names no real decision is answered in the retry instead of standing and deferring to
+  the Commander (exit `2`): an entry whose `Required action` names no decision ("None needed", "can be
+  authored"); a claim of any error type that rests on accepted Blueprints, which batches do not
+  receive; and, under `DRYDOCK_UAT=1`, any `insufficient-specification` entry, which the batch
+  resolves by choosing the narrowest behavior consistent with its inputs. Unattended, only a
+  standing `conflict` defers.
+
+- 2026-10-22: Structured Analyze, Plan, score, and prompt-review calls declare an optional output
+  format at `llm.run_prompt`. Narrow cleanup removes bounded wrapper narration and JSON fences,
+  preserves raw evidence, and records every removal. JSON consumers reject duplicate keys and
+  ambiguous surrounding content; existing command validators and retry budgets remain authoritative.
+
+- 2026-10-22: `drydock plan` preserves source schema contracts when accepting its database
+  batch. The database is authored first regardless of topology text order, so no Feature is
+  frozen against an absent declaration. Missing seeded tables, columns, and composite
+  `UNIQUE`/`INDEX` constraints are restored;
+  a changed seeded column type or constraint rejects that batch with a precise retry reason.
+  Whole-command regression coverage exercises CRUD declarations through Manifest creation and
+  `plan verify`, including recovery from a changed source column.
+
+- 2026-10-21: `drydock plan` authors `DATABASE.md` in one Stage 2 step instead of keeping it open
+  as a cumulative, append-only declaration. Every file a batch may emit is named in its Current
+  batch. `DATABASE.md` is a batch of its own when it comes due (a batch ends before it), starts from
+  the Rigging and source seed, must declare every table and repository operation the frozen
+  topology needs, and is frozen once it parses; seeded tables the model drops are appended. Later
+  batches receive it as `DATABASE_compact.md`, a deterministic copy with authoring comments and
+  examples removed, and a batch that changes it is refused whole. `plan_continue.md` V3,
+  `plan_create.md` V42, and `BLUEPRINTS_CONTRACT.md` V25 state the contract. Previously the seed
+  sat outside every Current batch under an instruction to emit nothing else, no batch added the
+  update and delete operations later Features needed, and plan stalled on refusals.
+- 2026-10-21: Acceptance binding accepts deterministic known answers. A literal of printable
+  ASCII text, newlines, and tabs binds, and its only allowed backslash is an escaped quote `\"`.
+  A CSV report, a status line, or quoted output no longer settles `DISPUTED` on a miss.
+  Another backslash, a carriage return, or non-ASCII text still marks a re-typed value.
+- 2026-10-21: `drydock plan verify` reports two new acceptance defects, and `plan_repair.md` V10
+  repairs both. `unchecked-call`: a `cli_runner` call whose exit status no `assert` reads.
+  `staged-value`: a criterion whose first call on a key from a staged CSV's first column expects
+  a non-zero exit, without loading that file. Previously, a silently failed setup call or an
+  unloaded seed record left a criterion testing state that did not exist, and the product was
+  charged for it.
+- 2026-10-21: `drydock analyze`, `plan`, `survey`, `survey import`, and `document` discard short
+  model narration outside artifact blocks instead of failing, and print each discard as
+  `[<command>] stray text <where> discarded: "<text>"`. Only up to three plain lines (500
+  characters) qualify. Outside text shaped like content — a heading, list, table, fence, JSON,
+  markup, `===` — or beside an orphan close still fails the parse, and `plan` discards only when
+  every artifact opens and closes exactly once. A one-line preamble from a low-end model no longer
+  fails the run. The analyze, plan, and survey prompts drop their dead tool-call prohibitions,
+  since non-build calls run with tools disabled, and state a no-stray-text rule instead.
+
 ### Fixed
+
+- 2026-10-28: Source distributions include `model_config.jsonl`, allowing `uv build` and the
+  PyPI/TestPyPI publishing scripts to build the wheel from the sdist with its model seed intact.
+
+- 2026-10-28: `drydock plan repair` uses the acceptance parser’s declaration boundaries, recovering criteria with spaced metadata or whitespace-only separators without duplicate probe fields or inserting metadata into Python.
+
+- 2026-10-28: `drydock plan repair` retains the original acceptance criterion when applying probe declarations, so model formatting or incidental proof changes cannot block a valid declaration or alter the test.
+
+- 2026-10-28: `drydock plan repair` recovers matching full-command selection probes into flag-only declarations, chooses the listing count protocol, and continues to reject empty selections while preserving the acceptance test.
+
+- 2026-10-27: Generated Python persistence exports `initialize_database(dsn)` for explicit
+  application initialization. It creates missing tables and indexes from DATABASE-generated
+  `schema.sql`, preserves existing records, resolves the script independently of cwd, and joins
+  acceptance rollback. Ordinary opens do not initialize; initialization never resets or migrates
+  tables. FxRates instructions now require this lifecycle, and its supplied grader initializes a
+  fresh isolated store through the application before running the unchanged 35 checks. Changed
+  instructions require a fresh kit run; historical runs remain unchanged.
+
+- 2026-10-27: `/ddk-uat` diagnoses failures with concrete, evidence-verified repair recommendations
+  naming the owning files, resulting behavior, regression proof and rerun boundary for a separate
+  implementation loop. Unproved hypotheses and optional low-value improvements remain notes;
+  explicitly authorized repairs are completed within the active pass.
+
+- 2026-10-27: Planning authoring contracts explicitly require exit assertions on every
+  `cli_runner` call, including final readbacks. Shared and current-batch guidance includes
+  setup, rejection and incorrect/correct readback examples to prevent unchecked calls in initial
+  AC generation; verification and repair behavior are unchanged.
+
+- 2026-10-27: Stage 2 planning repeats current-batch topology instructions and interfaces beside
+  its work queue. Corpus selection guidance preserves deferred cross-feature coverage: a section
+  containing later capabilities belongs on an integration after those providers exist, while the
+  earlier story verifies its own API. A nonempty selection probe does not prove schedule validity.
+
+- 2026-10-27: SQLite configuration acceptance can test `DATABASE_URL` prefix/precedence,
+  `DATABASE_PATH` fallback, default paths and source-required open failures through the
+  harness-owned `database_environment` fixture, with disposable cwd/paths and exception-safe
+  restoration. Planning and mechanical repair share this contract; ordinary persistence
+  criteria continue using the provisioned store. Database-interface parsing preserves shared
+  citations when an empty input or unobserved output field list is omitted.
+- 2026-10-27: Build repair feedback includes a concrete failing corpus example and identifies
+  unchanged case counts, directing the agent to reproduce and regress the actual failing branch
+  before returning an edit. Descriptions of malformed product input no longer combine with a
+  suite name in a different report field to falsely dispute acceptance and recommend Plan repair.
+
+- 2026-10-26: Provider quota and expired-login results that Claude reports as
+  `usage_limit_reached`, `rate_limit_error` or `OAuth token has expired` stop the process as
+  provider stops instead of reading as ordinary failures. `drydock build` labels a repair driven
+  by the regression sweep with its measured failing and regressed check counts instead of
+  `agent-reported`.
+
+- 2026-10-26: `drydock build` resolves a bare context name such as `INSTRUCTIONS.md` against
+  `blueprint/sources/` after the Blueprint and Target, so the imported source brief reaches the
+  build prompt instead of being reported as missing context. `drydock rigging compact` and
+  `drydock status` treat a derivative as fresh only when its recorded source sha256 matches,
+  regardless of timestamps. `drydock plan verify` accepts helper functions that unpack
+  `cli_runner` and return its exit status first. `drydock plan repair` routes criteria outside the
+  `=== AC <id> ===` form to replanning without a model call and keeps `REPAIR_IMPOSSIBLE` reasons.
+
+- 2026-10-26: Project pytest tests run by a `drydock build` agent each receive their own copy of
+  the call's provisioned SQLite store through a Drydock-staged pytest plugin, so one test's
+  committed rows or `cli_runner` writes no longer contaminate another. The plugin reaches only the
+  provider child (`PYTEST_ADDOPTS`, `PYTHONPATH`); generated product code is unchanged.
+
+- 2026-10-26: `drydock build` settles a declared criterion that the executor returned no result
+  for as `UNVERIFIED` (`not executed`) instead of dropping it, so a story whose criteria never ran
+  closes `closed/implemented`, never `closed/verified`. The agent's `AC_BROKEN` dispute line
+  (`agent reports defective (recorded, not accepted)`) now prints in normal build output.
+  `drydock plan repair` that leaves the plan buildable retires the `plan verify` error it
+  superseded, so `drydock status` no longer reports `plan cannot be built as written`; errors
+  owned by other commands are kept.
+
+- 2026-10-26: Decimal provenance limitations become nonblocking advisories instead of triggering
+  source-aware repair that can invent rounding. SQLite build-agent calls use fresh provisioned
+  disposable stores and private pre-call snapshots of managed application state; detected changes
+  stop the block with retained recovery evidence rather than silently overwriting concurrent data.
+  Persistence recovery identifies its DATABASE owner, uses the managed-state phase and bypasses
+  speculative inline diagnosis. Memory files gain concise current contracts, `/ddk-uat` gains an
+  assistant-owned assumptions review, and the stabilization plan defines state ownership, minimal
+  frozen regressions and staged validation before the ten-kit release matrix.
+
+- 2026-10-26: Planning validates staged selection probes before finalization and lineage using
+  the same gate as `plan verify`; rejected criteria enter bounded source-aware artifact repair
+  with only the implicated runner source. Exhausted repairs retain draft/unbuildable state.
+  Declared consumed interfaces require a prerequisite path to a provider, preserving independent
+  story grouping. Shared recovery policy routes authoring and graph faults to replanning instead
+  of repeatedly recommending mechanical repair. Planning prompts clarify source-stage and
+  interface dependencies, supported probe arguments, authoring review versus computed schedule,
+  and Blueprint ownership of executable acceptance.
+
+- 2026-10-26: `drydock plan` prechecks validator imports before calling a model or rewriting a
+  plan. An incompatible installation now exits 1 with `PRECHECK FAILURE` and an internal-error
+  record instead of failing only after Blueprint generation. Import errors during validation
+  stop model repair and identify an internal planning failure; recovery directs the operator to
+  repair the installation and start a fresh process from a consistent checkout. Precheck errors
+  do not trigger automatic model diagnosis. This addresses LayersTesting `20261026.161555`.
+
+- 2026-10-26: `drydock plan verify` rejects a criterion declaring `python-package=httpx` when
+  another criterion of the same Target declares `httpx2` (`test-transport`); `drydock plan repair`
+  may replace only that `Requires:` line. Planning and Blueprint contract examples now name
+  `httpx2`, the Starlette 1.2+ FastAPI TestClient transport. When `drydock build` fails on
+  `authorized acceptance prerequisite unavailable`, the failure detail lists each missing
+  requirement once with its declaring criteria and names an installed alternative TestClient
+  transport, so diagnosis corrects the declaration instead of the Target. FxRates
+  `20261026.153843` failed block-3 on three `httpx` declarations while the Target locked `httpx2`.
+
+- 2026-10-25: Planning instructions place function acceptance before downstream CLI integration
+  gates. `drydock plan verify` rejects literal CLI calls whose declared command provider builds
+  in a later block (`acceptance-order`), including calls through local forwarding helpers and
+  literal command loops. Same-block calls remain valid; unknown expressions do not invent
+  dependencies. Mechanical repair preserves coverage and reports the need to replan rather than
+  weakening criteria or adding a dependency cycle. This prevents the DrydockStats filter/report
+  acceptance deadlock diagnosed in run `20261026.011913`.
+
+- 2026-10-25: Planning and verification reject fixture-row expectations that contradict declared
+  repository order and immediate spawn-only service checks; mechanical repair preserves their
+  intent. Artifact repair rechecks criterion imports before admission. Lineage gets one bounded
+  correction of invalid story ids without changing source text or valid links. Untiered additive
+  guidance no longer requires a runtime foundation. FastAPI tooling recognizes modern httpx2 and
+  explicitly selected legacy httpx transports. New UAT receipts report check outcomes and
+  undetermined defect ownership instead of equating executed failures with product defects.
+
+
+- 2026-10-25: `drydock plan` and `plan verify` reject unsupplied literal formatted decimal
+  expectations (`decimal-oracle`) unless the cited source contains the exact answer. Numeric
+  acceptance authoring derives its oracle from fixture inputs and source-defined rounding;
+  mechanical `plan repair` reports this authoring defect without guessing or spending a call.
+  Build failure banners and stderr select the story owning the failed criterion within a grouped
+  execution. Planning advisories distinguish criterion declarations from project stack selection
+  and acknowledge indirect route coverage; authoring places Requires metadata inside AC blocks.
+
+- 2026-10-25: `drydock plan` resubmits a malformed Stage 1 topology response once with its
+  rejected output and exact artifact-boundary defects. Prose-only and malformed-envelope replies
+  share one correction allowance; another invalid response stops planning, and a retry provider
+  failure reports its own cause. The correction preserves strict validation and original evidence.
+
+- 2026-10-25: Planning names invalid `DATABASE.md` operation headings and the required uppercase
+  ID and em-dash grammar, including invalid headings beside valid ones. Artifact parsing keeps
+  bare acceptance closes inside their Blueprint for criterion validation instead of treating
+  `END AC` as another artifact and reporting an incomplete envelope.
+
+- 2026-10-25: Scoring commands suppress grader JSON fragments beginning with punctuation or
+  indentation instead of displaying them as broken progress lines. Explicit provider telemetry
+  and the final verdict listing remain visible, including when called by `drydock uat`.
+
+- 2026-10-25: A build agent that interrupts its own verification command no longer skips
+  deterministic acceptance. The pass is graded, the next repair receives the measured failures,
+  and repair progress is compared against the last graded pass, so a gain after an ungraded pass
+  is no longer counted as a flat pass that stops the block early. Scoped conformance tallies use
+  the cases the check selected as the denominator (`total - skip`), not the whole corpus.
+
+- 2026-10-24: Planning and `drydock plan verify` reject conflicting `DATABASE.md` output DTO
+  definitions before persistence generation. Admission and the Python emitter share class-name
+  and field-type normalization; diagnostics identify both operations and their shapes and suggest
+  an operation-derived name for a distinct projection. Identical output contracts still share
+  one class. This fixes FxRates planning accepting `Rate` with three fields for reads/upserts
+  and two for delete; mutation return behavior is unchanged.
+
+- 2026-10-24: Failed UAT builds retain the child error and stdout/stderr evidence locations in
+  `BLOCKERS.md`, console output, and the recorded stop reason instead of replacing the cause with
+  a generic frontier message. A separate explanation states why the unfinished build stops
+  acceptance and scoring. Blocker timestamps use local time; console messages omit internal
+  ownership and retry metadata, duplicate file dumps, and empty environmental resolution fields.
+  Internal gate state remains persisted, including retry limits.
+
+- 2026-10-24: CsvStat-driven acceptance corrections keep unwritten native Go tests eligible
+  after implementation, preserve actionable assertion failures ahead of excluded checks in
+  bounded build repair feedback, and stop UAT receipt accounting from hiding failures when
+  unverified checks are present. `drydock plan` prints warning details without `--debug` and
+  removes an obsolete debug-path import. Blueprint authoring guidance requires serialized CSV
+  success fixtures with padding inside quoted values; malformed CSV remains a rejection case.
+  Published UAT evidence and generated Target data remain unchanged.
+
+- 2026-10-24: `drydock build` grades no-op verification steps even when the agent reports
+  failure without changing files; a green step no longer spends its repair budget on empty
+  feedback. The build prompt permits verification without edits, and attempt evidence distinguishes
+  bypassed acceptance from failed checks. Existing prepassed and governed verification rules
+  remain in force. `plan verify` accepts a helper's directly returned `cli_runner` result when
+  every caller asserts the exit, while rejecting discarded or rebound exits. These corrections
+  address CsvStat's false terminal verification failure and recovered helper-call rejections.
+
+- 2026-10-24: Staged corpus probes in `drydock plan` and `plan verify` resolve
+  `os.path.abspath("literal-path")` against the criterion working directory without evaluating
+  criterion code or requiring the candidate to exist. Corpus paths, filters, and assertions remain
+  unchanged. Other unresolved command arguments now report `unresolved-probe-arguments` with
+  argument positions; `plan repair` leaves them unchanged without spending a model call on
+  declaration edits that cannot repair the command body. This corrects CommonMark's five
+  probe failures after the selector and JSON-count fix.
+
+- 2026-10-24: `drydock plan verify` identifies staged corpus selectors independently of
+  program and corpus-path arguments and preserves the complete literal runner arguments when
+  probing. `Probe Count: json` counts JSON array elements; empty arrays fail as empty selections,
+  and JSON cannot pass by counting output lines. `plan repair` receives the implicated runner
+  source and corrects failed probe flags/count protocols without changing the criterion's scope,
+  command, or assertions. Planning guidance uses the supplied runner's supported listing mode
+  rather than assuming `--list`. This addresses CommonMark's 19 pre-build probe failures and
+  five false coverage passes.
+
+- 2026-10-24: Repeated artifact filenames in one LLM response are full updates: planning and
+  the shared artifact parser select the last body before normal validation, preserving unrelated
+  files and the original response evidence. An unclosed final update requires recovery rather
+  than silently restoring an earlier draft. This replaces conflicting-copy rejection; Stage 2
+  malformed-response feedback also retains the exact parser defect.
+- 2026-10-24: UAT Markdown and HTML reports display recorded blockers and failed workflow-state
+  attempts instead of presenting a failed `PLAN CREATED` attempt as success. Conformance receipts
+  distinguish a configured suite that was not executed from an absent or unrecorded definition,
+  preferring the run's recorded acceptance contract over the kit definition. Run verdicts and
+  published evidence remain unchanged.
+
+- 2026-10-24: Fatal provider failures stop `drydock plan` without a misleading generation-stall
+  report. CLI commands end with the recorded `BLOCKERS.md` cause; UAT prints it after summaries,
+  report links, and checkpoints, including with `--quiet`. A failed optional verify/repair child
+  with an environmental blocker ends the run immediately, and an environmental halt stops the
+  multi-kit sweep before another kit starts. The UAT repair loop repeats the failure last and
+  starts no repair session; `drydock_build_loop.sh` checks `BLOCKERS.md` before further build or
+  diagnosis work and ends with the blocked cause. This addresses CsvStat `20261024.221659`, where a session limit was
+  followed by stale artifact-rejection diagnostics and routine summary output.
+
+- 2026-10-24: `drydock plan` and `plan verify` accept a `cli_runner` call inside a function when
+  that function asserts its exit status. Each `def` or `class` body is now judged as its own
+  scope; before, every such call was reported `unchecked-call`, which stopped DupFind
+  `20261024.183232` at plan verify. `drydock plan` and `plan verify` also refuse a criterion that
+  defines a top-level function nothing calls (`uncalled-function`): a criterion runs as a script,
+  so a `def test_*` module passed without exercising the product. `drydock plan` refuses newly
+  emitted Blueprints whose Programmatic Acceptance uses Markdown ```` ```python ```` fences instead
+  of `=== AC <id> ===` blocks (`fenced-criteria`), which `plan repair` cannot address, and returns
+  both defects to artifact repair. `plan verify` and Build still read existing fenced Blueprints.
+  Recovery of a missing first artifact delimiter no longer mistakes `=== END AC <id> ===` for an
+  artifact close.
+- 2026-10-24: `drydock build` keeps a build out of any enclosing uv workspace. A Python Target's
+  build receives a standalone `pyproject.toml` before the first agent call, and every tool-using
+  agent call that registers its working directory as a workspace member of an enclosing project
+  has that project's `pyproject.toml` and `uv.lock` restored and fails with both files named.
+  This replaces the `uv` PATH shim, which Codex's login shell bypassed.
+- 2026-10-24: Programmatic Acceptance binding detection no longer demotes an assembled
+  expectation of plain text. An f-string, concatenation, `%` template, or `.format` call binds
+  unless its typed text is escapable (backslash, carriage return, non-ASCII, `!r`/`!a`), the
+  same rule a whole literal follows. A derived expectation such as `f"{mean:.6f}"` now gates
+  its story instead of settling `DISPUTED` behind an analyze warning.
+- 2026-10-24: `drydock plan verify` accepts a criterion that cites several source ranges, one
+  `Cite:` line each; every range must resolve, and literal derivation searches their combined
+  text. `drydock plan repair` treats the run of consecutive `Cite:` lines as one declaration, so
+  a citation repair may rewrite, add, or drop ranges without being rejected as a proof change.
+
+- 2026-10-24: Acceptance binding detection treats a string calculation compared with a literal
+  as the observed expression, in either operand order, while retaining escaping checks on the
+  literal and assembled-expectation checks elsewhere. `status`, `validate`, and `plan verify`
+  no longer mislabel `f"{usd:.4f}"` as a retyped expectation. Empty-tree passes still cannot
+  verify stories. Planning guidance requires criteria to observe the delivered application,
+  rather than a replacement implementation inside the check; Stage 2 explicitly requires the
+  three terminal sections, including source-derived Guardrails. This addresses the misleading
+  warnings and generated self-tests observed in DrydockStats `20261024.155305`.
+
+- 2026-10-24: `drydock plan` handles artifact-free Stage 2 replies with an additive
+  instruction-failure correction while retaining the normal Blueprint batch. Automatic
+  reduction to one file is removed. Retry evidence includes the refused reply, attempt count,
+  execution id, and saved response path; the correction distinguishes authoring criteria from
+  executing the future product and directs genuine source problems to `BLUEPRINT_BLOCKED.txt`.
+  Repeated failures retain the existing bounded stop policy.
+
+- 2026-10-24: `drydock plan verify` recognizes exit assertions over CLI results collected in
+  a dictionary and checked in a subsequent complete `.items()` loop. Bounded validation retains
+  rejection of discarded, overwritten, filtered, and rebound results. This removes the
+  DrydockStats `REM-007` false rejection without requiring a `plan repair` model call.
+
+- 2026-10-24: `DATABASE.md` contract checks report every defect in one pass. A table that does not
+  declare exactly one PK column is reported beside the access-pattern defects instead of hiding
+  them; unbound Input and Output fields are judged on every pattern that parses; duplicate
+  operation names and synonyms are judged on every pattern whose fields bind. A Stage 2 rejection
+  from the seed merge now lists the draft's other defects too, so `drydock plan` and
+  `drydock plan verify` no longer reveal one tier of faults per pass. Closes FxRates
+  `20261024.143213`.
+
+- 2026-10-24: `drydock plan` Stage 2 returns a rejected `DATABASE.md` to the retry. The next
+  batch receives its own merged draft in place of the seed and is told to correct each listed
+  contract defect in it and change nothing else, instead of re-authoring the declaration from
+  the defect text. The `plan generation stalled` detail now prints each rejection defect on its
+  own line ahead of the blocked reports and the missing-Blueprint list, so the 800-character cap
+  no longer drops the cause from stderr. Closes FxRates `20261024.140521`.
+
+- 2026-10-24: `drydock build` starts persistence verification only at `.drydock-persistence.json`,
+  the provenance record Drydock writes when it emits persistence from `DATABASE.md`. A story built
+  before the DATABASE step that writes `schema.sql` itself no longer has every criterion failed
+  unexecuted as "persistence artifacts missing" and its block closed without repair. Step close
+  names such files as written before the DATABASE step, and a missing artifact after that step is
+  named in the failure. Closes FxRates `20261024.073528`, which revised the presence check from
+  ReadingList `20261022.220045`.
+
+- 2026-10-24: `drydock plan verify` refuses a criterion that imports `persistence` on a story
+  whose block precedes the `DATABASE.md` story's block (`persistence-order`, repaired by
+  `drydock plan repair`). Such a criterion could pass only if the builder hand-wrote the
+  generated persistence layer.
+
+- 2026-10-24: Agent subprocesses run with a `uv` shim first on `PATH` that adds `--no-workspace`
+  to `uv init`. A Target build nested inside another uv project, such as a UAT run under the
+  Drydock repository, no longer registers itself in that project's `pyproject.toml`. Two such
+  builds of one name had broken every `uv add` and `uv lock` in the build.
+
+- 2026-10-24: `drydock plan verify` accepts resolving citations on already-binding numeric
+  and plain-text expectations instead of rejecting an empty re-typed-expectation set.
+  Escapable-literal citations still require a verbatim match. `plan repair` receives numbered
+  referenced source files for `bad-citation`, may change only `Cite:`, and rejects removed or
+  still-invalid citations and changes to the proof or other metadata. Missing supporting
+  source evidence remains `REPAIR_IMPOSSIBLE`.
+
+- 2026-10-24: Build failure reports use the complete block acceptance set and retain criterion
+  disputes across attempts; disputed failures direct verification and mechanical repair before
+  rebuilding, while claims remain advisory and repair budgets remain unchanged.
+
+- 2026-10-24: `drydock plan` routes Go CLI `go-run`, `go-cli-args`, and `go-package-launch`
+  defects into its existing artifact repair loop. `plan verify` rejects direct launches of
+  `./cmd/<name>` source-package directories and literal list/tuple arguments passed to imported
+  `drydock_go.cli_runner`; the client builds a separate executable and accepts separate strings
+  or an unpacked sequence. `plan repair` includes the client contract, preserves arguments and
+  assertions, removes one enclosing Python fence from an otherwise valid returned criterion,
+  and rejects repairs that retain these defects. Structured CLI output guidance permits parsing
+  CSV/JSON stdout and requires data assertions instead of exit-only checks. This extends the Go
+  CLI correction introduced on 2026-10-22.
+
+- 2026-10-24: `DATABASE.md` access patterns must name their DTO on the `Input:` and `Output:`
+  line. A bare label previously took the next line's `| Field | Type |` header as its name, so
+  every such pattern shared one generated row class, `FieldType`, and a `delete` whose Output
+  is its key raised during the deterministic DATABASE build step. The bare label is now a
+  contract defect that `drydock plan` refuses and repairs. The Python `schema.py` emitter
+  refuses one DTO name declared with two field sets, as the Go emitter already did.
+
+- 2026-10-24: Artifact-format LLM calls repair an exact final `=== END ARTIFACT` missing its
+  trailing ` ===` when the envelope sequence is unambiguous, preserving bodies and original
+  execution evidence. `logs/llm.jsonl` records `output_contract.repaired`; `drydock plan` prints
+  repairs and names unrepaired envelope defects in progress and retry instructions, including
+  after partially accepted batches. This prevents the Quakes 10/11 Blueprint stall caused by
+  repeatedly discarding the final verification artifact without explaining its malformed close.
+
+- 2026-10-23: An `update` with a declared Output returns that row read back by key, or
+  `None`/`nil` when no row matched, in the Python and Go repositories. Its Output fields must be
+  table columns. An `update` with no Output still returns the count.
+
+- 2026-10-23: Generated persistence now returns what `DATABASE.md` declares. `drydock plan`
+  refuses an `Output:` field that the operation cannot return. `get`, `list`, and `create`
+  Output fields must be table columns, so a `list` Output declares the row, never a wrapper
+  such as `books: list[Book]`. Each `delete` Output field must be an Input field. A `delete`
+  with an Output returns that row built from the key, or `None`/`nil` when nothing matched, in
+  both the Python and Go repositories. A `delete` with no Output still returns the count. The
+  SQLite and PostgreSQL stack guidance and the `DATABASE.md` template state each verb's return
+  shape for the planner.
+- 2026-10-23: Foundational stories no longer claim `covers:` or `accepts:`. `drydock plan` drops
+  both from every `type: foundational` story and from the story implementing `DATABASE.md`, and
+  the Feature or Screen that delivers the behavior owns the analyzed story and its Sea Trials.
+  `drydock analyze` no longer turns a stated language, database, or mandated table into a story.
+  It records the fact in `TECHNOLOGY_STACK.md` or as a `COMPASS.md` constraint.
+
+- 2026-10-23: `drydock score release` reads a tool-using grader's JSON from its final turn when
+  the narration streamed from earlier turns fails JSON cleanup, and records `earlier-turn text` as
+  removed. Unreadable grader output (invalid JSON, an unknown, duplicate, or missing Sea Trial, or
+  an invalid trial verdict) is now an `ERROR` verdict written to `evidence/score-release.json`, not
+  an exception. Previously, UAT inferred an acceptance `FAIL` from the exit code.
+
+- 2026-10-22: Build progress reports each story's persisted state, including implemented-only
+  stories, and Blueprint naming validation accepts the standard `VERIFICATION.md` release gate.
+
+- 2026-10-22: `drydock plan` refuses a `DATABASE.md` access pattern whose `Input:` field is not a
+  column of the table its operation reaches, naming the table's columns. The generated repository
+  bound such a field as a column, and SQLite compared it as a string literal, so a `delete` keyed
+  on `book_id` against `books(id)` removed nothing without an error. A placeholder Input row such
+  as `(none)` now declares no field instead of a field named `(none)`, and generated Python row
+  classes annotate fields with Python types (`int`, `str`, `float`) instead of SQL type names.
+- 2026-10-21: `drydock analyze`, `drydock survey import`, `drydock document`, and
+  `drydock import --format compass` retry once when a successful reply holds no artifact blocks.
+  The retry resends the unchanged prompt with an appended `Artifact retry` block that quotes the
+  reply and forbids asking, refusing, or explaining, and the console prints
+  `[<command>] response without artifacts, retrying once with the reason: "<excerpt>"`. A model
+  that answered with a question previously ended the run at that command.
+- 2026-10-21: `drydock plan` retries a Stage 2 batch answered without artifact blocks as a
+  one-Blueprint batch, and the retry says so, so it asks for less as well as explaining why the
+  last reply was refused. An accepted batch restores the batch size of 5. The refusal excerpt
+  (`[plan] response without artifacts: "<excerpt>"`) now prints without `--debug`. A model that
+  kept refusing the same five-Blueprint batch previously stalled the plan.
+- 2026-10-21: `drydock plan` tells a retried Stage 2 batch why the previous attempt was refused
+  (`Previous attempt rejected — <reason>` in the ledger) instead of resending a byte-identical
+  prompt, and prints the start of a response that held no artifact blocks. `plan_continue.md`
+  V2 forbids answering with questions, tool requests, or refusals; open points go under
+  `## Questions`. A model that asked instead of emitting previously stalled the plan.
+- 2026-10-21: `drydock plan` keeps the seeded `DATABASE.md` (Rigging template plus
+  `sources/DATABASE.md` tables) into the first Blueprint batch. The Stage 1 truncation check read
+  the seed as a cut artifact, because the response never emitted it, and discarded it, so batch 1
+  rewrote the declaration from scratch and could lose source-declared tables.
+- 2026-10-21: `drydock plan` refuses a Stage 2 batch's `DATABASE.md` when the merged declaration
+  does not parse, instead of accepting it and failing only after the last batch. The whole batch
+  is refused, because its Features cite operations the declaration failed to hold. The console
+  prints `Rejected: DATABASE.md does not parse: <defects>` without `--debug`, and the next ledger
+  lists `DATABASE.md` as defective with the reason even though the seeded declaration is never in
+  a batch's tranche. The `## Access Patterns has no named operation` defect now states the
+  required `### <FEATURE-DOMAIN-NNN> — <Operation>` section form. Previously the defect reached no
+  later batch and Features were accepted against the bare template.
+- 2026-10-20: `drydock plan` requires every Programmatic Acceptance setup call to assert the success
+  its source declares (`plan_create.md` V40, `BLUEPRINTS_CONTRACT.md` V24). A criterion that
+  expected loading a valid staged asset to exit `1` created no state and failed against a correct
+  loader. The `drydock build` repair feedback no longer claims `AC_BROKEN:` ends the repair budget.
+  The claim is recorded as evidence and the budget is spent as for any other failure.
+
+- 2026-10-20: Acceptance binding treats a comma as a contract-token character, so an expected
+  literal such as a declared CSV header `account,name,transactions,balance` or total row
+  `TOTAL,,0,0.00` is no longer reported as re-typed. Such criteria now gate their stories, and
+  `drydock plan verify` and `drydock validate` stop warning about them. Whitespace, backslashes,
+  quotes, and non-ASCII still make a literal non-binding.
+
+- 2026-10-20: `drydock plan` requires every Programmatic Acceptance criterion to create the rows,
+  files, or records its input refers to before the action under test (`plan_create.md` V39,
+  `BLUEPRINTS_CONTRACT.md` V23). A valid-load criterion that named an account and category it
+  never created previously failed against a correct product, and rejection criteria passed for
+  the wrong reason.
+
+- 2026-10-20: The shipped Python and Go persistence libraries autocommit every statement and use no
+  database transactions. Python connections open in autocommit mode and the per-write `commit()`
+  and failure `rollback()` calls are removed; Go applies the schema without a transaction. The Go
+  generator maps SQL column types in `DATABASE.md` fields, such as `VARCHAR(12)`, to Go types
+  instead of rejecting them.
+
+- 2026-10-20: A generated `create` operation in the shipped Python and Go persistence libraries
+  returns the row declared as its `Output:` in `DATABASE.md`, read back by key, instead of the
+  engine's inserted key. SQLite reported its internal rowid even for a text primary key, so a
+  criterion written against the declared row failed with `AttributeError` and no build could
+  repair it. A create with no declared output, or a Go table with no key, still returns the key.
+
+- 2026-10-20: `drydock build` records a pre-build acceptance criterion whose own code raises
+  `FileNotFoundError` as `VALID product-missing` instead of `ERROR environment`. A criterion that
+  reads a deliverable its story creates, such as `pyproject.toml`, previously was excluded from
+  every post-build run and settled `UNVERIFIED` although the delivered file satisfied it.
+
+- 2026-10-20: The shipped Python persistence library translates a refused or failed connection
+  into `PersistenceError` from every declared operation and from `Database.execute_script`. An
+  unreachable PostgreSQL server previously escaped as the raw driver exception, which no build
+  could repair because `persistence/` is copied into the Target unchanged.
+
+- 2026-10-20: The artifact-contract error raised by `drydock analyze`, `drydock plan` and the other
+  delimited-artifact commands names where stray model text sits (before the first block, between
+  blocks, after the last block, or with no block) and quotes its first line, truncated at 120
+  characters. A rejected response no longer requires opening the preserved model output to locate
+  the violation.
+
+- 2026-10-19: `drydock build`, `drydock score ac` and `drydock score release` refuse a Target
+  whose `TECHNOLOGY_STACK.md` selects `postgres.md` when no PostgreSQL connection is configured,
+  instead of silently building and testing against SQLite. New `drydock config` key
+  `postgres_dsn` (`POSTGRES_DSN`) holds the connection string, accepts only `postgresql://` or
+  `postgres://`, is masked by `config show`, and is exported to schema application, acceptance
+  runs and the application as `DATABASE_URL`. Added `docs/HOW_TO_SETUP_POSTGRES.md`.
+
+- 2026-10-19: Python and Go Target workflows validate stack type counts and language prerequisites
+  from shared Rigging policy before approval, planning and building. QuarterDeck preserves invalid
+  drafts with validation errors and clears approval when language or database changes. Build,
+  repair and Target compaction receive selected-language guidance. Native Go outcomes survive
+  acceptance execution; shipped persistence libraries reject keyless deletes before SQL.
 
 - 2026-10-14: `drydock plan` starts each Stage 2 Blueprint batch in a fresh Claude session with
   the frozen topology, decisions, current ledger, and cumulative `DATABASE.md`. Earlier batch
@@ -74,15 +956,6 @@ command surface and Typed Specification contract are unstable and may change bet
   instructions and SQLite/PostgreSQL engine instructions, classified by `Type`. Answers cover AC
   execution and measurement, persistence libraries, configuration and verification limitations;
   compact files retain the answers verbatim. Go persistence remains unsupported.
-
-- 2026-10-17: Documentation: `design/refit_methodology_plan.md` maps the Refit patent methodology
-  to current Drydock behavior and proposes six delivery slices covering specification versions,
-  applied build state, measured impact, criterion supersession, ticket integration and routing.
-  The plan defines separate components and language-neutral runtime/persistence adapter
-  boundaries, requires working Python support, and preserves terminal UNFIXABLE handling and
-  bounded build-loop exits. It specifies a common language Rigging questionnaire and structured
-  contract, native persistence binding references, and extensible key/value telemetry with
-  explicit measurement coverage. Runtime behavior is unchanged.
 
 - 2026-10-13: `drydock report token <Target>` writes `reports/token.txt`, one row per LLM call
   in start order: start time (UTC), stage, call, model, prompt bytes, estimated prompt tokens, run
@@ -258,6 +1131,10 @@ command surface and Typed Specification contract are unstable and may change bet
   drift in behavior.
 
 ### Changed
+
+- 2026-10-20: The developer test suite runs in parallel. `pytest-xdist` is a `dev`
+  dependency and `bin/test.sh` passes `-n auto`. On a 32-core WSL2 host the full suite drops from
+  about 35 minutes to about 9.
 
 - 2026-10-12: **`drydock build` verifies, progresses, and repairs on binding criteria only.** An
   ungoverned story reaches `closed/verified` only when an own binding criterion passes that was
@@ -443,6 +1320,13 @@ command surface and Typed Specification contract are unstable and may change bet
   repaired the four criteria that failed the plan and touched nothing else in 47 Blueprints.
 
 ### Removed
+
+- 2026-10-25: `drydock_build_loop.sh` and its `DRYDOCK_RUNNER_MAX_BUILDS` bound are removed.
+  `drydock_runner.sh` is deprecated: it forwards `<target> <model>` to `drydock run builder` and
+  refuses an import-script argument. Its fixed model list and its haiku-to-sonnet analyze and plan
+  substitution are gone; model choice is `--model` and `--plan-override-model` through
+  `model_config`. `Import_Marina.sh` now builds `--infile` arguments and execs
+  `drydock run builder`.
 
 - 2026-10-13: **`prompt_warn_tokens` and `prompt_error_tokens` configuration keys.** Their values
   are per-model `prompt_target_tokens` and `prompt_warning_tokens` in `model_config.jsonl`.

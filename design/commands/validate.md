@@ -1,8 +1,9 @@
-# DESIGN: drydock validate
+# MEMORY: drydock validate
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Structurally validate a Target's Blueprint without a model: required files for the current SAIL phase, `METADATA.md` fields, naming, typed headers, relationships, and Programmatic Acceptance syntax. |
 | Route | validate |
 | Modules | `validate_specification.py` |
 | Prompts | — |
@@ -11,13 +12,17 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Structurally validate a Target's Blueprint without a model: required files for the current SAIL
 phase, `METADATA.md` fields, naming, typed headers, relationships, and Programmatic Acceptance
 syntax.
+
+## Guardrails
+
+- None.
+
+## Details
 
 ### Syntax
 
@@ -28,6 +33,14 @@ drydock validate <Target> [--verbose]
 `--verbose` also prints passing checks.
 
 ### Rules
+
+`2026-10-24` · **Literal comparisons report the literal expectation only.** When a computed
+string is compared with a string literal in either order, the expression is not reported as
+retyped; the literal retains its escaping checks. This removes a misleading formatting warning,
+not the empty-tree baseline's product-coverage check. Cost when broken: a Python formatting
+expression is labelled as retyped and the suggested binding change leaves its Go story untested.
+
+`2026-10-22` · `VERIFICATION.md` is a standard release-verification Blueprint name. Cost when broken: a generated release gate produces a spurious naming warning.
 
 `2026-06-10` · **Required files are gated by phase.** The phase is read from the filesystem:
 Set Up (empty Blueprint), Arrange (content, no `MANIFEST.md`), Implement (Manifest exists).
@@ -71,11 +84,11 @@ judgment.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

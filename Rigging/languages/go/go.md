@@ -35,6 +35,21 @@ project/
 Application foundations add packages under `internal/`. The generated persistence library is a
 separate module at `persistence/`, linked by the root `go.mod`.
 
+### Native application layouts and fixtures
+
+Initialize the root `go.mod` in the language foundation before the DATABASE block.
+Use `cmd/app/main.go` for process startup, `internal/cli` for CLI behavior, and
+`internal/appserver` for HTTP behavior. The root application module requires
+`drydock.local/persistence v0.0.0` with `replace drydock.local/persistence => ./persistence`;
+the generated persistence directory owns its nested module. Run both module test suites.
+
+For a CLI, expose `Run(args []string, stdout, stderr io.Writer) int`, use a local
+`flag.FlagSet` with `flag.ContinueOnError`, and test with `bytes.Buffer`. Only main calls
+`os.Exit`. For HTTP, expose `NewHandler(...) http.Handler` using `net/http.ServeMux`.
+Use `httptest.NewRecorder` and `httptest.NewRequest` for handler tests, or
+`httptest.NewServer` with `t.Cleanup(server.Close)` when testing a real HTTP client.
+Keep business logic in application packages and persistence access in the shipped library.
+
 ### How do we execute and measure Acceptance Criteria in this language?
 
 An Acceptance Criterion (AC) is an executable check of Blueprint-required behavior. Native tests
@@ -53,6 +68,19 @@ The enclosing AC provides identity, timeout, result storage and repair state. Co
 remain distinct from assertion failures in `result.status`. Coverage and persistence observations
 require explicit instrumentation per criterion; unavailable observations are unknown.
 
+A criterion that exercises the command line runs the built executable through the same helper,
+never `go run`, which reports every non-zero program exit as 1:
+
+```python
+from drydock_go import cli_runner
+code, out, err = cli_runner("--top", "0", "data.csv")
+assert code == 2, (code, out, err)
+```
+
+`cli_runner` builds the single `./cmd/<name>` main package once with `go build` and returns
+`(exit_code, stdout, stderr)`; pass `package="./cmd/<name>"` when there are several, and `input=`
+for standard input. A failed build settles the criterion as `execution-error`.
+
 ### How does this language provide the shared persistence contract?
 
 Use the shipped module in `Rigging/languages/go/persistence/`. Drydock copies it to the Target's
@@ -64,9 +92,12 @@ Run `go mod download` during dependency provisioning; execution requires these m
 Call `persistence.OpenDatabase(ctx, dsn)`, then typed methods such as
 `db.Tickets.List(ctx, persistence.TicketsListInput{Status: "open"})`. Methods return a value and
 an error. Optional inputs use pointers; read results are generated structs. Undeclared operations
-and unsupported field types fail explicitly. Use `OpenSession(ctx, dsn, ddl)` for native tests;
-close with its cleanup function. Empty DSN creates a temporary SQLite store. An explicit DSN uses
-the named store and cleanup does not delete it. Both engines ship; the DSN selects one.
+and unsupported field types fail explicitly. Use `OpenSession(ctx, dsn)` for native database criteria;
+empty DSN selects the configured, provisioned application store. Defer its cleanup and check the
+returned error: it rolls back on success and failure, never applies schema or deletes the store.
+Pass the same Store to the feature. Other connections and external effects require committed,
+idempotent criteria with owned records and supported cleanup. Both engines retain autocommit
+outside explicit rollback scopes.
 
 The Go library and generator are verified on SQLite and PostgreSQL. Keep application SQL inside
 the library; agents write callers. The language foundation must create `go.mod` before the
@@ -93,7 +124,7 @@ Rules:
 
 ## 2. Module Layout and Toolchain
 
-**Rule**: One module per repository, with the toolchain version pinned in `go.mod` and `go.sum` committed.
+**Rule**: One root application module plus the generated nested persistence module, with the toolchain version pinned in `go.mod` and `go.sum` committed.
 
 ```
 myproject/
@@ -339,7 +370,7 @@ Rules:
 ## Summary Checklist
 
 - [ ] `gofmt` clean; package and identifier names idiomatic; no stutter; exported identifiers documented
-- [ ] One module; logic in `internal/`; thin `cmd/<name>/main.go`; `go.sum` committed; `go` directive states the real minimum
+- [ ] Root application and nested persistence modules; logic in `internal/`; thin `cmd/<name>/main.go`; `go.sum` committed; `go` directive states the real minimum
 - [ ] Errors returned and wrapped with `%w`; inspected with `errors.Is`/`errors.As`; handled once; no ignored errors
 - [ ] Interfaces defined at the consumer, one or two methods; concrete return types; useful zero values; `context.Context` first parameter
 - [ ] Every goroutine has an owner, a cancellation path, and a wait; `go test -race` in every run

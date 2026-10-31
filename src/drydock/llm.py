@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
@@ -41,7 +44,8 @@ from drydock.execution import (
 )
 from drydock.llm_usage import normalize_tokens
 from drydock.logging import close_execution_logger, create_execution_logger
-from drydock.prompt_assembly import PromptAssembly
+from drydock.output_format import CleanedOutput, OutputFormat, clean_output
+from drydock.prompt_assembly import PromptAssembly, PromptPart
 
 # A provider agent runs shell commands, and those grandchildren inherit the provider's
 # stdout/stderr pipes.  A grandchild that outlives the provider holds the write end open,
@@ -135,13 +139,23 @@ SUPPORTED_PROVIDERS = LLM_PROVIDERS
 # valid model a provider CLI accepts.
 _MODEL_FAMILY_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("claude", ("claude", "opus", "sonnet", "haiku", "fable")),
-    ("codex", ("gpt-", "gpt5", "codex", "luna", "o3-", "o4-")),
+    ("codex", ("gpt-", "gpt5", "codex", "luna", "sol", "o3-", "o4-")),
     ("gemini", ("gemini", "gemma")),
 )
 
 
 def _model_provider_family(model: str) -> str | None:
-    """Return the provider a model name clearly belongs to, or ``None`` if unknown."""
+    """Return the provider a model name clearly belongs to, or ``None`` if unknown.
+
+    A provider row that lists the name or its alias decides first; the family markers cover
+    names no row lists.
+    """
+    try:
+        listed = model_config.provider_of(model)
+    except ConfigurationError:
+        listed = None
+    if listed is not None:
+        return listed
     lowered = model.lower().strip()
     for provider, markers in _MODEL_FAMILY_MARKERS:
         if any(marker in lowered for marker in markers):
@@ -405,6 +419,14 @@ def _prompt_limit_escalation(
         raise LlmConfigurationError(str(exc)) from None
 
 
+def _model_effort(model: str | None) -> str | None:
+    """The model row's default effort, for a run that requested none."""
+    try:
+        return model_config.profile_for(model).effort
+    except ConfigurationError as exc:
+        raise LlmConfigurationError(str(exc)) from None
+
+
 def _record_calibration(
     artifacts: ExecutionArtifacts,
     raw_output: str,
@@ -527,6 +549,90 @@ def _isolate_codex_env(process_env: dict[str, str]) -> None:
     process_env["CODEX_HOME"] = str(build_home)
 
 
+@dataclass(frozen=True)
+class _EnclosingProject:
+    """An enclosing project's ``pyproject.toml`` and ``uv.lock`` bytes before an agent call."""
+
+    root: Path
+    files: dict[str, bytes | None]
+    members: frozenset[str]
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _workspace_members(raw: bytes | None) -> frozenset[str]:
+    try:
+        data = tomllib.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return frozenset()
+    members = data.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", [])
+    if not isinstance(members, list):
+        return frozenset()
+    return frozenset(member for member in members if isinstance(member, str))
+
+
+def _enclosing_projects(working_directory: Path) -> tuple[_EnclosingProject, ...]:
+    """Snapshot every project above ``working_directory`` that an agent's uv could register in.
+
+    ``uv init`` run inside another uv project adds the new project to that project's workspace,
+    and uv has no environment switch to stop it. A PATH shim cannot intercept it either: a login
+    shell such as Codex's ``bash -lc`` re-sources the profile, which puts the real ``uv`` first.
+    """
+    found = []
+    for parent in working_directory.parents:
+        if not (parent / "pyproject.toml").is_file():
+            continue
+        files = {name: _read_bytes(parent / name) for name in ("pyproject.toml", "uv.lock")}
+        found.append(_EnclosingProject(parent, files, _workspace_members(files["pyproject.toml"])))
+    return tuple(found)
+
+
+def _member_reaches(root: Path, member: str, working_directory: Path) -> bool:
+    if fnmatch.fnmatchcase(working_directory.relative_to(root).as_posix(), member):
+        return True
+    return (root / member).resolve().is_relative_to(working_directory)
+
+
+def _restore_enclosing_projects(
+    snapshot: tuple[_EnclosingProject, ...], working_directory: Path
+) -> str | None:
+    """Undo an agent call's registration in an enclosing uv workspace, and describe it.
+
+    Only a new workspace member that reaches the working directory counts. Any other change to an
+    enclosing project belongs to a concurrent writer and is left alone, so restoring the snapshot
+    never discards it.
+    """
+    restored = []
+    for project in snapshot:
+        pyproject = project.root / "pyproject.toml"
+        added = sorted(
+            member
+            for member in _workspace_members(_read_bytes(pyproject)) - project.members
+            if _member_reaches(project.root, member, working_directory)
+        )
+        if not added:
+            continue
+        for name, raw in project.files.items():
+            if raw is None:
+                (project.root / name).unlink(missing_ok=True)
+            else:
+                (project.root / name).write_bytes(raw)
+        restored.append(f"{pyproject} (member {', '.join(added)})")
+    if not restored:
+        return None
+    return (
+        "The agent registered the build in an enclosing uv workspace. Drydock restored "
+        + ", ".join(restored)
+        + " and its uv.lock. Run uv only in the project rooted at the working directory, and "
+        "pass --no-workspace to any uv init."
+    )
+
+
 def _events(raw: str) -> list[dict[str, Any]]:
     parsed = []
     for line in raw.splitlines():
@@ -600,6 +706,25 @@ def _duration(seconds: float) -> str:
     if total < 60:
         return f"{total}s"
     return f"{total // 60}m{total % 60:02d}s"
+
+
+def _final_turn_json(llm: str, raw: str, text: str) -> CleanedOutput | None:
+    """Clean a JSON reply from the final turn alone, when the stream carried earlier turns.
+
+    A tool-using Claude run streams the narration of every turn ahead of its answer, and the
+    ``result`` event holds only the last turn. A JSON payload is one value, so the last turn is
+    the reply. Artifacts may span turns, so only JSON narrows this way.
+    """
+    if llm != "claude":
+        return None
+    final = next((event for event in reversed(_events(raw)) if event.get("type") == "result"), {})
+    reply = str(final.get("result") or "")
+    if not reply.strip() or reply == text:
+        return None
+    cleaned = clean_output(reply, "json")
+    if cleaned.defect:
+        return None
+    return CleanedOutput(cleaned.text, ("earlier-turn text", *cleaned.removed))
 
 
 def _stream_text(llm: str, events: list[dict[str, Any]]) -> str:
@@ -1254,6 +1379,7 @@ _AUTHENTICATION_ERROR_MARKERS = (
     "please set an auth method",
     "failed to authenticate",
     "oauth session expired",
+    "oauth token has expired",
     "could not be refreshed",
 )
 
@@ -1284,6 +1410,9 @@ _RATE_LIMIT_MARKERS = (
     "usage limit",
     "spend limit",
     "limit reached",
+    # Claude's raw result names the limit as an identifier, not prose (CsvStat 20261024.221659).
+    "usage_limit_reached",
+    "rate_limit_error",
     "quota",
     # gemini's wording for an exhausted per-minute or per-day allowance.
     "resource has been exhausted",
@@ -1307,6 +1436,131 @@ def provider_unavailable_reason(*texts: str | None) -> str | None:
     if _is_rate_limit_error(*texts):
         return "provider rate limit"
     return None
+
+
+#: A provider that rejects the requested model rejects every call that names it.
+_INVALID_MODEL_MARKERS = (
+    "model is not supported",
+    "model_not_found",
+    "model not found",
+    "unknown model",
+    "invalid model",
+    "issue with the selected model",
+)
+
+#: A provider that answered 5xx, or could not be reached, is down; another call fails the same way.
+_OUTAGE_STATUS = re.compile(r"provider error 5\d\d\b")
+_OUTAGE_MARKERS = (
+    "overloaded",
+    "service unavailable",
+    "temporarily unavailable",
+    "internal server error",
+    "bad gateway",
+    "gateway timeout",
+    "connection refused",
+    "connection reset",
+    "could not connect",
+    "stream disconnected",
+)
+
+
+@dataclass(frozen=True)
+class FatalStop:
+    """The provider failure that ended this process's LLM work."""
+
+    kind: str
+    message: str
+    llm: str
+    command_name: str
+    execution_id: str
+
+    def recovery(self) -> str:
+        """The operator's way back, one instruction per line."""
+        return recovery_for(self.kind, self.llm)
+
+
+def recovery_for(kind: str, llm: str) -> str:
+    """The operator's way back from a fatal failure of ``kind``, one instruction per line."""
+    if kind == "provider rate limit":
+        return (
+            "Wait for the provider limit to reset (the error above names when), or switch\n"
+            "provider or model with --llm-provider / --model."
+        )
+    if kind == "provider authentication required":
+        return f"Log in again: {_login_command(llm)}"
+    if kind == "provider timeout":
+        return (
+            "Check the provider's status and the network. A timed-out call may already have\n"
+            "spent tokens, so Drydock does not retry it on its own."
+        )
+    if kind == "provider outage":
+        return "Check the provider's status page; rerun once it recovers, or switch provider."
+    if kind == "invalid model":
+        try:
+            allowed = ", ".join(model_config.load().provider(llm).allowed())
+        except ConfigurationError:
+            allowed = ""
+        return (
+            f"Choose an allowed {llm} model with --model, or set one with\n"
+            f"drydock config set drydock_model <model>."
+            + (f"\nAllowed {llm} models: {allowed}" if allowed else "")
+        )
+    if kind == "provider unavailable":
+        return f"Install or repair the {llm} CLI so it runs from this shell."
+    return ""
+
+
+_fatal: FatalStop | None = None
+
+
+def fatal_stop_reason(
+    error: str | None, provider_error: str | None, raw_output: str = "", *, timed_out: bool = False
+) -> str | None:
+    """Why no further call to this provider can succeed in this run, or None when one can.
+
+    Rate limits, expired logins, timeouts, outages, and a rejected model are fatal. A malformed or truncated
+    response is not: its shape is observed and the calling command repairs or retries it.
+    """
+    if (reason := provider_unavailable_reason(error, provider_error, raw_output)) is not None:
+        return reason
+    if timed_out:
+        return "provider timeout"
+    haystack = "\n".join(text for text in (error, provider_error) if text).lower()
+    if any(marker in haystack for marker in _INVALID_MODEL_MARKERS):
+        return "invalid model"
+    if _OUTAGE_STATUS.search(haystack) or any(marker in haystack for marker in _OUTAGE_MARKERS):
+        return "provider outage"
+    return None
+
+
+def fatal_stop() -> FatalStop | None:
+    """The fatal provider failure this process recorded, if any."""
+    return _fatal
+
+
+def reset_fatal_stop() -> None:
+    global _fatal
+    _fatal = None
+
+
+_primary_instruction = ""
+
+
+def set_primary_instruction(text: str) -> None:
+    """Prepend ``text`` to every prompt this process sends: an owner rerun's Commander Resolutions."""
+    global _primary_instruction
+    _primary_instruction = text
+
+
+def primary_instruction() -> str:
+    return _primary_instruction
+
+
+def _record_fatal_stop(stop: FatalStop) -> None:
+    """Keep the first fatal failure; later ones are its consequences."""
+    global _fatal
+    if _fatal is None:
+        _fatal = stop
 
 
 def render_fatal_provider_error_block(
@@ -1882,6 +2136,8 @@ def run_prompt(
     sub_command: str | None = None,
     claude_session_id: str | None = None,
     claude_resume_session_id: str | None = None,
+    output_format: OutputFormat | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> LlmResult:
     """Run a fully assembled prompt and persist reproducible execution evidence.
 
@@ -1890,9 +2146,14 @@ def run_prompt(
     deterministic-write contract.
 
     ``effort`` selects the provider's reasoning depth. An explicit level wins; otherwise the
-    configured ``drydock_effort`` applies, and with neither set the provider's own default
-    stands. The level is mapped to what the selected provider and model actually serve.
+    configured ``drydock_effort`` applies, then the model row's ``effort`` in
+    ``model_config.jsonl``, and with none set the provider's own default stands. The level is mapped to what the selected provider and model actually serve.
+
+    ``output_format`` opts into narrow wrapper cleanup. Original output remains evidence;
+    cleanup is recorded separately. Callers still validate bodies and own retry budgets.
     """
+    if output_format not in (None, "artifacts", "json"):
+        raise LlmConfigurationError(f"Unsupported output format: {output_format}")
     debug = debug or os.environ.get("DRYDOCK_DEBUG", "").strip().lower() in {
         "1",
         "true",
@@ -1904,6 +2165,10 @@ def run_prompt(
         raise LlmConfigurationError("Claude session start and resume cannot be used together.")
     if (claude_session_id or claude_resume_session_id) and selected != "claude":
         raise LlmConfigurationError("Claude session options require the claude provider.")
+    try:
+        model = model_config.resolve_model(model)
+    except ConfigurationError as exc:
+        raise LlmConfigurationError(str(exc)) from None
     conflict = provider_model_conflict(selected, model)
     if conflict is not None:
         raise LlmConfigurationError(conflict)
@@ -1927,6 +2192,18 @@ def run_prompt(
             _preflight_codex_sandbox(sandbox)
 
     assembly = prompt_assembly or PromptAssembly.single_prompt(prompt)
+    if _primary_instruction:
+        # A Commander Resolution leads the prompt: the owner reruns to act on it.
+        assembly = PromptAssembly(
+            parts=(
+                PromptPart(
+                    label="Commander Resolution",
+                    kind="primary-instruction",
+                    text=_primary_instruction,
+                ),
+                *assembly.parts,
+            )
+        )
     prompt = assembly.rendered_text
     prompt_bytes = prompt.encode("utf-8")
 
@@ -1943,7 +2220,26 @@ def run_prompt(
         conflict = provider_model_conflict(selected, model)
         if conflict is not None:
             raise LlmConfigurationError(f"escalate_model: {conflict}")
+    if effort is None:
+        effort = _model_effort(model)
 
+    if _fatal is not None:
+        # One fatal failure ends this process's provider work. A retry loop above this call
+        # would otherwise resubmit into the same limit, outage, or timeout, and a timed-out
+        # call may already have spent its tokens.
+        raise LlmError(
+            f"{_fatal.kind}: {command_name} was not sent; execution {_fatal.execution_id} "
+            f"already failed fatally: {_fatal.message}"
+        )
+    try:
+        invalid = model_config.invalid_model(selected, model)
+    except ConfigurationError as exc:
+        raise LlmConfigurationError(str(exc)) from None
+    if invalid is not None:
+        # A model the provider does not serve fails every call that names it: bad configuration,
+        # recorded as a fatal stop before anything is sent.
+        _record_fatal_stop(FatalStop("invalid model", invalid, selected, command_name, "not-sent"))
+        raise LlmConfigurationError(invalid)
     artifacts = ExecutionArtifacts.create(
         working_directory, command_name, selected, log_dir=log_dir, target=target
     )
@@ -2020,6 +2316,7 @@ def run_prompt(
     )
 
     process_env = os.environ.copy()
+    process_env.update(environment or {})
     process_env.pop("ANTHROPIC_API_KEY", None)
     process_env.pop("OPENAI_API_KEY", None)
     process_env.pop("OPENAI_BASE_URL", None)
@@ -2031,6 +2328,7 @@ def run_prompt(
     elif selected == "gemini":
         _isolate_gemini_env(process_env)
 
+    enclosing = _enclosing_projects(working_directory) if allow_tools else ()
     try:
         returncode, raw_output, stderr, timed_out = _run_streaming_process(
             command,
@@ -2044,6 +2342,7 @@ def run_prompt(
             on_text=on_text,
             on_event=on_event,
         )
+        workspace_defect = _restore_enclosing_projects(enclosing, working_directory)
         # Prune before the record is built so ``artifacts.paths()`` reflects what survives.
         artifacts.prune_empty()
         text, stats = _parse_result(selected, raw_output, artifacts)
@@ -2071,6 +2370,27 @@ def run_prompt(
             if truncation is not None and not allow_tools and returncode == 0
             else None
         )
+        if workspace_defect is not None:
+            failure = workspace_defect
+            logger.error("enclosing uv workspace restored: %s", workspace_defect)
+            if on_text is not None:
+                on_text(f"[workspace] {workspace_defect}\n")
+        cleanup = None
+        if output_format is not None and returncode == 0 and failure is None:
+            cleanup = clean_output(text, output_format)
+            if cleanup.defect and output_format == "json":
+                cleanup = _final_turn_json(selected, raw_output, text) or cleanup
+            # Keep provider/output evidence unchanged; only the returned payload is normalized.
+            text = cleanup.text
+            if on_text is not None:
+                for removed in cleanup.removed:
+                    on_text(f"[output] {output_format} wrapper discarded: {removed.strip()!r}\n")
+                for repair in cleanup.repaired:
+                    on_text(f"[output] {output_format} repaired: {repair}\n")
+                if cleanup.defect:
+                    on_text(
+                        f"[output] {output_format}: {cleanup.defect}; retained for validation\n"
+                    )
         completed_at = utc_now()
         elapsed_ms = _elapsed_ms(started_at, completed_at)
         stats = LlmStats(**{**asdict(stats), "elapsed_ms": elapsed_ms})
@@ -2083,6 +2403,18 @@ def run_prompt(
             if returncode
             else failure
         )
+        if returncode and (
+            kind := fatal_stop_reason(error, provider_error, raw_output, timed_out=timed_out)
+        ):
+            _record_fatal_stop(
+                FatalStop(
+                    kind,
+                    " ".join((error or provider_error or kind).split())[:600],
+                    selected,
+                    command_name,
+                    artifacts.execution_id,
+                )
+            )
         if returncode and error:
             _print_llm_failure_block(
                 llm=selected,
@@ -2131,6 +2463,14 @@ def run_prompt(
             claude_session_id=claude_session_id,
             claude_resume_session_id=claude_resume_session_id,
         )
+        if output_format is not None:
+            record["output_contract"] = {
+                "format": output_format,
+                "removed": list(cleanup.removed) if cleanup else [],
+                "repaired": list(cleanup.repaired) if cleanup else [],
+                "defect": cleanup.defect if cleanup else None,
+                "normalized_sha256": sha256_bytes(text.encode("utf-8")),
+            }
         append_execution_record(artifacts.records_file, record)
         _emit_event(
             artifacts,
@@ -2220,6 +2560,15 @@ def run_prompt(
             on_event,
         )
         logger.exception("execution failed id=%s", artifacts.execution_id)
+        _record_fatal_stop(
+            FatalStop(
+                "provider unavailable",
+                f"Could not run {selected}: {exc}",
+                selected,
+                command_name,
+                artifacts.execution_id,
+            )
+        )
         raise LlmError(
             f"Could not run {selected}; execution_id={artifacts.execution_id}: {exc}"
         ) from exc

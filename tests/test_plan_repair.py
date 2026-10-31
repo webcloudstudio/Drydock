@@ -403,7 +403,9 @@ def test_a_missing_selection_probe_is_repaired_and_reverified(tmp_path):
 
 def test_a_selector_still_empty_after_repair_stays_unrepaired(tmp_path):
     """A declared probe that still proves zero cases is not a successful repair."""
-    target = _probe_target(tmp_path, FEATURE_Selector=_BROKEN_MISSING_PROBE)
+    target = _probe_target(
+        tmp_path, FEATURE_Selector=_BROKEN_MISSING_PROBE.replace('"alpha"', '"zzz"')
+    )
 
     result = repair("Demo", target, runner=_runner(_STILL_EMPTY_PROBE_BLOCK))
 
@@ -686,3 +688,564 @@ def test_a_persistence_defect_is_never_handed_to_the_criterion_prompt(tmp_path):
     (item,) = result.outstanding
     assert item.filename == "DATABASE.md"
     assert "drydock plan Demo" in item.detail
+
+
+_GO_BROKEN = (
+    "# FEATURE: CLI\n\n## Programmatic Acceptance\n\n"
+    "=== AC usage ===\nIntent: Missing arguments exit 2 with empty stdout.\n"
+    "import subprocess\n"
+    'result = subprocess.run(["go", "run", "./cmd/dupfind"], capture_output=True, text=True)\n'
+    "assert result.returncode == 2\nassert result.stdout == ''\n"
+    "=== END AC usage ===\n"
+)
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_go_repair_preserves_exit_and_output_assertions(tmp_path, monkeypatch, fenced):
+    """DupFind: repaired Go criteria compile and call the variadic client correctly."""
+    import sys
+    from types import SimpleNamespace
+
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    target = _target(tmp_path, FEATURE_Cli=_GO_BROKEN)
+    proof = (
+        "from drydock_go import cli_runner\n"
+        "code, out, err = cli_runner()\n"
+        "assert code == 2\nassert out == ''"
+    )
+    if fenced:
+        proof = "```python\n" + proof + "\n```"
+    response = _fixed_block(
+        "FEATURE_Cli.md", "usage", "Intent: Missing arguments exit 2 with empty stdout.\n" + proof
+    )
+    runner = _runner(response)
+    result = repair("Demo", target, runner=runner)
+    assert result.ok, result.items
+    assert verify("Demo", target).ok
+    (check,) = parse_programmatic_acceptance(target / "blueprint/FEATURE_Cli.md")
+    calls = []
+
+    def cli_runner(*args):
+        calls.append(args)
+        return 2, "", "usage"
+
+    monkeypatch.setitem(sys.modules, "drydock_go", SimpleNamespace(cli_runner=cli_runner))
+    exec(compile(check.code, "<criterion>", "exec"), {})
+    assert calls == [()]
+    assert 'cli_runner("--summary", ".")' in runner.calls[0]["prompt"]
+    assert "*args: str" in runner.calls[0]["prompt"]
+
+
+@pytest.mark.parametrize(
+    "proof",
+    [
+        "from drydock_go import cli_runner\ncode, out, err = cli_runner([])\nassert code == 2",
+        "import subprocess\nr = subprocess.run(['go', 'run', './cmd/dupfind'])\nassert r.returncode == 2",
+        "import subprocess\nr = subprocess.run(['./cmd/dupfind'])\nassert r.returncode == 2",
+    ],
+)
+def test_go_repair_still_using_an_invalid_launcher_is_reverted(tmp_path, proof):
+    from drydock.technology_stack import StackEntry, write
+
+    target = _target(tmp_path, FEATURE_Cli=_GO_BROKEN)
+    write(target, [StackEntry("Go", "go.md")])
+    response = _fixed_block("FEATURE_Cli.md", "usage", "Intent: Usage.\n" + proof)
+    result = repair("Demo", target, runner=_runner(response))
+    assert not result.ok
+    assert result.files_changed == ()
+    assert (target / "blueprint/FEATURE_Cli.md").read_text() == _GO_BROKEN
+
+
+def test_repair_keeps_embedded_fences_and_rejects_text_outside_a_fence():
+    from drydock.plan_repair import _response_blocks
+
+    literal = (
+        'Intent: Preserve markup.\nsample = """\n```python\nassert False\n```\n"""\nassert sample\n'
+    )
+    body = _response_blocks(_fixed_block("FEATURE_Cli.md", "usage", literal))
+    assert body[("FEATURE_Cli.md", "usage")] == literal + "\n"
+    bad = "Intent: Bad.\n```python\nassert True\n```\nUnrequested explanation."
+    assert (
+        _response_blocks(_fixed_block("FEATURE_Cli.md", "usage", bad))[("FEATURE_Cli.md", "usage")]
+        == bad + "\n"
+    )
+
+
+@pytest.mark.parametrize("byte_streams", [False, True])
+def test_package_launch_repair_keeps_arguments_and_assertions(tmp_path, monkeypatch, byte_streams):
+    import sys
+    from types import SimpleNamespace
+
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    broken = _GO_BROKEN.replace('["go", "run", "./cmd/dupfind"]', '["./cmd/dupfind"]')
+    if byte_streams:
+        broken = broken.replace(
+            "assert result.stdout == ''",
+            "print(result.stdout.decode())\nassert result.stdout == b''",
+        ).replace(", text=True", "")
+    from drydock.technology_stack import StackEntry, write
+
+    target = _target(tmp_path, FEATURE_Cli=broken)
+    write(target, [StackEntry("Go", "go.md")])
+    output_assertion = (
+        "print(out)\nassert out.encode() == b''" if byte_streams else "assert out == ''"
+    )
+    proof = (
+        "Intent: Missing arguments exit 2 with empty stdout.\n"
+        "from drydock_go import cli_runner\ncode, out, err = cli_runner()\n"
+        "assert code == 2\n" + output_assertion
+    )
+    runner = _runner(_fixed_block("FEATURE_Cli.md", "usage", proof))
+    result = repair("Demo", target, runner=runner)
+    assert result.ok, result.items
+    assert "go-package-launch" in runner.calls[0]["prompt"]
+    calls = []
+
+    def cli_runner(*args):
+        calls.append(args)
+        return 2, "", "usage"
+
+    monkeypatch.setitem(sys.modules, "drydock_go", SimpleNamespace(cli_runner=cli_runner))
+    (check,) = parse_programmatic_acceptance(target / "blueprint/FEATURE_Cli.md")
+    exec(compile(check.code, "<criterion>", "exec"), {})
+    assert calls == [()]
+
+
+_BAD_CITATION_BODY = (
+    "Intent: The banner matches the source.\n"
+    "Cite: sources/spec.txt:1\n\n"
+    "out = object()\n"
+    'assert out == r"C:\\Users\\Welcome"\n'
+)
+
+
+def _citation_target(tmp_path):
+    spec = (
+        "# FEATURE: Cited\n\n## Programmatic Acceptance\n\n"
+        "=== AC banner ===\n" + _BAD_CITATION_BODY + "=== END AC banner ===\n"
+    )
+    target = _target(tmp_path, FEATURE_Cited=spec)
+    sources = target / "blueprint" / "sources"
+    sources.mkdir()
+    (sources / "spec.txt").write_text("Unrelated title\nC:\\Users\\Welcome\n", encoding="utf-8")
+    (sources / "unrelated.txt").write_text("DO NOT INJECT THIS SOURCE", encoding="utf-8")
+    return target
+
+
+def test_citation_repair_receives_numbered_source_and_preserves_the_proof(tmp_path):
+    target = _citation_target(tmp_path)
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    original = path.read_text()
+    fixed = _BAD_CITATION_BODY.replace("spec.txt:1", "spec.txt:2")
+    runner = _runner(_fixed_block("FEATURE_Cited.md", "banner", fixed))
+
+    result = repair("Demo", target, runner=runner)
+
+    assert result.ok
+    assert verify("Demo", target).ok
+    assert path.read_text() == original.replace("spec.txt:1", "spec.txt:2")
+    prompt = runner.calls[0]["prompt"]
+    assert "1: Unrelated title\n2: C:\\Users\\Welcome" in prompt
+    assert "DO NOT INJECT THIS SOURCE" not in prompt
+    assert "correct only the existing `Cite:` declaration" in prompt
+
+
+@pytest.mark.parametrize("cite", ["sources/spec.txt:1", "sources/spec.txt:999", ""])
+def test_invalid_citation_repair_is_reverted(tmp_path, cite):
+    target = _citation_target(tmp_path)
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    original = path.read_text()
+    body = _BAD_CITATION_BODY.replace("sources/spec.txt:1", cite)
+
+    result = repair(
+        "Demo", target, runner=_runner(_fixed_block("FEATURE_Cited.md", "banner", body))
+    )
+
+    assert not result.ok
+    assert result.items[0].status == "unrepaired"
+    assert path.read_text() == original
+    assert not verify("Demo", target).ok
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        lambda body: body.replace('assert out == r"C:\\Users\\Welcome"', "assert True"),
+        lambda body: body.replace("out = object()", "out = 0"),
+        lambda body: body.replace("The banner matches the source.", "Any banner is fine."),
+        lambda body: body.replace("Cite: sources/spec.txt:2\n", ""),
+    ],
+)
+def test_citation_repair_rejects_changes_outside_the_declaration(tmp_path, changed):
+    target = _citation_target(tmp_path)
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    original = path.read_text()
+    body = changed(_BAD_CITATION_BODY.replace("spec.txt:1", "spec.txt:2"))
+
+    result = repair(
+        "Demo", target, runner=_runner(_fixed_block("FEATURE_Cited.md", "banner", body))
+    )
+
+    assert not result.ok
+    assert "other than Cite" in result.items[0].detail
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize(
+    "cites", ["Cite: sources/spec.txt:2\n", "Cite: sources/spec.txt:1\nCite: sources/spec.txt:2\n"]
+)
+def test_citation_repair_may_rewrite_a_multi_line_declaration(tmp_path, cites):
+    # FxRates 20261024.155325: only the first of two `Cite:` lines was masked, so a repair that
+    # changed or dropped the second was rejected as changing content other than Cite.
+    target = _citation_target(tmp_path)
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    two_bad = "Cite: sources/spec.txt:1\nCite: sources/spec.txt:9\n"
+    path.write_text(path.read_text().replace("Cite: sources/spec.txt:1\n", two_bad))
+    original = path.read_text()
+    fixed = _BAD_CITATION_BODY.replace("Cite: sources/spec.txt:1\n", cites)
+
+    result = repair(
+        "Demo", target, runner=_runner(_fixed_block("FEATURE_Cited.md", "banner", fixed))
+    )
+
+    assert result.ok
+    assert path.read_text() == original.replace(two_bad, cites)
+    assert verify("Demo", target).ok
+
+
+@pytest.mark.parametrize("relative", ["sources/../private.txt", "sources/link.txt"])
+def test_citation_context_never_reads_outside_sources(tmp_path, relative):
+    from drydock.plan_repair import _citation_sources
+    from drydock.plan_verify import Defect
+
+    blueprint = tmp_path / "blueprint"
+    sources = blueprint / "sources"
+    sources.mkdir(parents=True)
+    outside = blueprint / "private.txt"
+    outside.write_text("PRIVATE", encoding="utf-8")
+    (sources / "link.txt").symlink_to(outside)
+    body = _BAD_CITATION_BODY.replace("sources/spec.txt", relative)
+    jobs = [(Defect("FEATURE_Cited.md", "banner", "bad-citation", "invalid"), body)]
+    assert _citation_sources(jobs, blueprint) == []
+
+
+def test_invalid_citation_repair_preserves_a_successfully_repaired_sibling(tmp_path):
+    target = _citation_target(tmp_path)
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    original = path.read_text()
+    sibling = original[original.index("=== AC banner ===") :].replace("AC banner", "AC sibling")
+    path.write_text(original + sibling)
+    runner = _runner(
+        _fixed_block("FEATURE_Cited.md", "banner", _BAD_CITATION_BODY)
+        + _fixed_block(
+            "FEATURE_Cited.md", "sibling", _BAD_CITATION_BODY.replace("spec.txt:1", "spec.txt:2")
+        )
+    )
+    result = repair("Demo", target, runner=runner)
+    assert not result.ok
+    assert len(result.repaired) == len(result.outstanding) == 1
+    assert path.read_text() == original + sibling.replace("spec.txt:1", "spec.txt:2")
+    assert runner.calls[0]["prompt"].count("1: Unrelated title") == 1
+
+
+def test_missing_citation_source_can_report_impossible_without_writing(tmp_path):
+    target = _citation_target(tmp_path)
+    (target / "blueprint" / "sources" / "spec.txt").unlink()
+    path = target / "blueprint" / "FEATURE_Cited.md"
+    original = path.read_text()
+    runner = _runner(
+        "REPAIR_IMPOSSIBLE: FEATURE_Cited.md :: banner — supporting source is unavailable."
+    )
+    result = repair("Demo", target, runner=runner)
+    assert not result.ok
+    assert result.items[0].status == "impossible"
+    assert path.read_text() == original
+    assert "numbered source for citation repair" not in runner.calls[0]["prompt"]
+
+
+_STORE_LAUNCH = """# FEATURE: Load
+
+## Programmatic Acceptance
+
+=== AC load-rejected ===
+Intent: A rejected file leaves stored rates unchanged.
+
+import subprocess
+from persistence.testing import db_session
+
+with db_session() as db:
+    before = db.rates.list_all()
+result = subprocess.run(["./fxrates", "load", "bad.csv"], capture_output=True, text=True)
+assert result.returncode == 3
+with db_session() as db:
+    after = db.rates.list_all()
+assert len(after) == len(before)
+=== END AC load-rejected ===
+"""
+
+
+def test_a_store_launch_repair_receives_the_selected_cli_fixture_contract(tmp_path):
+    """FxRates 20261024.183153: without `cli_runner`'s import the repair answered impossible."""
+    from drydock.technology_stack import StackEntry, write
+
+    target = _target(tmp_path, FEATURE_Load=_STORE_LAUNCH)
+    write(target, [StackEntry("Python", "python.md"), StackEntry("CLI", "cli.md")])
+    runner = _runner(_FIXED_BLOCK)
+
+    repair("Demo", target, runner=runner)
+
+    prompt = runner.calls[0]["prompt"]
+    assert 'kind="acceptance-store"' in prompt
+    assert "## Selected foundation contracts" in prompt
+    assert "fixture_source: cli/testing.py" in prompt
+
+
+def test_other_defects_carry_no_foundation_contracts(tmp_path):
+    from drydock.technology_stack import StackEntry, write
+
+    target = _target(tmp_path, FEATURE_Path=_BROKEN)
+    write(target, [StackEntry("Python", "python.md"), StackEntry("CLI", "cli.md")])
+    runner = _runner(_FIXED_BLOCK)
+
+    repair("Demo", target, runner=runner)
+
+    assert "## Selected foundation contracts" not in runner.calls[0]["prompt"]
+
+
+def test_probe_protocol_repair_receives_runner_and_preserves_scope(tmp_path):
+    from tests.test_acceptance import _JSON_CORPUS_RUNNER
+
+    broken = _BROKEN_MISSING_PROBE.replace(
+        "Intent: Selects a conformance slice through the staged runner.\n",
+        "Intent: Selects a conformance slice through the staged runner.\n"
+        "Suite: scoped\nProbe: --list\nProbe Count: summary\n",
+    ).replace(
+        '"--select", "alpha"',
+        '"--program", "./missing", "--spec", "sources/corpus.json", "-P", "alpha"',
+    )
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    sources = target / "blueprint" / "sources"
+    (sources / "run_probe.py").write_text(_JSON_CORPUS_RUNNER)
+    (sources / "corpus.json").write_text('[{"section": "alpha"}]')
+    (sources / "unrelated.txt").write_text("DO NOT INJECT UNRELATED SOURCE")
+    body = broken.split("=== AC select-alpha ===\n")[1].split("=== END AC")[0]
+    body = body.replace("Probe: --list", "Probe: --dump-tests").replace(
+        "Probe Count: summary", "Probe Count: json"
+    )
+    runner = _runner(_fixed_block("FEATURE_Selector.md", "select-alpha", body))
+
+    result = repair("Demo", target, runner=runner)
+
+    assert result.ok, [item.rendered for item in result.outstanding]
+    prompt = runner.calls[0]["prompt"]
+    assert "parser.add_argument('--dump-tests'" in prompt
+    assert "DO NOT INJECT UNRELATED SOURCE" not in prompt
+    assert verify("Demo", target).ok
+    text = (target / "blueprint" / "FEATURE_Selector.md").read_text()
+    assert "Suite: scoped" in text
+    assert "Probe Count: json" in text
+    assert '"-P", "alpha"' in text
+
+
+def test_probe_repair_cannot_drop_suite_or_change_assertions(tmp_path):
+    broken = _BROKEN_MISSING_PROBE.replace(
+        "Intent: Selects a conformance slice through the staged runner.\n",
+        "Intent: Selects a conformance slice through the staged runner.\nSuite: scoped\n",
+    )
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    result = repair("Demo", target, runner=_runner(_FIXED_PROBE_BLOCK))
+    assert result.ok
+    result_text = (target / "blueprint" / "FEATURE_Selector.md").read_text()
+    assert "Suite: scoped" in result_text
+    assert "assert result.returncode == 0" in result_text
+
+
+def test_unresolved_probe_arguments_do_not_spend_a_repair_call(tmp_path):
+    from tests.test_acceptance import _JSON_CORPUS_RUNNER
+
+    broken = _BROKEN_MISSING_PROBE.replace(
+        "Intent: Selects a conformance slice through the staged runner.\n",
+        "Intent: Selects a conformance slice through the staged runner.\n"
+        "Probe: --dump-tests\nProbe Count: json\n",
+    ).replace(
+        '"--select", "alpha"',
+        '"--program", "./missing", "--spec", str(object()), "-P", "alpha"',
+    )
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    (target / "blueprint/sources/run_probe.py").write_text(_JSON_CORPUS_RUNNER)
+    runner = _runner("")
+    progress = []
+    result = repair("Demo", target, runner=runner, on_text=progress.append)
+
+    assert not result.ok
+    assert not runner.calls
+    assert not result.files_changed
+    assert "declaration-only repair cannot resolve command expressions" in result.items[0].detail
+    assert "runner argument 4" in "".join(progress)
+    assert (target / "blueprint/FEATURE_Selector.md").read_text() == broken
+
+
+_FENCED = """# FEATURE: Sizes
+
+## Programmatic Acceptance
+
+### size-filter
+Intent: Files under the minimum size are skipped.
+
+```python
+assert (
+```
+"""
+
+
+def test_an_undelimited_criterion_is_routed_to_replanning_without_a_model_call(tmp_path):
+    """DupFind 20261024.183232: a fenced criterion reached the model with an empty body."""
+    target = _target(tmp_path, FEATURE_Sizes=_FENCED)
+    assert [d.check_id for d in verify("Demo", target).defects] == ["size-filter"]
+    runner = _runner("")
+
+    result = repair("Demo", target, runner=runner)
+
+    assert runner.calls == []
+    (item,) = result.items
+    assert item.status == "unrepaired"
+    assert "drydock plan Demo" in item.detail
+    assert not result.ok
+
+
+def test_an_impossible_reason_is_kept_when_the_block_cannot_be_spliced(tmp_path):
+    from drydock.plan_repair import _splice_and_revert
+    from drydock.plan_verify import Defect
+
+    path = tmp_path / "FEATURE_Sizes.md"
+    path.write_text(_FENCED, encoding="utf-8")
+    items, changed = _splice_and_revert(
+        "FEATURE_Sizes.md",
+        path,
+        _FENCED,
+        [Defect("FEATURE_Sizes.md", "size-filter", "syntax", "x")],
+        {},
+        {("FEATURE_Sizes.md", "size-filter"): "the criterion source is missing"},
+        source_root=tmp_path,
+    )
+    assert not changed
+    assert [(i.status, i.detail) for i in items] == [
+        ("impossible", "the criterion source is missing")
+    ]
+
+
+def test_full_probe_command_is_recovered_with_summary_and_original_test(tmp_path):
+    target = _probe_target(tmp_path, FEATURE_Selector=_BROKEN_MISSING_PROBE)
+    source = target / "blueprint" / "sources" / "run_probe.py"
+    source.write_text(_PROBE_RUNNER + '\n    print(f"{len(selected)} cases, 0 excluded")\n')
+    response = _FIXED_PROBE_BLOCK.replace(
+        "Probe: --list", "Probe: python3 sources/run_probe.py --select alpha --list"
+    )
+
+    result = repair("Demo", target, runner=_runner(response))
+
+    assert result.ok
+    text = (target / "blueprint" / "FEATURE_Selector.md").read_text()
+    assert "Probe: --list\nProbe Count: summary" in text
+    assert '"--select", "alpha"' in text
+    assert verify("Demo", target).ok
+
+
+def test_full_probe_command_with_empty_selection_does_not_pass(tmp_path):
+    broken = _BROKEN_MISSING_PROBE.replace('"alpha"', '"zzz"')
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    source = target / "blueprint" / "sources" / "run_probe.py"
+    source.write_text(_PROBE_RUNNER + '\n    print(f"{len(selected)} cases, 0 excluded")\n')
+    response = _FIXED_PROBE_BLOCK.replace('"alpha"', '"zzz"').replace(
+        "Probe: --list", "Probe: python3 sources/run_probe.py --select zzz --list"
+    )
+
+    result = repair("Demo", target, runner=_runner(response))
+
+    assert not result.ok
+    assert "selected 0 cases" in result.items[0].detail
+    assert (target / "blueprint" / "FEATURE_Selector.md").read_text() == broken
+
+
+def test_full_probe_command_with_different_selector_is_rejected(tmp_path):
+    target = _probe_target(tmp_path, FEATURE_Selector=_BROKEN_MISSING_PROBE)
+    response = _FIXED_PROBE_BLOCK.replace(
+        "Probe: --list", "Probe: python3 sources/run_probe.py --select beta --list"
+    )
+
+    result = repair("Demo", target, runner=_runner(response))
+
+    assert not result.ok
+    assert (target / "blueprint" / "FEATURE_Selector.md").read_text() == _BROKEN_MISSING_PROBE
+
+
+def test_summary_footer_is_not_counted_as_a_selected_case(tmp_path):
+    broken = _BROKEN_MISSING_PROBE.replace('"alpha"', '"zzz"')
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    source = target / "blueprint" / "sources" / "run_probe.py"
+    source.write_text(_PROBE_RUNNER + '\n    print(f"{len(selected)} cases, 0 excluded")\n')
+    response = _FIXED_PROBE_BLOCK.replace('"alpha"', '"zzz"')
+
+    result = repair("Demo", target, runner=_runner(response))
+
+    assert not result.ok
+    assert "use Probe Count: summary" in result.items[0].detail
+
+
+def test_probe_repair_preserves_original_proof_and_intent_despite_model_changes(tmp_path):
+    target = _probe_target(tmp_path, FEATURE_Selector=_BROKEN_MISSING_PROBE)
+    response = _FIXED_PROBE_BLOCK.replace(
+        "Intent: Selects a conformance slice through the staged runner.", "Intent: Altered."
+    ).replace("assert result.returncode == 0", "assert True")
+
+    result = repair("Demo", target, runner=_runner(response))
+
+    assert result.ok
+    text = (target / "blueprint" / "FEATURE_Selector.md").read_text()
+    assert "Intent: Selects a conformance slice through the staged runner." in text
+    assert "assert result.returncode == 0" in text
+    assert "assert True" not in text
+    assert "Probe: --list" in text
+
+
+@pytest.mark.parametrize("separator", ["\n  \n", "\n\t\n", "\n"])
+def test_probe_repair_uses_parser_boundary_and_preserves_proof(tmp_path, separator):
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    broken = _BROKEN_MISSING_PROBE.replace("runner.\n\nimport", "runner." + separator + "import")
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    path = target / "blueprint/FEATURE_Selector.md"
+    before = parse_programmatic_acceptance(path)[0]
+
+    result = repair("Demo", target, runner=_runner(_FIXED_PROBE_BLOCK))
+
+    assert result.ok
+    after = parse_programmatic_acceptance(path)[0]
+    assert after.code == before.code
+    assert after.intent_lines == before.intent_lines
+    assert separator + "import subprocess" in path.read_text()
+
+
+def test_probe_repair_replaces_declarations_separated_by_blanks(tmp_path):
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    broken = _BROKEN_MISSING_PROBE.replace(
+        "runner.\n\nimport",
+        "runner.\n\nSuite: scoped\n  \nProbe: --bogus\n\nProbe Count: lines\n\nimport",
+    )
+    target = _probe_target(tmp_path, FEATURE_Selector=broken)
+    path = target / "blueprint/FEATURE_Selector.md"
+    before = parse_programmatic_acceptance(path)[0]
+
+    result = repair("Demo", target, runner=_runner(_FIXED_PROBE_BLOCK))
+
+    assert result.ok
+    after = parse_programmatic_acceptance(path)[0]
+    assert after.code == before.code
+    assert after.intent_lines == before.intent_lines
+    assert after.full_suite == before.full_suite
+    assert after.probe == "--list"
+    assert after.probe_count == "lines"
+    assert path.read_text().count("Probe:") == 1

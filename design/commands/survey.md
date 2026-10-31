@@ -1,8 +1,9 @@
-# DESIGN: drydock survey
+# MEMORY: drydock survey
 
 | Field | Value |
 |---|---|
 | Version | 2026-10-15 V1 |
+| Description | Score a Target's build process and specifications against per-command acceptance criteria and emit generalized, actionable fixes. Hidden command. |
 | Route | survey |
 | Modules | `survey.py` |
 | Prompts | `survey.md`, `survey_import.md` |
@@ -11,13 +12,23 @@
 | Pending spec | 0 |
 | Pending impl | 0 |
 
-## Behavior
-
-### Purpose
+## Intent
 
 Hidden command. Score a Target's build process and specifications against per-command
 acceptance criteria and emit generalized, actionable fixes. `score` measures the delivered
 product; `survey` measures process and specification quality.
+
+## Guardrails
+
+- None.
+
+## Details
+
+`2026-10-24` · The shared artifact parser treats repeated filenames within one response as
+updates and selects the final body before normal command validation. Earlier drafts cannot
+reject unrelated files; an unclosed final replacement is rejected without restoring the older
+draft. Original execution evidence retains every occurrence. See [plan](plan.md) for the shared
+replacement contract.
 
 ### Syntax
 
@@ -28,6 +39,20 @@ drydock survey <Target> --import <path>               regenerate survey/ac/SURVE
 ```
 
 ### Rules
+
+`2026-10-21` · **A reply without artifacts is retried once, with the reason.** A successful reply that holds no artifact delimiter — prose, a question, a refusal — prints
+`[survey] response without artifacts, retrying once with the reason: "<excerpt>"` and reruns the
+unchanged prompt with an appended `Artifact retry` block that quotes the reply and forbids asking,
+refusing, or explaining (`survey import` only). A second such reply fails the ordinary parse. Shared mechanism:
+`artifact_blocks.retry_reply_without_artifacts`. *Broken:* LayersTesting `20261021.180733`
+ended at analyze when Haiku asked which output form to use instead of emitting.
+
+`2026-10-21` · **Stray text is discarded, never fatal.** Up to three lines of plain narration
+before, between, or after intact artifact blocks are dropped and printed as `[survey] stray text
+<where> discarded: "<text>"`. Outside text shaped like content — a heading, list, table, fence,
+JSON, markup, `===`, more than three lines or 500 characters — or beside an orphan close still fails
+the parse. Text around the `survey` JSON object is discarded and printed the same way. *Broken:* a
+weak model's one-line preamble fails the run, or a body that lost its opener is silently dropped.
 
 `2026-06-13` · **The model judges; the module scores.** The LLM marks each criterion `pass`,
 `partial`, or `fail` and writes recommendations; `survey.py` computes every number. Cost when
@@ -86,11 +111,11 @@ survey invocation dispatches nothing.
 
 -
 
-## Open Questions
+## Questions
 
 -
 
-## Open Actions
+## Actions
 
 -
 

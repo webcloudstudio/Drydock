@@ -38,21 +38,33 @@ from drydock.acceptance import (
     acceptance_checks_from_text,
     body_is_a_complete_cut,
     escape_defects,
+    fenced_acceptance_defect,
     parse_programmatic_acceptance_text,
+    selection_probe_reason,
+    selector_recognition,
     split_fused_acceptance_boundary,
+    uncalled_function_defect,
     unresolved_globals,
 )
 from drydock.acceptance_contract import FILENAME as ACCEPTANCE_CONTRACT_FILENAME
 from drydock.acceptance_env import read_staged_assets, staged_asset_env_defects
+from drydock.acceptance_oracle import (
+    ordered_expectation_defects,
+    process_readiness_defect,
+)
 from drydock.acceptance_requirements import (
     project_plan_requirement_decisions,
     recommend_external_declarations,
 )
 from drydock.artifact_blocks import (
+    ARTIFACT_CLOSE_TOKEN,
     RESERVED_BLOCK_NAMESPACE,
+    StrayText,
     emission_contract_lines,
+    is_stray_text,
     pair_artifact_delimiters,
     parse_artifact_report,
+    stray_reporter,
     wrap_artifact,
 )
 from drydock.build_plan import (
@@ -83,7 +95,14 @@ from drydock.database_contract import (
     validate_database_interfaces,
     validate_sqlite_schema,
 )
-from drydock.database_schema import DATABASE_BLOCK, merge_schema, seed_blueprint
+from drydock.database_schema import (
+    DATABASE_BLOCK,
+    DATABASE_COMPACT_BLOCK,
+    compact_declaration,
+    merge_schema,
+    merge_seeded_schema,
+    seed_blueprint,
+)
 from drydock.decisions import (
     ARCHITECTURE_BLUEPRINT,
     DECISIONS_BLOCK,
@@ -107,13 +126,28 @@ from drydock.errors import (
     write_error_record,
 )
 from drydock.exclude_files import ensure_exclude_file, load_excluded_filenames
-from drydock.llm import ClaudePromptSession, run_prompt
+from drydock.harness_exits import go_cli_defect
+from drydock.llm import ClaudePromptSession, fatal_stop, run_prompt
 from drydock.manifest_edit import batch_set_block_fields
 from drydock.metadata import increment_version, set_build_state, set_sub_state, stamp_last
-from drydock.override import PLAN_DECISION, WaivedGate, dedupe_waivers, stamp_override
+from drydock.override import (
+    ANALYSIS_BLOCKER,
+    PLAN_DECISION,
+    WaivedGate,
+    dedupe_waivers,
+    stamp_override,
+)
 from drydock.paths import get_prompts_root, get_spec_template_dir
+from drydock.plan_blocked import (
+    BLOCKED_BLOCK,
+    PRODUCT_ERROR_TYPES,
+    BlockedBlueprint,
+    check_blocked,
+    context_inputs,
+    parse_blocked,
+)
 from drydock.plan_graph import PlanComputation, PlannedStory, specification_names
-from drydock.plan_score import PlanScore, score_plan
+from drydock.plan_score import ArtifactDefect, PlanScore, score_plan
 from drydock.plan_shape import OutputContract, ShapeDefect, check_contract, render_defects
 from drydock.plan_topology import TOPOLOGY_BLOCK, parse_topology
 from drydock.prompt_assembly import (
@@ -121,6 +155,7 @@ from drydock.prompt_assembly import (
     contextual_fenced_parts,
     contextual_markdown_parts,
     estimate_tokens,
+    fenced_body,
     lines_part,
     part,
     section_heading_part,
@@ -132,6 +167,7 @@ from drydock.prompts import load_prompt
 from drydock.rigging_contract import (
     FoundationContract,
     entry_owners,
+    is_guidance,
     selected_contract_sections,
 )
 from drydock.source_material import SourceMaterialFile, discover_source_material
@@ -160,7 +196,7 @@ _INVARIANT_OPEN_LINE_RE = re.compile(
     rf"^===\s*BEGIN\s+ARTIFACT\s+{RESERVED_BLOCK_NAMESPACE}(?P<name>[^\n=]+?)\s*===\s*$"
 )
 _INVARIANT_END_LINE_RE = re.compile(r"^===\s*END\s+ARTIFACT\s*===\s*$")
-_RESERVED_NAME_RE = re.compile(r"^(?:END\s+)?AC\s")
+_RESERVED_NAME_RE = re.compile(r"^(?:END\s+)?AC(?:\s|$)")
 
 _DELIMITER_OPEN = "open"
 _DELIMITER_CLOSE = "close"
@@ -185,6 +221,7 @@ _RESERVED_BLOCKS = frozenset({
     TOPOLOGY_BLOCK,
     "PLAN_CREATE_BLOCKED.txt",
     "PLAN_CREATE_ERROR.txt",
+    BLOCKED_BLOCK,
     DECISIONS_BLOCK,
 })
 # Artifacts a planning agent may never emit. ``ACCEPTANCE.json`` is the Commander's governed
@@ -296,6 +333,8 @@ class PlanCreateResult:
     plan_mode: str = ""
     conformed_files: tuple[Path, ...] = ()
     waivers: tuple[WaivedGate, ...] = ()
+    #: The ``plan verify`` report when the written plan fails it; ``""`` when Build can run it.
+    unbuildable: str = ""
 
 
 @dataclass(frozen=True)
@@ -404,14 +443,25 @@ def _repair_missing_leading_delimiter(text: str) -> str | None:
     if not text or text.lstrip().startswith("==="):
         return None
 
-    first_end = _END_BLOCK_LINE_RE.search(text)
+    # ``=== END AC <id> ===`` closes a criterion inside the body, never the artifact.
+    first_end = next(
+        (
+            match
+            for match in _END_BLOCK_LINE_RE.finditer(text)
+            if not AC_END_RE.fullmatch(match.group(0).strip())
+        ),
+        None,
+    )
     if first_end is None:
         return None
 
     leading = text[: first_end.start()]
     if not leading.strip():
         return None
-    if "===" in leading:
+    if any(
+        "===" in line and not (AC_OPEN_RE.fullmatch(line) or AC_END_RE.fullmatch(line))
+        for line in leading.splitlines()
+    ):
         return None
 
     recovered_name = first_end.group("name").strip()
@@ -460,6 +510,7 @@ def _parse_strict_blocks(
     text: str,
     result: CompletedRun,
     on_defect: Callable[[str], None] | None = None,
+    on_stray: Callable[[StrayText], None] | None = None,
 ) -> dict[str, str]:
     """Parse the required artifact block protocol, rejecting malformed artifacts individually.
 
@@ -468,6 +519,9 @@ def _parse_strict_blocks(
     untouched. The original behaviour discarded the whole response, which cost 19 Blueprints and
     eight LLM calls on CommonMark ``20260811.215210`` (D-008). Only a response from which nothing
     survived is rejected whole, and it names the artifacts it dropped.
+
+    Short narration around a response whose artifact occurrences all open and close is
+    discarded and reported through ``on_stray``; other outside text still raises.
     """
     repaired = _repair_missing_leading_delimiter(text)
     if repaired is not None:
@@ -492,7 +546,13 @@ def _parse_strict_blocks(
             )
         )
     if spans:
-        raise OutsideArtifactTextError(blocks=blocks, spans=spans, result=result)
+        if not _artifact_delimiters_are_complete(text, blocks) or not all(
+            is_stray_text(span.text) for span in spans
+        ):
+            raise OutsideArtifactTextError(blocks=blocks, spans=spans, result=result)
+        if on_stray is not None:
+            for span in spans:
+                on_stray(StrayText(where=span.location, text=span.normalized))
     return blocks
 
 
@@ -631,25 +691,8 @@ def _record_block(
     body: list[str],
     result: CompletedRun,
 ) -> None:
-    """Store a parsed artifact body, tolerating only a byte-identical repeat of the same name.
-
-    A model that emits the same artifact twice with identical content has lost nothing: either copy
-    is the artifact. Two blocks with the same name and different content are unresolvable, so the
-    whole response is rejected.
-    """
-    content = "".join(body).strip()
-    if name in blocks:
-        if blocks[name] == content:
-            return
-        raise SpecificationError(
-            _with_execution_evidence(
-                "Plan generation failed: LLM output did not satisfy the artifact contract.\n"
-                f"  Duplicate artifact block with conflicting content: {name}\n"
-                "  No Blueprint or Manifest artifacts were written.",
-                result,
-            )
-        )
-    blocks[name] = content
+    """Use the last draft of a filename; ordinary pairing and content checks still apply."""
+    blocks[name] = "".join(body).strip()
 
 
 def _classify_delimiter(line: str) -> tuple[str, str | None] | None:
@@ -858,10 +901,9 @@ def _artifact_delimiter_defects(text: str, blocks: dict[str, str]) -> tuple[str,
 
 
 def _artifact_delimiters_are_complete(text: str, blocks: dict[str, str]) -> bool:
-    """Whether every parsed artifact appears in exactly one paired delimiter set."""
+    """Whether every occurrence closes, allowing later drafts of a parsed filename."""
     pairing = pair_artifact_delimiters(text)
-    expected = Counter({name: 1 for name in blocks})
-    return bool(expected) and not pairing.unclosed and Counter(pairing.closed) == expected
+    return bool(blocks) and not pairing.unclosed and set(pairing.closed) == set(blocks)
 
 
 def _outside_text_is_waiver_eligible(
@@ -2000,34 +2042,6 @@ def _acceptance_status(text: str) -> tuple[int, bool]:
     return count, justified_none
 
 
-_DATABASE_INVARIANT_ACCEPTANCE = (
-    "## Programmatic Acceptance\n\n"
-    "- None. Drydock validates declared SQLite schema construction and connectivity invariants "
-    "deterministically.\n"
-)
-
-
-def _normalize_database_acceptance(blocks: dict[str, str]) -> None:
-    """Reserve ``DATABASE.md`` acceptance for deterministic persistence invariants.
-
-    A database declaration can be rendered and exercised by Drydock without an LLM.  Model-made
-    snippets that open an unrelated temporary database are not application acceptance: they are
-    guaranteed to observe an empty store and can never be repaired by generated code.  Keep the
-    standard terminal section, but make its ownership and scope explicit.
-    """
-    text = blocks.get("DATABASE.md")
-    if text is None:
-        return
-    section = _extract_terminal_section(text, "Programmatic Acceptance")
-    if section is None:
-        return
-    blocks["DATABASE.md"] = _TERMINAL_SECTION_RE.sub(
-        _DATABASE_INVARIANT_ACCEPTANCE,
-        text,
-        count=1,
-    )
-
-
 # Story acceptance carried a minimum-assertion gate: a story declaring a programmatic surface
 # had to author at least two ``=== AC ===`` criteria or be exempted for driving an imported
 # suite. It is deleted, and nothing replaces it. Quantity is not a gate — counting criteria
@@ -2037,7 +2051,8 @@ def _normalize_database_acceptance(blocks: dict[str, str]) -> None:
 # is exact: fifteen suite-bound criteria all passed, and ten hand-authored ones covering nothing
 # the conformance suite did not already cover supplied every failure. Coverage is measured by an
 # authoritative suite or by the project's own test suite, graded at the Sea Trials level; it is
-# never measured by counting gates.
+# never measured by counting gates. Presence is a gate: a story with no criterion at all closes
+# on the builder's word alone, so ``_criteria_missing_defects`` refuses it.
 
 
 def _spec_is_conformant(text: str) -> bool:
@@ -2153,6 +2168,7 @@ def conform_specs(
             llm=llm_provider,
             model=model or prompt.model,
             command_name="plan conform",
+            output_format="artifacts",
             parameters={"spec": spec.filename, "prompt": _CONFORM_PROMPT_NAME},
             log_dir=log_dir,
             target=target,
@@ -2302,8 +2318,8 @@ def _integrity_check(
                 elif name.startswith("FEATURE-"):
                     warnings.append(
                         f"{block.block_id}: {name}: Programmatic Acceptance does not name "
-                        f"route(s) {detail}; exercise each provided route, naming its "
-                        "literal path"
+                        f"route(s) {detail}; verify indirect suite coverage or exercise "
+                        "the routes directly, naming their literal paths"
                     )
     for name, owners in sorted(spec_owners.items()):
         if len(owners) > 1:
@@ -2706,7 +2722,7 @@ def _staged_asset_env_defects(
 
 
 class CriteriaDefect(SpecificationError):
-    """A criterion that cannot pass as written, and can be repaired by rewriting it.
+    """A criterion that violates the authoring contract and needs a corrected artifact.
 
     Raised from plan validation so the artifact repair loop re-emits the owning specification.
     It is deliberately distinguishable from every other validation failure: when the repair
@@ -2725,10 +2741,6 @@ class CriteriaDefect(SpecificationError):
     ) -> None:
         super().__init__(message)
         self.defects = defects
-
-
-class PlanNotBuildable(SpecificationError):
-    """The plan was written but fails the buildability gate, so ``drydock plan`` fails."""
 
 
 class DatabaseDefect(SpecificationError):
@@ -2757,6 +2769,93 @@ class DatabaseDefect(SpecificationError):
 #: invoke the authoritative runner in one of these and in no other way: listing proves the
 #: corpus parses and the harness starts while requiring nothing of the code under test.
 _RUNNER_LIST_MODES = ("--list", "--collect-only", "--dry-run", "--list-tests", "--co")
+
+
+def _criteria_missing_defects(
+    blocks: dict[str, str], plan: BuildPlan, blueprint_dir: Path
+) -> tuple[MalformedAcceptance, ...]:
+    """Return each story Blueprint carrying no criterion when its story has none elsewhere.
+
+    The same rule ``plan verify`` applies at the end of planning, raised here so the artifact
+    repair loop authors the criteria while the batch that owns them can still be re-emitted.
+    ``DATABASE.md`` is not exempt: its generated code is the product its criteria measure.
+    """
+    from drydock.acceptance import parse_programmatic_acceptance_text
+    from drydock.plan_verify import criteria_missing, implements_of
+
+    def count(name: str) -> int | None:
+        text = blocks.get(name)
+        if text is None:
+            text = (blueprint_dir / name).read_text(encoding="utf-8")
+        try:
+            return len(parse_programmatic_acceptance_text(text, source=name))
+        except ValueError:
+            return None  # ``_malformed_acceptance_defects`` reports an unreadable container
+
+    stories = tuple(
+        (block.block_id, implements_of(block))
+        for block in plan.blocks
+        if block.block_type == "story"
+    )
+    # A name neither emitted nor on disk is absent, and ``criteria_missing`` counts it as none.
+    criteria = {
+        name: count(name)
+        for _, implements in stories
+        for name in implements
+        if name and (name in blocks or (blueprint_dir / name).is_file())
+    }
+    return tuple(
+        MalformedAcceptance(check_id=f"story {story_id}", source=name, reason=reason)
+        for story_id, name, reason in criteria_missing(stories, criteria)
+    )
+
+
+def _untested_operation_defects(blocks: dict[str, str]) -> tuple[MalformedAcceptance, ...]:
+    """Each repository operation the emitted ``DATABASE.md``'s criteria never call.
+
+    The same rule ``plan verify`` applies, raised while the database batch can still be
+    re-emitted. A ``DATABASE.md`` with no criterion is reported once, as criteria-missing.
+    """
+    from drydock.acceptance import parse_programmatic_acceptance_text
+    from drydock.plan_verify import untested_operation_reason, untested_operations
+
+    text = blocks.get(DATABASE_BLOCK)
+    if text is None:
+        return ()
+    try:
+        codes = [
+            check.code for check in parse_programmatic_acceptance_text(text, source=DATABASE_BLOCK)
+        ]
+    except ValueError:
+        return ()  # ``_malformed_acceptance_defects`` reports an unreadable container
+    if not codes:
+        return ()
+    return tuple(
+        MalformedAcceptance(
+            check_id=operation, source=DATABASE_BLOCK, reason=untested_operation_reason(operation)
+        )
+        for operation in untested_operations(text, codes)
+    )
+
+
+def _undeclared_operation_defects(blocks: dict[str, str]) -> tuple[MalformedAcceptance, ...]:
+    """Each emitted criterion calling a repository operation ``DATABASE.md`` does not declare.
+
+    The same rule ``plan verify`` applies, raised while the criterion's Blueprint can still be
+    re-emitted: the generated package raises ``UnknownOperation`` for the call on every run.
+    """
+    from drydock.plan_verify import undeclared_operation_calls
+
+    database = blocks.get(DATABASE_BLOCK)
+    if database is None:
+        return ()
+    return tuple(
+        MalformedAcceptance(check_id=check.check_id, source=name, reason="; ".join(reasons))
+        for name in sorted(blocks)
+        if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+        for check in _acceptance_checks(blocks[name], source=name)
+        if (reasons := undeclared_operation_calls(database, check.code))
+    )
 
 
 def _runner_invocation_defects(
@@ -2886,7 +2985,7 @@ def weak_acceptance_decisions(
     *,
     unattended: bool = False,
 ) -> tuple[Decision, ...]:
-    """Record each criterion that proves nothing, for the Commander to settle.
+    """Record each potentially weak status assertion for the Commander to review.
 
     ``severity: material`` and not ``blocking``: these criteria execute, and a plan full of stubs
     is a legitimate early pass. The record exists so the weakness is counted and visible rather
@@ -2902,10 +3001,11 @@ def weak_acceptance_decisions(
             story=None,
             status="recommended" if unattended else "open",
             archived=False,
-            title=f"Acceptance criterion {defect.check_id or 'container'} proves nothing",
+            title=f"Review status assertion in {defect.check_id or 'container'}",
             description=(
                 f"{defect.rendered}\n\n"
-                "A criterion states one expectation. Pin the status the implementation answers "
+                "Review the complete criterion, including later assertions, before changing it. "
+                "Where appropriate, pin the status the implementation answers "
                 "with — a stub that answers is a real contract and a real test — or assert the "
                 "not-found status alone as a deliberate negative probe. A criterion that needs a "
                 "row to exist creates it through the public interface first rather than admitting "
@@ -3621,10 +3721,25 @@ def _compute_schedule(
     specifications, context, stack, rules, and instructions. The preferred threshold guides
     grouping; the configured error threshold is an absolute gate.
     """
-    from drydock.build import resolve_warning_tokens
+    from drydock.paths import get_language_dir
     from drydock.plan_graph import compute_plan
-    from drydock.plan_stack import block_min_savings, block_target_tokens, resolve_stack_set
+    from drydock.plan_stack import (
+        block_limit_tokens,
+        block_min_savings,
+        block_target_tokens,
+        resolve_stack_set,
+    )
 
+    language = technology_stack.declared_language(blueprint_dir.parent)
+    if language:
+        name = f"{language}.md"
+        initializer = next((story.story_id for story in declared if name in story.stack), None)
+        declared = tuple(
+            replace(story, fields={**story.fields, "initializes_language": "yes"})
+            if story.story_id == initializer
+            else story
+            for story in declared
+        )
     resolved = resolve_stack_set(name for story in declared for name in story.stack)
 
     def specification_tokens(name: str) -> int:
@@ -3669,6 +3784,12 @@ def _compute_schedule(
 
     def block_size_fn(stories: Sequence[PlannedStory]) -> int:
         total = compass_tokens
+        if language:
+            full = any(story.fields.get("initializes_language") == "yes" for story in stories)
+            language_file = get_language_dir(language) / (
+                f"{language}.md" if full else f"{language}_compact.md"
+            )
+            total += estimate_tokens(language_file.stat().st_size)
         # Full implementation inputs win over compact context, independent of story order.
         seen_files = {story.implements for story in stories}
         total += sum(specification_tokens(name) for name in seen_files)
@@ -3687,6 +3808,8 @@ def _compute_schedule(
                         total += named_file_tokens(name, key)
             total += estimate_tokens(len(str(story.fields.get("instructions", "")).encode()))
             for name in story.stack:
+                if language and name in {f"{language}.md", f"{language}_compact.md"}:
+                    continue
                 mode = story.stack_mode or "builder"
                 if stack_modes.get(name) == "builder" or mode == "builder":
                     stack_modes[name] = "builder"
@@ -3699,33 +3822,20 @@ def _compute_schedule(
         )
         return total
 
-    def acceptance_count_fn(story: PlannedStory) -> int:
-        """Count the criteria the story's Blueprint owes, from the text about to be written."""
-        from drydock.acceptance import parse_programmatic_acceptance_text
-
-        name = story.implements
-        text = emitted_files.get(name)
-        if text is None:
-            path = blueprint_dir / name
-            if not path.is_file():
-                return 0
-            text = path.read_text(encoding="utf-8")
-        try:
-            return len(parse_programmatic_acceptance_text(text, source=name))
-        except ValueError:
-            # A malformed criterion block is reported by the acceptance gate with a precise
-            # message. Sizing must not raise a second, less useful error on the way there.
-            return 0
-
+    limit_tokens = block_limit_tokens()
     return compute_plan(
         declared,
-        target_tokens=block_target_tokens(),
-        limit_tokens=resolve_warning_tokens(),
+        target_tokens=min(block_target_tokens(), limit_tokens),
+        limit_tokens=limit_tokens,
         min_savings=block_min_savings(),
         size_fn=lambda story: block_size_fn((story,)),
-        acceptance_count_fn=acceptance_count_fn,
         block_size_fn=block_size_fn,
         preserve_existing=preserve_existing,
+        guidance_stacks=frozenset(
+            name
+            for name in {name for story in declared for name in story.stack}
+            if is_guidance(name)
+        ),
     )
 
 
@@ -3805,7 +3915,6 @@ def _validate_plan_output(
     which Drydock verifies, orders, blocks, and serializes into ``MANIFEST.md`` here, and a
     ``MANIFEST.md`` the model wrote directly, which the reuse and Spec Kit prompts still emit.
     """
-    _normalize_database_acceptance(blocks)
     # Branch on which plan artifact the response carries, before anything else reads it.
     carrier = TOPOLOGY_BLOCK if TOPOLOGY_BLOCK in blocks else "MANIFEST.md"
     mode_blocks = {carrier, "PLAN_CREATE_BLOCKED.txt", "PLAN_CREATE_ERROR.txt"} & set(blocks)
@@ -3971,8 +4080,7 @@ def _validate_plan_output(
         f"{defect.rendered} — recorded as a blocking decision; this criterion gates nothing"
         for defect in malformed_acceptance
     ) + tuple(
-        f"{defect.rendered} — recorded as a material decision; this criterion passes against an "
-        "implementation that does nothing"
+        f"{defect.rendered} — recorded as a material decision; review the complete criterion"
         for defect in _weak_acceptance_defects(blocks)
     )
     forbidden_artifacts = sorted(name for name in emitted_specs if name in _NON_BLUEPRINT_ARTIFACTS)
@@ -4013,18 +4121,65 @@ def _validate_plan_output(
             )
         )
 
-    # Two criteria defects that are decidable the moment the Blueprints exist, and repairable by
-    # rewriting the criterion that carries them. Raising here routes both into the artifact
-    # repair loop, which re-emits only the cited specification and re-validates — the criterion
-    # is corrected before the plan is written, rather than emitted, detected, and handed to a
-    # human as a question about a defect Drydock had already located.
-    #
-    # Both were previously reported after the fact: the environment defect as a blocking
-    # decision that ``--override`` waived on every unattended run, and the scope defect not at
-    # all. Prose in the planning contract instructs the model on both, and a 370 KB prompt is
-    # not a gate.
+    # Decidable criterion defects enter the existing artifact repair loop, grouped by kind.
+    # Re-emit the owning Blueprint and validate it before writing the plan; terminal verify
+    # remains the final defence if the repair budget is exhausted.
     kinded_criteria_defects: tuple[tuple[str, MalformedAcceptance], ...] = (
-        tuple(("acceptance-malformed", defect) for defect in malformed_acceptance)
+        tuple(
+            ("ordered-oracle", MalformedAcceptance(check.check_id, name, reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            for reason in ordered_expectation_defects(check, blocks.get(DATABASE_BLOCK, ""))
+        )
+        + tuple(
+            (
+                "undefined-name",
+                MalformedAcceptance(
+                    check.check_id,
+                    name,
+                    f"reads undefined global name(s): {', '.join(missing)}; import or assign each name inside this criterion",
+                ),
+            )
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (missing := unresolved_globals(check.code))
+        )
+        + tuple(
+            ("process-readiness", MalformedAcceptance(check.check_id, name, reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (reason := process_readiness_defect(check.code)) is not None
+        )
+        + tuple(
+            # The parsed intent falls back to the criterion ID, so presence is judged on the
+            # declarations the author wrote. Exhaustion forgives this kind; verify never checks it.
+            (
+                "missing-intent",
+                MalformedAcceptance(
+                    check.check_id,
+                    name,
+                    "declares no nonblank `Intent:` line; add one or two `Intent:` lines stating "
+                    "the behavior this criterion proves and, where useful, why its fixture "
+                    "values exercise it",
+                ),
+            )
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if not check.declares_intent
+        )
+        + tuple(("acceptance-malformed", defect) for defect in malformed_acceptance)
+        + tuple(
+            (kind, MalformedAcceptance(check.check_id, name, reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (probe := selection_probe_reason(check, blueprint_dir=blueprint_dir)) is not None
+            for kind, reason in (probe,)
+        )
         + tuple(
             ("staged-asset-env", defect)
             for defect in _staged_asset_env_defects(blocks, blueprint_dir)
@@ -4033,13 +4188,47 @@ def _validate_plan_output(
             ("runner-invocation", defect)
             for defect in _runner_invocation_defects(blocks, plan, blueprint_dir)
         )
+        + tuple(
+            ("criteria-missing", defect)
+            for defect in _criteria_missing_defects(blocks, plan, blueprint_dir)
+        )
+        + tuple(("operation-untested", defect) for defect in _untested_operation_defects(blocks))
+        + tuple(
+            ("fenced-criteria", MalformedAcceptance(check_id="", source=name, reason=reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            if (reason := fenced_acceptance_defect(blocks[name])) is not None
+        )
+        + tuple(
+            ("uncalled-function", MalformedAcceptance(check.check_id, name, reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (reason := uncalled_function_defect(check.code)) is not None
+        )
+        + tuple(
+            ("operation-undeclared", defect) for defect in _undeclared_operation_defects(blocks)
+        )
+        + tuple(
+            (kind, MalformedAcceptance(check_id=check.check_id, source=name, reason=reason))
+            for name in sorted(blocks)
+            if name not in _RESERVED_BLOCKS and name.lower().endswith(".md")
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (
+                defect := go_cli_defect(
+                    check.code, go=any(Path(name).name == "go.md" for name in selected_rigging)
+                )
+            )
+            is not None
+            for kind, reason in (defect,)
+        )
         if enforce_criteria
         else ()
     )
     if kinded_criteria_defects:
         raise CriteriaDefect(
             _with_execution_evidence(
-                "Plan generation failed: an acceptance criterion cannot pass as written.\n  "
+                "Plan generation failed: an acceptance criterion violates the authoring contract.\n  "
                 + "\n  ".join(defect.rendered for _, defect in kinded_criteria_defects)
                 + "\n  No Blueprint or Manifest artifacts were written.",
                 result,
@@ -4393,12 +4582,13 @@ def _record_plan_error(
     execution_id: str | None,
     log_dir: Path | None,
     recovery: str,
+    phase: str = "post-output validation",
 ) -> RecordedError:
-    """Persist one post-output plan failure and refresh its QuarterDeck projection."""
+    """Persist one plan failure and refresh its QuarterDeck projection."""
     record = write_error_record(
         target_dir,
         command="plan",
-        phase="post-output validation",
+        phase=phase,
         classification=classification,
         detail=detail,
         execution_id=execution_id,
@@ -4409,6 +4599,30 @@ def _record_plan_error(
 
     refresh_commanders_chair(target_dir)
     return RecordedError(record)
+
+
+def _record_plan_import_error(
+    target_dir: Path,
+    *,
+    target: str,
+    exc: ImportError,
+    log_dir: Path | None,
+    execution_id: str | None = None,
+    phase: str = "post-output validation",
+) -> RecordedError:
+    return _record_plan_error(
+        target_dir,
+        classification="internal planning import failed",
+        detail=f"{type(exc).__name__}: {exc}",
+        execution_id=execution_id,
+        log_dir=log_dir,
+        phase=phase,
+        recovery=(
+            "Repair or finish updating the Drydock installation and verify its planner imports. "
+            "Use a consistent checkout without source edits during execution, then start a "
+            f"fresh process: drydock plan {target}"
+        ),
+    )
 
 
 def _conflict_challenge_assembly(
@@ -4536,21 +4750,46 @@ def _carries_no_artifact(text: str) -> bool:
 _PROSE_REPLY_QUOTE_LIMIT = 4000
 
 
+def _stage_one_envelope_defect(text: str, result: CompletedRun) -> str:
+    """Name unresolved envelope damage without changing the rejected response."""
+    pairing = pair_artifact_delimiters(text)
+    defects = [f"{name}: missing closing artifact marker" for name in pairing.unclosed]
+    defects.extend(
+        f"{name}: closing marker has no opening artifact" for name in pairing.orphan_closes
+    )
+    defects.extend(
+        f"{name}: artifact closed before its body ended" for name in pairing.premature_closes
+    )
+    if not defects:
+        return ""
+    # Preserve existing deterministic recovery of legacy named delimiters. Invariant
+    # envelopes must close explicitly; a new opener never supplies the missing close.
+    if not any(_INVARIANT_OPEN_LINE_RE.match(line.strip()) for line in text.splitlines()):
+        try:
+            _parse_strict_blocks(text, result)
+        except SpecificationError:
+            pass
+        else:
+            return ""
+    return "\n".join(defects)
+
+
 def _artifact_retry_assembly(
     prompt_assembly: PromptAssembly,
     *,
     reply: str,
     unattended: bool,
     resumed: bool,
+    defect: str = "",
 ) -> PromptAssembly:
-    """Ask once more for the Stage 1 artifacts after a reply that carried none.
+    """Ask once more for Stage 1 after a prose-only or malformed-envelope reply.
 
     A resumed Claude session already holds the planning context, so it receives the instruction
     alone. Every other provider receives the unchanged original context with the instruction
     appended, which keeps the prefix cacheable.
     """
     quoted = reply.strip()
-    if len(quoted) > _PROSE_REPLY_QUOTE_LIMIT:
+    if not defect and len(quoted) > _PROSE_REPLY_QUOTE_LIMIT:
         quoted = quoted[:_PROSE_REPLY_QUOTE_LIMIT] + " …"
     policy = (
         "No Commander is available, and no prose reply reaches a person."
@@ -4560,13 +4799,33 @@ def _artifact_retry_assembly(
     lines = [
         "# Plan Stage 1 Retry",
         "",
-        "Your previous reply contained no artifact blocks, so Drydock wrote nothing.",
+        (
+            "Your previous reply had malformed artifact envelopes, so Drydock wrote nothing."
+            if defect
+            else "Your previous reply contained no artifact blocks, so Drydock wrote nothing."
+        ),
         policy,
         "Do not ask questions or restate concerns. Resolve each point you raised from the",
         "imported sources, Compass, Technology Stack, and Foundation Contracts; choose the",
         "narrowest reading consistent with them; record each material choice in",
         "DECISIONS.json with its system_choice.",
         "Reply now with only the artifact blocks the Agent Task requires, in its delimiter form.",
+        *(
+            [
+                "Use the previous reply below as the working draft, not as a new planning task.",
+                "Do not restart planning from scratch: retain valid content and extend or revise incomplete or incorrect content",
+                "as needed to satisfy the original task and the reported defects. Preserve existing",
+                "story IDs, relationships, and decisions unless correcting them is necessary.",
+                "Do not merely append closing markers: review and complete each artifact's body.",
+                "Return both complete updated artifacts as a complete replacement: TOPOLOGY.md first,",
+                "then DECISIONS.json. Do not return only additions, a patch, or a continuation fragment.",
+                *emission_contract_lines((TOPOLOGY_BLOCK, DECISIONS_BLOCK)),
+                "Correct these exact boundary defects:",
+                defect,
+            ]
+            if defect
+            else []
+        ),
         "",
         "Your previous reply:",
         "",
@@ -4689,6 +4948,7 @@ def _repair_declaration(
             "llm": llm_provider,
             "model": model,
             "command_name": "plan",
+            "output_format": "artifacts",
             "sub_command": "declaration repair",
             "parameters": {
                 "target": target,
@@ -4885,9 +5145,19 @@ def _artifact_repair_assembly(
         "Drydock accepted the Plan response shape but rejected the emitted Blueprint artifact(s)",
         "below. Repair only the deterministic defect. Preserve all unrelated content, contracts,",
         "headings, decisions, and acceptance assertions byte-for-byte where possible.",
-        "Do not remove or weaken a valid assertion while adding a missing one. Every artifact with",
-        "a programmatic surface retains at least two concrete Python acceptance assertions. Every",
+        "Preserve valid assertions and the required behavior coverage. Keep a supplied-suite gate",
+        "as a suite gate; never add vacuous assertions to satisfy a count. Every",
         "DECISIONS.json is the sole decision disclosure surface; do not emit Markdown question sections.",
+        "Each criterion is an isolated script: import or assign every name inside that criterion,",
+        "including Decimal and rounding constants. Declare every external import and transport",
+        "inside its AC block. Preserve published text without converting it into an arithmetic oracle.",
+        "Derive expected row order from fixture data and the declared sort keys, including ties.",
+        "Server-start criteria use bounded endpoint/port readiness probes and retain diagnostics.",
+        "For a selection-probe defect, preserve the product, corpus path, selected scope and",
+        "assertions. Author runner arguments as string literals or literal string bindings;",
+        'canonical os.path.abspath("literal-path") with import os is also supported. Avoid',
+        "getcwd f-strings, dynamic imports and runtime argument construction. Use only listing",
+        "flags and count formats the supplied runner implements; never remove the probe.",
         "",
         *emission_contract_lines(names),
         "",
@@ -4933,6 +5203,21 @@ def _artifact_repair_assembly(
             f"Original {name}, in the same form your reply must use:",
             wrap_artifact(name, blocks[name]),
         ])
+    if target_dir is not None:
+        blueprint_dir = target_dir / "blueprint"
+        runners = {
+            recognized[0]
+            for name in names
+            for check in _acceptance_checks(blocks[name], source=name)
+            if (recognized := selector_recognition(check.code, blueprint_dir)) is not None
+        }
+        for relative in sorted(runners):
+            path = blueprint_dir / relative
+            lines.extend([
+                "",
+                f"Read-only runner contract: {relative}",
+                fenced_body(path.read_text(encoding="utf-8"), language="python"),
+            ])
     return PromptAssembly(parts=(lines_part("Plan artifact repair", lines, kind="repair"),))
 
 
@@ -5008,10 +5293,11 @@ def _read_repair_blocks(result: object) -> tuple[dict[str, str], str]:
 def _unpaired_artifact_names(text: str, blocks: Mapping[str, str]) -> frozenset[str]:
     """Artifacts whose delimiters prove the response was cut, by name.
 
-    Two structural signatures, both of which survive parsing. A block with no matching
+    Three structural signatures, all of which survive parsing. A block with no matching
     ``=== END ===`` is the tail the budget cut off — :func:`_parse_strict_blocks_by_line` records
     it anyway, so it is *present but incomplete*. A block whose body holds another artifact header
-    is a cut that the model then restarted, absorbing the truncated attempt.
+    is a cut that the model then restarted, absorbing the truncated attempt. A block followed by
+    content and a second close with nothing open was closed early, and its body lost that tail.
 
     Named rather than described, because the continuation loop has to drop exactly these and ask
     for them again. :func:`_artifact_delimiter_defects` renders the same two facts as prose for a
@@ -5021,52 +5307,162 @@ def _unpaired_artifact_names(text: str, blocks: Mapping[str, str]) -> frozenset[
     ``=== END <name> ===`` lines cannot see the invariant ``=== END ARTIFACT ===`` close, which
     named every artifact of an undamaged response damaged and emptied the accumulator the
     continuation loop indexes.
+
+    A block the text never opened is not judged: the text cannot have cut it. Drydock seeds
+    ``DATABASE.md`` into the Stage 1 blocks without the model emitting it, and judging that seed
+    against the Stage 1 response discarded it before the first Blueprint batch.
     """
-    closed = Counter(pair_artifact_delimiters(text).closed)
-    unpaired = {name for name in blocks if closed[name] != 1}
+    pairing = pair_artifact_delimiters(text)
+    closed = Counter(pairing.closed)
+    opened = frozenset(pairing.opened)
+    unpaired = {
+        name for name in blocks if name in opened and (not closed[name] or name in pairing.unclosed)
+    }
+    unpaired |= {name for name in pairing.premature_closes if name in blocks}
     unpaired |= {name for name, body in blocks.items() if _embedded_artifact_headers(body)}
     return frozenset(unpaired)
 
 
-def _blueprint_tranche(score: PlanScore) -> tuple[str, ...]:
-    """The exact Stage 2 filenames the next model call is authorized to emit."""
-    return tuple(item.filename for item in score.missing[:_PLAN_BLUEPRINT_BATCH_SIZE])
+def _blueprint_tranche(score: PlanScore, size: int = _PLAN_BLUEPRINT_BATCH_SIZE) -> tuple[str, ...]:
+    """The exact Stage 2 filenames the next model call is authorized to emit.
+
+    Freeze the database before authoring any Feature, regardless of topology text order.
+    """
+    if any(item.filename == DATABASE_BLOCK for item in score.missing):
+        return (DATABASE_BLOCK,)
+    return tuple(item.filename for item in score.missing[:size])
 
 
-def _render_ledger(score: PlanScore) -> str:
-    """Render one bounded Stage 2 work queue, never the complete remaining topology."""
-    tranche = frozenset(_blueprint_tranche(score))
-    frozen = sorted(name for name in score.accepted if name != DATABASE_BLOCK)
+def _render_ledger(
+    score: PlanScore,
+    *,
+    rejected: Sequence[ArtifactDefect] = (),
+    previous: str = "",
+    prior_type: str = "",
+    prior_details: Sequence[str] = (),
+    size: int = _PLAN_BLUEPRINT_BATCH_SIZE,
+    stories: Sequence[PlannedStory] = (),
+) -> str:
+    """Render one bounded Stage 2 work queue, never the complete remaining topology.
+
+    ``rejected`` names artifacts a batch emitted and Drydock refused before they reached the
+    accumulator, so the score never saw them; they are listed as defective with their reason.
+    ``previous`` is why the last batch was refused whole. Without it a retry is byte-identical to
+    the call that failed and draws the same answer (LayersTesting ``20261021.173113``).
+    ``prior_type`` and ``prior_details`` carry the last batch's error in a fixed shape: its
+    reported blocks with Drydock's check on each, or the prose it sent instead of artifacts.
+    ``size`` bounds the Current batch independently of model refusals.
+    """
+    tranche = frozenset(_blueprint_tranche(score, size))
+    frozen = sorted(score.accepted)
     lines = [f"Accepted ({len(frozen)}) — already held, do not re-emit:"]
     lines.extend(f"  {name}" for name in frozen)
     if not frozen:
         lines.append("  (none)")
-    if DATABASE_BLOCK in score.accepted:
-        lines.append("")
-        lines.append(
-            f"Open ({DATABASE_BLOCK}) — the persistence declaration is cumulative. Emit it in "
-            "this batch only when a Blueprint in this batch needs storage the declaration does "
-            "not yet hold, and then emit only the additions: the new `## `table_name`` sections, "
-            "the new rows for a table already declared, and the new `## Access Patterns` entries. "
-            "Never restate a table, column, or operation already held — Drydock appends what you "
-            "emit and keeps everything already declared."
-        )
     lines.append("")
     lines.append(f"Current batch ({len(tranche)}) — emit exactly these, in this order:")
     lines.extend(f"  {item.rendered()}" for item in score.missing if item.filename in tranche)
     if not tranche:
         lines.append("  (none)")
+    # Repeat only this batch's frozen obligations at the recency anchor. A broad corpus
+    # selector must not silently override the earlier topology's deferred coverage rules.
+    current_ids = {item.story_id for item in score.missing if item.filename in tranche}
+    current_stories = [story for story in stories if story.story_id in current_ids]
+    if current_stories:
+        lines.extend(["", "Current batch obligations — preserve in behavior and acceptance:"])
+        for story in current_stories:
+            lines.append(f"  {story.story_id} -> {story.implements}")
+            for key, values in (
+                ("depends", story.depends),
+                ("provides", story.provides),
+                ("consumes", story.consumes),
+            ):
+                if values:
+                    lines.append(f"    {key}: {', '.join(values)}")
+            if instructions := story.fields.get("instructions", "").strip():
+                lines.append("    instructions:")
+                lines.extend(f"      {line}" for line in instructions.splitlines())
+    if DATABASE_BLOCK in tranche:
+        # Built in one step and then frozen. A cumulative declaration left outside the Current
+        # batch read as forbidden under "nothing else", so no batch added the update and delete
+        # operations its Features needed (LayersTesting ``20261021.231950``).
+        lines.append(
+            f"  {DATABASE_BLOCK} is authored once, complete, and then frozen. Declare every table "
+            "and one access pattern for each repository operation any story in the frozen "
+            "topology needs — every get, list, create, update, and delete. Later batches cite "
+            "it and cannot add to it."
+        )
     deferred = len(score.missing) - len(tranche)
     lines.append("")
     lines.append(
         f"Deferred ({deferred}) — Drydock will provide later batches; do not emit them now."
     )
-    invalid = tuple(item for item in score.invalid if item.filename in tranche)
+    invalid = tuple(item for item in (*score.invalid, *rejected) if item.filename in tranche)
     if invalid:
         lines.append("")
         lines.append(f"Defective ({len(invalid)}) — emit these again, in full, corrected:")
         lines.extend(f"  {item.rendered()}" for item in invalid)
+        if any(item.filename == DATABASE_BLOCK for item in rejected):
+            lines.append(
+                f"  Your rejected {DATABASE_BLOCK} is attached. Correct each defect above in that "
+                "draft and emit it in full; change nothing the defects do not name."
+            )
+    if previous or prior_type:
+        lines.append("")
+        if previous:
+            lines.append(f"Previous attempt rejected — {previous}")
+        if prior_type:
+            lines.append(f"Prior run error type: {prior_type}")
+            lines.append("Prior run error details:")
+            lines.extend(f"  {line}" for line in prior_details)
+        lines.append(
+            "  Nobody answers questions during planning and you have no tools. Do not ask or "
+            "offer options. Resolve each refuted point as Drydock states it, record each open "
+            "point under the affected Blueprint's `## Questions`, report a Blueprint you "
+            f"genuinely cannot author in `{BLOCKED_BLOCK}`, and emit the rest of the Current batch."
+        )
+    if prior_type == "unstructured-refusal":
+        lines.extend([
+            "",
+            "## Instruction-failure correction",
+            "The preceding response did not perform the assigned authoring task. "
+            "Author the Current batch using the supplied source and language contracts.",
+            "Prior execution or inspection of the future application is not a planning "
+            "prerequisite. Supplied helper contracts establish their staging and invocation; "
+            "do not request confirmation of facts already supplied.",
+            "Emit the complete artifacts now. Report only an actual source conflict or "
+            f"missing product requirement through `{BLOCKED_BLOCK}`, citing its source. "
+            "Do not substitute a promise, explanation, or request for permission.",
+        ])
     return "\n".join(lines)
+
+
+def _rejection_lines(rejection: str) -> tuple[str, ...]:
+    """Split a joined rejection into one line per defect, each starting at its file name.
+
+    A detail is capped on line boundaries, so one joined line longer than the cap is dropped whole.
+    """
+    return tuple(
+        part for part in re.split(r"; (?=[\w.-]+\.(?:md|json|txt): )", rejection.strip()) if part
+    )
+
+
+def _refused_batch(reason: str, stalled: int, attempts: int) -> str:
+    """Batch Result for a refused batch: a retry follows unless this refusal ends the allowance.
+
+    ``stalled`` counts the consecutive refusals before this one. An operator reads a bare
+    "Rejected" as fatal, so the line names what happens next (FxRates ``20261024.145257``).
+    """
+    remaining = attempts - stalled - 1
+    if remaining > 0:
+        return f"Retrying ({remaining} left): {reason}"
+    return f"Retries exhausted: {reason}"
+
+
+def _response_excerpt(text: str, limit: int = 240) -> str:
+    """One line from the start of a response, for a refusal the console would otherwise hide."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 
 
 def _continuation_assembly(
@@ -5076,11 +5472,16 @@ def _continuation_assembly(
     decisions: str,
     ledger: str,
     database: str | None = None,
+    database_seed: str | None = None,
+    database_draft: str | None = None,
 ) -> PromptAssembly:
     """Give one Stage 2 batch the frozen plan and its current bounded work queue.
 
     The original prefix stays byte-identical for provider caching. Previous batch responses are
-    excluded; DATABASE.md is the one cumulative artifact, so its accepted state is explicit.
+    excluded, except a rejected ``DATABASE.md``. Once ``DATABASE.md`` is accepted, later batches
+    cite it from its compact form; the batch that authors it gets the seed, and a retry gets its
+    rejected draft, which already holds the seed, so it corrects the named defects instead of
+    re-authoring and trading one contract fault for another (FxRates ``20261024.140521``).
     """
     body = load_prompt("plan_continue").body.strip()
     frozen = lines_part(
@@ -5106,16 +5507,29 @@ def _continuation_assembly(
         [body, "", "## Ledger", "", ledger],
         kind="continuation",
     )
-    database_parts = (
-        contextual_markdown_parts(
-            DATABASE_BLOCK,
-            database,
-            filename=DATABASE_BLOCK,
-            role="accepted cumulative persistence declaration",
+    if database and database.strip():
+        database_parts = contextual_markdown_parts(
+            DATABASE_COMPACT_BLOCK,
+            compact_declaration(database),
+            filename=DATABASE_COMPACT_BLOCK,
+            role="frozen persistence declaration; cite its access patterns",
         )
-        if database and database.strip()
-        else ()
-    )
+    elif database_draft and database_draft.strip():
+        database_parts = contextual_markdown_parts(
+            DATABASE_BLOCK,
+            database_draft,
+            filename=DATABASE_BLOCK,
+            role="your rejected draft; correct each Defective entry and keep the rest",
+        )
+    elif database_seed and database_seed.strip():
+        database_parts = contextual_markdown_parts(
+            DATABASE_BLOCK,
+            database_seed,
+            filename=DATABASE_BLOCK,
+            role="Drydock seed; keep every table it declares",
+        )
+    else:
+        database_parts = ()
     return PromptAssembly(parts=(*prompt_assembly.parts, frozen, *database_parts, instruction))
 
 
@@ -5127,12 +5541,35 @@ class _Continuation:
     score: PlanScore
     execution_ids: tuple[str, ...]
     passes: int
+    blocked: tuple[BlockedBlueprint, ...] = ()
+    last_rejection: str = ""
+
+
+def _blocked_reporter(
+    on_text: Callable[[str], None] | None, entries: Sequence[BlockedBlueprint]
+) -> None:
+    """Print each reported block and Drydock's finding through the always-shown score channel."""
+    if on_text is None:
+        return
+    for entry in entries:
+        verdict = "stands" if entry.stands else f"refuted — {entry.refutation}"
+        on_text(
+            f"[plan-score][plan] blocked: {entry.blueprint or '(none)'} · "
+            f"{entry.error_type or '(no type)'} · cited {entry.cited or '(nothing)'} · {verdict}\n"
+        )
+
+
+def _blocked_rejection(entries: Sequence[BlockedBlueprint]) -> tuple[str, tuple[str, ...]]:
+    """The ``Prior run error type`` and ``details`` lines a batch's blocks give the next batch."""
+    types = list(dict.fromkeys(entry.error_type or "blocked" for entry in entries))
+    details = tuple(line for entry in entries for line in entry.rendered())
+    return ", ".join(types), details
 
 
 def _seed_database_blueprint(
     blocks: dict[str, str], *, declared: Sequence[PlannedStory], blueprint_dir: Path
 ) -> None:
-    """Open the cumulative persistence declaration before the first Blueprint batch runs.
+    """Seed the persistence declaration that its own Stage 2 batch authors.
 
     The seed is the Rigging template plus whatever the imported source specification already
     declared. Carrying those tables across deterministically is the point: a model asked to render
@@ -5172,6 +5609,7 @@ def _continue_short_plan(
     attempts: int,
     initial_execution_id: str | None,
     claude_session: ClaudePromptSession | None = None,
+    unattended: bool = False,
 ) -> _Continuation:
     """Resume a response that stopped short of its own declaration.
 
@@ -5185,6 +5623,13 @@ def _continue_short_plan(
     damaged = _unpaired_artifact_names(blocks_text, blocks)
     accumulated = {name: body for name, body in blocks.items() if name not in damaged}
     current = tuple(declared)
+    # The seed is the starting point of the batch that authors DATABASE.md, not an accepted
+    # declaration: held as accepted, it was never named in a Current batch.
+    database_seed = (
+        accumulated.pop(DATABASE_BLOCK, "")
+        if any(story.implements.strip() == DATABASE_BLOCK for story in current)
+        else ""
+    )
     score = score_plan(current, accumulated)
     if on_text is not None:
         on_text(
@@ -5194,6 +5639,12 @@ def _continue_short_plan(
     execution_ids = [initial_execution_id or ""]
     passes = 0
     stalled_passes = 0
+    previous_rejection = ""
+    prior_type = ""
+    prior_details: tuple[str, ...] = ()
+    last_blocked: tuple[BlockedBlueprint, ...] = ()
+    database_rejected: tuple[ArtifactDefect, ...] = ()
+    database_draft = ""
 
     # One successful artifact per call is the slowest legitimate forward motion.  The additional
     # retry allowance bounds malformed/no-progress calls without capping a large valid topology at
@@ -5203,18 +5654,29 @@ def _continue_short_plan(
         passes += 1
         if on_text is not None:
             on_text(f"[plan] continuation pass {passes}/{attempts} · {score.progress_line()}\n")
-        ledger = _render_ledger(score)
+        tranche = frozenset(_blueprint_tranche(score))
+        ledger = _render_ledger(
+            score,
+            rejected=database_rejected,
+            previous=previous_rejection,
+            prior_type=prior_type,
+            prior_details=prior_details,
+            stories=current,
+        )
         assembly = _continuation_assembly(
             prompt_assembly,
             topology=accumulated[TOPOLOGY_BLOCK],
             decisions=accumulated.get(DECISIONS_BLOCK, "[]"),
             ledger=ledger,
             database=accumulated.get(DATABASE_BLOCK),
+            database_seed=database_seed if DATABASE_BLOCK in tranche else None,
+            database_draft=database_draft if DATABASE_BLOCK in tranche else None,
         )
         runner_kwargs: dict[str, object] = {
             "llm": llm_provider,
             "model": model,
             "command_name": "plan",
+            "output_format": "artifacts",
             "sub_command": f"blueprint batch {passes}",
             "parameters": {
                 "target": target,
@@ -5236,32 +5698,83 @@ def _continue_short_plan(
                 runner(assembly.rendered_text, target_dir, **runner_kwargs),
             )
         except Exception:
+            if (stop := fatal_stop()) is not None:
+                _raise_llm_failure("plan", stop.message, stop.execution_id)
             break
         execution_ids.append(getattr(result, "execution_id", "") or "")
+        if (stop := fatal_stop()) is not None:
+            _raise_llm_failure("plan", stop.message, stop.execution_id)
         if not result.ok or not result.text.strip():
             if on_text is not None:
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result="Rejected: empty or failed model response",
+                        result="Failed: empty or failed model response",
                     )
                 )
             break
 
         try:
             pass_blocks = _parse_strict_blocks(
-                result.text, result, on_defect=_defect_reporter(on_text)
+                result.text,
+                result,
+                on_defect=_defect_reporter(on_text),
+                on_stray=stray_reporter(on_text, "plan"),
             )
         except OutsideArtifactTextError as exc:
             pass_blocks = exc.blocks
-        except SpecificationError:
+        except SpecificationError as exc:
             if on_text is not None:
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result="Rejected: malformed artifact response",
+                        result=_refused_batch(
+                            "malformed artifact response", stalled_passes, attempts
+                        ),
+                    )
+                )
+            previous_rejection = str(exc)
+            prior_type, prior_details = "", ()
+            last_blocked = ()
+            stalled_passes += 1
+            if stalled_passes >= attempts:
+                break
+            continue
+
+        # A Blueprint the batch could not author is reported, checked against this batch's own
+        # context, and fed to the retry with Drydock's finding. A refuted claim is answered, so
+        # the retry differs from the call that failed (LayersTesting ``20261022.121722``).
+        blocked_body = pass_blocks.pop(BLOCKED_BLOCK, None)
+        blocked: tuple[BlockedBlueprint, ...] = ()
+        if blocked_body is not None:
+            blocked = check_blocked(
+                parse_blocked(blocked_body),
+                present=context_inputs(assembly),
+                accepted=score.accepted,
+                tranche=tranche,
+                unattended=unattended,
+            ) or (
+                BlockedBlueprint(
+                    "", "", "", refutation=f"`{BLOCKED_BLOCK}` held no `Blueprint:` entry."
+                ),
+            )
+            _blocked_reporter(on_text, blocked)
+        last_blocked = tuple(entry for entry in blocked if entry.stands)
+        prior_type, prior_details = _blocked_rejection(blocked) if blocked else ("", ())
+        if blocked and not pass_blocks:
+            previous_rejection = (
+                f"the response blocked {len(blocked)} Current batch Blueprint(s) and authored none"
+            )
+            if on_text is not None:
+                on_text(
+                    "[plan-score]"
+                    + score.progress_block(
+                        stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
+                        result=_refused_batch(
+                            f"{len(blocked)} Blueprint(s) blocked", stalled_passes, attempts
+                        ),
                     )
                 )
             stalled_passes += 1
@@ -5269,12 +5782,36 @@ def _continue_short_plan(
                 break
             continue
         if not pass_blocks:
+            excerpt = _response_excerpt(result.text)
+            previous_rejection = (
+                "the response held no artifact blocks; the Current batch is unchanged. "
+                f"Instruction failure {stalled_passes + 1} of {attempts}: "
+                f"{_response_excerpt(result.text, 600)}"
+            )
+            prior_type = "unstructured-refusal"
+            prior_details = (
+                f"Instruction failure {stalled_passes + 1} of {attempts}; "
+                f"execution {getattr(result, 'execution_id', '') or '(not recorded)'}.",
+                f'Your prose reply: "{_response_excerpt(result.text, 600)}"',
+                "Drydock reads only artifact blocks; prose reaches no one. Report a Blueprint "
+                f"you cannot author in `{BLOCKED_BLOCK}` with its error type, cited input, and "
+                "details.",
+            )
             if on_text is not None:
+                # Routed through the always-printed score channel: the console hides other
+                # ``[plan]`` notices without --debug, and this one is why the plan stalls.
+                on_text(f'[plan-score][plan] response without artifacts: "{excerpt}"\n')
+                if artifact := getattr(getattr(result, "artifacts", None), "output_file", None):
+                    on_text(f"[plan-score][plan] rejected response: {artifact}\n")
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result="Rejected: no Blueprint artifacts",
+                        result=_refused_batch(
+                            f"instruction failure {stalled_passes + 1}/{attempts}: no Blueprint artifacts",
+                            stalled_passes,
+                            attempts,
+                        ),
                     )
                 )
             stalled_passes += 1
@@ -5286,14 +5823,22 @@ def _continue_short_plan(
         # allowed near the accumulator. The merged set spans several responses and can no longer
         # be checked as one text, so this is the only point at which that check is possible.
         pass_damaged = _unpaired_artifact_names(result.text, pass_blocks)
+        damage_details = tuple(
+            f"{name}: incomplete or nested artifact envelope; emit one complete body ending "
+            f"with `{ARTIFACT_CLOSE_TOKEN}` on its own line"
+            for name in sorted(pass_damaged)
+        )
+        if damage_details and on_text is not None:
+            for detail in damage_details:
+                on_text(f"[plan-score][plan] artifact rejected — {detail}\n")
 
-        tranche = frozenset(_blueprint_tranche(score))
         accepted_now = frozenset(score.accepted)
         declared_names = frozenset(item.filename for item in score.declared)
         # The pass is merged into a copy and adopted only whole, so a rejected pass leaves
         # nothing behind — including artifacts it emitted before the one that rejected it.
         candidate = dict(accumulated)
         rejection = ""
+        database_defects: tuple[str, ...] = ()
         for name, body in pass_blocks.items():
             if name in {TOPOLOGY_BLOCK, DECISIONS_BLOCK}:
                 # Stage 1 artifacts are frozen. A byte-identical repeat is tolerated for provider
@@ -5301,16 +5846,6 @@ def _continue_short_plan(
                 if accumulated.get(name) != body:
                     rejection = f"{name} is frozen and this pass revised it"
                     break
-                continue
-            if name == DATABASE_BLOCK and name in declared_names:
-                # The persistence declaration is the one cumulative Blueprint. A Feature authored
-                # in a later batch may need a table, or a column on one declared batches ago, so
-                # this file is never frozen. The pass contributes additions and Drydock appends
-                # them: what is already declared cannot be retyped, reordered, or paraphrased away.
-                if name in pass_damaged:
-                    continue
-                held = candidate.get(name, "")
-                candidate[name] = merge_schema(held, body) if held.strip() else body
                 continue
             if name in accepted_now:
                 # An accepted artifact is frozen. A byte-identical repeat costs nothing; a
@@ -5328,21 +5863,54 @@ def _continue_short_plan(
                 break
             if name in pass_damaged:
                 continue
+            if name == DATABASE_BLOCK:
+                # Preserve source schema contracts before freezing the database.
+                draft = body
+                try:
+                    merged = merge_seeded_schema(body, database_seed)
+                    draft = merged
+                    database_defects = database_contract_defects(merged)
+                except SpecificationError as exc:
+                    # The merge stops at its first schema fault; the draft's other faults are
+                    # reported with it, or each retry learns one (FxRates ``20261024.143213``).
+                    database_defects = (
+                        str(exc),
+                        *(item for item in database_contract_defects(body) if item != str(exc)),
+                    )
+                if database_defects:
+                    rejection = f"{name} does not parse: " + "; ".join(database_defects)
+                    database_draft = draft
+                    break
+                candidate[name] = merged
+                continue
             candidate[name] = body
         if rejection:
+            if database_defects:
+                database_story = next(
+                    (item.story_id for item in score.declared if item.filename == DATABASE_BLOCK),
+                    "",
+                )
+                database_rejected = tuple(
+                    ArtifactDefect(database_story, DATABASE_BLOCK, defect)
+                    for defect in database_defects
+                )
             if on_text is not None:
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result=f"Rejected: {rejection}",
+                        result=_refused_batch(rejection, stalled_passes, attempts),
                     )
                 )
+            previous_rejection = rejection
             stalled_passes += 1
             if stalled_passes >= attempts:
                 break
             continue
         accumulated = candidate
+        if DATABASE_BLOCK in pass_blocks and DATABASE_BLOCK not in pass_damaged:
+            database_rejected = ()
+            database_draft = ""
 
         advanced = score_plan(current, accumulated)
         if not advanced.improved_on(score):
@@ -5352,9 +5920,14 @@ def _continue_short_plan(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result="No complete Blueprint accepted",
+                        result=_refused_batch(
+                            "no complete Blueprint accepted", stalled_passes, attempts
+                        ),
                     )
                 )
+            previous_rejection = "; ".join(damage_details) or (
+                "the response completed no Current batch Blueprint"
+            )
             stalled_passes += 1
             if stalled_passes >= attempts:
                 break
@@ -5370,12 +5943,15 @@ def _continue_short_plan(
                 )
             )
         stalled_passes = 0
+        previous_rejection = "; ".join(damage_details)
 
     return _Continuation(
         blocks=accumulated,
         score=score,
         execution_ids=tuple(item for item in execution_ids if item),
         passes=passes,
+        blocked=() if score.is_complete else last_blocked,
+        last_rejection=previous_rejection,
     )
 
 
@@ -5528,6 +6104,14 @@ def _approve_outside_text_candidate(
         validated_plan, validated_warnings = _validate_plan_output(
             exc.blocks, blueprint_dir, result, source_text=result.text, project=target
         )
+    except ImportError as validation_exc:
+        raise _record_plan_import_error(
+            target_dir,
+            target=target,
+            exc=validation_exc,
+            log_dir=log_dir,
+            execution_id=execution_id,
+        ) from validation_exc
     except Exception as validation_exc:
         raise _record_plan_error(
             target_dir,
@@ -5685,29 +6269,32 @@ def create_plan(
         )
     source_roles = parse_source_roles(analysis_text)
 
-    blockers_path = target_dir / "BLOCKERS.md"
-    if blockers_path.is_file():
+    from drydock.blockers import read_blockers
+
+    waivers: list[WaivedGate] = []
+    blockers = read_blockers(target_dir)
+    # ``--override`` waives an analysis decision, never an environmental blocker.
+    waivable = (
+        blockers is not None and blockers.owner_verb == "analyze" and not blockers.environmental()
+    )
+    if blockers is not None and not (override and waivable):
         raise SpecificationError(
             "BLOCKERS.md is present — planning is blocked. Answer the blockers and re-run "
             f"`drydock analyze {target}` before `drydock plan {target}`."
         )
     quality_match = _QUALITY_RE.search(analysis_text)
-    if quality_match and quality_match.group(1).lower() == "blocked":
+    analysis_blocked = bool(quality_match and quality_match.group(1).lower() == "blocked")
+    if analysis_blocked and blockers is None:
+        # ``Quality: Blocked`` is waived only with the analysis decisions it reports.
         raise SpecificationError(
             "ANALYSIS.md quality is Blocked — resolve blockers and re-run analyze before planning."
         )
-    unsupported_persistence = technology_stack.unsupported_persistence(target_dir)
-    if unsupported_persistence:
-        raise SpecificationError(
-            f"This Target declares {unsupported_persistence} and a DATABASE.md, and Drydock ships "
-            f"no persistence adapter for {unsupported_persistence}. Build generates the "
-            "persistence package from the declaration, so a Target declares storage only in a "
-            f"language it can be generated for: {', '.join(technology_stack.PERSISTENCE_LANGUAGES)}"
-            ". Add a library to Rigging/languages/<language>/persistence/, or remove DATABASE.md."
+    if blockers is not None:
+        waivers.extend(
+            WaivedGate(kind=ANALYSIS_BLOCKER, subject=f"{item.blocker_id}: {item.title}")
+            for item in blockers.decisions()
         )
-    # TECHNOLOGY_STACK.md otherwise never gates planning. An absent or empty stack file means the
-    # stack is undecided, which plan resolves from the sources — it is not a Commander decision to await.
-    waivers: list[WaivedGate] = []
+    technology_stack.require_approved(target_dir)
     required_decisions = _required_plan_decisions(target_dir)
     if required_decisions and not override:
         raise SpecificationError(
@@ -5718,6 +6305,17 @@ def create_plan(
     # progress callback deliberately suppresses raw plan chatter, and a bypassed gate must never
     # depend on --debug to be seen.
     waivers.extend(WaivedGate(kind=PLAN_DECISION, subject=label) for label in required_decisions)
+
+    # Resolve validation and its transitive imports before any model call or plan rewrite.
+    # Loading it only after authoring can combine a cached dependency with edited source.
+    try:
+        from drydock.plan_verify import recovery_commands
+        from drydock.plan_verify import render as render_verify
+        from drydock.plan_verify import verify as verify_plan
+    except ImportError as exc:
+        raise _record_plan_import_error(
+            target_dir, target=target, exc=exc, log_dir=log_dir, phase="import precheck"
+        ) from exc
 
     plan_path = target_dir / "MANIFEST.md"
     prior_manifest = _read_if(plan_path)
@@ -5904,6 +6502,7 @@ def create_plan(
         "llm": llm_provider,
         "model": model or prompt.model,
         "command_name": "plan",
+        "output_format": "artifacts",
         "sub_command": "topology",
         "parameters": {"target": target, "blueprint": str(blueprint_dir)},
         "log_dir": log_dir,
@@ -5950,16 +6549,23 @@ def create_plan(
 
         refresh_commanders_chair(target_dir)
         raise RecordedError(record)
-    if _carries_no_artifact(result.text):
-        # The model answered in prose instead of planning. One corrective call is cheaper than a
-        # rerun; a second prose reply falls through to the recorded contract failure below.
+    envelope_defect = _stage_one_envelope_defect(result.text, result)
+    if _carries_no_artifact(result.text) or envelope_defect:
+        # One shared correction allowance; a malformed reply to a prose correction
+        # (or the reverse) cannot start another retry.
         if on_text is not None:
-            on_text("[plan] reply carried no artifact blocks; asking once more for Stage 1\n")
+            if envelope_defect:
+                on_text(
+                    f"[plan] malformed Stage 1 envelopes; asking once more: {envelope_defect}\n"
+                )
+            else:
+                on_text("[plan] reply carried no artifact blocks; asking once more for Stage 1\n")
         retry_assembly = _artifact_retry_assembly(
             prompt_assembly,
             reply=result.text,
             unattended=unattended,
             resumed=claude_session is not None,
+            defect=envelope_defect,
         )
         retry_kwargs: dict[str, object] = {
             **initial_runner_kwargs,
@@ -5984,11 +6590,44 @@ def create_plan(
                 CompletedRun,
                 run(retry_assembly.rendered_text, target_dir, **retry_kwargs),
             )
-        except Exception:  # noqa: BLE001 - the original reply still faces the contract below
-            retry = None
-        if retry is not None and retry.ok and retry.text.strip():
-            result = retry
-            exec_id = getattr(result, "execution_id", None)
+        except Exception as exc:
+            stop = fatal_stop()
+            raise _record_plan_error(
+                target_dir,
+                classification="LLM execution failed",
+                detail=stop.message if stop is not None else str(exc),
+                execution_id=stop.execution_id if stop is not None else exec_id,
+                log_dir=log_dir,
+                recovery=f"Correct the provider or execution issue, then run: drydock plan {target}",
+            ) from exc
+        result = retry
+        exec_id = getattr(result, "execution_id", None)
+        stop = fatal_stop()
+        if stop is not None or not result.ok or not result.text.strip():
+            raise _record_plan_error(
+                target_dir,
+                classification="LLM execution failed",
+                detail=(
+                    stop.message
+                    if stop is not None
+                    else result.stderr.strip()
+                    or result.text.strip()
+                    or "empty topology retry response"
+                ),
+                execution_id=stop.execution_id if stop is not None else exec_id,
+                log_dir=log_dir,
+                recovery=f"Correct the provider or execution issue, then run: drydock plan {target}",
+            )
+        envelope_defect = _stage_one_envelope_defect(result.text, result)
+        if envelope_defect:
+            raise _record_plan_error(
+                target_dir,
+                classification="model artifact contract failed",
+                detail=f"Stage 1 correction exhausted: {envelope_defect}",
+                execution_id=exec_id,
+                log_dir=log_dir,
+                recovery=f"Inspect the topology retry evidence, then run: drydock plan {target}",
+            )
 
     validated_plan: BuildPlan | None = None
     validated_warnings: tuple[str, ...] = ()
@@ -6005,7 +6644,12 @@ def create_plan(
     # right text. Write-call recovery produces blocks with no delimiters, and clears this.
     blocks_text: str | None = result.text
     try:
-        blocks = _parse_strict_blocks(result.text, result, on_defect=_defect_reporter(on_text))
+        blocks = _parse_strict_blocks(
+            result.text,
+            result,
+            on_defect=_defect_reporter(on_text),
+            on_stray=stray_reporter(on_text, "plan"),
+        )
     except OutsideArtifactTextError as exc:
         if set(exc.blocks) in (
             {"PLAN_CREATE_ERROR.txt"},
@@ -6100,6 +6744,7 @@ def create_plan(
                     "llm": llm_provider,
                     "model": model or prompt.model,
                     "command_name": "plan",
+                    "output_format": "artifacts",
                     "sub_command": "conflict challenge",
                     "parameters": {
                         "target": target,
@@ -6273,6 +6918,7 @@ def create_plan(
                     attempts=continue_attempts,
                     initial_execution_id=exec_id,
                     claude_session=claude_session,
+                    unattended=unattended,
                 )
                 latest_plan_score = continuation.score
                 if continuation.passes:
@@ -6281,15 +6927,54 @@ def create_plan(
                     # The merged set spans several responses and can no longer be pairing-checked
                     # as one text; each contribution was already checked against its own response.
                     blocks_text = None
+                    product_blocks = tuple(
+                        entry
+                        for entry in continuation.blocked
+                        if entry.error_type in PRODUCT_ERROR_TYPES
+                    )
+                    if not continuation.score.is_complete and product_blocks:
+                        # Retries ran out with a checked, unrefuted product block standing: the
+                        # Commander decides, as with a Stage 1 Error Mode conflict.
+                        declaration = "\n\n".join(entry.declaration() for entry in product_blocks)
+                        record = _record_confirmed_plan_conflict(
+                            target_dir,
+                            target=target,
+                            declaration=declaration,
+                            initial_declaration=declaration,
+                            initial_execution_id=(continuation.execution_ids or (exec_id,))[-1],
+                            challenge_execution_id=None,
+                            log_dir=log_dir,
+                        )
+                        return PlanDeferredResult(
+                            target_dir=target_dir,
+                            error_record=record,
+                            errors_path=errors_path(target_dir),
+                            detail=record.detail,
+                            initial_execution_id=record.execution_id or None,
+                            plan_mode=plan_mode,
+                        )
                     if not continuation.score.is_complete:
+                        blocked_lines = "".join(
+                            f"  {line}\n"
+                            for entry in continuation.blocked
+                            for line in entry.rendered()
+                        )
                         raise _record_plan_error(
                             target_dir,
                             classification="plan generation stalled",
+                            # Why it stopped precedes what is missing: the detail is capped,
+                            # and a long missing list cut the rejection from stderr (FxRates
+                            # ``20261024.140521``).
                             detail=(
                                 "Blueprint generation stalled after TOPOLOGY.md was accepted "
                                 f"and frozen, after {continuation.passes} Stage 2 pass(es).\n"
-                                f"{continuation.score.render()}\n"
-                                "  execution ids: "
+                                + "".join(
+                                    f"  last rejection: {line}\n"
+                                    for line in _rejection_lines(continuation.last_rejection)
+                                )
+                                + (f"  blocked:\n{blocked_lines}" if blocked_lines else "")
+                                + f"{continuation.score.render()}\n"
+                                + "  execution ids: "
                                 + ", ".join(continuation.execution_ids)
                                 + "\n  No Blueprint or Manifest artifacts were written."
                             ),
@@ -6310,6 +6995,10 @@ def create_plan(
                 project=target,
             )
             blocks = candidate_blocks
+        except ImportError as exc:
+            raise _record_plan_import_error(
+                target_dir, target=target, exc=exc, log_dir=log_dir, execution_id=exec_id
+            ) from exc
         except Exception as exc:
             repair_exc = exc
             repair_succeeded = False
@@ -6332,6 +7021,7 @@ def create_plan(
                         "llm": llm_provider,
                         "model": model or prompt.model,
                         "command_name": "plan",
+                        "output_format": "artifacts",
                         "sub_command": "topology repair",
                         "parameters": {
                             "target": target,
@@ -6407,7 +7097,12 @@ def create_plan(
                     except Exception as next_exc:
                         repair_exc = next_exc
                         break
-            if allow_diagnostic_recovery and continue_attempts > 0 and not repair_succeeded:
+            if (
+                allow_diagnostic_recovery
+                and continue_attempts > 0
+                and not repair_succeeded
+                and not isinstance(repair_exc, ImportError)
+            ):
                 repaired_blocks = dict(blocks)
                 pass_budget = _repair_pass_budget(
                     repair_exc, _PLAN_BLUEPRINT_BATCH_SIZE, continue_attempts
@@ -6444,6 +7139,7 @@ def create_plan(
                         "llm": llm_provider,
                         "model": model or prompt.model,
                         "command_name": "plan",
+                        "output_format": "artifacts",
                         "sub_command": "artifact repair",
                         "parameters": {
                             "target": target,
@@ -6493,6 +7189,8 @@ def create_plan(
                             )
                         except Exception as next_exc:
                             repair_exc = next_exc
+                            if isinstance(next_exc, ImportError):
+                                break
                             pass_budget = _extended_repair_budget(
                                 pass_budget,
                                 repair_pass,
@@ -6527,14 +7225,19 @@ def create_plan(
                         project=target,
                         enforce_criteria=False,
                     )
-                except Exception:
-                    pass
+                except Exception as next_exc:
+                    if isinstance(next_exc, ImportError):
+                        repair_exc = next_exc
                 else:
                     blocks = repaired_blocks
                     blocks_text = None
                     repair_succeeded = True
             if not repair_succeeded:
                 exc = repair_exc
+                if isinstance(exc, ImportError):
+                    raise _record_plan_import_error(
+                        target_dir, target=target, exc=exc, log_dir=log_dir, execution_id=exec_id
+                    ) from exc
                 record = write_error_record(
                     target_dir,
                     command="plan",
@@ -6678,17 +7381,19 @@ def create_plan(
         log_dir=log_dir,
         target=target,
     )
-    # The terminal gate. Everything above repairs what it can; this asks the one question the
-    # command's exit status answers — can Build execute what was written — with the same check
-    # ``drydock plan verify`` and ``drydock build`` apply. A plan that fails it is kept, because
-    # it was paid for and ``drydock plan repair`` works from disk, but it is left ``draft`` and
-    # the command fails: reporting success over a Manifest whose criteria cannot run or whose
-    # persistence declaration Build cannot read is a false positive, not a warning. No waiver
+    # The terminal check. Everything above repairs what it can; this asks whether Build can
+    # execute what was written, with the same check ``drydock plan verify`` and ``drydock build``
+    # apply. A plan that fails it is kept, because it was paid for and ``drydock plan repair``
+    # works from disk. It is left ``draft``, so Build refuses it, and the report is returned
+    # rather than raised: ``plan`` writes, ``plan verify`` judges, ``plan repair`` fixes, so
+    # ``drydock plan verify <T> || drydock plan repair <T>`` follows a successful plan. No waiver
     # applies — neither ``--override`` nor an unattended run can make a defect buildable.
-    from drydock.plan_verify import render as render_verify
-    from drydock.plan_verify import verify as verify_plan
-
-    buildability = verify_plan(target, target_dir)
+    try:
+        buildability = verify_plan(target, target_dir)
+    except ImportError as exc:
+        raise _record_plan_import_error(
+            target_dir, target=target, exc=exc, log_dir=log_dir, execution_id=exec_id
+        ) from exc
     if not buildability.ok:
         set_plan_state(plan_path, "draft")
 
@@ -6727,14 +7432,10 @@ def create_plan(
             detail=render_verify(buildability),
             execution_id=exec_id,
             evidence=log_dir,
-            recovery=f"Run: drydock plan repair {target}",
+            recovery="\n".join(f"Run: {command}" for command in recovery_commands(buildability)),
             detail_limit=None,
         )
         _refresh_chair(target_dir)
-        raise PlanNotBuildable(
-            "Plan cannot be built as written. The Blueprint and Manifest are written for repair; "
-            "the Manifest is draft and Build refuses it.\n" + render_verify(buildability)
-        )
 
     return PlanCreateResult(
         plan=plan,
@@ -6755,4 +7456,5 @@ def create_plan(
         plan_mode=plan_mode,
         conformed_files=tuple(conformed_specs),
         waivers=unique_waivers,
+        unbuildable="" if buildability.ok else render_verify(buildability),
     )

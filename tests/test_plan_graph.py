@@ -46,11 +46,16 @@ def test_regrouping_preserves_started_blocks_and_chains_pending_work(state):
         block_size_fn=lambda members: 100 + 50 * len(members),
     )
     assert not result.fatal
-    assert [block.story_ids for block in result.blocks] == [("original",), ("r1", "r2", "r3")]
-    assert [s.block for s in result.stories] == [7, 8, 8, 8]
+    assert [block.story_ids for block in result.blocks] == [
+        ("original",),
+        ("r1",),
+        ("r2",),
+        ("r3",),
+    ]
+    assert [s.block for s in result.stories] == [7, 8, 9, 10]
 
 
-def test_regrouping_respects_acceptance_limits_and_does_not_cross_started_work():
+def test_regrouping_does_not_cross_started_work():
     declared = [
         story("original", block=1, state="closed/verified"),
         story("r1", block=2, depends=("original",)),
@@ -61,12 +66,15 @@ def test_regrouping_respects_acceptance_limits_and_does_not_cross_started_work()
         declared,
         preserve_existing=True,
         min_savings=1,
-        acceptance_limit=2,
-        acceptance_count_fn=lambda _: 1,
         block_size_fn=lambda members: 100 + 50 * len(members),
     )
     assert not result.fatal
-    assert [block.story_ids for block in result.blocks] == [("original",), ("r1", "r2"), ("r3",)]
+    assert [block.story_ids for block in result.blocks] == [
+        ("original",),
+        ("r1",),
+        ("r2",),
+        ("r3",),
+    ]
 
     # A fixed block between two pending stories is still an ordering barrier.
     declared[2] = story("r2", block=3, state="implemented", depends=("r1",))
@@ -253,8 +261,8 @@ def test_a_non_foundational_first_user_is_a_non_fatal_defect_signal():
 
 def test_stack_mode_is_build_order_global_not_per_phase():
     ordered = (
-        story("foundation", story_type="foundational", phase=1, stack=("common.md",)),
-        story("later", phase=5, stack=("common.md",)),
+        story("foundation", story_type="foundational", phase=1, stack=("fastapi.md",)),
+        story("later", phase=5, stack=("fastapi.md",)),
     )
     assigned, _ = assign_stack_modes(ordered)
     assert [s.stack_mode for s in assigned] == ["builder", "consumer"]
@@ -301,7 +309,7 @@ def test_block_ends_when_the_next_divisible_story_would_pass_the_target():
     assert [b.over_target for b in blocks] == [False, False]
 
 
-def test_optimizer_prefers_shared_context_and_unlocks_dependents_inside_block():
+def test_optimizer_preserves_dependency_gates_despite_shared_context():
     ordered = (
         story("seed", stack=("common.md",)),
         story("unrelated", stack=("other.md",)),
@@ -314,8 +322,8 @@ def test_optimizer_prefers_shared_context_and_unlocks_dependents_inside_block():
 
     _, blocks = group_blocks(ordered, target_tokens=1000, min_savings=0, block_size_fn=cost)
 
-    assert blocks[0].story_ids == ("seed", "dependent", "unrelated")
-    assert blocks[0].size_tokens == 330
+    assert [block.story_ids for block in blocks] == [("seed", "unrelated"), ("dependent",)]
+    assert blocks[0].size_tokens == 220
 
 
 # A merge is worth taking only when the shared context it saves is worth having. Ranking merges
@@ -385,46 +393,19 @@ def test_the_floor_never_splits_a_block_the_budgets_already_bound():
     assert [block.story_type for block in blocks] == ["foundational", "service"]
 
 
-# The CommonMark regression: two cheap, context-sharing stories merged into one block that
-# owed 8 acceptance criteria against a flat repair budget of 3. It reached 6 and stopped, third
-# of five, starving every block behind it. Token cost never saw it coming — the merge was cheap.
+def test_only_token_cost_splits_a_block():
+    """ReadingList 20261023.144538: stories owing 3-8 criteria each built one per block."""
+    ordered = tuple(story(f"s{i}", stack=("flask.md",)) for i in range(8))
 
+    def cost(stories):
+        return 5_000 + 1_000 * len(stories)
 
-def test_two_heavily_specified_stories_do_not_share_a_block():
-    ordered = (
-        story("leaf-blocks", acceptance_count=4),
-        story("containers-lists", acceptance_count=4),
-    )
+    _, blocks = group_blocks(ordered, target_tokens=10_000, block_size_fn=cost)
 
-    _, blocks = group_blocks(ordered)
-
-    assert [b.story_ids for b in blocks] == [("leaf-blocks",), ("containers-lists",)]
-
-
-def test_blocks_within_the_acceptance_ceiling_pack_exactly_as_before():
-    """The 08-10 shape, where no block exceeded five criteria, must be untouched."""
-    ordered = tuple(story(f"s{i}", acceptance_count=1) for i in range(5))
-
-    _, blocks = group_blocks(ordered, min_savings=0)
-
-    assert [b.story_ids for b in blocks] == [("s0", "s1", "s2", "s3", "s4")]
-
-
-def test_a_story_over_the_ceiling_alone_still_builds_as_its_own_block():
-    """Irreducible, exactly as an over-``limit_tokens`` seed is. A marker, never a refusal."""
-    ordered = (story("huge", acceptance_count=9), story("small", acceptance_count=1))
-
-    _, blocks = group_blocks(ordered)
-
-    assert [b.story_ids for b in blocks] == [("huge",), ("small",)]
-
-
-def test_the_acceptance_ceiling_can_be_disabled():
-    ordered = (story("a", acceptance_count=8), story("b", acceptance_count=8))
-
-    _, blocks = group_blocks(ordered, acceptance_limit=0, min_savings=0)
-
-    assert [b.story_ids for b in blocks] == [("a", "b")]
+    assert [b.story_ids for b in blocks] == [
+        ("s0", "s1", "s2", "s3", "s4"),
+        ("s5", "s6", "s7"),
+    ]
 
 
 def test_optimizer_never_mixes_screen_and_non_screen_work():
@@ -542,3 +523,55 @@ def test_story_count_is_not_capped():
     result = compute_plan(stories)
     assert result.fatal == ()
     assert len(result.stories) == 301
+
+
+def test_language_initialization_cannot_merge_with_persistence():
+    from drydock.plan_graph import PlannedStory, group_blocks
+
+    language = PlannedStory(
+        "language", story_type="foundational", fields={"initializes_language": "yes"}
+    )
+    database = PlannedStory("database", story_type="foundational", depends=("language",))
+    result = group_blocks((language, database), min_savings=0, block_size_fn=lambda stories: 100)
+    # The first return value contains the stamped stories.
+    stamped, _ = result
+    assert stamped[0].block != stamped[1].block
+
+
+def test_guidance_has_no_runtime_foundation_but_tiered_stacks_still_do():
+    assigned, defects = assign_stack_modes(
+        (story("release", stack=("common.md",)),), guidance_stacks=frozenset({"common.md"})
+    )
+    assert assigned[0].stack_mode == "consumer"
+    assert not defects
+    _, defects = assign_stack_modes((story("ui", stack=("bootstrap5.md",)),))
+    assert [d.code for d in defects] == ["unfounded-stack"]
+
+
+@pytest.mark.parametrize("language", ["python.md", "go.md"])
+def test_delivery_chain_keeps_scoped_gates_before_full_suite(language):
+    ordered = (
+        story("foundation", story_type="foundational", stack=(language,)),
+        story("data", depends=("foundation",), stack=(language,)),
+        story("api", depends=("data",), stack=(language,)),
+        story("release", depends=("data", "api"), stack=(language,)),
+    )
+    _, blocks = group_blocks(
+        ordered, block_size_fn=lambda members: 10000 + len(members), min_savings=1
+    )
+    assert [block.story_ids for block in blocks] == [
+        ("foundation",),
+        ("data",),
+        ("api",),
+        ("release",),
+    ]
+
+
+def test_started_multi_story_block_is_preserved_as_a_resume_unit():
+    ordered = (
+        story("a", block=4, state="closed/failed"),
+        story("b", block=4, depends=("a",)),
+        story("c", depends=("b",)),
+    )
+    _, blocks = group_blocks(ordered, preserve_existing=True, min_savings=0)
+    assert [block.story_ids for block in blocks] == [("a", "b"), ("c",)]

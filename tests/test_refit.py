@@ -405,7 +405,12 @@ class TestRefitTarget:
         normalized = list((target / "blueprint/changes").glob("TICKET-*.md"))
         assert result.exit_code() == 1  # The generated ticket still requires a build-story pass.
         assert normalized == []  # Failed conformance restores the ticket transaction.
-        assert "empty output" in (target / "BLOCKERS.md").read_text(encoding="utf-8")
+        blockers = (target / "BLOCKERS.md").read_text(encoding="utf-8")
+        assert "empty output" in blockers
+        from drydock.blockers import parse_blockers
+
+        assert parse_blockers(blockers).owner == f"refit {target.name}"
+        assert "- kind: decision\n" in blockers
 
     def test_conforms_ticket_and_patches_manifest(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))

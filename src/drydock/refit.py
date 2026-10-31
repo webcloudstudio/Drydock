@@ -31,9 +31,9 @@ from drydock.build_plan import (
 )
 from drydock.change_ticket import parse_ticket_header
 from drydock.database_contract import (
+    changed_operation_contracts,
     changed_operation_ids_since,
     create_ticket_migration_records,
-    database_operation_fingerprints,
     parse_database_contract,
     parse_database_interface,
     parse_database_operation_fingerprints,
@@ -321,14 +321,7 @@ def _normalize_blueprint_drift(
             prior = (
                 parse_database_operation_fingerprints(record.database_operations) if record else {}
             )
-            current = parse_database_operation_fingerprints(
-                database_operation_fingerprints(source_text)
-            )
-            changed = sorted(
-                identifier
-                for identifier in set(prior) | set(current)
-                if prior.get(identifier) != current.get(identifier)
-            )
+            changed = sorted(changed_operation_contracts(prior, source_text))
             if changed:
                 contract = parse_database_contract(source_text).by_id()
                 for identifier in changed:
@@ -619,16 +612,11 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
         )
     record = plan.applied_specs.get("DATABASE.md")
     prior = parse_database_operation_fingerprints(record.database_operations) if record else {}
-    current = parse_database_operation_fingerprints(database_operation_fingerprints(text))
     # A Manifest snapshot, rather than Git history, determines the public contract
     # delta.  Old targets with no snapshot use their planned migration records and
     # otherwise contain the database-owner change only.
     if prior:
-        changed = {
-            identifier
-            for identifier in set(prior) | set(current)
-            if prior.get(identifier) != current.get(identifier)
-        }
+        changed = changed_operation_contracts(prior, text)
     else:
         # Targets built before the public snapshot existed may still have the
         # applied file commit.  Git is a one-time migration aid, never the
@@ -969,20 +957,31 @@ def _restore_refit_files(
 
 
 def _write_unincorporated_notification(target_dir: Path, errors: Sequence[str]) -> None:
+    """Raise each unincorporated change ticket as a refit decision blocker."""
     if not errors:
         return
-    blockers = target_dir / "BLOCKERS.md"
-    text = blockers.read_text(encoding="utf-8") if blockers.is_file() else "# BLOCKERS\n"
-    heading = "## Unincorporated Change Tickets"
-    section = "\n".join([heading, "", *[f"- {error}" for error in errors], ""])
-    start = text.find(heading)
-    if start >= 0:
-        next_heading = re.search(r"^## ", text[start + len(heading) :], re.MULTILINE)
-        end = start + len(heading) + (next_heading.start() if next_heading else len(text))
-        text = text[:start].rstrip() + "\n\n" + section + text[end:].lstrip()
-    else:
-        text = text.rstrip() + "\n\n" + section
-    blockers.write_text(text, encoding="utf-8", newline="\n")
+    from drydock.blockers import DECISION, Blocker, Blockers, now_utc, write_blockers
+
+    target = target_dir.name
+    write_blockers(
+        target_dir,
+        Blockers(
+            summary="Unincorporated Change Tickets",
+            target=target,
+            source=f"drydock refit {target}",
+            owner=f"refit {target}",
+            declared=now_utc(),
+            blockers=tuple(
+                Blocker(
+                    f"blocker-{index:03d}",
+                    "Unincorporated change ticket",
+                    DECISION,
+                    question=f"{error}\n\nHow should refit incorporate this change?",
+                )
+                for index, error in enumerate(errors, start=1)
+            ),
+        ),
+    )
 
 
 def refit_target(
