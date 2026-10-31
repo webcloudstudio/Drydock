@@ -23,7 +23,7 @@ Drydock remains Python. It generates a Target in the language selected in
 ### Current contract
 
 `2026-10-31` · This topic records the narrowed language-delivery scope. The historical
-[original plan](../language_agnostic_implementation_plan.md) includes work explicitly deferred here;
+[original plan](../language_agnostic_implementation_plan_done.md) includes work explicitly deferred here;
 its tracing and general prerequisite-graph requirements are not implementation obligations of
 this slice. `TECHNOLOGY_STACK.md` owns selection; shared type policy and language-prerequisite
 checks govern approval, planning and build. Bundles own native guidance, runners and persistence;
