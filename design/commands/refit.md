@@ -24,6 +24,17 @@ one and Build applies them in chain order. Refit never builds.
 
 ## Details
 
+### Current contract
+
+`2026-10-31` · The command still implements filename-based tickets and direct-edit normalization
+as described below. The rewrite is specified in [the implementation plan](../refit_methodology_plan.md)
+and is not implemented. That plan preserves six implementation stages, reuses completed language
+support and `Lifecycle.build`, and gives stage 1 its execution order, records, CLI behavior and
+completion tests. Source records, ticket readiness, build application and criterion supersession
+have separate owners in the proposed implementation. Its passing-publication invariant is a
+planned correction to current applied-state handling; this edit changes no runtime behavior. Implementers read the plan and affected Memory Files, use fake
+runners/private resources, and preserve the prohibition on UAT and protected-specification edits.
+
 ### Syntax
 
 ```text
@@ -153,20 +164,13 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-10-31` · Refresh the [methodology plan](../refit_methodology_plan.md) before implementation.
-  Its source hash differs from current `../patents/patent_refit.md`
-  (`820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7`). Reuse shipped
-  language bundles, persistence generators, native results and `Lifecycle.build`; the plan's
-  Python-only generator description, old stack paths and `drydock_build_loop.sh` are historical.
-  Define identity/revision records, ordering, initial passing baseline, per-build applied state,
-  and recovery/publication transactions in slice 1 before dependent slices.
-- `2026-10-31` · Tighten conflict-filter acceptance before slice 4: an earlier failed criterion
-  must have passed against prior software, and a later same-Core candidate must currently pass.
-  Require measured overlap on a changed element/write target, compatible execution conditions,
-  structured incompatibility evidence, and atomic supersession publication with a passing step.
-  Unknown coverage cannot prove non-impact; incomplete attempts must not retire active criteria.
-  Preserve immutable historical criterion revisions when integration removes their active ticket
-  copies, so lagging builds can still select them.
+- `2026-10-31` · Plan refresh completed in [the methodology plan](../refit_methodology_plan.md):
+  current patent source reconciled, stale language/lifecycle assumptions removed, stage 1
+  contracts specified, and conflict prerequisites/publication semantics made explicit. Implement
+  its stages in order. Stage 1 remains unimplemented; stage 2 must distinguish version-aware
+  governing selection from the old `applied_specs` snapshot. Stage 4 must retain prior-pass,
+  later-current-pass and changed-element overlap gates, with supersession scoped to builds
+  governed by the replacing requirement. Stage 5 must preserve immutable revisions for lagging builds.
 
 - `2026-10-17`: Review and implement the six slices in
   [the methodology plan](../refit_methodology_plan.md); finalize component interfaces, adapter

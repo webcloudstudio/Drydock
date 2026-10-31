@@ -183,6 +183,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-10-31: Documentation: `design/refit_methodology_plan.md` defines six implementation
+  stages for the Refit rewrite against the merged Python/Go baseline and current methodology
+  source. Stage 1 specifies persistent identities, revision records, canonical ticket intake,
+  direct-edit versioning, CLI outcomes and transaction recovery. Later stages define per-build
+  passing state, measured conflict eligibility, scoped supersession and ticket integration.
+  These are implementation contracts; runtime Refit behavior is unchanged.
+
 - 2026-10-28: `/ddk-uat` handoffs explain the failure and proposed repair in plain English, identify the scope and purpose of unfamiliar mechanisms, and distinguish recommendations from implemented fixes.
 
 - 2026-10-28: Build repair feedback directs agents to diagnose and fix related failure clusters

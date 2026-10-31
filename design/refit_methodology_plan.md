@@ -1,321 +1,417 @@
 # Refit methodology implementation plan
 
-Date: 2026-10-17. Branch inspected: `Refit`. Status: proposal; implementation has not started.
+| Field | Value |
+|---|---|
+| Updated | 2026-10-31 |
+| Implementation branch | `refit` |
+| Status | Ready to begin stage 1; Refit methodology rewrite is not implemented |
+| Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
+| Source | `../patents/patent_refit.md` |
+| Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
 
-Source: `../patents/patent_refit.md`, SHA-256
-`d4e7096bc9e7c2bac557a3225df494a29e80c564a5937a897cb6ec12297cb420`.
-This is an engineering interpretation of the methodology, not a patent analysis.
+This is an engineering implementation plan, not a patent or legal analysis. The source was
+reconciled against its current sections 2–8. The engineering contracts below resolve details
+that source leaves unspecified; they describe intended changes, not existing behavior.
 
-## Readiness
+## Execution instructions for a fresh session
 
-The source defines the workflow and principal invariants sufficiently to plan implementation.
-It does not define runtime tracing coverage, storage schemas, transaction recovery, or every
-state transition. Ed has clarified the direction: language-neutral contracts, a working Python
-implementation, separate components, and preservation of UNFIXABLE as a terminal criterion state.
-The proposed engineering interfaces below implement that direction; they are not current code.
+1. Read repository `AGENTS.md`, this plan, `design/commands/refit.md`, and the Memory Files of
+   every affected command/topic. Inspect the branch and working tree; preserve concurrent work.
+2. Work on `refit`. Language support is completed under the revised scope in
+   [the language topic](topics/language_agnostic.md); its
+   [completed original plan](language_agnostic_implementation_plan_done.md) is historical.
+3. Execute the six stages below in order. A stage is a tested implementation increment, not a
+   separate planning exercise. Begin with stage 1's numbered work and completion tests. Commit
+   each coherent, passing increment locally; do not push. Continue to later stages when the
+   user's implementation instruction authorizes the whole plan. Keep completed and remaining
+   work in this file so context clearing does not lose progress.
+4. Reuse existing command adapters, language resources and build orchestration. Do not create
+   all proposed components upfront. Deterministic domain functions and small adapters are enough.
+5. Change `src/drydock/`, shipped prompts/resources, tests and ordinary documentation as needed.
+   Never patch generated Targets to make implementation appear successful. Temporary test
+   Targets are required. Do not invoke `drydock uat` in any form or inspect/write published
+   `uat/` evidence. Tests must use fake model runners and private resources.
+6. Do not edit `docs/Drydock_Specification.md`. Record divergence in Memory Files; prepare
+   individually reviewable specification edits only if Ed separately requests them. Such edits
+   are not prerequisites for implementing the approved engineering plan.
+
+## Purpose and scope
+
+Maintain built software through versioned Core Specifications and attached change tickets.
+Select outstanding work separately for each built copy. Verify all applicable requirements,
+measure exercised behavior, distinguish intentional replacement from regression, and integrate
+selected tickets back into their Core without losing history or replaying completed work.
+
+The coordinator remains Python. Contracts and evidence are language-neutral; Python measurement
+is required first, while existing Go execution and persistence remain working. A supported
+execution language does not automatically have full measurement support.
+
+This work does not reopen completed language selection, native application layouts or persistence
+library delivery. It does not introduce a database service, a general plugin framework, a second
+build loop, or arbitrary existing-database conversion/migration. A schema change that the current
+store owner cannot apply safely must stop with an explicit recovery requirement; Git rollback
+must never be described as database rollback.
 
 ## Current implementation and required changes
 
-| Area | Inspected implementation | Required methodology |
+| Area | Current baseline | Required Refit change |
 |---|---|---|
-| Tickets | `refit_ticket.py` uses filename identity and chains; `refit.py` also normalizes `changes/TICKET-*` | One conformed ticket model, persistent IDs, request relationships, revisions and lifecycle |
-| Direct edits | `refit.py::_normalize_blueprint_drift` converts drift into tickets | Commit a new Core Specification version with active criteria carried forward (§7) |
-| Acceptance | Empty baseline, current-tree observations, code digests, repair and regression sweeps exist | Separate verification state from `is_existing_behavior`; select the complete applicable set by Core Specification and applied versions (§§3–5) |
-| Completion | `build_run.py` advances `applied_specs` for steps neither failed nor blocked; terminal criteria leave execution; `status --check` independently requires verified work | Preserve terminal states and bounded termination; advance passing/applied state under the explicit step verification contract (§5) |
-| Build evidence | `build_lineage.py` records attempt commits, file deltas, spec hashes and results | Persistent Blueprint versions, passing baseline, element changes, individual traces and confidence (§8) |
-| Specification evidence | `lineage.py` tracks imported source versions and consumption | Separate Specification Lineage for Core versions and integrated tickets (§7) |
-| Conflict | Ticket text says later ticket governs; no criterion supersession mechanism found | Measured candidate filtering, incompatibility review, persistent SUPERSEDED state (§6) |
-| Impact | Dependency traversal and database operation fingerprints exist | Per-criterion measured radius, Core rollups, catalog routing, general provider contracts (§§2,8) |
+| Ticket intake | `refit_ticket.py` creates filename-identified REFIT chains; `normalized_ticket.py` and `refit.py` also process normalized `changes/TICKET-*` material | One canonical ticket model with persistent identity, request relationships, revisions and lifecycle |
+| Direct edits | `refit.py::_normalize_blueprint_drift` converts edits into normalized tickets | New committed Core version carrying active criteria; selected-ticket integration when applicable (§§2.2,7) |
+| Acceptance | Empty/current-tree observations, code digests, terminal states, repair and regression sweeps exist | Independent existing-behavior observation; governing selection by Core/version/build; append-only execution history |
+| Applied state | `build_run.py` advances `applied_specs` when aggregate status is neither failed nor blocked | Per-build last passing commit and applied versions advance only under the explicit passing-step contract |
+| Evidence | `lineage.py` owns imported-source lineage; `build_lineage.py` records application attempts, file deltas and results | Separate Specification Lineage, criterion revision history, passing baseline, traces and confidence |
+| Conflict | Ticket text says later requirements govern; no persistent criterion supersession state | Prior-pass/current-fail eligibility, later current-pass candidates, measured filtering and validated review |
+| Impact/contracts | Dependency traversal and caller-facing database operation fingerprints exist | Per-criterion measured radii, Core rollups, request routing and explicit consumed-contract comparison |
+| Languages | `Rigging/languages/{python,go}/` ship guidance, compacts, runners, persistence libraries and templates | Reuse them; add measurement capabilities without rebuilding language support |
+| Lifecycle/recovery | `Lifecycle.build` owns the bounded loop; `BuildLineage`, managed-store protection and harness rollback exist | Integrate baseline publication/restoration with these owners; preserve finite termination |
 
-The September design decisions that all input paths produce tickets and direct edits become
-ticket deltas conflict with §7. Their replacements must be recorded explicitly when implemented.
-Existing source-lineage history and build-attempt receipts remain distinct from Specification
-Lineage and the last passing baseline.
+The September decisions that every input becomes a ticket and direct edits become ticket deltas
+are replaced by the direct-edit version path. Update their implementation status and describe
+this replacement in the command Memory File when stage 1 lands. Do not silently treat historical
+decisions as current behavior. The previously recorded Manifest optimizer failure passed in the
+post-merge 115-test verification and is not an outstanding blocker.
 
-## Proposed engineering contracts
+## Engineering contracts
 
-1. **Identity and ownership.** A functional authored Blueprint maps to one Core Specification;
-   conformed tickets are also Blueprints. Stack, rules and compact context are not automatically
-   Core Specifications. Use persistent IDs independent of paths. Preserve criterion IDs through
-   integration; record revisions and code digests separately from identity.
-2. **Order.** Store request ID, UTC timestamp and an explicit per-Core order, including order
-   within a shared step. Detect concurrent allocation conflicts rather than silently changing
-   precedence. Related tickets share a request ID; they impose no cross-Core chronology dependency.
-   Specify revision ordering and equal-time tie handling in the first slice.
-3. **Storage.** Retain Markdown authoring and the Manifest. Use versioned JSON/JSONL records for
-   specification lineage, acceptance events, traces and per-build applied state. No graph database
-   is needed. Derived catalog and status views must be reproducible from authoritative records.
-4. **Lifecycle.** PROPOSED means criteria authored; READY_TO_BUILD means verified; BUILT is a
-   per-Target-Build fact; LOGICAL_DELETE retains the integrated ticket, date and reason. Integration
-   cannot erase the work still owed by a lagging Target Build. Ticket lifecycle, build execution
-   status and criterion verification/supersession are separate state dimensions.
-5. **Committed inputs.** Commit Blueprint and criterion revisions before planning consumes them.
-   Store source commit IDs in a subsequent evidence record to avoid a self-referencing commit ID.
-   Use idempotent operation IDs and recovery journals across source and application repositories.
-6. **Applied state.** Each built copy has a stable build identity, last passing application commit
-   and applied Blueprint versions. Treat a roll-in as equivalent to the prior Core plus integrated
-   ticket versions; compare lineage closure to identify outstanding work. A direct semantic edit
-   is new work. A roll-in alone must not replay already applied changes.
-7. **Criteria.** Pretest only new/revised criteria against an empty acceptance environment and,
-   where eligible, last passing software. Record existing behavior independently of verification.
-   Post-test active Core criteria plus selected and previously built ticket criteria, deduplicated
-   by persistent identity. Exclude future unselected changes and superseded criteria. Preserve
-   the existing wider regression sweep as additional protection, subject to the same eligibility.
-   UNFIXABLE remains terminal for an unchanged criterion revision and does not re-enter repair.
-   Retain its evidence. Criterion termination is separate from step verdict and process completion.
-8. **Failure recovery.** Preserve failed commits and evidence; restore passing software before
-   repair and leave Applied Version unchanged. Use an isolated build worktree or equivalent
-   recoverable workspace. Define treatment of untracked outputs, database state and external
-   effects explicitly; Git restoration alone cannot restore those resources.
-9. **Trace evidence.** Record each criterion independently, its revision, software commit,
-   observed elements and interactions, and coverage limitations. The contract is language-neutral;
-   Python is the first required implementation. Other languages use conforming adapters.
-   Include application child processes and instrumented services in coverage design;
-   tracing only the criterion wrapper is insufficient. Missing traces are unknown, not empty.
-10. **Conflicts.** Candidates must be later, same-Core criteria with an intersection among the
-    failed criterion's measured radius, candidate radius and current step's changed elements or
-    file-write targets. Retain prior passing traces for deleted/unreachable elements. Send only
-    filtered pairs to the configured CLI model; validate its structured result. Record the pair,
-    evidence and reason before retiring the earlier criterion. Overlap alone never proves conflict.
-    Ambiguous results remain unresolved failures. Re-evaluate remaining governing criteria before
-    advancing the passing baseline. Define transactional handling of decisions from failed attempts.
-11. **Attribution.** Record created/updated/deleted/uses with KNOWN for one-Blueprint build scope,
-    POSSIBLE for shared scope, and HINT for unsupported model suggestions. Count Blueprints, not
-    Manifest stories. Rollups are unions of active relationships; preserve historical evidence.
-12. **Contracts.** Represent provider inputs/outputs in a canonical comparable form and record
-    consumers explicitly. Schedule consumers when the consumed contract changes. Reuse database
-    operation fingerprints where applicable; general services need an equivalent contract schema.
+### Identity, ownership and order
 
-## Delivery sequence
+- A Core represents an authored software function, including an authored shared provider such as
+  `DATABASE.md` when the Manifest gives it implementation ownership. Shipped Rigging, imported
+  sources, compacts and generated context are not Cores. Resolve ownership from authored files
+  and Manifest relationships, never filename prefixes alone; ambiguous ownership stops intake.
+- Use persistent Blueprint IDs for Cores and tickets. Paths and human sequence numbers are labels.
+  Rename preserves identity; duplicate IDs are errors. A ticket belongs to exactly one Core.
+- Related tickets share a persistent request ID and original timestamped request text. Split a
+  multi-Core request into one ticket per Core. Shared request identity imposes no dependency;
+  explicit provider/work-reference relationships do impose dependencies (§2.3).
+- Preserve UTC request chronology per Core. Use a durable per-Core ordinal to break equal-time
+  ties, allocated under a Target lock. Keep that ordinal when revising a ticket. An independently
+  introduced requirement is a new request/ticket, not an edit that silently changes precedence.
+- Criterion identity is distinct from revision, current containing file and execution result.
+  Integration transfers ownership without allocating new criterion IDs. A semantic criterion
+  revision must invalidate prior verification for that revision, including changed Intent,
+  executable proof, fixtures or declared prerequisites, not just changed Python text.
 
-Each slice includes deterministic tests, temporary-repository integration tests, command tests
-where relevant, current design Behavior updates, user documentation and a local commit.
+### Durable records and state ownership
 
-| Slice | Deliverable | Acceptance evidence |
-|---|---|---|
-| 1. Versioned inputs and unified tickets | Identity/schema contracts; catalog seed; one conformed ticket path; direct-edit versioning; committed source references | Requests split by Core; IDs survive rename; repeat invocation is idempotent; direct edits create versions rather than tickets; missing/unverified criteria cannot masquerade as ready |
-| 2. Governing criteria and passing state | Append-only criterion events; separate existing-behavior flag; per-build Applied Version; complete applicable criteria selection; restore/recovery | Future tickets excluded; prior applicable criteria retained; failed steps do not advance state; interruption resumes consistently; two builds retain independent baselines |
-| 3. Measured impact | Trace adapter boundary; first supported runtime; element delta extraction; interaction capture; confidence and rollups | Each criterion has an independent trace; multi-Blueprint attribution stays POSSIBLE; absent coverage is explicit; deleted elements and file-write targets are retained |
-| 4. Conflict resolution | Deterministic candidate filter; versioned review prompt; validated decisions; SUPERSEDED ledger state | Blue-to-green replacement retires only the incompatible earlier criterion; unrelated regression stays failed; same-step chronology works; superseded criteria never enter repair or later execution |
-| 5. Integration and version equivalence | Explicit ticket selection; deterministic chronological append; criterion transfer; logical deletion; Specification Lineage traversal | Roll-in preserves IDs/results/radii; current builds avoid duplicate work; lagging builds still receive integrated changes; failed consolidation cannot advance applied state |
-| 6. Routing and contract propagation | Impact/catalog-assisted request routing; provider contract comparison; consumer scheduling; public CLI and skill alignment | Multi-Core requests retain related IDs; no-match request enters new-Core planning; contract changes schedule consumers; implementation-only changes avoid gratuitous dependency resets |
+Keep Markdown and the Manifest. Introduce schema-versioned records under `<Target>/refit/`:
 
-Suggested CLI ownership: `refit` conforms requests and detects source versions; an explicit
-`refit integrate` operation selects tickets for roll-in; `plan` selects unapplied versions and
-orders steps; `build` owns pretest, execution, traces, conflict handling and applied-state advancement.
-Exact syntax, file formats and exit behavior are deliverables of slice 1. These are proposals.
-
-## Directions confirmed by Ed — 2026-10-17
-
-- This is a major rewrite of Refit and its planning, building, acceptance, lineage and foundation
-  integration. Keep explicit processes and subroutines for each component.
-- Provide a generic architecture for all languages. Python must work. Language and library
-  differences belong in adapters, including persistence. This does not imply that every runtime
-  adapter is already implemented or can be delivered without runtime-specific work.
-- Preserve UNFIXABLE as terminal. The earlier recommendation to keep it blocking until repair
-  or operator retirement is withdrawn. Criterion repair has a finite outcome.
-- Language instructions belong in configurable Rigging language files with a common format and
-  common questions. Retain available telemetry as extensible key/value observations. Non-Python
-  persistence templates may be authored, but their untested status must remain explicit.
-
-## Component architecture
-
-The coordinator sequences typed operations and handles their results. Ticket parsing, trace
-interpretation, persistence generation and conflict decisions live in separate components.
-Existing command modules receive narrow integration calls rather than absorbing the rewrite.
-Choose packaging in slice 1, with one module per cohesive responsibility.
-
-| Component / proposed entry point | Input → output | Responsibility |
-|---|---|---|
-| Intake / `normalize_request` | Text and source → identified, timestamped request | Request identity and revision |
-| Routing / `resolve_cores` | Request, catalog and impact → assignments or unresolved result | Ownership and new-Core handoff |
-| Conformance / `conform_ticket` | One Core assignment → validated ticket and criteria | Ticket structure and model-output validation |
-| Versioning / `record_version` | Committed source and prior version → version record | Direct edits and source identity |
-| Selection / `select_unapplied` | Specification Lineage and Applied Version → required versions | Equivalence and outstanding work |
-| Planning / `plan_steps` | Versions, chronology and contracts → steps | Dependencies, grouping and order |
-| Verification / `verify_criteria` | New/revised criteria and baseline → verification events | Pretest, repair selection and terminal states |
-| Eligibility / `select_governing` | Core, selected/prior work and states → criterion versions | Pure selection without execution |
-| Building / `execute_step` | Committed inputs and baseline → candidate software commit | Existing CLI builder adapter |
-| Execution / `execute_criterion` | Criterion, commit and runtime → result and raw evidence | Process lifecycle, timeout and correlation |
-| Tracing / `normalize_trace` | Adapter evidence → normalized observations and coverage | Runtime evidence conversion |
-| Impact / `compute_impact` | Observations and commit delta → radii and relationships | Set operations and confidence |
-| Conflict filter / `select_conflicts` | Results, order, radii and changes → candidate pairs | Deterministic filtering |
-| Conflict review / `review_conflicts` | Pairs and evidence → validated decisions or unresolved result | Configured CLI model invocation |
-| State transitions / `apply_events` | Prior state and events → next state and permitted actions | Legal transitions and idempotence |
-| Publication / `publish_step` | Verdict and durable evidence → new baseline or incomplete outcome | Applied Version and commit consistency |
-| Recovery / `restore_baseline` | Journal and baseline → restored execution environment | Failed/interrupted attempt recovery |
-| Integration / `integrate_tickets` | Selected tickets and Core → new Core and lineage edges | Ordered append, criterion transfer and logical deletion |
-| Catalog / `project_catalog` | Versions, contracts and impact → routing catalog | Reproducible query view |
-
-Keep model calls, filesystem/Git writes and subprocess execution behind separate adapters.
-Selection, ordering, eligibility, filtering and state reduction are deterministic functions.
-Components exchange versioned records; designated writers own artifact mutation. Avoid a generic
-framework that hides these domain operations.
-
-## Language-neutral adapter contract
-
-Use a versioned process protocol with JSON requests and JSON/JSONL results. An adapter can be
-implemented in any runnable language; the Drydock coordinator can remain Python. Configuration
-selects commands and capabilities. Core logic does not infer capabilities from a language name.
-Execution, tracing, source mapping and persistence are separate capabilities; compose adapters
-instead of requiring one plugin to implement everything.
-
-- **Lifecycle:** describe capabilities, prepare, execute one criterion, collect evidence and
-  clean up. Requests identify run, criterion, revision, software commit, working directory,
-  timeout and resources. Responses separate execution verdict from measurement status.
-- **Evidence:** element identity, source location, operation, interaction target, criterion
-  correlation, runtime/process identity, coverage dimensions and raw evidence references.
-  Report unsupported, partial and complete measurement explicitly, with reasons.
-- **Measurement:** source coverage/runtime probes identify exercised elements; boundary
-  instrumentation observes file/database/network interactions. Correlate child processes and
-  services to the criterion run. OS observations can supplement evidence but do not establish
-  arbitrary function coverage. Missing coverage cannot prove absence of impact.
-- **Capability checks:** preflight validates the selected stack's actual capabilities. Ordinary
-  execution may work with reduced measurement; automated conflict resolution cannot claim
-  evidence unavailable from the adapter. Report the limitation and retain unresolved failures
-  for bounded recovery.
-- **Conformance:** shared fixtures test schemas, correlation, child-process evidence, unsupported
-  dimensions, timeout, cleanup and recovery. A non-Python fixture adapter proves the protocol is
-  independent of Python; it does not establish full production coverage for that language.
-
-OpenTelemetry is a candidate for service correlation and interaction transport, not an assumed
-source of complete code coverage. Its language implementations vary. Python coverage tools also
-need explicit subprocess handling. Select tools after capability experiments; this plan adds no
-dependencies. References: [OpenTelemetry languages](https://opentelemetry.io/docs/languages/),
-[OpenTelemetry traces](https://opentelemetry.io/docs/concepts/signals/traces/), and
-[Coverage.py subprocesses](https://coverage.readthedocs.io/en/7.14.1/subprocess.html).
-
-## Persistence across languages
-
-Define common schema, operation IDs, typed inputs/outputs, nullability, constraints, transaction
-boundaries, errors, migrations and fixture lifecycle. Each language/database adapter implements
-those semantics using its native driver. Existing Python persistence is the first implementation.
-
-Run the same contract fixtures against each implementation, including rollback, constraint errors
-and type conversion. Generated bindings may differ; observable semantics must agree. Diagnose
-unsupported semantics during stack validation. Database access through a shared service can be
-an optional architecture, but is not required for every Target. The JSON process protocol controls
-build/test operations; it does not require application database calls to become subprocess calls.
-
-## Rigging ownership and common language format
-
-`Rigging/stack/python.md` and `Rigging/stack/go.md` already publish a `Foundation Contract`.
-Extend that boundary. A selected language file is the authoritative entry point for its language
-instructions and adapter references. Shared contracts are referenced rather than copied into
-every language file. This is proposed structure, not a claim that the current parser supports it.
-
-| Location | Owns |
+| Artifact | Authority and owner |
 |---|---|
-| `Rigging/stack/<language>.md` | Language conventions, structured capability answers and binding references |
-| Proposed `Rigging/contracts/language.schema.json` | Common questions, required keys, types and schema version |
-| `Rigging/stack/persistence.md` | Shared persistence semantics and encapsulation invariant |
-| Proposed `Rigging/contracts/measurement.schema.json` | Common evidence envelope and normalized observations |
-| Shipped runtime resources/templates | Executable adapters and language/database bindings referenced by Rigging |
-| `TECHNOLOGY_STACK.md` | Target selection of language/platform files and explicit configuration |
-| `src/drydock/` | Contract validation, adapter dispatch, evidence normalization and methodology |
-| `design/` | Planned boundaries, state machines, decisions and implementation sequence |
+| `requests.jsonl` | Intake: immutable request identity, text, timestamps, source references and ticket relationships |
+| `specifications.jsonl` | Versioning: immutable Blueprint revisions, criterion identity/revision references, source commits, integration parents and lifecycle events |
+| `catalog.json` | Derived routing view; rebuildable from committed records and current ownership, never a second editable source |
+| `operations/<operation-id>.json` | Transaction owner: intent, expected heads/digests, affected paths, phase and recovery references |
+| `builds/<build-id>.json` | Build publisher, stage 2: applied revisions, last passing application commit and publication operation |
+| `criteria.jsonl` | Acceptance owner, stage 2: verification, existing-behavior observations, executions and effective supersession events |
+| `traces/` | Measurement owner, stage 3: per-run observations, coverage limitations and raw-evidence references |
 
-Recommended format: one versioned JSON block inside `## Foundation Contract`, with explanatory
-language guidance elsewhere in the same Markdown file. It is the single machine-readable
-declaration; avoid maintaining duplicate bullet and JSON values. Preserve the entire contract
-verbatim during compaction. The schema is common across languages and validated before planning.
+Records include `schema_version` and stable operation/event IDs. Validate required fields and
+references strictly. Reject unsupported versions and corruption; never replace unreadable
+history with an empty store. Treat only a provably interrupted trailing append as recoverable
+through its journal; preserve the bytes for diagnosis. Retried operations do not duplicate events.
 
-Each language file answers these questions explicitly:
+Source commits precede evidence that cites their full commit IDs. Do not embed a commit's own ID
+inside its source content. Source snapshots are available through committed blobs; moving/removing
+an active copy cannot destroy a historical revision. Existing `LINEAGE.json` and
+`BUILD_LINEAGE.jsonl` retain their responsibilities and reference these records where needed.
 
-| Group | Required questions |
+Ticket readiness, per-build application, criterion verification and supersession are separate:
+
+| State dimension | Transition contract |
 |---|---|
-| Identity | Which language, contract version, runtime/toolchain versions and operating systems? |
-| Layout | Where are source, tests, dependencies, generated code and executable entry points? |
-| Environment | How are dependencies installed/locked and the environment prepared and checked? |
-| Build | How is software compiled or prepared; what artifacts and failures result? |
-| Acceptance | How is one criterion rendered and executed, and how is the full suite executed? |
-| Lifecycle | How are setup, teardown, timeout, cancellation and child processes handled? |
-| Measurement | Which adapter runs; what elements/interactions can it observe; how are services and child processes correlated? |
-| Source mapping | How do observations resolve to files/functions/sections at the recorded commit? |
-| Persistence | Which bindings implement the shared contract for the selected engines; where are templates, generators and fixtures? |
-| Verification | Which conformance tests were run, against which adapter/toolchain versions, and where is the evidence? |
-| Limitations | Which capabilities are unavailable, partial or untested, and what happens when they are requested? |
+| Ticket readiness | PROPOSED → READY_TO_BUILD only after every required criterion revision is verified usable; changed requirements return readiness to PROPOSED |
+| Ticket integration | Active → LOGICAL_DELETE only with committed Core version and lineage; retain date/reason and historical revisions |
+| Per-build application | Unapplied → applied only when the governing set passes and publication succeeds |
+| Criterion verification | Reuse existing verified/error/terminal meanings; `is_existing_behavior` does not change verification state |
+| Criterion supersession | Active → SUPERSEDED for a validated incompatible pair published with the passing step; preserve original verification/results |
 
-Store executable commands as argument vectors with defined substitutions; distinguish them from
-instructional prose. References resolve through packaged/source resource resolution. Target
-overrides use the same schema and are validated against the selected language/platform combination.
-Record the resolved contract and its digest in build evidence. Do not invent missing answers.
+UNFIXABLE remains terminal for an unchanged criterion revision and does not re-enter repair.
+It is visible in evidence but does not establish story verification. Missing, skipped or
+unexecutable required acceptance cannot produce a passing step. Preserve existing independently
+governed acceptance gates; reconcile their selection explicitly rather than bypassing them.
 
-Represent capability availability separately from validation: a template can exist while its
-conformance remains untested. Missing measurement limits conclusions; missing required execution
-or persistence capability prevents that operation. An untested template is never labelled verified.
+### Passing baseline and recovery
 
-Current implementation gaps: `rigging_contract.py` retains only a small fixed set of fields and
-contains Python-specific import/fixture interpretation. `database_emit.py` copies `db.py`,
-`sqlite.py` and `postgres.py`, and emits Python modules. `persistence.md` mixes its shared invariant
-with Python binding details. Separate those details into the Python binding during implementation;
-retain shared behavior and references in the common contract. Go templates can be drafted and
-schema-checked without claiming execution or semantic conformance until they are tested.
+A build has a stable ID associated with its application repository/workspace. A second built copy
+gets an independent ID and applied state. Initially `last_passing_commit` is null and applied
+versions are empty. An existing application HEAD is not automatically passing: require an explicit
+verification of the recorded governing set before seeding its baseline. Do not infer passing
+state from `applied_specs`, file existence or a historical aggregate status alone.
 
-## Telemetry as extensible observations
+At each step, freeze committed input revisions, governing criteria and the prior passing baseline.
+Build candidates in a private recoverable workspace. Persist candidate commits and failed evidence.
+If a step fails or is interrupted, leave applied state unchanged and restore the prior passing
+software before another repair attempt. Repair receives the failed diff and diagnostics so useful
+work is not lost; it starts from the restored baseline. Before the first passing commit, restore
+the recorded initial workspace snapshot instead. Never hard-reset unrelated operator changes.
 
-Interpret the proposed NoSQL approach as a document/key-value evidence model. Start with
-append-only JSONL and derived indexes; a database service is not required. Each event has a small
-stable envelope and an extensible `attributes` object containing the observations available.
-This evidence store is separate from the Target application's persistence implementation.
+Resource recovery is explicit: the build owner restores tracked and owned untracked application
+outputs; the language owner prepares dependencies; harness-owned transactions isolate supported
+store operations. Preserve current managed SQLite protection. Remote stores, external services
+and irreversible effects need a conforming owner with snapshot/rollback or isolated test resources.
+If no safe recovery exists, stop incomplete and identify the resource; do not delete user data.
 
-Proposed envelope: schema version, event ID, run ID, criterion ID/revision, software commit,
-producer/version, event kind and timestamp. Producers may add namespaced attributes without
-requiring a common column for every runtime observation. Preserve raw evidence and provenance.
-Example observation attributes might include `code.file`, `code.function`, `file.target`,
-`file.operation`, `network.peer` or `database.operation`; none is universal or always available.
+Publication is journaled across repositories: persist candidate results and provisional conflict
+decisions, verify the final governing set, then publish the passing commit and applied revisions
+as one logical operation. Recovery completes an evidenced passing publication or abandons the
+provisional one; it never reports a failed attempt as applied. Check expected repository heads,
+file digests and journal phase before recovery, and stop on concurrent changes.
 
-Each run also records its measurement coverage and errors, including when it emits no observations.
-Normalize recognized attributes for impact queries while retaining unknown attributes. Missing
-keys mean unobserved/unknown, not false, zero, or proof that no interaction occurred. Keep observed
-impact as a lower bound when coverage is partial. Use the evidence available for routing and
-conflict candidates; an absence of overlap under incomplete measurement cannot establish safety.
-Preserve unresolved failures within the existing bounded state machine.
+### Governing criteria and integration equivalence
 
-This permits incremental instrumentation: adding a producer or attribute enriches evidence without
-rewriting the workflow or discarding earlier observations. It does not require OpenTelemetry as
-the storage engine or as the only producer.
+Pretest only new/revised criterion revisions in an environment without product software; where
+eligible, also observe the last passing software and record `is_existing_behavior` independently.
+Earlier verified revisions are not pretested again solely because a new ticket exists.
 
-## Criterion and process termination
+For each involved Core, execute active Core criteria plus criteria for selected tickets and
+previously applied changes, deduplicated by persistent identity and resolved revision. Exclude
+future unselected tickets and effectively superseded criteria. Preserve wider regression checks
+subject to the same eligibility. Never select whichever file happens to be newest on disk when
+a build is pinned to an older revision.
 
-`acceptance_status.py` makes UNFIXABLE terminal while the criterion code digest is unchanged.
-An edited revision can be reclassified. `status.py::completion_check` excludes UNFIXABLE from
-outstanding disputed repair while separately requiring executable Manifest work to be verified.
-An unfixable criterion does not itself prove a story or make a build pass.
+Integration selection is explicit. Append selected ticket text in request order, transfer active
+criteria and their identities, increment the Core version, retain lineage and mark selected
+active tickets LOGICAL_DELETE. Historical ticket revisions remain executable for lagging builds.
+A pure integration version is equivalent to its prior Core plus exact integrated ticket revisions;
+a concurrent direct semantic edit is additional unapplied work. Use lineage closure to avoid
+replaying an integration already satisfied by a build. Optional model summarization is deferred;
+deterministic append is required first.
 
-`drydock_build_loop.sh` bounds attempts with `DRYDOCK_RUNNER_MAX_BUILDS` (default 5). It exits on
-completion and stops unsuccessfully if diagnosis fails, work remains stalled, or the bound is
-exhausted. Preserve these finite exits. SUPERSEDED is a separate terminal reason for an incompatible
-earlier requirement; it is not failed criterion repair.
+### Conflict selection and publication
 
-Specify and test transition tables for criteria, tickets, steps and the outer process separately.
-Terminal criterion results remain visible in the ledger and final reports.
+For an earlier criterion E and a later criterion L, all these conditions are required:
 
-## Remaining design work
+1. E passed in a recorded prior execution against existing software and now fails on the candidate.
+   Its unchanged revision and relevant environment/fixture conditions make the comparison valid.
+2. L is active, later in the same Core's recorded request order, selected or previously applied,
+   and passes against the current candidate. Later includes order within the same Build Step.
+3. Their measured radii intersect on an element or file-write target changed by this step relative
+   to its last passing baseline. Retain E's prior passing trace for deleted/unreachable elements.
+4. Review of their code, Intent, order, results and measured overlap establishes mutually exclusive
+   behavior under the same conditions. Overlap by itself is not incompatibility.
 
-- Finalize component interfaces, runtime capability matrix, adapter conformance fixtures,
-  persistence contracts and state-transition tables before dependent implementation.
-- Finalize Core eligibility for shared artifacts such as `DATABASE.md`, contract schemas, stable
-  element IDs across renames, criterion revision chronology and mixed direct-edit/ticket ordering.
-- Define initial-build baseline before any passing commit exists, multi-build storage and selection,
-  recovery of external test state, and publication of conflict decisions after an incomplete step.
-- Define ticket revision versus new ticket, integration of unbuilt tickets, and the user selection
-  path when a modified Core is requested for build. Preserve semantic identity during optional
-  model consolidation; implement deterministic append first.
-- Resolve the existing recorded Manifest optimizer failure before relying on its grouping behavior:
-  `tests/test_manifest_edit.py::test_computed_manifest_normalization_uses_shared_build_block_optimizer`.
-  Its current failure has not been reproduced in this planning session.
-- Prepare exact master-specification block edits for Ed's individual approval under AGENTS.md.
-  Design divergence remains explicit until those edits are approved.
+The first three checks are deterministic. Only filtered pairs go to the configured CLI model.
+Require a structured result with pair IDs/revisions, incompatible/unresolved verdict, rationale
+and evidence references; validate it against the supplied candidates. A later failing criterion,
+a newly failing criterion with no prior pass, unrelated regression or incompatible environment
+cannot supersede an earlier requirement. Unknown coverage cannot prove no impact.
+
+A supersession event names both exact criterion revisions and the later requirement's version.
+It becomes effective only for a build whose governing version set includes that later requirement.
+A lagging build pinned to the earlier requirements still has its historical governing set; do
+not apply a global retirement flag to every built copy regardless of selected/applied versions.
+
+Review results are provisional until the remaining governing criteria pass on the candidate.
+Record effective SUPERSEDED in the ledger and Build Step only through successful publication.
+A later failed attempt cannot leave earlier requirements retired. Malformed/ambiguous reviews
+remain unresolved failures within existing repair and lifecycle limits. Retiring one criterion
+must not hide another failing active criterion.
+
+## Delivery sequence — six implementation stages
+
+Every stage includes deterministic tests, temporary-repository integration tests, applicable CLI
+checks, current Memory Files, truthful user documentation/changelog and a local commit. A stage
+is complete only when its acceptance evidence passes; creating interfaces alone is insufficient.
+
+| Stage | Deliverable | Required acceptance evidence |
+|---|---|---|
+| 1. Versioned inputs and unified tickets | Persistent identity, revision records, canonical intake, direct-edit versioning, committed references and source transaction recovery | IDs survive rename; intake retries are idempotent; direct edits create versions, not tickets; both legacy intake forms converge; invalid criteria never become ready |
+| 2. Governing criteria and passing state | Append-only criterion events, independent existing-behavior observations, per-build baseline, revision-aware selection and recoverable publication | Future changes excluded; prior applicable criteria retained; no pass on 0/0 or skipped required checks; failed/interrupted work does not advance state; two builds keep independent baselines |
+| 3. Measured impact | Extend native execution with per-criterion measurement, element deltas, interactions, confidence and Core rollups | Application code measured separately per criterion; child/service coverage limitations explicit; deleted elements retained; multi-Blueprint attribution stays POSSIBLE; missing traces mean unknown |
+| 4. Conflict resolution | Deterministic filtering, versioned review prompt, validated provisional decisions and effective supersession | Blue→green replacement; prior-pass and later-current-pass gates; same-step chronology; unrelated regressions remain failed; failed publication cannot retire criteria; supersession applies only where the later requirement governs |
+| 5. Integration and version equivalence | Explicit ticket selection, chronological append, criterion transfer, logical deletion and lineage closure | IDs/results/radii preserved; current build avoids replay; lagging build still receives changes; unbuilt selected tickets remain owed; failed integration leaves applied state unchanged |
+| 6. Routing and contract propagation | Catalog/impact-assisted ownership, related requests, canonical provider contracts, explicit consumers and CLI/skill alignment | One ticket per affected Core; actual reference dependencies preserved; no-match routes to new-Core planning; interface changes schedule consumers; storage-only changes avoid unnecessary caller rebuilds |
+
+### Stage 1: executable work order
+
+Implement these items in order, integrating each with real temporary Targets. Do not expand this
+stage into tracing, conflict review, integration execution or a persistence-library rewrite.
+
+1. **Domain records and ownership.** Add cohesive modules `refit_records.py` (validated records
+   and serialization), `specification_lineage.py` (versions/identity/derived catalog) and
+   `refit_transaction.py` (lock, journal, Git/file adapters). Keep `refit.py` as coordinator and
+   `refit_ticket.py` as the canonical intake writer. Extend existing ticket parsers instead of
+   creating another public intake path. Inject clock, ID allocator, Git/process and model runners.
+2. **Identity assignment.** Assign UUIDs once and persist `drydock_blueprint_id` and
+   `drydock_core_id` in managed front matter while preserving upstream fields and body. Core
+   identity is its Blueprint ID; ticket identity is distinct. Map existing AC local IDs to stable
+   criterion IDs in version records, scoped initially by originating Blueprint ID. Preserve the
+   local ID as a label and make transferred ownership explicit later. Reject duplicate local IDs
+   inside one Blueprint; do not equate identical labels in different tickets.
+3. **Revision definition.** Use monotonically increasing integer revisions per Blueprint. Record
+   full source SHA-256, source path, full source commit ID, parent revision, Core, request and
+   criterion revision references. Compare authored content excluding machine-owned metadata to
+   avoid self-generated revision loops. Preserve actual authored bytes; do not infer semantic
+   equivalence from prose. Content changes create a revision; rename-only and evidence-only
+   changes do not. Criterion revision digests include Intent, proof and execution prerequisites.
+4. **Request chronology and retry identity.** Accept optional `--request-id <UUID>` on `refit add`.
+   Store the first UTC receipt time and locked per-Core ordinal. Reusing an explicit request ID
+   with the same Core and same payload returns the existing ticket without another story; with
+   changed payload, append a revision of that ticket without changing order. File imports use
+   source identity plus committed revision as their retry key. Without an explicit ID, persist
+   an allocated request ID in the operation journal; interrupted resume reuses it. A fresh stdin
+   invocation without an ID is a new request, even when its text matches an earlier one. Never
+   use content equality alone to merge distinct user requests.
+5. **Canonical intake and readiness.** Commit owned raw request inputs before model-assisted
+   conformance; commit generated ticket/criterion revisions before verification consumes them.
+   Record these source phases in the same journal so recovery never mistakes generated but
+   uncommitted material for eligible input. Keep the existing human-readable REFIT filename convention
+   as a label; `drydock_*` metadata and version records own identity. Both `refit add` and raw/
+   normalized `changes/TICKET-*` imports call the same writer after ownership resolution. Preserve
+   original request material and source references. Use existing LLM conformance only where
+   needed, through the injectable runner. Remove blanket assertions that later ticket text
+   automatically retires all prior criteria. Only stage 4 can publish criterion supersession.
+   A ticket without usable verified criteria remains PROPOSED and does not enter executable
+   pending work. Conformance invokes existing acceptance verification interfaces; until stage 2
+   supplies the complete verification contract, ambiguous readiness remains PROPOSED. Store a
+   request-to-Core assignment explicitly; do not claim automatic impact routing before stage 6.
+6. **Direct edits and bootstrap.** A committed direct edit creates a new Core revision, carries
+   active criteria and schedules its consumers using current dependency gates; it creates no
+   synthetic ticket. Preflight first, commit owned source changes, then append source-referencing
+   evidence. Register existing Cores/tickets once, preserving original bytes in Git and legacy
+   path/story references; do not fabricate prior criteria verification or applied build versions.
+   Active attached tickets require explicit integration selection when the modified Core is
+   requested for build. Until stage 5 exists, stop that combination with an actionable message;
+   do not silently apply the old edit-to-ticket route or ignore attached work.
+7. **Source transaction recovery.** Under one Target lock, validate ownership and expected inputs,
+   write intent, commit affected source files, append version/request records, update Manifest/
+   catalog and commit evidence. Use path-scoped commits through the Git adapter; preserve
+   unrelated staged/unstaged work and stop if isolation is impossible. Resume checks committed
+   content and operation phase, completes missing records once, and never allocates another
+   identity. Failure before source commit restores owned writes; after it, preserve the commit
+   and report/recover the journal. Never hide commit failure in a `finally` success path.
+8. **Command integration and documentation.** Preserve command forms below, inherited story
+   context and dependency-frontier optimization. Planning/build preflight must register or refuse
+   missing/uncommitted version inputs before invoking a model. Update help, README, changelog,
+   refit/plan/build/acceptance Memory Files and relevant prompts truthfully. Introduce broader
+   public options only when their stage is implemented.
+
+Stage 1 command forms:
+
+```text
+drydock refit <Target> [--model <model>] [--llm-provider <provider>]
+drydock refit add <Target> <Blueprint> <File|-> [--request-id <UUID>]
+drydock refit <Target> --add <Blueprint> <File|-> [--request-id <UUID>]
+```
+
+`refit` conforms existing intake material and records direct edits. `refit add` is deterministic
+for already-authored ticket content and never builds; it does not invent missing acceptance.
+`0` means intake/version recording succeeded, including a clearly reported PROPOSED ticket or
+idempotent no-op; it does not mean built or ready. `1` means operational/validation/recovery
+failure, unresolved ownership or a required unavailable capability. `2` means malformed command
+usage, missing explicit input file or invalid UUID. Emit ticket ID, request ID, Core, revision,
+readiness and created/revised/unchanged result. Preserve existing model/provider configuration.
+
+Stage 1 completion tests:
+
+- One request targeting two explicitly assigned Cores produces two tickets sharing request ID;
+  independent requests do not gain spurious dependencies. A reference ticket retains its actual
+  prerequisite. Equal timestamps retain stable per-Core order; concurrent allocation cannot
+  create duplicate IDs or ordinals.
+- Same request/Core/payload is idempotent; changed payload appends one revision; a new explicit
+  request ID with identical text produces distinct work. Interrupted stdin retry uses its journal.
+- Rename preserves Blueprint and criterion identity. Authored changes increment once; metadata,
+  repeat runs and file relocation do not. User front matter and previous source blobs survive.
+- Both existing ticket forms migrate through canonical intake without duplicate stories. Missing,
+  malformed, unverified and UNFIXABLE criteria cannot falsely produce READY_TO_BUILD.
+- Direct Core edits with no active tickets create committed revisions and pending work, no delta
+  ticket. Active-ticket cases stop explicitly until integration selection is implemented.
+- Crash injection before/after each source/evidence commit resumes once with correct hashes;
+  invalid records fail without erasing history; competing file/Git changes are preserved/refused.
+- Fake runner asserts that model execution never precedes required committed/versioned inputs.
+  CLI forms, output, exit codes and dependency-frontier tests pass in private temporary Targets.
+
+### Stage 2–6 implementation boundaries
+
+Stage 2 adds `select_governing`, pure state reduction and a build publisher around the existing
+`build_run.py`/`BuildLineage` interfaces. Pin input revisions before execution. Extend status and
+reports so terminal criteria, incomplete steps and effective applied versions remain distinct.
+Do not equate the old aggregate `applied_specs` snapshot with verified passing state.
+
+Stage 3 extends existing Python/Go execution adapters with a versioned JSON/JSONL measurement
+envelope. Each record identifies run, criterion/revision, application commit, producer/version,
+process/service correlation, observed elements/interactions, coverage dimensions and errors.
+Use extensible namespaced attributes; preserve unknown keys and raw references. Redact values
+and credentials. Measure application code, not only the Python wrapper. Python is the first
+required measurement implementation; demonstrate a non-Python protocol fixture and preserve Go
+execution. Report unavailable dimensions explicitly. Select concrete tools by local capability
+experiments; no dependency or tracing service is mandated by this plan.
+
+Element identity starts with commit-relative path plus qualified symbol/region where observable.
+Record rename mappings only with evidence; retain deleted/historical identities. Confidence is
+KNOWN for a one-Blueprint build scope, POSSIBLE for shared scope, HINT for unsupported model
+suggestions. Count Blueprints, not stories. Rollups are unions of active relationships/radii;
+history is never discarded. Incomplete coverage is a lower bound, not evidence of non-impact.
+
+Stage 4 implements the conflict rules above. Add a versioned `refit_conflict_review` prompt and
+its registry entry; use the normal CLI model adapter. Structured validation, bounded recovery
+and atomic effective supersession are mandatory. No blanket "later wins" shortcut is permitted.
+
+Stage 5 introduces `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`.
+Selection is explicit; never silently integrate all tickets. Define its detailed help/output and
+exit tests with the implementation. Integration accepts unbuilt selected tickets but does not
+mark them applied; lagging builds still owe their work. Transfer active criteria in the current
+source while retaining original revisions/results in immutable history. A combined direct edit
+and integration records both; equivalence must not erase the direct edit. Recovery retains the
+prior coherent source/lineage state or completes the committed operation once.
+
+Stage 6 extends existing `/ddk-refit` ownership resolution and provider/consumer dependency
+logic. Compare canonical caller-facing input/output contracts and explicit consumed revisions.
+Reuse `changed_operation_contracts` for database calls; changing storage length/defaults alone
+must not force callers to rebuild. Generalize only for represented service contracts. A request
+with no matching Core routes to new-Core planning rather than attaching to an arbitrary file.
+Public CLI and skill behavior must describe actual capabilities and unresolved ownership.
+
+## Component and resource owners
+
+| Responsibility | Existing owner to extend |
+|---|---|
+| CLI parsing/errors | `cli.py`; no business logic |
+| Intake/conformance | `refit.py`, `refit_ticket.py`, `normalized_ticket.py`, `change_ticket.py` |
+| Revisions/Specification Lineage | New `refit_records.py`, `specification_lineage.py`; imported-source `lineage.py` stays separate |
+| Source transaction/recovery | New `refit_transaction.py` using path-scoped Target Git/file adapters |
+| Plan selection and order | `planning_session.py`, `manifest.py`, `manifest_edit.py`, dependency-frontier helpers |
+| Criterion verification/execution | `acceptance*.py`, `ac_repair.py`, existing native language runners |
+| Candidate builds/passing publication | `build_run.py`, `build_lineage.py`, `build_git.py`, managed resource owners |
+| Loop/termination | `lifecycle.py::Lifecycle.build`, existing policy and blocker handling |
+| Language selection/resources | `technology_stack.py`, `paths.py`, `Rigging/languages/<language>/` |
+| Application persistence | Existing database generators, shipped libraries and harness transaction owners |
+| New measurement/conflict/roll-in | Small cohesive modules added in stages 3–5 behind injected adapters |
+
+Language guidance stays in `Rigging/languages/<language>/<language>.md` and its compact. Shared
+persistence remains in `Rigging/stack/persistence.md`; engine instructions remain under `stack/`.
+Extend existing Foundation Contract questions with actual measurement capabilities/limitations;
+do not replace delivered language selection with a second schema or configuration system.
+`TECHNOLOGY_STACK.md` remains authoritative. Resolve shipped resources in both source-tree and
+installed execution. Do not claim template existence establishes runtime conformance.
 
 ## Verification and completion
 
-Use fake CLI runners for model-assisted tests and temporary repositories for build/version tests.
-Inspect test reach before execution: no test may invoke `drydock uat` or reach published `uat/`.
-Run focused unit/CLI/integration checks per slice, lint, and the permitted regression suite after
-reviewing its reach. Package verification is required when changing shipped prompts/resources or
-launch behavior. Ed alone performs UAT.
+Inspect test reach before execution. Use fake CLI model replies and private temporary Git
+repositories, application copies, databases, process groups and ports. No test/provider call may
+spend API credits or mutate canonical operator resources. Never run a command/test that reaches
+published `uat/`; Ed alone runs UAT.
 
-The methodology is complete only when a request can be routed, conformed, pretested, built,
-traced, conflict-reviewed and integrated while preserving per-build applied versions and audit
-history. Shipping ticket syntax alone does not meet that completion criterion.
+Per stage, run the narrow deterministic/CLI/integration checks first, then lint and applicable
+regressions. Run `python -m pytest -n auto` only after reviewing its reach and excluding any
+prohibited entry points; do not run the full suite blindly. Package verification is required when
+changing shipped resources or launch behavior. Record unavailable Go/CGO/PostgreSQL prerequisites
+as missing verification, not passes. Local tests do not establish live model convergence.
+
+A final end-to-end temporary-repository scenario must demonstrate: request → conformed ticket →
+verified governing set → candidate build → independent measurement → conflict review → passing
+publication → ticket integration, followed by current-build no-replay and lagging-build catch-up.
+Failures injected across publication/integration must preserve prior passing state and history.
+Completion also requires unchanged Python/Go language workflows and finite lifecycle termination.
+
+## Progress and remaining work
+
+- 2026-10-31: Plan refreshed against merged code and current source; six stages retained. Stage 1
+  contracts and command behavior specified. No Refit rewrite code has been implemented.
+- Completed prerequisites: revised Python/Go language delivery; merge from `main`; historical
+  Manifest optimizer regression passed. Live PostgreSQL and installed-wheel verification from
+  the language audit were not rerun by this planning session.
+- Next: implement stage 1 in the work order above, record resulting commits and verification
+  here, then proceed through stages 2–6 within the authorized implementation scope.
