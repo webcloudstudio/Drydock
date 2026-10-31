@@ -1,17 +1,16 @@
 """``drydock refit`` — reconcile Blueprint edits and optional change tickets into a build.
 
-Each ``TICKET-NNN-{Name}.md`` file is read, its typed spec header is normalized (``Amends:``,
-``Depends On:``, ``Version:``), stories and ACs are generated or refined, and MANIFEST.md is
-patched with new story rows for those tickets. Independently, deterministic drift reconciliation
-compares every ``applied_specs`` record against the current Blueprint content. Every changed
-Blueprint resets its consumer blocks and their transitive dependents to ``pending`` and drops
-stale provenance, so direct Blueprint authoring continues with the appropriate build frontier.
-``DATABASE.md`` retains its operation-level invalidation policy. Tests inject a fake runner
-instead of spending API credits.
+All owned inputs are committed and versioned first. A READY ``TICKET-NNN-{Name}.md`` is then
+conformed by the model into Manifest story rows; a ticket without verified criteria stays PROPOSED
+and receives no story. Independently, a direct Blueprint edit becomes a new Core revision, with no
+synthetic ticket, and deterministic drift reconciliation resets its consumer blocks and transitive
+dependents to ``pending``. ``DATABASE.md`` retains its operation-level invalidation policy. Tests
+inject a fake runner instead of spending API credits.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -60,6 +59,16 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompts import load_prompt
+from drydock.refit_records import READY_TO_BUILD
+from drydock.refit_ticket import refresh_readiness
+from drydock.refit_transaction import RefitEnv, recover_operations, target_lock
+from drydock.specification_lineage import (
+    DERIVED_SOURCE_KINDS,
+    Registry,
+    attached_refusal,
+    pending_unready_stories,
+    sync_registry,
+)
 
 PROMPT_NAME = "refit"
 
@@ -92,7 +101,7 @@ TextCallback = Callable[[str], None]
 @dataclass(frozen=True)
 class RefitItem:
     ticket: Path
-    # "conformed" | "skipped-no-amends" | "failed"
+    # "conformed" | "skipped-no-amends" | "failed" | "proposed"
     status: str
     execution_id: str | None = None
     error: str | None = None
@@ -113,6 +122,11 @@ class RefitResult:
     items: list[RefitItem]
     resets: list[RefitReset] = field(default_factory=list)
     drift_errors: list[str] = field(default_factory=list)
+    #: Target-relative source path and new revision for each recorded authored change.
+    revisions: list[tuple[str, int]] = field(default_factory=list)
+
+    def proposed(self) -> list[RefitItem]:
+        return [i for i in self.items if i.status == "proposed"]
 
     def conformed(self) -> list[RefitItem]:
         return [i for i in self.items if i.status == "conformed"]
@@ -292,94 +306,33 @@ def _normalize_blueprint_comments(
     return items, commented
 
 
-def _normalize_blueprint_drift(
-    manifest_path: Path,
-    blueprint_dir: Path,
-    changes_dir: Path,
-    *,
-    commented_blueprints: set[str] | None = None,
-) -> list[RefitItem]:
-    """Represent each directly changed applied Blueprint as a normalized ticket."""
-    if not manifest_path.is_file():
-        return []
-    plan = parse_build_plan(manifest_path)
-    items: list[RefitItem] = []
-    existing_refs = {
-        normalized.drydock_fields["drydock_source_ref"]
-        for path in changes_dir.glob("TICKET-*.md")
-        if (normalized := parse_normalized_ticket(path)) is not None
-    }
-    for stale in stale_applied_specs(plan, blueprint_dir):
-        source_path = blueprint_dir / stale.rel_path
-        if not source_path.is_file():
-            continue
-        if stale.rel_path in (commented_blueprints or set()):
-            continue
-        source_text = source_path.read_text(encoding="utf-8")
-        if stale.rel_path == "DATABASE.md" and "## Access Patterns" in source_text:
-            record = plan.applied_specs.get("DATABASE.md")
-            prior = (
-                parse_database_operation_fingerprints(record.database_operations) if record else {}
-            )
-            changed = sorted(changed_operation_contracts(prior, source_text))
-            if changed:
-                contract = parse_database_contract(source_text).by_id()
-                for identifier in changed:
-                    source_ref = f"DATABASE.md#{identifier}:{stale.current_sha256[:12]}"
-                    if source_ref in existing_refs:
-                        continue
-                    ticket_id = next_ticket_id(changes_dir)
-                    destination = changes_dir / f"{ticket_id}-{ticket_slug(identifier)}.md"
-                    compatibility = (
-                        contract.get(identifier).compatibility
-                        if identifier in contract
-                        else "rebuild"
-                    )
-                    destination.write_text(
-                        render_normalized_ticket(
-                            source_path,
-                            f"# Database access pattern change: {identifier}\n\n{source_text}",
-                            ticket_id=ticket_id,
-                            amends=f"DATABASE.md#Access-Patterns/{identifier}",
-                            kind="database-access-pattern",
-                            compatibility=compatibility,
-                            source_ref=source_ref,
-                            source_kind="blueprint-diff",
-                        ),
-                        encoding="utf-8",
-                        newline="\n",
-                    )
-                    items.append(RefitItem(ticket=destination, status="conformed"))
-                continue
-        ticket_id = next_ticket_id(changes_dir)
-        source_ref = f"{stale.rel_path}#{stale.current_sha256[:12]}"
-        if source_ref in existing_refs:
-            continue
-        destination = changes_dir / f"{ticket_id}-{ticket_slug(stale.rel_path)}.md"
-        evidence = (
-            f"# Blueprint change: {stale.rel_path}\n\n"
-            "The current Blueprint content differs from the previously applied Blueprint state.\n\n"
-            f"{source_text}"
-        )
-        destination.write_text(
-            render_normalized_ticket(
-                source_path,
-                evidence,
-                ticket_id=ticket_id,
-                amends=stale.rel_path,
-                kind=(
-                    "database-private"
-                    if stale.rel_path == "DATABASE.md" and "## Access Patterns" in source_text
-                    else "blueprint"
-                ),
-                source_ref=source_ref,
-                source_kind="blueprint-diff",
-            ),
-            encoding="utf-8",
-            newline="\n",
-        )
-        items.append(RefitItem(ticket=destination, status="conformed"))
-    return items
+def _record_database_migrations(
+    manifest_path: Path, blueprint_dir: Path, rel_paths: Sequence[str]
+) -> None:
+    """Plan migration records for directly changed access patterns, with no synthetic ticket."""
+    if "DATABASE.md" not in rel_paths or not manifest_path.is_file():
+        return
+    database = blueprint_dir / "DATABASE.md"
+    if not database.is_file():
+        return
+    text = database.read_text(encoding="utf-8")
+    if "## Access Patterns" not in text:
+        return
+    record = parse_build_plan(manifest_path).applied_specs.get("DATABASE.md")
+    prior = parse_database_operation_fingerprints(record.database_operations) if record else {}
+    changed = sorted(changed_operation_contracts(prior, text)) if prior else []
+    if not changed:
+        return
+    patterns = parse_database_contract(text).by_id()
+    create_ticket_migration_records(
+        blueprint_dir,
+        [
+            "drydock_kind: database-access-pattern\n"
+            f"drydock_compatibility: {patterns[item].compatibility if item in patterns else 'rebuild'}\n"
+            f"drydock_amends: DATABASE.md#Access-Patterns/{item}\n"
+            for item in changed
+        ],
+    )
 
 
 def _attach_change_context(
@@ -666,21 +619,28 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
 def _reconcile_drift(
     manifest_path: Path,
     blueprint_dir: Path,
+    *,
+    held: Mapping[str, str] | None = None,
 ) -> tuple[list[RefitReset], list[str]]:
     """Reset consumer blocks for every drifted applied specification.
 
-    Blueprints are the source of truth. A direct edit is reconciled without a change ticket:
-    its consumers and dependency closure return to ``pending`` and their stale provenance is
-    removed. Tickets remain an optional additive workflow for work that does not edit a parent
-    Blueprint.
+    Blueprints are the source of truth. A direct edit is a new Core revision, never a synthetic
+    ticket: its consumers and dependency closure return to ``pending`` and their stale provenance
+    is removed. ``held`` names edits refused because their Core has active attached tickets; they
+    keep their provenance, so build stays blocked instead of silently ignoring attached work.
     """
     if not manifest_path.is_file():
         return [], []
 
     plan = parse_build_plan(manifest_path)
-    stale = stale_applied_specs(plan, blueprint_dir)
+    refusals = dict(held or {})
+    stale = tuple(
+        spec for spec in stale_applied_specs(plan, blueprint_dir) if spec.rel_path not in refusals
+    )
+    errors = list(refusals.values())
     if not stale:
-        return [], []
+        return [], errors
+    _record_database_migrations(manifest_path, blueprint_dir, [spec.rel_path for spec in stale])
 
     resets = reset_blueprint_consumers(
         manifest_path,
@@ -688,7 +648,7 @@ def _reconcile_drift(
         [spec.rel_path for spec in stale],
         applied_commits={spec.rel_path: spec.record.commit for spec in stale},
     )
-    return resets, []
+    return resets, errors
 
 
 def reset_blueprint_consumers(
@@ -755,6 +715,7 @@ def _refit_target(
     on_text: TextCallback | None = None,
     model: str | None = None,
     llm_provider: str | None = None,
+    env: RefitEnv | None = None,
 ) -> RefitResult:
     """Conform change tickets in blueprint/changes/ to the build process and patch MANIFEST.md."""
     from drydock.config import blueprint_dir_for, change_ticket_directory_for
@@ -768,43 +729,119 @@ def _refit_target(
     changes_dir = change_ticket_directory_for(target_dir)
     manifest_path = target_dir / "MANIFEST.md"
 
+    env = env or RefitEnv()
     changes_dir.mkdir(parents=True, exist_ok=True)
     normalized_items, normalization_errors = _normalize_source_tickets(changes_dir, blueprint_dir)
-    comment_items, commented_blueprints = _normalize_blueprint_comments(blueprint_dir, changes_dir)
+    comment_items, _commented_blueprints = _normalize_blueprint_comments(blueprint_dir, changes_dir)
     normalized_items.extend(comment_items)
-    normalized_items.extend(
-        _normalize_blueprint_drift(
-            manifest_path,
-            blueprint_dir,
-            changes_dir,
-            commented_blueprints=commented_blueprints,
-        )
+
+    # Every owned input is committed and versioned here, before any model call can consume it.
+    synced = sync_registry(target_dir, env)
+    normalization_errors.extend(
+        f"{path}: cannot resolve its owning Blueprint" for path in synced.unresolved
     )
+    readiness_reasons = refresh_readiness(target_dir, env)
+    registry = Registry.load(target_dir)
+    held = dict(synced.refused)
+    for spec in (
+        stale_applied_specs(parse_build_plan(manifest_path), blueprint_dir)
+        if manifest_path.is_file()
+        else ()
+    ):
+        core_id = registry.id_at_path(f"{blueprint_dir.name}/{spec.rel_path}")
+        if core_id and registry.active_tickets(core_id):
+            held.setdefault(spec.rel_path, attached_refusal(spec.rel_path))
 
     tickets = []
+    proposed_items: list[RefitItem] = []
     for path in sorted(p for p in changes_dir.glob("*.md") if p.is_file()):
         normalized = parse_normalized_ticket(path)
         if normalized is None:
             continue
-        if normalized.drydock_fields["drydock_source"] in {
-            "blueprint-diff",
-            "blueprint-comment",
-        }:
+        if normalized.drydock_fields["drydock_source"] in DERIVED_SOURCE_KINDS:
             continue
         if normalized.drydock_fields["drydock_status"] != "pending":
             continue
+        ticket_id = registry.id_at_path(path.relative_to(target_dir).as_posix())
+        if ticket_id is None:
+            continue
+        if registry.readiness.get(ticket_id, {}).get("state") != READY_TO_BUILD:
+            proposed_items.append(
+                RefitItem(
+                    ticket=path,
+                    status="proposed",
+                    error=readiness_reasons.get(ticket_id, "awaiting verification"),
+                )
+            )
+            continue
         tickets.append(path)
+    for request in registry.requests:
+        path = target_dir / registry.paths[request["ticket_id"]]
+        if (
+            request["source_kind"] == "refit-add"
+            and registry.readiness.get(request["ticket_id"], {}).get("state") != READY_TO_BUILD
+        ):
+            proposed_items.append(
+                RefitItem(
+                    ticket=path,
+                    status="proposed",
+                    error=readiness_reasons.get(request["ticket_id"], "awaiting verification"),
+                )
+            )
 
+    snapshot = _snapshot_refit_files(target_dir, changes_dir)
+    outcome = _conform_tickets(
+        target_dir,
+        tickets,
+        blueprint_dir=blueprint_dir,
+        changes_dir=changes_dir,
+        manifest_path=manifest_path,
+        normalized_items=[*normalized_items, *proposed_items],
+        normalization_errors=normalization_errors,
+        held=held,
+        revisions=synced.revised,
+        log_dir=log_dir,
+        run=run,
+        on_text=on_text,
+        model=model,
+        llm_provider=llm_provider,
+    )
+    errors = [
+        f"{item.ticket.name}: {item.error}" for item in outcome.failed() if item.error
+    ] + outcome.drift_errors
+    if errors:
+        _restore_refit_files(snapshot, target_dir, changes_dir)
+        _write_unincorporated_notification(target_dir, errors)
+    return outcome
+
+
+def _conform_tickets(
+    target_dir: Path,
+    tickets: Sequence[Path],
+    *,
+    blueprint_dir: Path,
+    changes_dir: Path,
+    manifest_path: Path,
+    normalized_items: Sequence[RefitItem],
+    normalization_errors: Sequence[str],
+    held: Mapping[str, str],
+    revisions: Sequence[tuple[str, int]],
+    log_dir: Path | None,
+    run: RunnerFn,
+    on_text: TextCallback | None,
+    model: str | None,
+    llm_provider: str | None,
+) -> RefitResult:
+    """Run model conformance on READY committed tickets, then reconcile direct edits."""
     prompt = load_prompt(PROMPT_NAME) if tickets else None
     today = date.today().isoformat()
     items: list[RefitItem] = [
         item
         for item in normalized_items
-        if item.status == "failed"
+        if item.status in {"failed", "proposed"}
         or (
             (normalized := parse_normalized_ticket(item.ticket)) is not None
-            and normalized.drydock_fields["drydock_source"]
-            in {"blueprint-diff", "blueprint-comment"}
+            and normalized.drydock_fields["drydock_source"] in DERIVED_SOURCE_KINDS
         )
     ]
     database_tickets: list[Path] = []
@@ -918,7 +955,7 @@ def _refit_target(
         and normalized.amends.split("#", 1)[0] == "DATABASE.md"
     )
     create_ticket_migration_records(blueprint_dir, dict.fromkeys(database_tickets))
-    resets, drift_errors = _reconcile_drift(manifest_path, blueprint_dir)
+    resets, drift_errors = _reconcile_drift(manifest_path, blueprint_dir, held=held)
     _attach_change_context(manifest_path, changes_dir, resets)
 
     return RefitResult(
@@ -926,6 +963,7 @@ def _refit_target(
         items=items,
         resets=resets,
         drift_errors=[*normalization_errors, *drift_errors],
+        revisions=list(revisions),
     )
 
 
@@ -984,6 +1022,23 @@ def _write_unincorporated_notification(target_dir: Path, errors: Sequence[str]) 
     )
 
 
+#: Target-relative paths Refit owns. Its checkpoint stages nothing else, so unrelated operator
+#: work in the Target survives untouched.
+_OWNED_PATHS = ("MANIFEST.md", "METADATA.md", "BLOCKERS.md", "refit")
+
+
+def commit_refit_paths(target_dir: Path, message: str = "Refit change tickets") -> str | None:
+    """Checkpoint Refit-owned paths only. A Git failure raises."""
+    from drydock.config import change_ticket_directory_for
+    from drydock.target_git import commit_evidence_paths, is_repo
+
+    if not is_repo(target_dir):
+        return None
+    changes = change_ticket_directory_for(target_dir).relative_to(target_dir).as_posix()
+    paths = (*_OWNED_PATHS, changes, "blueprint/migrations")
+    return commit_evidence_paths(target_dir, paths, message)
+
+
 def refit_target(
     target_dir: Path,
     *,
@@ -992,36 +1047,81 @@ def refit_target(
     on_text: TextCallback | None = None,
     model: str | None = None,
     llm_provider: str | None = None,
+    env: RefitEnv | None = None,
 ) -> RefitResult:
-    """Run Refit atomically and checkpoint every written Target artifact in ``finally``."""
-    from drydock.config import change_ticket_directory_for
-    from drydock.target_git import commit_target
+    """Run Refit under the Target lock and checkpoint its owned artifacts.
 
-    changes_dir = change_ticket_directory_for(target_dir)
-    snapshot = _snapshot_refit_files(target_dir, changes_dir)
-    try:
-        result = _refit_target(
-            target_dir,
-            log_dir=log_dir,
-            runner=runner,
-            on_text=on_text,
-            model=model,
-            llm_provider=llm_provider,
-        )
-        errors = [
-            f"{item.ticket.name}: {item.error}" for item in result.failed() if item.error
-        ] + result.drift_errors
-        if errors:
-            _restore_refit_files(snapshot, target_dir, changes_dir)
-            _write_unincorporated_notification(target_dir, errors)
-        elif (target_dir / "MANIFEST.md").is_file():
+    Inputs are committed before any model call. Failure after that point restores only the
+    conformance step's Manifest and migration writes, never the committed inputs, and a commit
+    failure is reported rather than hidden.
+    """
+    from drydock.target_git import commit_target, is_repo, setup_target
+
+    if not target_dir.is_dir():
+        raise SpecificationError(f"Target directory not found: {target_dir}")
+    if not is_repo(target_dir):
+        setup_target(target_dir)
+        commit_target(target_dir, "Initialize project workspace", quiet=True)
+    env = env or RefitEnv()
+    with target_lock(target_dir):
+        recover_operations(target_dir, env)
+        try:
+            result = _refit_target(
+                target_dir,
+                log_dir=log_dir,
+                runner=runner,
+                on_text=on_text,
+                model=model,
+                llm_provider=llm_provider,
+                env=env,
+            )
+        except Exception as exc:
+            _write_unincorporated_notification(target_dir, [str(exc)])
+            with contextlib.suppress(SpecificationError):
+                commit_refit_paths(target_dir)
+            raise
+        errors = result.drift_errors or result.failed()
+        if not errors and (target_dir / "MANIFEST.md").is_file():
             from drydock.manifest_edit import optimize_build_blocks
 
-            optimize_build_blocks(target_dir / "MANIFEST.md", pending_only=True)
-        return result
-    except Exception as exc:
-        _restore_refit_files(snapshot, target_dir, changes_dir)
-        _write_unincorporated_notification(target_dir, [str(exc)])
-        raise
-    finally:
-        commit_target(target_dir, "Refit change tickets")
+            manifest_path = target_dir / "MANIFEST.md"
+            before = manifest_path.read_bytes()
+            try:
+                optimize_build_blocks(manifest_path, pending_only=True)
+            except Exception as exc:
+                manifest_path.write_bytes(before)
+                _write_unincorporated_notification(target_dir, [str(exc)])
+                with contextlib.suppress(SpecificationError):
+                    commit_refit_paths(target_dir)
+                raise
+        commit_refit_paths(target_dir)
+    return result
+
+
+def version_preflight(target_dir: Path, env: RefitEnv | None = None) -> None:
+    """Register or refuse version inputs before plan or build can invoke a model.
+
+    A Target with no Git repository or Manifest has nothing to version yet. Registration commits
+    owned sources; a Core edit with attached tickets, an unresolved ticket, or a pending story on
+    an unverified ticket stops the command with the action that clears it.
+    """
+    from drydock.target_git import is_repo
+
+    if not is_repo(target_dir) or not (target_dir / "MANIFEST.md").is_file():
+        return
+    env = env or RefitEnv()
+    with target_lock(target_dir):
+        recover_operations(target_dir, env)
+        synced = sync_registry(target_dir, env)
+        problems = list(synced.refused.values())
+        problems.extend(
+            f"{path}: cannot resolve its owning Blueprint" for path in synced.unresolved
+        )
+        unready = pending_unready_stories(target_dir)
+        if unready:
+            problems.append(
+                "Pending stories implement tickets that are not READY_TO_BUILD: "
+                f"{', '.join(unready)}. Run: drydock refit {target_dir.name}"
+            )
+        if problems:
+            raise SpecificationError("\n".join(problems))

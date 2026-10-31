@@ -8,7 +8,6 @@ from pathlib import Path
 from drydock.refit import (
     RefitResult,
     _assemble_refit_prompt,
-    _database_reset_ids,
     _find_block_boundaries,
     _parse_amends,
     _parse_parent_depends,
@@ -18,6 +17,7 @@ from drydock.refit import (
     _split_manifest_blocks,
     refit_target,
 )
+from drydock.refit_transaction import RefitEnv
 
 # ---------------------------------------------------------------------------
 # Fake runner helpers
@@ -41,6 +41,10 @@ def _fake_runner(response_text: str, *, ok: bool = True):
 
     run.seen = seen  # type: ignore[attr-defined]
     return run
+
+
+AC = "=== AC T-1 ===\nIntent: x\nfrom product import f\nassert f() == 1\n=== END AC T-1 ===\n"
+VERIFIED = RefitEnv(verifier=lambda check, target: "VALID")
 
 
 def _make_response(ticket_filename: str, ticket_content: str, manifest_rows: str) -> str:
@@ -401,10 +405,32 @@ class TestRefitTarget:
             },
             parent_specs={"FEATURE-Copy.md": "# FEATURE: Copy\n"},
         )
-        result = refit_target(target, runner=_fake_runner(""))
+        runner = _fake_runner("")
+        result = refit_target(target, runner=runner)
         normalized = list((target / "blueprint/changes").glob("TICKET-*.md"))
-        assert result.exit_code() == 1  # The generated ticket still requires a build-story pass.
-        assert normalized == []  # Failed conformance restores the ticket transaction.
+        assert result.exit_code() == 0
+        assert [item.status for item in result.items] == ["proposed"]
+        assert result.items[0].error == "no acceptance criteria"
+        assert len(normalized) == 1  # Committed input survives; only READY work gets a story.
+        assert runner.seen == []
+
+    def test_failed_conformance_keeps_committed_ticket_and_writes_blocker(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+        target = _make_target(
+            tmp_path,
+            tickets={
+                "incoming.md": (
+                    f"---\nsummary: Add copy\namends: FEATURE-Copy.md\n---\n\nAdd copy.\n\n{AC}"
+                )
+            },
+            parent_specs={"FEATURE-Copy.md": "# FEATURE: Copy\n"},
+        )
+        result = refit_target(target, runner=_fake_runner(""), env=VERIFIED)
+        normalized = list((target / "blueprint/changes").glob("TICKET-*.md"))
+        assert result.exit_code() == 1
+        assert len(normalized) == 1
         blockers = (target / "BLOCKERS.md").read_text(encoding="utf-8")
         assert "empty output" in blockers
         from drydock.blockers import parse_blockers
@@ -418,7 +444,7 @@ class TestRefitTarget:
             tmp_path,
             tickets={
                 "TICKET-001-AddCopy.md": (
-                    "Amends: FEATURE-Copy.md\n\nAdd a copy button to the status screen."
+                    "Amends: FEATURE-Copy.md\n\nAdd a copy button to the status screen.\n\n" + AC
                 )
             },
             parent_specs={
@@ -459,7 +485,7 @@ class TestRefitTarget:
             _make_response("TICKET-001-AddCopy.md", ticket_content, manifest_rows)
         )
 
-        result = refit_target(target, runner=runner)
+        result = refit_target(target, runner=runner, env=VERIFIED)
 
         assert result.exit_code() == 0
         assert len(result.items) == 1
@@ -486,10 +512,10 @@ class TestRefitTarget:
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
         target = _make_target(
             tmp_path,
-            tickets={"TICKET-001-Test.md": "Amends: FEATURE-Copy.md\n\nSomething."},
+            tickets={"TICKET-001-Test.md": "Amends: FEATURE-Copy.md\n\nSomething.\n\n" + AC},
             parent_specs={"FEATURE-Copy.md": "| Version | 20260101 V1 |"},
         )
-        result = refit_target(target, runner=_fake_runner("", ok=False))
+        result = refit_target(target, runner=_fake_runner("", ok=False), env=VERIFIED)
         assert result.exit_code() == 1
         assert result.items[0].status == "failed"
 
@@ -497,7 +523,7 @@ class TestRefitTarget:
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
         target = _make_target(
             tmp_path,
-            tickets={"TICKET-001-Test.md": "Amends: FEATURE-Copy.md\n\nSomething."},
+            tickets={"TICKET-001-Test.md": "Amends: FEATURE-Copy.md\n\nSomething.\n\n" + AC},
             parent_specs={"FEATURE-Copy.md": "| Version | 20260101 V1 |"},
         )
         error_response = (
@@ -506,7 +532,7 @@ class TestRefitTarget:
             "Reason:\n- Cannot process\n"
             "=== END REFIT_ERROR.txt ===\n"
         )
-        result = refit_target(target, runner=_fake_runner(error_response))
+        result = refit_target(target, runner=_fake_runner(error_response), env=VERIFIED)
         assert result.exit_code() == 1
         assert result.items[0].status == "failed"
 
@@ -597,18 +623,16 @@ class TestDriftReconciliation:
         assert "SCREEN-A.md" not in plan.applied_specs
         assert "DATABASE.md" in plan.applied_specs
 
-    def test_direct_blueprint_drift_creates_a_normalized_ticket(self, tmp_path, monkeypatch):
+    def test_direct_blueprint_drift_creates_no_ticket(self, tmp_path, monkeypatch):
         from drydock.build_plan import parse_build_plan
 
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
         target = _make_drift_target(tmp_path, screen_content="screen changed\n")
         result = refit_target(target, runner=_fake_runner(""))
         assert result.exit_code() == 0
-        tickets = list((target / "blueprint/changes").glob("TICKET-*.md"))
-        assert len(tickets) == 1
-        assert "drydock_source: blueprint-diff" in tickets[0].read_text(encoding="utf-8")
+        assert list((target / "blueprint/changes").glob("TICKET-*.md")) == []
         plan = parse_build_plan(target / "MANIFEST.md")
-        assert f"changes/{tickets[0].name}" in plan.by_id()["screen-a"].fields["context"]
+        assert plan.by_id()["screen-a"].state == "pending"
 
     def test_feature_blueprint_comment_creates_one_context_ticket(self, tmp_path, monkeypatch):
         import hashlib
@@ -669,7 +693,7 @@ class TestDriftReconciliation:
         assert "DATABASE.md" not in plan.applied_specs
         assert "SCREEN-A.md" not in plan.applied_specs
 
-    def test_foundational_drift_with_ticket_cascades_reset(self, tmp_path, monkeypatch):
+    def test_foundational_drift_with_active_ticket_stops_explicitly(self, tmp_path, monkeypatch):
         from drydock.build_plan import parse_build_plan
 
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
@@ -677,7 +701,7 @@ class TestDriftReconciliation:
         target = _make_drift_target(
             tmp_path,
             db_content="db changed\n",
-            tickets={"TICKET-001-NullColumn.md": ticket_content},
+            tickets={"TICKET-001-NullColumn.md": ticket_content + "\n\n" + AC},
         )
         manifest_rows = (
             "## story 4: Null column change\n"
@@ -689,155 +713,13 @@ class TestDriftReconciliation:
             _make_response("TICKET-001-NullColumn.md", ticket_content, manifest_rows)
         )
 
-        result = refit_target(target, runner=runner)
-        assert result.exit_code() == 0
-        assert result.drift_errors == []
-        assert result.items[0].status == "conformed"
-        assert len(result.resets) == 1
-        reset = result.resets[0]
-        assert reset.path == "DATABASE.md"
-        assert reset.foundational
-        assert set(reset.reset_ids) == {"foundation", "screen-a"}
-
+        result = refit_target(target, runner=runner, env=VERIFIED)
+        assert result.exit_code() == 1
+        assert "Selected-ticket integration is not available" in result.drift_errors[0]
+        assert result.resets == []
         plan = parse_build_plan(target / "MANIFEST.md")
-        states = {b.block_id: b.state for b in plan.blocks}
-        assert states["foundation"] == "pending"
-        assert states["screen-a"] == "pending"
-        assert states["unrelated"] == "closed/verified"
-        assert "ticket-001-null-column" in states
-        assert "DATABASE.md" not in plan.applied_specs
-        # SCREEN-A.md was stamped by the reset screen-a block, so it is dropped too.
-        assert "SCREEN-A.md" not in plan.applied_specs
-
-
-def test_database_drift_resets_only_consumers_of_unbuilt_rebuild_operation(tmp_path, monkeypatch):
-    from drydock.build_plan import parse_build_plan
-
-    blueprint = tmp_path / "blueprint"
-    blueprint.mkdir()
-    (blueprint / "DATABASE.md").write_text(
-        """# DATABASE: Demo
-
-## Access Patterns
-
-### FEATURE-ORDER-001 — Create order
-
-| Field | Value |
-|---|---|
-| Owner | FEATURE-Order.md |
-| Access | write |
-| Repository operation | `orders.create` |
-| Compatibility | rebuild |
-
-Input: CreateOrder
-
-| Field | Type | Required |
-|---|---|---|
-| customer_id | UUID | yes |
-
-Output: Order
-
-| Field | Type |
-|---|---|
-| id | UUID |
-""",
-        encoding="utf-8",
-    )
-    (blueprint / "FEATURE-Order.md").write_text(
-        """# FEATURE: Order
-
-## Database Interface
-
-- `FEATURE-ORDER-001` — write: create order - supplies: `customer_id` - returns: `id`
-""",
-        encoding="utf-8",
-    )
-    (blueprint / "FEATURE-Inventory.md").write_text("# FEATURE: Inventory\n", encoding="utf-8")
-    ledger = blueprint / "migrations"
-    ledger.mkdir()
-    (ledger / "MIGRATION-FEATURE-ORDER-001.md").write_text(
-        """# Migration: FEATURE-ORDER-001
-
-| Field | Value |
-|---|---|
-| Access Pattern | FEATURE-ORDER-001 |
-| Revision | add_orders |
-| Compatibility | rebuild |
-| State | planned |
-
-## Upgrade
-
-```python
-op.create_table("orders")
-```
-
-## Downgrade
-
-```python
-op.drop_table("orders")
-```
-""",
-        encoding="utf-8",
-    )
-    manifest = tmp_path / "MANIFEST.md"
-    manifest.write_text(
-        """# MANIFEST: Demo
-state: approved
-
-## story 1: Database
-id: database
-implements: DATABASE.md
-state: closed/verified
-
-## story 2: Orders
-id: orders
-implements: FEATURE-Order.md
-depends: database
-state: closed/verified
-
-## story 3: Order view
-id: order-view
-implements: SCREEN-Orders.md
-depends: orders
-state: closed/verified
-
-## story 4: Inventory
-id: inventory
-implements: FEATURE-Inventory.md
-depends: database
-state: closed/verified
-""",
-        encoding="utf-8",
-    )
-
-    assert _database_reset_ids(parse_build_plan(manifest), blueprint) == (
-        "database",
-        "orders",
-        "order-view",
-    )
-
-    # A direct edit uses the Manifest's public access-pattern snapshot, rather
-    # than a Git baseline or a pre-authored migration record.
-    (ledger / "MIGRATION-FEATURE-ORDER-001.md").unlink()
-    manifest.write_text(
-        manifest.read_text(encoding="utf-8").replace(
-            "state: approved\n",
-            "state: approved\napplied_specs: |\n"
-            "  DATABASE.md sha256=old commit=- applied_by=database applied_at=2026-07-01 "
-            "database_operations=FEATURE-ORDER-001:" + "0" * 64 + "\n",
-            1,
-        ),
-        encoding="utf-8",
-    )
-    assert _database_reset_ids(parse_build_plan(manifest), blueprint) == (
-        "database",
-        "orders",
-        "order-view",
-    )
-
-
-class TestRefitVoidsVerifications:
-    """A conform re-authors the build, so the states verified against it stop standing."""
+        assert plan.by_id()["foundation"].state == "closed/verified"
+        assert "DATABASE.md" in plan.applied_specs
 
     def _run(self, tmp_path, monkeypatch, result_items, resets=()):
         import argparse

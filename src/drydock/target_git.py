@@ -204,10 +204,13 @@ def _commit_scoped(target_dir: Path, paths: Sequence[str], message: str) -> str 
     code, out = _run(target_dir, "add", "-A", "--", *paths, timeout=15)
     if code != 0:
         raise SpecificationError(f"Cannot stage Refit paths: {out.strip() or 'git failed'}")
-    code, _ = _run(target_dir, "diff", "--cached", "--quiet", "--", *paths)
-    if code == 0:
+    code, out = _run(target_dir, "diff", "--cached", "--name-only", "--no-renames", "--", *paths)
+    if code != 0:
+        raise SpecificationError(f"Cannot inspect Refit paths: {out.strip() or 'git failed'}")
+    staged = [line.strip().strip('"') for line in out.splitlines() if line.strip()]
+    if not staged:
         return None
-    code, out = _run(target_dir, "commit", "-q", "-m", message, "--", *paths)
+    code, out = _run(target_dir, "commit", "-q", "-m", message, "--", *staged)
     if code != 0:
         raise SpecificationError(
             "Cannot isolate a path-scoped Refit commit; operator work was preserved: "

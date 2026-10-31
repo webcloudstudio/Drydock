@@ -895,10 +895,18 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
 
 
 def cmd_refit_add(args: argparse.Namespace) -> int:
+    from uuid import UUID
+
     from drydock.config import require_target_dir
     from drydock.project_status import void_above
-    from drydock.refit_ticket import add_ticket
+    from drydock.refit_ticket import intake_ticket
 
+    request_id = getattr(args, "request_id", None)
+    if request_id is not None:
+        try:
+            request_id = str(UUID(request_id))
+        except ValueError:
+            raise UsageError(f"--request-id is not a UUID: {request_id}") from None
     target_dir = require_target_dir(args.Target)
     blueprint, source = args.refit_add
     if source == "-":
@@ -908,10 +916,16 @@ def cmd_refit_add(args: argparse.Namespace) -> int:
         if not path.is_file():
             raise UsageError(f"Ticket file not found: {source}")
         text = path.read_text(encoding="utf-8")
-    added = add_ticket(target_dir, blueprint, text)
-    void_above(target_dir, "PLAN REPAIRED")
-    print(f"Ticket {added.path.stem} created")
-    print("Manifest updated")
+    added = intake_ticket(target_dir, blueprint, text, request_id=request_id)
+    if added.story_id:
+        void_above(target_dir, "PLAN REPAIRED")
+    print(f"Ticket {added.path.stem} {added.result}")
+    print(f"  ticket:    {added.ticket_id}")
+    print(f"  request:   {added.request_id}")
+    print(f"  core:      {added.core_id}")
+    print(f"  revision:  {added.revision}")
+    print(f"  readiness: {added.readiness}" + (f" ({added.reason})" if added.reason else ""))
+    print(f"  Manifest:  story {added.story_id}" if added.story_id else "  Manifest:  no story")
     return 0
 
 
@@ -932,6 +946,8 @@ def cmd_refit(args: argparse.Namespace) -> int:
             print(f"  [conformed]       {name}  {item.execution_id}")
         elif item.status == "skipped-no-amends":
             print(f"  [skipped]         {name}: {item.error}")
+        elif item.status == "proposed":
+            print(f"  [proposed]        {name}: {item.error}")
         else:
             print(f"  [failed]          {name}: {item.error}  see logs/ ({item.execution_id})")
 
@@ -946,6 +962,9 @@ def cmd_refit(args: argparse.Namespace) -> int:
 
     for item in result.items:
         report(item)
+
+    for path, revision in result.revisions:
+        print(f"  [revision]        {path}: revision {revision}")
 
     for reset in result.resets:
         tag = "foundational" if reset.foundational else "drift"
@@ -963,7 +982,7 @@ def cmd_refit(args: argparse.Namespace) -> int:
 
         void_above(target_dir, "PLAN REPAIRED")
 
-    if not result.items and not result.resets and not result.drift_errors:
+    if not (result.items or result.resets or result.drift_errors or result.revisions):
         print("  No change tickets or specification drift found — nothing to do.")
 
     print()
@@ -971,6 +990,8 @@ def cmd_refit(args: argparse.Namespace) -> int:
         f"RESULT: {len(result.conformed())} conformed, "
         f"{len(result.skipped())} skipped, "
         f"{len(result.failed())} failed, "
+        f"{len(result.proposed())} proposed, "
+        f"{len(result.revisions)} revised, "
         f"{len(result.resets)} reset, "
         f"{len(result.drift_errors)} blocked"
     )
@@ -4069,6 +4090,16 @@ def _build_parser() -> argparse.ArgumentParser:
             "update the Manifest. Also spelled: drydock refit add <Target> <Blueprint> <File>."
         ),
     )
+    p_iter.add_argument(
+        "--request-id",
+        dest="request_id",
+        default=None,
+        metavar="<UUID>",
+        help=(
+            "Persistent request identity for --add. The same request, Blueprint and text is an "
+            "idempotent retry; changed text under the same ID is rejected."
+        ),
+    )
 
     # ── analyze ───────────────────────────────────────────────────────────────
     p_analyze = sub.add_parser(
@@ -5985,6 +6016,11 @@ def _commit_target_repository(args: argparse.Namespace) -> None:
     from drydock.target_git import commit_target
 
     command = _command_log_name(args)
+    if getattr(args, "command", None) == "refit":
+        from drydock.refit import commit_refit_paths
+
+        commit_refit_paths(target_dir, f"Complete drydock {command}")
+        return
     commit_target(target_dir, f"Complete drydock {command}")
 
 

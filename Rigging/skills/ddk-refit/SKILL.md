@@ -1,7 +1,7 @@
 ---
 name: ddk-refit
 description: 'Turn a change request for a built Drydock Target into REFIT tickets, resolving a page URL, API route, command, error, or plain description to its owning Blueprints. Invoke with "/ddk-refit <Target> <change request>" (Claude Code) or "$ddk-refit <Target> <change request>" (Codex). One-shot; never builds. Trigger: "/ddk-refit", "$ddk-refit".'
-version: 1.2.0
+version: 1.3.0
 ---
 
 # ddk-refit — plain text to REFIT tickets
@@ -15,8 +15,8 @@ or Blueprint.
 ## Terms
 
 - **REFIT ticket:** `targets/<Target>/blueprint/<Blueprint-stem>_refit_<NNN>.md`. It amends one
-  Blueprint. The number fixes its order and parent. A later ticket governs an earlier ticket and
-  the Blueprint where they conflict.
+  Blueprint. Its filename is a label; `drydock_*` metadata and `refit/` records own its identity.
+  A ticket without verified acceptance criteria stays PROPOSED and receives no Manifest story.
 - **CHANGE ticket:** raw input in `targets/<Target>/blueprint/changes/`. This skill does not
   write CHANGE tickets.
 

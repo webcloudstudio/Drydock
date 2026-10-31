@@ -2973,11 +2973,14 @@ class TestRefit:
             encoding="utf-8",
         )
         body = tmp_path / "body.md"
-        body.write_text("# Rename button\n\n## User Acceptance\n\n- The button reads Go.\n")
+        body.write_text(
+            "# Rename button\n\n=== AC R-1 ===\nIntent: Go\nfrom product import label\n"
+            "assert label() == 'Go'\n=== END AC R-1 ===\n"
+        )
         rc, out, err = run_cli("refit", "add", "MyProject", "SCREEN-HOME", str(body))
         assert rc == 0, out + err
         assert "Ticket SCREEN-HOME_refit_001 created" in out
-        assert "Manifest updated" in out
+        assert "Manifest:  story screen-home-refit-001" in out
         assert (target / "blueprint" / "SCREEN-HOME_refit_001.md").is_file()
         assert "implements: SCREEN-HOME_refit_001.md" in (target / "MANIFEST.md").read_text()
 
@@ -3002,7 +3005,10 @@ class TestRefit:
             "phase: 1\nblock: 1\nimplements: SCREEN-HOME.md\nstate: closed/verified\n"
         )
         body = tmp_path / "body.md"
-        body.write_text("# Rename\n\n- The button reads Go.\n")
+        body.write_text(
+            "# Rename\n\n=== AC R-1 ===\nIntent: Go\nfrom product import label\n"
+            "assert label() == 'Go'\n=== END AC R-1 ===\n"
+        )
         for number in (1, 2, 3):
             rc, out, err = run_cli("refit", "add", "MyProject", "SCREEN-HOME", str(body))
             assert rc == 0, out + err

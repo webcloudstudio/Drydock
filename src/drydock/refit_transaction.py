@@ -40,7 +40,7 @@ PHASE_SOURCE_COMMITTED = "source_committed"
 PHASE_RECORDED = "recorded"
 PHASE_COMPLETE = "complete"
 _PHASES = (PHASE_INTENT, PHASE_SOURCE_COMMITTED, PHASE_RECORDED, PHASE_COMPLETE)
-_LOCK_NAME = ".lock"
+_LOCK_NAME = "drydock-refit.lock"
 _LOCK_TIMEOUT_SECONDS = 60.0
 
 Failpoint = Callable[[str], None]
@@ -67,7 +67,8 @@ class RefitEnv:
 @contextlib.contextmanager
 def target_lock(target_dir: Path, *, timeout: float = _LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
     """Hold the one Target lock that serializes identity and ordinal allocation."""
-    directory = refit_dir(target_dir)
+    # Inside .git the lock can never be staged by a Refit or whole-Target checkpoint.
+    directory = target_dir / ".git" if (target_dir / ".git").is_dir() else refit_dir(target_dir)
     directory.mkdir(parents=True, exist_ok=True)
     lock = directory / _LOCK_NAME
     deadline = time.monotonic() + timeout
