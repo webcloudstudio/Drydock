@@ -153,12 +153,27 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-10-31` · Refresh the [methodology plan](../refit_methodology_plan.md) before implementation.
+  Its source hash differs from current `../patents/patent_refit.md`
+  (`820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7`). Reuse shipped
+  language bundles, persistence generators, native results and `Lifecycle.build`; the plan's
+  Python-only generator description, old stack paths and `drydock_build_loop.sh` are historical.
+  Define identity/revision records, ordering, initial passing baseline, per-build applied state,
+  and recovery/publication transactions in slice 1 before dependent slices.
+- `2026-10-31` · Tighten conflict-filter acceptance before slice 4: an earlier failed criterion
+  must have passed against prior software, and a later same-Core candidate must currently pass.
+  Require measured overlap on a changed element/write target, compatible execution conditions,
+  structured incompatibility evidence, and atomic supersession publication with a passing step.
+  Unknown coverage cannot prove non-impact; incomplete attempts must not retire active criteria.
+  Preserve immutable historical criterion revisions when integration removes their active ticket
+  copies, so lagging builds can still select them.
+
 - `2026-10-17`: Review and implement the six slices in
   [the methodology plan](../refit_methodology_plan.md); finalize component interfaces, adapter
   conformance, state transitions and schema/recovery contracts. This is planned work, not current
   command behavior.
 
-- **Failing test:** `tests/test_manifest_edit.py::test_computed_manifest_normalization_uses_shared_build_block_optimizer`. Seen 2026-10-15; not investigated.
+- `2026-10-31` · Closed historical optimizer failure: `tests/test_manifest_edit.py::test_computed_manifest_normalization_uses_shared_build_block_optimizer` passed in the post-merge 115-test run. The methodology plan's remaining-design list still carries the obsolete warning.
 
 ## Working Notes
 

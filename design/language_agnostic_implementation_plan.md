@@ -3,10 +3,25 @@
 | Field | Value |
 |---|---|
 | Date | 2026-10-19 |
-| Status | Proposed implementation plan; retained for review and future implementation |
+| Status | Historical proposal; narrowed by `design/topics/language_agnostic.md`; revised scope implemented |
 | Implementation destination | `main` |
 | Initial Target languages | Python and Go |
 | Initial database engines | SQLite and PostgreSQL |
+
+## Implementation assessment — 2026-10-31
+
+The merged implementation delivers the revised scope in
+[the language topic](topics/language_agnostic.md), which explicitly defers per-criterion
+coverage/tracing and replaces general dependency resolution with shared type counts and language
+prerequisite checks. This original proposal is not a remaining implementation checklist.
+
+Implemented: approved stack selection, Python/Go language context, native CLI/HTTP guidance,
+language-specific persistence generation, SQLite/PostgreSQL adapters, native outcome handling,
+and process-group timeout cleanup. The original broader promises of transitive prerequisite
+resolution/cycle detection, automatic per-criterion application coverage and persistence-operation
+observations are not delivered by that revised scope. SQL, rather than duplicated runtime
+required-column metadata, enforces schema constraints. Live PostgreSQL verification requires an
+explicit test DSN; absent prerequisites are skips, not delivery evidence.
 
 ## Objective and boundaries
 

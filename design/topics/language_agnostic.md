@@ -5,7 +5,7 @@
 | Version | 2026-10-19 V1 |
 | Description | Generate Python and Go Targets that call Drydock's shipped libraries. |
 | Modules | `technology_stack.py`, `Rigging/languages/` |
-| Status | Proposed implementation plan; simplified after review |
+| Status | Revised implementation delivered; audited 2026-10-31 |
 | Target languages | Python and Go |
 | Databases | SQLite and PostgreSQL |
 
@@ -19,6 +19,17 @@ Drydock remains Python. It generates a Target in the language selected in
 - `2026-10-19` · Work lands on `main` only. Refit methodology is out of scope.
 
 ## Details
+
+### Current contract
+
+`2026-10-31` · This topic records the narrowed language-delivery scope. The historical
+[original plan](../language_agnostic_implementation_plan.md) includes work explicitly deferred here;
+its tracing and general prerequisite-graph requirements are not implementation obligations of
+this slice. `TECHNOLOGY_STACK.md` owns selection; shared type policy and language-prerequisite
+checks govern approval, planning and build. Bundles own native guidance, runners and persistence;
+Drydock owns orchestration, evidence and timeouts. This audit changes documentation only.
+Assessment uses code inspection and offline tests; no UAT or provider calls were run.
+PostgreSQL integration remains conditional on a configured test DSN.
 
 ### Objective and scope
 
@@ -141,4 +152,11 @@ checks for Python and Go, with correct existing Python calls unchanged.
 
 ## Working Notes
 
-- None.
+- `2026-10-31` · Post-merge audit: stack selection, native Python/Go CLI/HTTP fixtures,
+  Go generation/SQLite execution, shipped Python persistence, native outcome propagation,
+  compaction language context, packaging declarations and process-group timeout regression:
+  87 passed; two live PostgreSQL cases skipped because `DRYDOCK_TEST_POSTGRES_DSN` was unset.
+  Six additional cases passed for mandatory/costed language context, planning preflight,
+  QuarterDeck approval and invalid drafts. The prior merge verification also passed 115 cases
+  covering refit, Manifest editing, bundles and packaging declarations. These checks do not
+  establish a newly installed-wheel smoke test or end-to-end model build convergence.
