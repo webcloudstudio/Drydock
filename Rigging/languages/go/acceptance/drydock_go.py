@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -27,6 +28,23 @@ class GoResult:
 
 
 def _report(result: GoResult) -> GoResult:
+    directory = os.environ.get('DRYDOCK_MEASUREMENT_DIRECTORY')
+    if directory:
+        row = {
+            'schema_version': 1, 'producer': 'drydock.go', 'producer_version': '1',
+            'process_id': str(os.getpid()),
+            'run_id': os.environ.get('DRYDOCK_MEASUREMENT_CORRELATION', ''),
+            'build_id': os.environ.get('DRYDOCK_MEASUREMENT_BUILD', ''),
+            'criterion_id': os.environ.get('DRYDOCK_MEASUREMENT_CRITERION', ''),
+            'revision_sha256': os.environ.get('DRYDOCK_MEASUREMENT_REVISION', ''),
+            'application_commit': os.environ.get('DRYDOCK_MEASUREMENT_COMMIT', ''),
+            'service_correlation': os.environ.get('DRYDOCK_MEASUREMENT_CORRELATION', ''),
+            'elements': [], 'interactions': [],
+            'coverage': {'native': 'unavailable', 'services': 'unknown'},
+            'errors': [], 'drydock.go': {'status': result.status},
+        }
+        with (Path(directory) / f'go-{os.getpid()}.jsonl').open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(row) + '\n')
     print("DRYDOCK_NATIVE_RESULT=" + json.dumps({"status": result.status}), file=sys.stderr, flush=True)
     return result
 

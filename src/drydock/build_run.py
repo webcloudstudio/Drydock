@@ -2576,7 +2576,7 @@ def _write_persistence(
     )
 
 
-def build_target(
+def _build_target(
     target: str,
     target_dir: Path,
     *,
@@ -2596,6 +2596,7 @@ def build_target(
     dependency_registry_client: RegistryClient | None = None,
     ungate: bool = False,
     override: bool = False,
+    _refit=None,
 ) -> BuildResult:
     """Build every currently buildable step, stopping at acceptance review gates.
 
@@ -2896,6 +2897,9 @@ def build_target(
                 if on_step is not None:
                     on_step(step_result)
             break
+        if _refit is not None:
+            _refit.run_id = lineage.run_id
+        pinned_checks = _refit.begin(unit.steps) if _refit is not None else None
         story_by_check: dict[str, PlanBlock] = {}
         story_by_source_check: dict[tuple[str, str], PlanBlock] = {}
         gathered_checks: list[ProgrammaticAcceptance] = []
@@ -2915,6 +2919,15 @@ def build_target(
             for message in dict.fromkeys(acceptance_defects):
                 on_text(f"[build] WARNING {message}\n")
         checks = tuple(gathered_checks)
+        if pinned_checks is not None:
+            owners = {check.source: story_by_check[check.check_id] for check in checks}
+            checks = pinned_checks
+            story_by_check = {
+                check.check_id: owners.get(check.source, unit.steps[0]) for check in checks
+            }
+            story_by_source_check = {
+                (check.source, check.check_id): story_by_check[check.check_id] for check in checks
+            }
         # Every finished block's criteria join the sweep, not only those this invocation proved:
         # the outer loop starts a new build per pass, and an in-memory set alone would sweep
         # nothing a previous pass delivered. The lineage says which were green when last run.
@@ -2924,7 +2937,7 @@ def build_target(
             for block in plan.blocks
             if block.state in FINISHED_STATES and block.block_id not in graded_ids
         ]
-        if finished:
+        if finished and _refit is None:
             history = acceptance_history(target_dir)
             seeded: dict[str, ProgrammaticAcceptance] = {}
             for block in finished:
@@ -3120,6 +3133,8 @@ def build_target(
                 strict_target=True,
             )
         )
+        if _refit is not None:
+            _refit.observe(pre_acceptance, lineage.run_id)
         # A baseline observation that died inside its own snippet is not a red baseline, and it
         # is not a reason to refuse the build either. It settles as UNVERIFIED wherever it is
         # read, so it costs the story nothing; the other assertions on the same story are still
@@ -3148,7 +3163,11 @@ def build_target(
             {
                 observation.check_id: observation
                 for observation in observe_empty_baseline(
-                    checks,
+                    tuple(
+                        check
+                        for check in checks
+                        if _refit is None or _refit.needs_verification(check)
+                    ),
                     target_dir=target_dir,
                     blueprint_dir=blueprint_dir,
                     staged=staged_assets,
@@ -3168,6 +3187,8 @@ def build_target(
             )
             is not None
         }
+        if _refit is not None:
+            baseline_statuses = _refit.verification(baseline_statuses)
         acceptance_statuses = (
             record_baseline_status(evidence_dir, baseline_statuses, resume=unit.resume)
             if not dry_run
@@ -3177,6 +3198,8 @@ def build_target(
             acceptance_statuses,
             (check for check in checks if check.check_id in owned_check_ids),
         )
+        if _refit is not None:
+            prepassed_ids = frozenset()
         excluded = excluded_criteria(acceptance_statuses, checks)
         if excluded:
             _emit(
@@ -3218,6 +3241,10 @@ def build_target(
             )
             for written in persistence_written:
                 _emit(on_text, f"persistence: wrote {_rel(written, target_dir)}")
+        if _refit is not None:
+            from drydock.refit_measurement import MEASUREMENT_CONTEXT
+
+            MEASUREMENT_CONTEXT.set({**MEASUREMENT_CONTEXT.get(), "phase": "execution"})
         lineage.begin(unit.block_id, unit.name, unit.steps, assemblies)
         # Snapshot once before the first attempt so ``changed_files`` reflects everything
         # the block wrote across all passes.
@@ -3420,6 +3447,12 @@ def build_target(
             )
             _emit(on_text, call_line)
             _emit(on_text, f"{_clock()}  calling {llm_provider}/{attempt_model or '-'} …")
+            if _refit is not None and attempt > 0 and getattr(_refit, "failed_diff", ""):
+                active_assembly = _repair_prompt_assembly(
+                    active_assembly,
+                    "The failed candidate was restored to its prior baseline. Reapply useful changes from this failed diff:\n"
+                    + _refit.failed_diff,
+                )
             execution_started_at = lineage_now()
             agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
@@ -3496,6 +3529,15 @@ def build_target(
                     },
                 )
                 raise
+            if _refit is not None:
+                lineage.record(
+                    started_at=execution_started_at,
+                    result=result,
+                    attempt=attempt,
+                    status="candidate",
+                    event="candidate_prepared",
+                    details={"pinned": _refit.pin},
+                )
             after_files = _snapshot_files(resolved_build_dir)
             changed_files = _written_files(before_files, after_files)
 
@@ -4190,6 +4232,13 @@ def build_target(
                     "failure_detail": failure_detail,
                 },
             )
+            if _refit is not None:
+                _refit.record(acceptance, lineage.run_id)
+                if status == "failed":
+                    _refit.restore_attempt()
+                    from drydock import build_git
+
+                    lineage.application_head = build_git.head(resolved_build_dir)
             # An ungraded pass keeps the last measured failures as the next pass's work queue.
             if acceptance or not checks:
                 feedback_checks = tuple(check for check in acceptance if _drives_repair(check))
@@ -4252,6 +4301,12 @@ def build_target(
                     "gate passed; recorded against the criteria, not the product",
                 )
 
+        refit_passing = _refit is None or (
+            status not in {"failed", "blocked"} and _refit.passes(acceptance, gate_results)
+        )
+        if not refit_passing and status not in {"failed", "blocked"}:
+            status, state = "failed", "closed/failed"
+            error = "Refit governing set incomplete: every required criterion and governed gate must pass"
         # What this block proved joins the set every later block is swept against. Only green
         # criteria owned by the stories just built: a red one was never proven, and a criterion
         # carried in from an earlier block is already in the set.
@@ -4569,8 +4624,11 @@ def build_target(
                     "state": "closed/verified",
                     "evidence": _rel(evidence_path, target_dir),
                 }
-        batch_set_block_fields(manifest_path, manifest_updates)
-        if status not in {"failed", "blocked"}:
+        if _refit is None:
+            batch_set_block_fields(manifest_path, manifest_updates)
+        else:
+            _refit.manifest_update(lambda path: batch_set_block_fields(path, manifest_updates))
+        if status not in {"failed", "blocked"} and refit_passing:
             database_built = any(
                 "DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps
             )
@@ -4597,7 +4655,10 @@ def build_target(
                     )
                     changed = True
             if changed:
-                set_applied_specs(manifest_path, applied_specs)
+                if _refit is None:
+                    set_applied_specs(manifest_path, applied_specs)
+                else:
+                    _refit.manifest_update(lambda path: set_applied_specs(path, applied_specs))
 
         block_seconds = time.monotonic() - block_started
         block_elapsed = _elapsed_text(block_seconds)
@@ -4712,6 +4773,15 @@ def build_target(
                 "failure_detail": failure_detail,
             },
         )
+        if _refit is not None and refit_passing:
+            if (
+                step_id is not None
+                or story_id is not None
+                or _select_build_unit(final_plan, None, target) is None
+            ):
+                _refit.pending_pass = True
+            else:
+                _refit.publish()
         if status == "failed" or step_id is not None or story_id is not None:
             break
 
@@ -4756,3 +4826,39 @@ def build_target(
         if step_id is None and story_id is None
         else (),
     )
+
+
+def build_target(target: str, target_dir: Path, **kwargs) -> BuildResult:
+    """Run the established build loop with private candidates for versioned Targets."""
+    if not kwargs.get("dry_run") and (target_dir / "refit/specifications.jsonl").exists():
+        from drydock.refit import version_preflight
+
+        version_preflight(target_dir)
+    if kwargs.get("dry_run") or not (target_dir / "refit/specifications.jsonl").exists():
+        return _build_target(target, target_dir, **kwargs)
+    from drydock.refit_build import BuildPublication
+    from drydock.refit_transaction import target_lock
+
+    application = kwargs.pop("build_dir", None) or build_dir_for(target)
+    with target_lock(target_dir):
+        publication = BuildPublication(target_dir, application)
+        publication.reconcile_manifest()
+        try:
+            with publication.resource_environment():
+                result = _build_target(
+                    target,
+                    target_dir,
+                    build_dir=publication.candidate,
+                    _refit=publication,
+                    **kwargs,
+                )
+                publication.finish()
+                publication.close()
+                readme = (
+                    application / result.readme_path.relative_to(publication.candidate)
+                    if result.readme_path is not None
+                    else None
+                )
+                return replace(result, build_dir=application, readme_path=readme)
+        finally:
+            publication.abandon()

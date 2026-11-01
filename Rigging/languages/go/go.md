@@ -81,6 +81,12 @@ assert code == 2, (code, out, err)
 `(exit_code, stdout, stderr)`; pass `package="./cmd/<name>"` when there are several, and `input=`
 for standard input. A failed build settles the criterion as `execution-error`.
 
+The native bridge emits the versioned measurement envelope with producer `drydock.go`.
+Native code coverage and service interactions remain unavailable/unknown; Python-container
+coverage does not measure Go application code. Missing traces establish no absence of impact.
+Native producers can supply application-relative elements and interactions through the same
+JSONL protocol without changing execution, result or timeout contracts.
+
 ### How does this language provide the shared persistence contract?
 
 Use the shipped module in `Rigging/languages/go/persistence/`. Drydock copies it to the Target's

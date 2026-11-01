@@ -2785,42 +2785,47 @@ def run_programmatic_acceptance(
             )
             # Own session so the timeout can reap the whole tree, and a bounded address
             # space so a runaway is stopped by the kernel long before the timeout.
-            process = subprocess.Popen(
-                [str(environment.interpreter), str(runner), str(script)],
-                cwd=build_dir,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                start_new_session=os.name == "posix",
-                preexec_fn=preexec,
-            )
-            try:
-                stdout, stderr = process.communicate(timeout=check.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                kill_process_group(process)
-                stdout, stderr = process.communicate()
-                results.append(
-                    AcceptanceRunResult(
-                        check_id=check.check_id,
-                        source=check.source,
-                        intent=check.intent,
-                        intent_lines=check.intent_lines,
-                        passed=False,
-                        return_code=None,
-                        stdout=_timeout_output_text(stdout),
-                        stderr=_scrub_script_path(_timeout_output_text(stderr), script),
-                        error=_timeout_failure_text(check),
-                        interpreter=str(environment.interpreter),
-                        provisioning_result=environment.provisioning_result,
-                        binding=check.binding,
-                    )
+            from drydock.refit_measurement import measure
+
+            with measure(
+                check, build_dir=build_dir, target_dir=target_dir, environment=env
+            ) as measured_env:
+                process = subprocess.Popen(
+                    [str(environment.interpreter), str(runner), str(script)],
+                    cwd=build_dir,
+                    env=measured_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    start_new_session=os.name == "posix",
+                    preexec_fn=preexec,
                 )
-                if on_item is not None:
-                    on_item(check, index, len(checks), False)
-                continue
+                try:
+                    stdout, stderr = process.communicate(timeout=check.timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    kill_process_group(process)
+                    stdout, stderr = process.communicate()
+                    results.append(
+                        AcceptanceRunResult(
+                            check_id=check.check_id,
+                            source=check.source,
+                            intent=check.intent,
+                            intent_lines=check.intent_lines,
+                            passed=False,
+                            return_code=None,
+                            stdout=_timeout_output_text(stdout),
+                            stderr=_scrub_script_path(_timeout_output_text(stderr), script),
+                            error=_timeout_failure_text(check),
+                            interpreter=str(environment.interpreter),
+                            provisioning_result=environment.provisioning_result,
+                            binding=check.binding,
+                        )
+                    )
+                    if on_item is not None:
+                        on_item(check, index, len(checks), False)
+                    continue
             return_code = process.returncode
             scrubbed = _scrub_script_path(stderr, script)
             verdict = (

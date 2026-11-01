@@ -51,6 +51,9 @@ def _status(ctx: ReportContext) -> str:
         )
     else:
         lines.append("Plan: not created")
+    from drydock.refit_build import projection
+
+    lines.extend(projection(ctx.target_dir))
     lines.append(f"Next step: {info.next_operation}")
     return "\n".join(lines) + "\n"
 
@@ -133,6 +136,9 @@ def _build(ctx: ReportContext) -> str:
             lines.append(f"    Failed checks: {', '.join(block.failed_check_ids)}")
     if not result.blocks:
         lines.append("  No build evidence recorded.")
+    from drydock.refit_build import projection
+
+    lines.extend(projection(ctx.target_dir))
     if result.missing_usage:
         lines.append(f"Missing usage records: {len(result.missing_usage)}")
     return "\n".join(lines) + "\n"

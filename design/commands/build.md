@@ -26,6 +26,42 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+Core/ticket governing set and runs it in a private application repository. The existing build
+loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
+baseline before repair; application files stay at their prior passing version. Per-copy identity
+lives in Git-local metadata, so a clone begins unapplied and reprojects owed Manifest stories.
+Verification is semantic-revision/environment scoped; terminal revisions remain visible and cannot
+publish. Independent existing-behavior observations and executions append to `criteria.jsonl`.
+Publication journals application/Manifest images, applied revisions, Python environments and
+resource fingerprints; interrupted candidates recover only evidenced Manifest images. Generated
+README/environment outputs are independently rechecked before final publication. Managed SQLite
+mutations and external/remote stores without a safe owner stop incomplete; a newly provisioned
+owned SQLite schema can publish after owner verification. Git recovery does not roll back stores.
+
+Stage 3 measurement uses the acceptance subprocess adapter and the packaged Python producer.
+Each criterion retains a versioned envelope under `refit/traces/`, exact application commit,
+semantic revision, process/service correlation, structural elements/call/file-write interactions,
+coverage limitations, errors and credential-redacted raw references. Python children inheriting
+startup instrumentation participate; native/service coverage remains explicit unknown/unavailable.
+Go execution retains its native result contract and emits a limitation envelope. Historical
+criterion radii retain deleted identities; Core rollups union explicitly active revisions. Git
+rename evidence is required; one selected Core is KNOWN, multiple Cores POSSIBLE. No model hints
+or conflict/supersession behavior is introduced. Status/build reports distinguish effective passing
+versions, terminal criteria, incomplete Manifest progress and lower-bound measured coverage.
+Master-specification differences are recorded here; no specification block was edited.
+
+`2026-11-01` · Versioned Build uses `refit_build.BuildPublication` around the existing loop.
+Committed governing proofs include selected and applied revisions with persistent criterion IDs.
+Application-copy identity lives in local Git metadata; clones begin with empty applied state.
+Private candidate repositories retain failed work. Only a nonempty fully passing governing set
+and passing declared independent gates authorize publication. Application files (including owned
+ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
+Recovery rejects competing files/heads; SQLite content changes require their resource owner and
+cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
+criteria. This is an implementation increment; stage completion still requires the wide gate.
+The master specification is unchanged; these are approved methodology-plan behavior additions.
+
 `2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
 selected ticket and previously applied revisions, excludes future tickets, and loads historical
 proofs from Git after source deletion. Persistent criterion IDs prevent local-label collisions.
@@ -33,8 +69,7 @@ proofs from Git after source deletion. Persistent criterion IDs prevent local-la
 UNFIXABLE semantic revisions remain terminal. Refit readiness journals `criteria.jsonl` events,
 reuses exact revision/environment verification, and re-verifies changed Intent or supplied
 fixture bytes. Verification inputs are committed before the verifier runs. Conflicting event-ID
-retries are rejected. These selectors are not yet connected to Build: its existing applied-state
-rule remains in force. No backwards compatibility is required.
+retries are rejected. Build now consumes these selectors through private candidates; stage completion verification is in progress. No backwards compatibility is required.
 
 `2026-10-31` · Build runs `refit.version_preflight` before status, staging or any model. It recovers interrupted Refit journals, registers uncommitted Core and ticket revisions, and refuses a Core edit with active tickets, an unresolved ticket owner, or a pending story on a ticket that is not READY_TO_BUILD. Applied state is unchanged until Refit stage 2. Stamped identity metadata does not stale `applied_specs` or compact provenance. `plan_graph` block optimization now keeps frozen numbers, numbers work after the frozen blocks already scheduled, and fills unused numbers before them, which fixes the non-contiguous Manifest left when a lower block was reset. A pending block scheduled after a frozen block can still leave a lower gap when an unrelated earlier block has no remaining work.
 

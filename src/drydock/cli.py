@@ -2046,6 +2046,10 @@ def _render_status(result) -> None:
                 print(f"  {'':<{col}}  {line}")
         print(f"  {'Phase':<{col}}  {info.phase}")
         print(f"  {'State':<{col}}  {info.phase_detail}")
+        from drydock.refit_build import projection
+
+        for line in projection(info.target_dir):
+            print(f"  {'Build evidence':<{col}}  {line}")
         metadata_detail = info.metadata_state or "init"
         if info.metadata_sub_state:
             metadata_detail += f" · {info.metadata_sub_state}"

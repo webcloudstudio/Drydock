@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Updated | 2026-10-31 |
+| Updated | 2026-11-01 |
 | Implementation branch | `refit` |
-| Status | Stage 1 implemented; stage 2 selection/verification increment implemented; publication remains |
+| Status | Stages 2–3 implemented in working tree; completion verification in progress |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -487,3 +487,17 @@ Target, outside `uat/`, with a subscription provider. A failure is fixed in `src
   `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
   UAT command paths were excluded; this is not the full stage completion gate. Repository lint,
   changed-file formatting and diff checks pass. No provider or published UAT evidence was used.
+
+- 2026-11-01: Candidate/publication increment connects Build selection, private candidates,
+  per-copy baselines, independent existing-behavior/execution events and read-only status/report
+  projections. Temporary-repository publication crash injection covers prepared/files/application/
+  complete phases and rejects concurrent edits. Stage-wide verification is still pending; stage 2
+  and stage 3 are not declared complete by this increment.
+
+- 2026-11-01: Connected intake → pinned governing execution → private candidate → measured
+  passing publication now has temporary-repository coverage for failure, zero-result refusal,
+  publication-phase recovery, concurrent edits, ignored outputs, store preservation and a clone
+  catching up without changing the original baseline. Python direct/child and failing-criterion
+  measurement, native protocol extensions, deleted elements, evidenced renames, credential
+  redaction and active Core rollups have focused coverage. Wide regression and final package
+  recheck remain the completion gate. Stages 4–6 remain outside this authorization.

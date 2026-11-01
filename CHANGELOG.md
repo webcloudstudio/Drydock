@@ -10,11 +10,26 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-01: Versioned Refit acceptance records per-criterion measurements under `refit/traces/`.
+  The packaged Python producer observes application symbols/lines, call edges and file-write
+  targets, including instrumented Python children. Versioned envelopes retain criterion revisions,
+  application commits, producer/process correlation, coverage limitations and redacted raw
+  references. Native producers share the protocol; Go reports unavailable native coverage while
+  preserving execution results. Historical radii retain deleted elements; active Core rollups
+  and status/build reports expose lower-bound coverage with KNOWN/POSSIBLE scope attribution.
+
+- 2026-11-01: Versioned `drydock build` executes pinned governing criteria in a private
+  candidate repository. Per-copy build identity and applied revisions advance through journaled
+  passing publication across application files and Manifest state; failed attempts retain evidence
+  while the previous software remains available. Publication refuses concurrent changes and
+  managed SQLite mutations. Status and build reports expose passing baselines separately from
+  terminal criteria and Manifest progress.
+
 - 2026-11-01: Refit readiness records append-only criterion verification in `refit/criteria.jsonl`.
   Verification reuse is bound to persistent criterion identity, semantic revision and supplied
   fixture/stack content; changed Intent or fixtures trigger fresh verification. UNFIXABLE
   revisions stay terminal. Verification inputs are committed before execution. Revision-pinned
-  governing selection is available internally; Build publication remains on its existing contract.
+  governing selection feeds private candidate execution and passing publication.
 
 - 2026-10-31: `drydock refit` keeps persistent Specification Lineage. Cores and tickets receive
   `drydock_blueprint_id`, `drydock_core_id` and `drydock_request_id` front matter, and

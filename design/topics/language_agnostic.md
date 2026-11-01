@@ -22,6 +22,31 @@ Drydock remains Python. It generates a Target in the language selected in
 
 ### Current contract
 
+`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+Core/ticket governing set and runs it in a private application repository. The existing build
+loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
+baseline before repair; application files stay at their prior passing version. Per-copy identity
+lives in Git-local metadata, so a clone begins unapplied and reprojects owed Manifest stories.
+Verification is semantic-revision/environment scoped; terminal revisions remain visible and cannot
+publish. Independent existing-behavior observations and executions append to `criteria.jsonl`.
+Publication journals application/Manifest images, applied revisions, Python environments and
+resource fingerprints; interrupted candidates recover only evidenced Manifest images. Generated
+README/environment outputs are independently rechecked before final publication. Managed SQLite
+mutations and external/remote stores without a safe owner stop incomplete; a newly provisioned
+owned SQLite schema can publish after owner verification. Git recovery does not roll back stores.
+
+Stage 3 measurement uses the acceptance subprocess adapter and the packaged Python producer.
+Each criterion retains a versioned envelope under `refit/traces/`, exact application commit,
+semantic revision, process/service correlation, structural elements/call/file-write interactions,
+coverage limitations, errors and credential-redacted raw references. Python children inheriting
+startup instrumentation participate; native/service coverage remains explicit unknown/unavailable.
+Go execution retains its native result contract and emits a limitation envelope. Historical
+criterion radii retain deleted identities; Core rollups union explicitly active revisions. Git
+rename evidence is required; one selected Core is KNOWN, multiple Cores POSSIBLE. No model hints
+or conflict/supersession behavior is introduced. Status/build reports distinguish effective passing
+versions, terminal criteria, incomplete Manifest progress and lower-bound measured coverage.
+Master-specification differences are recorded here; no specification block was edited.
+
 `2026-10-31` · This topic records the narrowed language-delivery scope. The historical
 [original plan](../language_agnostic_implementation_plan_done.md) includes work explicitly deferred here;
 its tracing and general prerequisite-graph requirements are not implementation obligations of

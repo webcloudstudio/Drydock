@@ -1,0 +1,954 @@
+"""Per-copy passing state and recoverable publication of private build candidates.
+
+The ordinary build loop owns execution. This adapter supplies its workspace, pinned checks,
+append-only receipts and publication boundary. Candidate repositories remain available on failure.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+from contextlib import contextmanager
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+from drydock import build_git, target_git
+from drydock.build_lineage import now
+from drydock.criterion_history import reduce_criteria, verification_environment
+from drydock.errors import SpecificationError
+from drydock.refit_governing import governing_versions, load_governing, select_governing
+from drydock.refit_records import append_records, read_records, write_json_atomic
+from drydock.specification_lineage import Registry
+
+# Dependency/tool state is prepared by its language owner, never published as product output.
+_EXCLUDED = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".drydock-tests",
+}
+
+
+def files(root: Path) -> dict[str, str]:
+    result = {}
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if name not in _EXCLUDED)
+        for name in sorted(names):
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise SpecificationError(
+                    f"Candidate publication requires an owned regular file: {path}"
+                )
+            if path.suffix in {".pyc", ".pyo"}:
+                continue
+            result[path.relative_to(root).as_posix()] = sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def directories(root):
+    result = set()
+    for directory, dirs, _ in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if name not in _EXCLUDED)
+        for name in dirs:
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise SpecificationError(f"Candidate directory must be owned: {path}")
+            result.add(path.relative_to(root).as_posix())
+    return result
+
+
+def environment_digest(root):
+    if not root.exists():
+        return None
+    digest = sha256()
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if name not in {"__pycache__", ".cache"})
+        for name in sorted([*dirs, *names]):
+            if name.endswith((".pyc", ".pyo")):
+                continue
+            path = Path(directory) / name
+            digest.update(str(path.relative_to(root)).encode() + b"\0")
+            if path.is_symlink():
+                digest.update(b"link:" + os.readlink(path).encode())
+            elif path.is_file():
+                digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def relocate_environment(root, old_root, new_root):
+    """Relocate standard Python venv launchers and editable-install mappings only."""
+    paths = [*(root / "bin").glob("*"), *root.rglob("*.pth"), *root.rglob("__editable__*.py")]
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if path.parent == root / "bin":
+            if path.name.lower().startswith(("activate", "deactivate")):
+                path.write_bytes(data.replace(str(old_root).encode(), str(new_root).encode()))
+                continue
+            if not data.startswith(b"#!"):
+                continue
+            first, separator, rest = data.partition(b"\n")
+            path.write_bytes(
+                first.replace(str(old_root).encode(), str(new_root).encode()) + separator + rest
+            )
+        else:
+            path.write_bytes(data.replace(str(old_root).encode(), str(new_root).encode()))
+
+
+def _git_path(root: Path, name: str) -> Path:
+    path = Path(build_git.git(root, "rev-parse", "--git-path", name).strip())
+    return path if path.is_absolute() else root / path
+
+
+def read_state(path: Path) -> dict:
+    try:
+        row = json.loads(path.read_text())
+        if (
+            row["schema_version"] != 1
+            or not isinstance(row["applied"], dict)
+            or not row["build_id"]
+            or not row["workspace"]
+        ):
+            raise ValueError("invalid build state")
+        if any(type(value) is not int or value < 1 for value in row["applied"].values()):
+            raise ValueError("invalid applied revision")
+        commit = row["last_passing_commit"]
+        if commit is not None and (
+            len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit)
+        ):
+            raise ValueError("invalid passing commit")
+        return row
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SpecificationError(f"Invalid passing state {path}: {exc}") from exc
+
+
+def passing_states(target: Path) -> list[dict]:
+    states = []
+    for path in sorted((target / "refit/builds").glob("*.json")):
+        state = read_state(path)
+        application = Path(state["workspace"])
+        if (application / ".git").exists():
+            journal = _git_path(application, "drydock-publication.json")
+            if journal.exists():
+                pending = json.loads(journal.read_text())
+                if pending.get("phase") != "complete":
+                    state = pending["prior_state"]
+        states.append(state)
+    return states
+
+
+def projection(target: Path) -> list[str]:
+    lines = []
+    for state in passing_states(target):
+        lines.append(
+            f"Build {state['build_id']}: passing={state['last_passing_commit'] or 'none'} "
+            f"applied={len(state['applied'])} workspace={state['workspace']}"
+        )
+    ledger = target / "refit/criteria.jsonl"
+    history = reduce_criteria(read_records(ledger))
+    terminal = len({
+        key[:2] for key, row in history.verification.items() if row["status"] == "UNFIXABLE"
+    })
+    if lines or terminal:
+        lines.append(f"Criteria: terminal={terminal}; executions={len(history.executions)}")
+    from drydock.refit_governing import select_governing
+    from drydock.refit_measurement import core_rollups, read_measurements
+
+    traces = read_measurements(target)
+    if traces:
+        unknown = sum(trace["coverage"] == "unknown" for trace in traces)
+        lines.append(
+            f"Measurement: {len(traces)} criterion runs; unknown={unknown}; coverage is a lower bound"
+        )
+        dimensions = sorted({
+            f"{name}={value}"
+            for trace in traces
+            for observation in trace["observations"]
+            for name, value in observation["coverage"].items()
+        })
+        lines.append("Coverage dimensions: " + ", ".join(dimensions))
+        registry = Registry.load(target)
+        for state in passing_states(target):
+            active = select_governing(registry, applied=state["applied"], selected={})
+            for core_id, radius in sorted(core_rollups(target, active).items()):
+                lines.append(
+                    f"Core {core_id}: active measured radius={len(radius)}; build={state['build_id']}"
+                )
+    return lines
+
+
+class BuildPublication:
+    def __init__(self, target: Path, application: Path, *, failpoint=None):
+        self.target = target.resolve()
+        self.application = application.resolve()
+        self.failpoint = failpoint or (lambda phase: None)
+        if self.target.is_relative_to(self.application) or self.application.is_relative_to(
+            self.target
+        ):
+            raise SpecificationError(
+                "Refit candidate requires separate Target and application repositories"
+            )
+        from drydock.technology_stack import POSTGRES_RIGGING, stack_files
+
+        if POSTGRES_RIGGING in stack_files(self.target):
+            raise SpecificationError(
+                "Refit candidate requires isolated PostgreSQL resource ownership; configure a disposable resource adapter before building"
+            )
+        build_git.prepare(self.application)
+        identity = _git_path(self.application, "drydock-build-identity.json")
+        if identity.exists():
+            value = json.loads(identity.read_text())
+            self.build_id = (
+                value["build_id"] if value["workspace"] == str(self.application) else str(uuid4())
+            )
+        else:
+            self.build_id = str(uuid4())
+        write_json_atomic(identity, {"build_id": self.build_id, "workspace": str(self.application)})
+        self.state_path = self.target / "refit/builds" / f"{self.build_id}.json"
+        self.journal_path = _git_path(self.application, "drydock-publication.json")
+        self.active_path = _git_path(self.application, "drydock-active-candidate.json")
+        self.recover()
+        self.recover_candidate()
+        self.state = (
+            read_state(self.state_path)
+            if self.state_path.exists()
+            else {
+                "schema_version": 1,
+                "build_id": self.build_id,
+                "workspace": str(self.application),
+                "applied": {},
+                "last_passing_commit": None,
+                "publication_operation": None,
+            }
+        )
+        # An initial HEAD is only a snapshot, never a passing baseline.
+        if build_git.git(self.application, "diff", "--cached", "--name-only").strip():
+            raise SpecificationError("Candidate build requires an unstaged application index")
+        self.initial = files(self.application)
+        self.initial_directories = directories(self.application)
+        self.initial_head = build_git.head(self.application)
+        self.initial_resources = {
+            name: environment_digest(self.application / name) for name in (".venv", "venv")
+        }
+        if (
+            self.state.get("resources") is not None
+            and self.state["resources"] != self.initial_resources
+        ):
+            raise SpecificationError(
+                "Application dependency environment changed since its passing baseline"
+            )
+        if (
+            self.state["last_passing_commit"]
+            and self.initial_head != self.state["last_passing_commit"]
+        ):
+            raise SpecificationError(
+                "Application HEAD differs from its passing baseline; preserve and reconcile operator changes"
+            )
+        if self.state.get("files") is not None and self.initial != self.state["files"]:
+            raise SpecificationError(
+                "Application files differ from passing baseline; preserve operator changes"
+            )
+        if not self.state_path.exists():
+            write_json_atomic(self.state_path, self.state)
+        self.operation_id = str(uuid4())
+        self.directory = _git_path(self.application, f"drydock-candidates/{self.operation_id}")
+        self.candidate = self.directory / "application"
+        self.candidate.mkdir(parents=True)
+        for name in sorted(self.initial_directories):
+            (self.candidate / name).mkdir(parents=True, exist_ok=True)
+        for name in self.initial:
+            dest = self.candidate / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.application / name, dest)
+        # Dependency changes belong to the private language environment, including failed attempts.
+        for name in (".venv", "venv"):
+            if (self.application / name).is_dir():
+                shutil.copytree(self.application / name, self.candidate / name, symlinks=True)
+                relocate_environment(self.candidate / name, self.application, self.candidate)
+        if (self.application / ".git").is_dir():
+            shutil.copytree(
+                self.application / ".git",
+                self.candidate / ".git",
+                ignore=shutil.ignore_patterns(
+                    "drydock-candidates", "drydock-publication.json", "drydock-build-identity.json"
+                ),
+            )
+        build_git.prepare(self.candidate)
+        build_git.checkpoint(self.candidate, "Capture private candidate initial snapshot")
+        self.registry = Registry.load(self.target)
+        self.pending_pass = False
+        self.last_gates = {}
+        self.criteria = ()
+        self.checks = ()
+        self.versions = {}
+        from drydock.criterion_history import freeze_verification_environment
+
+        freeze_verification_environment(self.target)
+        self.environment = verification_environment(self.target)
+        self.baseline_manifest = None
+        self.measured_files = None
+        write_json_atomic(
+            self.directory / "attempt.json",
+            {
+                "schema_version": 1,
+                "build_id": self.build_id,
+                "operation_id": self.operation_id,
+                "initial_head": self.initial_head,
+                "initial_files": self.initial,
+                "phase": "candidate",
+            },
+        )
+
+    @contextmanager
+    def resource_environment(self):
+        saved = {name: os.environ.get(name) for name in ("DATABASE_URL", "DATABASE_PATH")}
+        updates = {}
+        for name, value in saved.items():
+            if not value:
+                continue
+            if value.startswith(("postgres://", "postgresql://")):
+                raise SpecificationError(
+                    "Refit cannot recover the configured remote store; isolated resource ownership is unavailable"
+                )
+            prefix, separator, location = value.partition("://")
+            raw = Path(location if separator else value).expanduser()
+            if raw.is_absolute():
+                if not raw.resolve().is_relative_to(self.application):
+                    raise SpecificationError(
+                        "Refit cannot recover the configured external SQLite store; use an application-owned disposable store"
+                    )
+                mapped = str(self.candidate / raw.resolve().relative_to(self.application))
+                updates[name] = prefix + separator + mapped if separator else mapped
+        os.environ.update(updates)
+        try:
+            yield
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def reconcile_manifest(self):
+        """Project this copy's owed revisions into the existing scheduler, including clones."""
+        from drydock.build_plan import parse_build_plan
+        from drydock.manifest_edit import batch_set_block_fields
+
+        plan = parse_build_plan(self.target / "MANIFEST.md")
+        updates = {}
+        for block in plan.blocks:
+            if block.block_type not in {"story", "spike"}:
+                continue
+            names = block.fields.get("implements", ())
+            if isinstance(names, str):
+                names = (names,)
+            identities = [self.registry.id_at_path("blueprint/" + name) for name in names]
+            owed = any(
+                identity
+                and self.state["applied"].get(identity)
+                != self.registry.latest(identity)["revision"]
+                for identity in identities
+            )
+            if owed and block.state.startswith("closed/"):
+                updates[block.block_id] = {"state": "pending", "finding": None}
+                for child in plan.blocks:
+                    if child.parent == block.block_id and child.block_type == "ac":
+                        updates[child.block_id] = {"state": "pending"}
+                if block.parent:
+                    updates[block.parent] = {"state": "pending"}
+        if updates:
+            batch_set_block_fields(self.target / "MANIFEST.md", updates)
+
+    def begin(self, steps):
+        selected = {}
+        for block in steps:
+            names = block.fields.get("implements", ())
+            if isinstance(names, str):
+                names = (names,)
+            for name in names:
+                identity = self.registry.id_at_path(f"blueprint/{name}")
+                if identity:
+                    selected[identity] = self.registry.latest(identity)["revision"]
+        if not selected:
+            raise SpecificationError("Build step has no registered authored implementation owner")
+        self.versions = governing_versions(
+            self.registry, applied=self.state["applied"], selected=selected
+        )
+        self.criteria = select_governing(
+            self.registry, applied=self.state["applied"], selected=selected
+        )
+        loaded = load_governing(self.target, self.registry, self.criteria)
+        self.checks = tuple(
+            replace(loaded[item.criterion_id], check_id=item.criterion_id) for item in self.criteria
+        )
+        self.measured_files = None
+        self.source_files = {
+            str(path.relative_to(self.target)): sha256(path.read_bytes()).hexdigest()
+            for path in (self.target / "blueprint").rglob("*")
+            if path.is_file()
+        }
+        self.baseline_manifest = (self.target / "MANIFEST.md").read_bytes()
+        self.step_files = files(self.candidate)
+        self.step_directories = directories(self.candidate)
+        self.snapshot = self.directory / f"snapshot-{uuid4().hex}"
+        for name in self.step_files:
+            dest = self.snapshot / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.candidate / name, dest)
+        for name in (".venv", "venv"):
+            if (self.candidate / name).exists():
+                shutil.copytree(
+                    self.candidate / name,
+                    self.snapshot / name,
+                    symlinks=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".cache"),
+                )
+        self.step_head = build_git.head(self.candidate)
+        self.pin = {
+            "versions": self.versions,
+            "criteria": [vars(item) for item in self.criteria],
+            "baseline": self.state,
+            "manifest_sha256": sha256(self.baseline_manifest).hexdigest(),
+        }
+        write_json_atomic(self.directory / "pin.json", self.pin)
+        write_json_atomic(
+            self.active_path,
+            {
+                "schema_version": 1,
+                "candidate": str(self.candidate),
+                "previous_manifest": base64.b64encode(self.baseline_manifest).decode(),
+                "allowed_manifests": [sha256(self.baseline_manifest).hexdigest()],
+            },
+        )
+        from drydock.refit_measurement import MEASUREMENT_CONTEXT
+
+        self.measurement_token = MEASUREMENT_CONTEXT.set({
+            "execution_run_id": getattr(self, "run_id", self.operation_id),
+            "phase": "existing_behavior",
+            "build_id": self.build_id,
+            "workspace": str(self.candidate.resolve()),
+            "criteria": {item.criterion_id: vars(item) for item in self.criteria},
+            "scope_blueprints": sorted({
+                self.registry.latest(identity)["core_id"] for identity in selected
+            }),
+        })
+        return self.checks
+
+    def recover_candidate(self):
+        if not self.active_path.exists():
+            return
+        row = json.loads(self.active_path.read_text())
+        if row.get("schema_version") != 1:
+            raise SpecificationError("Invalid interrupted candidate journal")
+        manifest = self.target / "MANIFEST.md"
+        if sha256(manifest.read_bytes()).hexdigest() not in row["allowed_manifests"]:
+            raise SpecificationError(
+                "Interrupted candidate Manifest changed concurrently; preserve and reconcile it"
+            )
+        manifest.write_bytes(base64.b64decode(row["previous_manifest"]))
+        self.active_path.unlink()
+
+    def manifest_update(self, update):
+        """Journal the exact post-image before a Manifest state mutation becomes visible."""
+        manifest = self.target / "MANIFEST.md"
+        preview = self.directory / "MANIFEST.preview.md"
+        preview.write_bytes(manifest.read_bytes())
+        update(preview)
+        row = json.loads(self.active_path.read_text())
+        row["allowed_manifests"].append(sha256(preview.read_bytes()).hexdigest())
+        write_json_atomic(self.active_path, row)
+        preview.replace(manifest)
+
+    def close(self):
+        from drydock.refit_measurement import MEASUREMENT_CONTEXT
+
+        MEASUREMENT_CONTEXT.set(None)
+        self.active_path.unlink(missing_ok=True)
+
+    def needs_verification(self, check):
+        history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        item = next(item for item in self.criteria if item.criterion_id == check.check_id)
+        key = (item.criterion_id, item.revision_sha256, self.environment)
+        terminal = any(
+            key[:2] == prior_key[:2] and row["status"] == "UNFIXABLE"
+            for prior_key, row in history.verification.items()
+        )
+        return not terminal and history.verification.get(key, {}).get("status") != "VALID"
+
+    def verification(self, statuses):
+        history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        for item in self.criteria:
+            key = (item.criterion_id, item.revision_sha256, self.environment)
+            previous = next(
+                (
+                    row
+                    for prior_key, row in history.verification.items()
+                    if prior_key[:2] == key[:2] and row["status"] == "UNFIXABLE"
+                ),
+                history.verification.get(key),
+            )
+            if previous is not None:
+                if item.criterion_id in statuses:
+                    statuses[item.criterion_id] = replace(
+                        statuses[item.criterion_id], status=previous["status"]
+                    )
+                continue
+            status = statuses.get(item.criterion_id)
+            if status is None:
+                continue
+            append_records(
+                self.target / "refit/criteria.jsonl",
+                [
+                    {
+                        "schema_version": 1,
+                        "event": "criterion",
+                        "event_id": str(uuid4()),
+                        "operation_id": self.operation_id,
+                        "criterion_id": item.criterion_id,
+                        "revision_sha256": item.revision_sha256,
+                        "blueprint_id": item.blueprint_id,
+                        "specification_revision": item.specification_revision,
+                        "environment_sha256": self.environment,
+                        "kind": "verification",
+                        "recorded_at": now(),
+                        "status": status.status,
+                    }
+                ],
+            )
+        return statuses
+
+    def events(self, results, kind, commit, run_id):
+        by_id = {result.check_id: result for result in results}
+        rows = []
+        for item in self.criteria:
+            result = by_id.get(item.criterion_id)
+            outcome = getattr(
+                result, "outcome", "PASS" if result and result.passed else "UNVERIFIED"
+            )
+            if (
+                result
+                and (getattr(result, "skipped", False) or getattr(result, "error", None))
+                and outcome == "PASS"
+            ):
+                outcome = "UNVERIFIED"
+            row = {
+                "schema_version": 1,
+                "event": "criterion",
+                "event_id": str(uuid4()),
+                "operation_id": self.operation_id,
+                "criterion_id": item.criterion_id,
+                "revision_sha256": item.revision_sha256,
+                "blueprint_id": item.blueprint_id,
+                "specification_revision": item.specification_revision,
+                "environment_sha256": self.environment,
+                "kind": kind,
+                "recorded_at": now(),
+                "build_id": self.build_id,
+                "run_id": run_id,
+                "application_commit": commit,
+                "outcome": outcome,
+            }
+            if kind == "existing_behavior":
+                row["is_existing_behavior"] = outcome == "PASS"
+            if kind == "execution":
+                row["element_delta"] = self.delta_reference
+                from drydock.refit_measurement import read_measurements
+
+                row["measurement_runs"] = [
+                    trace["run_id"]
+                    for trace in read_measurements(self.target)
+                    if trace["criterion_id"] == item.criterion_id
+                    and trace["application_commit"] == commit
+                    and trace["build_id"] == self.build_id
+                    and trace.get("execution_run_id") == run_id
+                    and trace.get("phase") == "execution"
+                ]
+            rows.append(row)
+        append_records(self.target / "refit/criteria.jsonl", rows)
+
+    def observe(self, results, run_id):
+        if self.state["last_passing_commit"]:
+            self.events(results, "existing_behavior", self.state["last_passing_commit"], run_id)
+
+    def record(self, results, run_id):
+        commit = build_git.head(self.candidate)
+        if commit:
+            from drydock.refit_measurement import element_deltas
+
+            path = self.target / "refit/traces/deltas" / f"{uuid4().hex}.json"
+            write_json_atomic(
+                path,
+                {
+                    "schema_version": 1,
+                    "build_id": self.build_id,
+                    "run_id": run_id,
+                    "before_commit": self.step_head,
+                    "application_commit": commit,
+                    "changes": element_deltas(self.candidate, self.step_head, commit),
+                },
+            )
+            self.delta_reference = str(path.relative_to(self.target))
+            self.events(results, "execution", commit, run_id)
+
+    def passes(self, results, gates):
+        by_id = {result.check_id: result for result in results}
+        passing = (
+            bool(self.criteria)
+            and all(
+                item.criterion_id in by_id
+                and by_id[item.criterion_id].outcome == "PASS"
+                and not by_id[item.criterion_id].skipped
+                for item in self.criteria
+            )
+            and all(gate.passed for gate in gates.values())
+        )
+        history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        passing = passing and all(
+            history.verification.get(
+                (item.criterion_id, item.revision_sha256, self.environment), {}
+            ).get("status")
+            == "VALID"
+            and not any(
+                key[:2] == (item.criterion_id, item.revision_sha256)
+                and row["status"] == "UNFIXABLE"
+                for key, row in history.verification.items()
+            )
+            for item in self.criteria
+        )
+        if passing:
+            self.last_gates = gates
+            self.measured_files = files(self.candidate)
+        return passing
+
+    def restore_attempt(self):
+        # Failed commits stay reachable by a ref. Restore only this private candidate.
+        current = build_git.head(self.candidate)
+        if current:
+            self.failed_diff = build_git.git(
+                self.candidate, "diff", self.step_head or current, current, "--"
+            )
+            (self.directory / f"failed-{current}.diff").write_text(self.failed_diff)
+            build_git.git(
+                self.candidate, "update-ref", f"refs/drydock/failed/{uuid4().hex}", current
+            )
+        if self.step_head:
+            build_git.git(self.candidate, "reset", "--hard", self.step_head)
+        for name in set(files(self.candidate)) - set(self.step_files):
+            (self.candidate / name).unlink()
+        # Restore ignored outputs as well as tracked ones from the previous passing copy.
+        for name, digest in self.step_files.items():
+            source = self.snapshot / name
+            if source.exists() and sha256(source.read_bytes()).hexdigest() == digest:
+                dest = self.candidate / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+
+        for name in sorted(
+            directories(self.candidate) - self.step_directories,
+            key=lambda name: (-name.count("/"), name),
+        ):
+            path = self.candidate / name
+            if path.exists():
+                shutil.rmtree(path)
+        for name in self.step_directories:
+            (self.candidate / name).mkdir(parents=True, exist_ok=True)
+        for name in (".venv", "venv"):
+            path = self.candidate / name
+            if path.exists():
+                shutil.rmtree(path)
+            if (self.snapshot / name).exists():
+                shutil.copytree(self.snapshot / name, path, symlinks=True)
+
+    def publish(self):
+        if self.measured_files is None or files(self.candidate) != self.measured_files:
+            raise SpecificationError("Candidate has no unchanged passing governing measurement")
+        for name, digest in self.source_files.items():
+            path = self.target / name
+            if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+                raise SpecificationError(f"Pinned Blueprint changed during execution: {name}")
+        if (
+            files(self.application) != self.initial
+            or directories(self.application) != self.initial_directories
+            or build_git.head(self.application) != self.initial_head
+        ):
+            raise SpecificationError("Application changed concurrently; candidate preserved")
+        post = files(self.candidate)
+        changed = sorted(
+            name
+            for name in set(self.initial) | set(post)
+            if self.initial.get(name) != post.get(name)
+        )
+        for name in changed:
+            for root in (self.application, self.candidate):
+                path = root / name
+                if path.is_file() and path.read_bytes().startswith(b"SQLite format 3\0"):
+                    from drydock.database_apply import (
+                        DEFAULT_DSN,
+                        PROVENANCE_FILENAME,
+                        apply_schema,
+                    )
+
+                    dsn = (
+                        os.environ.get("DATABASE_URL")
+                        or os.environ.get("DATABASE_PATH")
+                        or DEFAULT_DSN
+                    )
+                    raw = Path(dsn.split("://", 1)[-1])
+                    provisioned = (
+                        not raw.is_absolute()
+                        and raw.as_posix() == name
+                        and name not in self.initial
+                        and (self.candidate / PROVENANCE_FILENAME).is_file()
+                    )
+                    if provisioned:
+                        verified = apply_schema(self.candidate, verify_only=True)
+                        if verified is not None and verified.applied:
+                            continue
+                    raise SpecificationError(
+                        f"Managed store requires its resource owner before publication: {name}"
+                    )
+        resources = {}
+        for name, pre in self.initial_resources.items():
+            current = environment_digest(self.application / name)
+            if current != pre:
+                raise SpecificationError(
+                    f"Application dependency environment changed concurrently: {name}"
+                )
+            directory = self.directory / "resources" / name
+            staged = directory / "after"
+            if (self.candidate / name).exists():
+                shutil.copytree(self.candidate / name, staged, symlinks=True)
+                relocate_environment(staged, self.candidate, self.application)
+            resources[name] = {
+                "pre": pre,
+                "post": environment_digest(staged),
+                "staged": str(staged),
+                "backup": str(directory / "before"),
+            }
+        state = {
+            **self.state,
+            "applied": self.versions,
+            "last_passing_commit": build_git.head(self.candidate),
+            "publication_operation": self.operation_id,
+            "files": post,
+            "resources": {name: resource["post"] for name, resource in resources.items()},
+        }
+        journal = {
+            "schema_version": 1,
+            "phase": "prepared",
+            "state": state,
+            "prior_state": self.state,
+            "resources": resources,
+            "candidate": str(self.candidate),
+            "initial": self.initial,
+            "initial_directories": sorted(self.initial_directories),
+            "post_directories": sorted(directories(self.candidate)),
+            "post": post,
+            "initial_head": self.initial_head,
+            "changed": changed,
+            "manifest": base64.b64encode((self.target / "MANIFEST.md").read_bytes()).decode(),
+            "previous_manifest": base64.b64encode(self.baseline_manifest).decode(),
+            "target_head": build_git.head(self.target),
+            "governing": self.pin,
+            "measured_files": self.measured_files,
+            "source_files": self.source_files,
+        }
+        write_json_atomic(self.journal_path, journal)
+        self.failpoint("prepared")
+        self.recover()
+        self.state = read_state(self.state_path)
+        self.initial = files(self.application)
+        self.initial_directories = directories(self.application)
+        self.initial_head = build_git.head(self.application)
+        self.initial_resources = {
+            name: environment_digest(self.application / name) for name in (".venv", "venv")
+        }
+        self.baseline_manifest = None
+
+    def recover(self):
+        if not self.journal_path.exists():
+            return
+        row = json.loads(self.journal_path.read_text())
+        if row.get("schema_version") != 1 or row.get("phase") not in {
+            "prepared",
+            "files",
+            "application",
+            "complete",
+        }:
+            raise SpecificationError("Invalid build publication journal")
+        candidate = Path(row["candidate"])
+        if not candidate.resolve().is_relative_to(
+            _git_path(self.application, "drydock-candidates").resolve()
+        ):
+            raise SpecificationError("Invalid candidate publication ownership")
+        if row["state"]["build_id"] != self.build_id or row["state"]["workspace"] != str(
+            self.application
+        ):
+            raise SpecificationError("Invalid publication build identity")
+        if (
+            row["post"] != row["measured_files"]
+            or row["state"]["applied"] != row["governing"]["versions"]
+        ):
+            raise SpecificationError("Publication state differs from its passing evidence")
+        for name, digest in row["source_files"].items():
+            path = self.target / name
+            if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+                raise SpecificationError(f"Publication pinned source changed: {name}")
+        current = files(self.application)
+        if directories(self.application) - (
+            set(row["initial_directories"]) | set(row["post_directories"])
+        ):
+            raise SpecificationError("Publication directories changed concurrently")
+        # Every owned file must still be either its evidenced pre-image or post-image.
+        for name in set(current) | set(row["initial"]) | set(row["post"]):
+            if current.get(name) not in {row["initial"].get(name), row["post"].get(name)}:
+                raise SpecificationError(
+                    f"Publication recovery refused concurrent application change: {name}"
+                )
+        if row["phase"] != "prepared" and current != row["post"]:
+            raise SpecificationError("Publication completed file image changed concurrently")
+        manifest = self.target / "MANIFEST.md"
+        expected = {base64.b64decode(row["manifest"]), base64.b64decode(row["previous_manifest"])}
+        if manifest.read_bytes() not in expected:
+            raise SpecificationError("Publication recovery refused concurrent Manifest change")
+        if build_git.head(self.application) not in {
+            row["initial_head"],
+            row["state"]["last_passing_commit"],
+        }:
+            raise SpecificationError("Publication recovery refused concurrent application HEAD")
+        if row["phase"] == "prepared":
+            if build_git.head(self.target) != row["target_head"]:
+                raise SpecificationError("Publication recovery refused concurrent Target HEAD")
+            for name in row["changed"]:
+                dest = self.application / name
+                if name not in row["post"]:
+                    dest.unlink(missing_ok=True)
+                else:
+                    source = candidate / name
+                    if sha256(source.read_bytes()).hexdigest() != row["post"][name]:
+                        raise SpecificationError(f"Candidate changed before publication: {name}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, dest)
+            for name in row["post_directories"]:
+                (self.application / name).mkdir(parents=True, exist_ok=True)
+            for name in sorted(
+                set(row["initial_directories"]) - set(row["post_directories"]), reverse=True
+            ):
+                path = self.application / name
+                if path.exists():
+                    path.rmdir()
+            for name, resource in row["resources"].items():
+                destination = self.application / name
+                current_digest = environment_digest(destination)
+                if current_digest == resource["post"]:
+                    continue
+                backup = Path(resource["backup"])
+                staged = Path(resource["staged"])
+                if current_digest != resource["pre"] and not (
+                    current_digest is None and environment_digest(backup) == resource["pre"]
+                ):
+                    raise SpecificationError(
+                        f"Publication dependency environment changed concurrently: {name}"
+                    )
+                if destination.exists():
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    if backup.exists():
+                        raise SpecificationError(
+                            f"Publication dependency backup already exists: {name}"
+                        )
+                    destination.rename(backup)
+                if resource["post"] is not None:
+                    if environment_digest(staged) != resource["post"]:
+                        raise SpecificationError(f"Publication dependency staging changed: {name}")
+                    staged.rename(destination)
+            row["phase"] = "files"
+            write_json_atomic(self.journal_path, row)
+            self.failpoint("files")
+        if row["phase"] == "files" and build_git.head(self.target) != row["target_head"]:
+            raise SpecificationError("Publication recovery refused concurrent Target HEAD")
+        for name, resource in row["resources"].items():
+            if environment_digest(self.application / name) != resource["post"]:
+                raise SpecificationError(f"Publication dependency image changed: {name}")
+        if row["phase"] == "files":
+            commit = row["state"]["last_passing_commit"]
+            build_git.git(self.application, "fetch", "--no-tags", str(candidate), commit)
+            build_git.git(self.application, "reset", "--mixed", commit)
+            row["phase"] = "application"
+            write_json_atomic(self.journal_path, row)
+            self.failpoint("application")
+        if row["phase"] == "application":
+            current_head = build_git.head(self.target)
+            if current_head != row["target_head"]:
+                subject = build_git.git(self.target, "log", "-1", "--format=%B")
+                parent = build_git.git(self.target, "rev-parse", "HEAD^").strip()
+                if (
+                    f"Refit-Publication: {row['state']['publication_operation']}" not in subject
+                    or parent != row["target_head"]
+                ):
+                    raise SpecificationError("Publication recovery refused concurrent Target HEAD")
+            manifest.write_bytes(base64.b64decode(row["manifest"]))
+            write_json_atomic(self.state_path, row["state"])
+            target_git.commit_evidence_paths(
+                self.target,
+                [
+                    "MANIFEST.md",
+                    str(self.state_path.relative_to(self.target)),
+                    "refit/criteria.jsonl",
+                ],
+                "Publish verified Refit build baseline\n\nRefit-Publication: "
+                + row["state"]["publication_operation"],
+            )
+            row["phase"] = "complete"
+            write_json_atomic(self.journal_path, row)
+            self.failpoint("complete")
+        self.journal_path.unlink()
+        self.active_path.unlink(missing_ok=True)
+
+    def finish(self):
+        if not self.pending_pass:
+            return
+        # The deterministic epilogue can materialize README/environment files. Recheck the
+        # completed candidate including those owner writes before publishing the final step.
+        from drydock.acceptance import run_programmatic_acceptance
+        from drydock.acceptance_contract import run_gate
+
+        results = run_programmatic_acceptance(
+            self.checks,
+            build_dir=self.candidate,
+            target_dir=self.target,
+            blueprint_dir=self.target / "blueprint",
+            strict_target=True,
+        )
+        gates = {
+            identity: run_gate(gate.name, gate.argv, build_dir=self.candidate)
+            for identity, gate in self.last_gates.items()
+        }
+        self.record(results, self.run_id)
+        if not self.passes(results, gates):
+            self.recover_candidate()
+            raise SpecificationError(
+                "Final candidate failed independent governing verification; prior passing state preserved"
+            )
+        self.publish()
+        self.pending_pass = False
+
+    def abandon(self):
+        from drydock.refit_measurement import MEASUREMENT_CONTEXT
+
+        MEASUREMENT_CONTEXT.set(None)
+        if self.baseline_manifest is not None and not self.journal_path.exists():
+            # Evidence and explicit failed/incomplete Manifest states remain visible. Application
+            # publication never started, so the operator's previous software is already intact.
+            write_json_atomic(
+                self.directory / "outcome.json", {"phase": "unpublished", "build_id": self.build_id}
+            )

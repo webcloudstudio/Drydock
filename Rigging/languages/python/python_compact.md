@@ -21,6 +21,14 @@ counts. Code coverage and persistence interactions require explicit instrumentat
 available observations as key/value data associated with the criterion. Missing observations
 are unknown, not proof that code or an interaction was unused.
 
+Versioned Refit builds measure each criterion independently with the shipped
+`acceptance/measurement.py` producer. It observes application Python symbols/lines, call edges
+and application-relative file-write targets. Python children inheriting the measurement
+bootstrap share criterion/service correlation. Traces omit argument, local and return values.
+Native code, already-running services and children bypassing Python startup remain unknown;
+file-write coverage is partial. Missing traces establish no absence of impact. Envelopes retain
+producer/version, exact criterion revision, application commit and raw evidence references.
+
 ### How does this language provide the shared persistence contract?
 
 Use `stack/persistence.md`. Drydock copies `Rigging/languages/python/persistence/{db,sqlite,postgres}.py` and generates

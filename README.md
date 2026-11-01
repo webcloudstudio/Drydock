@@ -572,3 +572,15 @@ The assistant owns assumptions review. SQLite build-agent calls receive fresh di
 stores; detected canonical-store changes stop the block and retain a private recovery snapshot.
 Recovery never automatically overwrites possible concurrent state. Per-test fixture isolation,
 PostgreSQL and other external resources remain separate obligations documented in that plan.
+
+Versioned Refit builds use private candidates and revision-pinned acceptance. Each application
+copy has independent `refit/builds/<build-id>.json` passing state; clones start unapplied.
+A failed or incomplete governing set cannot advance its baseline. Publication recovery checks
+application files, Git heads and Manifest images before completing. Changed managed SQLite data
+requires resource-owner recovery. `status` and `report build` show passing state separately from
+Manifest completion. Python criteria produce independent structural measurements under `refit/traces/`, including
+instrumented Python children. Envelopes retain exact criterion revisions/application commits,
+process correlation, raw references and coverage limitations. Native/service coverage can be
+unavailable; missing traces mean unknown impact. Go execution retains its native result contract.
+Core rollups union active criterion radii; deleted elements remain in history. Supersession and
+integration remain stages 4–5.
