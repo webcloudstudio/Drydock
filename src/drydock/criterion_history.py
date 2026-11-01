@@ -34,9 +34,40 @@ def validate_criterion_event(record: Mapping[str, Any], *, source: str) -> None:
         "invalid specification_revision",
     )
     kind = record.get("kind")
-    require(kind in {"verification", "existing_behavior", "execution"}, "invalid criterion kind")
+    require(
+        kind in {"verification", "existing_behavior", "execution", "supersession"},
+        "invalid criterion kind",
+    )
     if kind == "verification":
         require(record.get("status") in STATUSES, "invalid verification status")
+    elif kind == "supersession":
+        for name in (
+            "build_id",
+            "publication_operation",
+            "replacement_criterion_id",
+            "replacement_blueprint_id",
+            "pair_id",
+            "rationale",
+        ):
+            require(isinstance(record.get(name), str) and bool(record[name]), f"invalid {name}")
+        require(
+            bool(_DIGEST.fullmatch(str(record.get("replacement_revision_sha256", "")))),
+            "invalid replacement revision",
+        )
+        require(
+            type(record.get("replacement_specification_revision")) is int
+            and record["replacement_specification_revision"] > 0,
+            "invalid replacement version",
+        )
+        require(record["criterion_id"] != record["replacement_criterion_id"], "self supersession")
+        refs = record.get("evidence_refs")
+        require(
+            isinstance(refs, list)
+            and len(refs) == 3
+            and all(isinstance(ref, str) and ref for ref in refs),
+            "invalid conflict evidence",
+        )
+        require(record.get("state") == "SUPERSEDED", "invalid retirement state")
     else:
         for name in ("build_id", "run_id"):
             require(isinstance(record.get(name), str) and bool(record[name]), f"invalid {name}")
@@ -62,6 +93,7 @@ class CriterionHistory:
     verification: dict[tuple[str, str, str], dict[str, Any]] = field(default_factory=dict)
     observations: list[dict[str, Any]] = field(default_factory=list)
     executions: list[dict[str, Any]] = field(default_factory=list)
+    supersessions: list[dict[str, Any]] = field(default_factory=list)
 
 
 def reduce_criteria(events: Iterable[Mapping[str, Any]]) -> CriterionHistory:
@@ -93,6 +125,8 @@ def reduce_criteria(events: Iterable[Mapping[str, Any]]) -> CriterionHistory:
                 terminal.add(key[:2])
         elif row["kind"] == "existing_behavior":
             state.observations.append(row)
+        elif row["kind"] == "supersession":
+            state.supersessions.append(row)
         else:
             state.executions.append(row)
     return state

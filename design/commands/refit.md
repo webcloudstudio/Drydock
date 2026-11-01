@@ -26,6 +26,16 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-01` · Stage 4 first increment supplies deterministic prior-pass/current-fail,
+later-current-pass, same-Core ordinal and execution-correlated measured-overlap filtering in
+`refit_conflicts.py`. The versioned `refit_conflict_review` prompt uses the configured text-only
+CLI adapter with one structural correction retry; invalid, incomplete or unsupported replies
+cannot retire criteria. The criterion ledger validates supersession events and the selector can
+exclude published/adopted retirements by identity, including after replacement revision.
+Build/publication wiring and the stage-wide completion gate remain pending; this increment alone
+does not enable effective runtime supersession. Specification divergence: these engineering
+contracts are approved in `design/refit_methodology_plan.md`, not yet in the master specification.
+
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
 revision invalidates only its code-only status cache, preserving immutable old-revision history.
@@ -261,6 +271,11 @@ Future work carried from notes:
   required at execution time.
 
 ## Actions
+
+- `2026-11-01` · Stage 4 first increment: connect filtered review to Build and atomic passing
+  publication, prove blue→green, unrelated failures, permanent/adoption-scoped retirement and
+  crash recovery, then run wide private-resource regressions and packaged prompt verification.
+  Close with the completion evidence in `design/refit_methodology_plan.md`.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
   failure and stage-3 failing-criterion live scenarios in `design/refit_methodology_plan.md`, on a

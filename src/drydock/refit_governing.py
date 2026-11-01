@@ -65,14 +65,22 @@ def governing_versions(
 
 
 def select_governing(
-    registry: Registry, *, applied: Mapping[str, int], selected: Mapping[str, int]
+    registry: Registry,
+    *,
+    applied: Mapping[str, int],
+    selected: Mapping[str, int],
+    supersessions=(),
+    retired=(),
 ) -> tuple[GoverningCriterion, ...]:
     """Select active Core, chosen ticket and previously applied criteria by persistent identity.
 
-    Supersession is deliberately absent until its validated publication owner exists in stage 4.
+    Only published supersession in an adopted lineage excludes a retired identity.
     A malformed source never silently removes required checks from the governing set.
     """
     versions = governing_versions(registry, applied=applied, selected=selected)
+    from drydock.refit_conflicts import retired_criteria
+
+    excluded = set(retired) | retired_criteria(supersessions, versions)
     criteria: dict[str, GoverningCriterion] = {}
     for identity, revision in sorted(versions.items()):
         row = revision_at(registry, identity, revision)
@@ -81,6 +89,8 @@ def select_governing(
                 f"Malformed acceptance in {identity}@{revision}: {row['criteria_defect']}"
             )
         for criterion in row["criteria"]:
+            if criterion["criterion_id"] in excluded:
+                continue
             item = GoverningCriterion(
                 criterion_id=criterion["criterion_id"],
                 revision_sha256=criterion["revision_sha256"],

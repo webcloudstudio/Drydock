@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-01: Refit conflict infrastructure filters exact prior-pass/current-fail and later-pass
+  pairs by Core chronology, environment and measured overlap on changed files. A versioned
+  text-only review contract validates pair revisions and evidence with bounded structural retry;
+  criterion history and governing selection represent permanent, version-scoped retirement.
+  Runtime publication integration is pending.
+
 - 2026-11-01: Refit builds preserve terminal acceptance revisions across legacy status migration
   and invalidate code-only caches for new semantic revisions without erasing history. Criterion
   evidence uses the source-transaction journal, allowing interrupted/torn appends to recover once

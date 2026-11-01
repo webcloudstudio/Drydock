@@ -1,4 +1,11 @@
 {
+  "task_prompts": {
+    "refit_conflict_review": {
+      "command": "drydock build",
+      "memory": "design/commands/refit.md",
+      "output": "validated provisional conflict decisions"
+    }
+  },
   "target_docs": {
     "BLOCKERS.md": {
       "item_id": "blockers_doc",
