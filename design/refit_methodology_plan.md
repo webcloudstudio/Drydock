@@ -481,3 +481,9 @@ Target, outside `uat/`, with a subscription provider. A failure is fixed in `src
   Next: integrate selection, baseline/identity, candidate recovery, publication and status/report
   projections; extend the connected stage-1 Target scenario through success/failure/interruption
   and independent copies. Stage 2 completion is not established by the component tests.
+
+- 2026-11-01: Verification of `61940c7`: 96 focused tests pass; the wider private-resource
+  regression run passes with 4,392 passed and two skipped (786.40 seconds). Command:
+  `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
+  UAT command paths were excluded; this is not the full stage completion gate. Repository lint,
+  changed-file formatting and diff checks pass. No provider or published UAT evidence was used.
