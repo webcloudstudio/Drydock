@@ -215,16 +215,13 @@ def blueprint_dir_for(target_dir: Path) -> Path:
 
 
 def change_ticket_directory_for(target_dir: Path) -> Path:
-    """Resolve the Target-relative directory used for ticket intake and normalization."""
+    """Resolve the ticket inbox; relative paths are relative to the Target."""
     value, _source = _get("DRYDOCK_CHANGE_TICKET_DIRECTORY", str(DEFAULT_CHANGE_TICKET_DIRECTORY))
     raw = (value or "").strip()
     candidate = Path(raw)
-    if not raw or candidate.is_absolute() or ".." in candidate.parts:
-        raise ConfigurationError(
-            "change_ticket_directory must be a non-empty path relative to the Target "
-            "and must not contain '..'."
-        )
-    return target_dir / candidate
+    if not raw:
+        raise ConfigurationError("change_ticket_directory must be a non-empty path.")
+    return (target_dir / candidate.expanduser()).resolve()
 
 
 def get_model(cli_override: str | None = None) -> str:
@@ -668,11 +665,8 @@ def config_set(key: str, value: str) -> Path:
         stored_value = normalize_effort(value, "drydock_effort") or ""
     elif upper == "DRYDOCK_CHANGE_TICKET_DIRECTORY":
         candidate = Path(value.strip())
-        if not value.strip() or candidate.is_absolute() or ".." in candidate.parts:
-            raise ConfigurationError(
-                "change_ticket_directory must be a non-empty path relative to the Target "
-                "and must not contain '..'."
-            )
+        if not value.strip():
+            raise ConfigurationError("change_ticket_directory must be a non-empty path.")
         stored_value = candidate.as_posix()
     elif upper == "LLM_PROVIDER":
         stored_value = value.lower()

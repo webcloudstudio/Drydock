@@ -8185,3 +8185,15 @@ def test_weak_initial_status_does_not_claim_whole_criterion_passes():
     assert "assertion alone" in reason
     assert "entire criterion" in reason
     assert "this passes against an application" not in reason
+
+
+def test_collect_changes_uses_configured_directory(tmp_path, monkeypatch):
+    from drydock.planning_session import _collect_changes
+
+    blueprint = tmp_path / "target" / "blueprint"
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    ticket = inbox / "change.md"
+    ticket.write_text("Amends: FEATURE.md\n")
+    monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", str(inbox))
+    assert _collect_changes(blueprint) == [ticket]

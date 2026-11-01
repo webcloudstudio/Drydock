@@ -27,6 +27,15 @@ written.
 
 ### Current contract
 
+`2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
+`..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
+copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input
+reuses its snapshot; edited input creates new work. Missing or altered captured inputs stop intake.
+Configured internal directories retain their location. Plan reads the configured inbox; Refit
+prompts, artifact keys, story `implements:` and change context use the actual Blueprint-relative
+reference. Refit owns imported copies and Git commits; it never stamps external originals.
+No backwards compatibility is required. The master specification remains unchanged.
+
 `2026-10-31` · Plan runs `refit.version_preflight` before any model, with the same register-or-refuse rules as Build. A replanned Blueprint that loses its metadata keeps its Core identity by path at the next sync and receives a new revision when its authored content changed. Preservation fingerprints ignore machine-owned metadata.
 
 `2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.

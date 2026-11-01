@@ -669,8 +669,8 @@ class TestChangeTicketDirectory:
             change_ticket_directory_for(tmp_path / "target") == tmp_path / "target/incoming/tickets"
         )
 
-    @pytest.mark.parametrize("value", ("", "../tickets", "/tmp/tickets"))
-    def test_refuses_escaping_or_absolute_paths(self, monkeypatch, tmp_path, value):
+    @pytest.mark.parametrize("value", ("", "   "))
+    def test_refuses_empty_paths(self, monkeypatch, tmp_path, value):
         from drydock.config import change_ticket_directory_for
 
         monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", value)

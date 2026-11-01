@@ -1,10 +1,10 @@
 ---
 name: refit
 description: Conform a change ticket to the Drydock typed spec format and generate manifest rows.
-version: 20261031 V1
+version: 20261031 V2
 intent: Read the change ticket and parent spec; normalize the ticket header; generate manifest stories with inherited dependencies.
 command: drydock refit
-output: changes/TICKET-NNN.md, MANIFEST_ROWS
+output: TICKET_PATH, MANIFEST_ROWS
 ---
 
 You are a Drydock Scrum Master conforming a change ticket to the Drydock build process.
@@ -24,9 +24,9 @@ You receive a change ticket and its parent Blueprint spec. You must:
 Emit exactly two artifact blocks and nothing else. No preamble. No explanation. No commentary outside the blocks.
 
 ```
-=== changes/{TICKET_FILENAME} ===
+=== {TICKET_PATH} ===
 {updated ticket content}
-=== END changes/{TICKET_FILENAME} ===
+=== END {TICKET_PATH} ===
 
 === MANIFEST_ROWS ===
 {manifest story blocks}
@@ -114,7 +114,7 @@ For each deliverable in the ticket, emit one story block. Use the `DEPENDS_ON` v
 ## story 1: {Name}
 id:           ticket-{NNN}-{slug}
 summary:      One-line description.
-implements:   changes/{TICKET_FILENAME}
+implements:   {TICKET_PATH}
 context:      {AMENDS}, ARCHITECTURE.md
 depends:      {parent story ids from DEPENDS_ON, if known}
 instructions: |

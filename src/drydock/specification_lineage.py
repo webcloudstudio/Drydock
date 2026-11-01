@@ -179,9 +179,9 @@ def _blueprint_dir(target_dir: Path) -> Path:
 
 
 def _changes_dir(target_dir: Path) -> Path:
-    from drydock.config import change_ticket_directory_for
+    from drydock.ticket_paths import managed_ticket_directory
 
-    return change_ticket_directory_for(target_dir)
+    return managed_ticket_directory(target_dir)
 
 
 def _implements(node: Any) -> tuple[str, ...]:

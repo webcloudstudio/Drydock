@@ -26,6 +26,15 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
+`..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
+copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input
+reuses its snapshot; edited input creates new work. Missing or altered captured inputs stop intake.
+Configured internal directories retain their location. Plan reads the configured inbox; Refit
+prompts, artifact keys, story `implements:` and change context use the actual Blueprint-relative
+reference. Refit owns imported copies and Git commits; it never stamps external originals.
+No backwards compatibility is required. The master specification remains unchanged.
+
 `2026-10-31` · Stage 1 of [the methodology plan](../refit_methodology_plan.md) is implemented.
 Stages 2–6 are not: per-build passing state, measurement, conflict review, integration and routing
 do not exist, and Build still advances `applied_specs` under its existing rule.
@@ -188,7 +197,6 @@ the authoritative external source" is withdrawn.
 
 ## Questions
 
-- `2026-10-31` · May the ticket directory sit outside the Target? Recommended: treat an outside directory as an inbox whose files are copied into the Target's versioned ticket directory, because identity and recovery require committed source. Closes on Ed's answer.
 - `2026-10-17`: Define runtime adapter capabilities and persistence contracts for the
   language-neutral rewrite in [the methodology plan](../refit_methodology_plan.md). Ed confirmed
   that Python must work, components remain separate, and UNFIXABLE remains terminal. The
@@ -209,7 +217,6 @@ Future work carried from notes:
 ## Actions
 
 - `2026-10-31` · *Closed 2026-10-31.* Model-conformed rows on a computed Manifest failed parsing because `type` and `block` are scheduler fields the prompt never asked for. `_patch_computed_manifest` now assigns them from the owning story, ignores model schedule fields and `ac` blocks, then reruns the pending-only scheduler. Fake-runner proof only.
-- `2026-10-31` · `change_ticket_directory` does not yet meet Ed's requirement that tickets may be dropped anywhere: `config.py:change_ticket_directory_for` rejects absolute paths, `planning_session.py:_collect_changes` hardcodes `blueprint/changes`, and `refit.py` writes `changes/` labels into prompts, `implements:` and change context. Closes when a configured directory works through refit and plan, under Ed's answer in Questions.
 - `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration
   records no retirement event, only the existing missing-spec drift. A PROPOSED ticket promoted
   after a later sibling keeps its later-recorded story order. `refit_target` holds the lock during

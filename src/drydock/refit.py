@@ -69,6 +69,7 @@ from drydock.specification_lineage import (
     pending_unready_stories,
     sync_registry,
 )
+from drydock.ticket_paths import import_ticket_inbox, managed_ticket_directory, ticket_reference
 
 PROMPT_NAME = "refit"
 
@@ -349,7 +350,7 @@ def _attach_change_context(
             "blueprint-comment",
         }:
             by_blueprint.setdefault(normalized.amends.split("#", 1)[0], []).append(
-                f"changes/{path.name}"
+                ticket_reference(path, manifest_path.parent / "blueprint")
             )
     if not by_blueprint:
         return
@@ -405,6 +406,7 @@ def _assemble_refit_prompt(
     today: str,
     scope: str = "amending",
     declared_stories: Sequence[str] = (),
+    ticket_path: str | None = None,
 ) -> PromptAssembly:
     """Build the per-ticket PromptAssembly: system preamble + job block + content + body.
 
@@ -414,11 +416,12 @@ def _assemble_refit_prompt(
     handed back to the model it will invent fresh ones and ``_patch_manifest`` will append
     duplicates instead of replacing in place.
     """
+    ticket_path = ticket_path or f"changes/{ticket_filename}"
     deps_str = ", ".join(resolved_deps) if resolved_deps else "(none)"
     job_lines = [
         "## Refit job",
         "",
-        f"- TICKET_PATH: changes/{ticket_filename}",
+        f"- TICKET_PATH: {ticket_path}",
         f"- DATE: {today}",
         f"- AMENDS: {parent_filename}",
         f"- DEPENDS_ON: {deps_str}",
@@ -433,7 +436,7 @@ def _assemble_refit_prompt(
             section_heading_part("# Input Context"),
             lines_part("Refit job", job_lines, kind="job"),
             *contextual_markdown_parts(
-                f"changes/{ticket_filename}",
+                ticket_path,
                 ticket_text,
                 filename=ticket_filename,
                 role="change ticket",
@@ -451,7 +454,7 @@ def _assemble_refit_prompt(
 
 
 def _parse_refit_output(
-    text: str, ticket_filename: str
+    text: str, ticket_filename: str, *, ticket_path: str | None = None
 ) -> tuple[str | None, str | None, str | None]:
     """Extract ticket content and MANIFEST_ROWS from LLM output.
 
@@ -463,7 +466,7 @@ def _parse_refit_output(
     if "REFIT_ERROR.txt" in blocks:
         return None, None, blocks["REFIT_ERROR.txt"]
 
-    ticket_key = f"changes/{ticket_filename}"
+    ticket_key = ticket_path or f"changes/{ticket_filename}"
     ticket_content = blocks.get(ticket_key)
     manifest_rows = blocks.get("MANIFEST_ROWS")
 
@@ -811,7 +814,7 @@ def _refit_target(
     env: RefitEnv | None = None,
 ) -> RefitResult:
     """Conform change tickets in blueprint/changes/ to the build process and patch MANIFEST.md."""
-    from drydock.config import blueprint_dir_for, change_ticket_directory_for
+    from drydock.config import blueprint_dir_for
 
     run = runner if runner is not None else run_prompt
 
@@ -819,7 +822,8 @@ def _refit_target(
         raise SpecificationError(f"Target directory not found: {target_dir}")
 
     blueprint_dir = blueprint_dir_for(target_dir)
-    changes_dir = change_ticket_directory_for(target_dir)
+    import_ticket_inbox(target_dir)
+    changes_dir = managed_ticket_directory(target_dir)
     manifest_path = target_dir / "MANIFEST.md"
 
     env = env or RefitEnv()
@@ -964,6 +968,7 @@ def _conform_tickets(
         prompt_assembly = _assemble_refit_prompt(
             prompt.body,
             ticket_filename=ticket_path.name,
+            ticket_path=ticket_reference(ticket_path, blueprint_dir),
             ticket_text=ticket_text,
             parent_filename=amends,
             parent_text=parent_text,
@@ -998,7 +1003,7 @@ def _conform_tickets(
             continue
 
         ticket_content, manifest_rows, error_msg = _parse_refit_output(
-            result.text, ticket_path.name
+            result.text, ticket_path.name, ticket_path=ticket_reference(ticket_path, blueprint_dir)
         )
 
         if error_msg:
@@ -1027,6 +1032,12 @@ def _conform_tickets(
             ticket_text = ticket_content
 
         if manifest_rows:
+            reference = ticket_reference(ticket_path, blueprint_dir)
+            manifest_rows = re.sub(
+                r"(?m)^implements:[^\n]*$",
+                lambda _match: f"implements: {reference}",
+                manifest_rows,
+            )
             _patch_manifest(
                 manifest_path,
                 manifest_rows,
@@ -1127,12 +1138,11 @@ _OWNED_PATHS = ("MANIFEST.md", "METADATA.md", "BLOCKERS.md", "refit")
 
 def commit_refit_paths(target_dir: Path, message: str = "Refit change tickets") -> str | None:
     """Checkpoint Refit-owned paths only. A Git failure raises."""
-    from drydock.config import change_ticket_directory_for
     from drydock.target_git import commit_evidence_paths, is_repo
 
     if not is_repo(target_dir):
         return None
-    changes = change_ticket_directory_for(target_dir).relative_to(target_dir).as_posix()
+    changes = managed_ticket_directory(target_dir).relative_to(target_dir).as_posix()
     paths = (*_OWNED_PATHS, changes, "blueprint/migrations")
     return commit_evidence_paths(target_dir, paths, message)
 
@@ -1210,6 +1220,7 @@ def version_preflight(target_dir: Path, env: RefitEnv | None = None) -> None:
     env = env or RefitEnv()
     with target_lock(target_dir):
         recover_operations(target_dir, env)
+        import_ticket_inbox(target_dir)
         synced = sync_registry(target_dir, env)
         problems = list(synced.refused.values())
         problems.extend(

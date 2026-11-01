@@ -26,6 +26,15 @@ repository.
 
 ### Current contract
 
+`2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
+`..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
+copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input
+reuses its snapshot; edited input creates new work. Missing or altered captured inputs stop intake.
+Configured internal directories retain their location. Plan reads the configured inbox; Refit
+prompts, artifact keys, story `implements:` and change context use the actual Blueprint-relative
+reference. Refit owns imported copies and Git commits; it never stamps external originals.
+No backwards compatibility is required. The master specification remains unchanged.
+
 The repository-root `model_config.jsonl` owns the shipped model seed. Both the source
 distribution and wheel include it; the wheel embeds it at
 `drydock/resources/model_config.jsonl`. Release builds must build a wheel from the source

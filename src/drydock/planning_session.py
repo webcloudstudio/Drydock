@@ -1142,7 +1142,9 @@ def _source_evidence_bundle(
 def _collect_changes(
     blueprint_dir: Path, *, excluded_filenames: frozenset[str] = frozenset()
 ) -> list[Path]:
-    changes_dir = blueprint_dir / "changes"
+    from drydock.config import change_ticket_directory_for
+
+    changes_dir = change_ticket_directory_for(blueprint_dir.parent)
     if not changes_dir.is_dir():
         return []
     return sorted(
@@ -1897,7 +1899,14 @@ def _assemble_prompt_assembly(
                 )
             )
             for path_obj in change_files:
-                label = f"changes/{path_obj.name}"
+                from drydock.ticket_paths import imported_ticket_path, ticket_reference
+
+                reference_path = path_obj
+                if not path_obj.resolve().is_relative_to(blueprint_dir.parent.resolve()):
+                    reference_path = imported_ticket_path(
+                        blueprint_dir.parent, path_obj, path_obj.read_bytes()
+                    )
+                label = ticket_reference(reference_path, blueprint_dir)
                 parts_list.extend(
                     contextual_markdown_parts(
                         label,

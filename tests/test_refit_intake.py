@@ -413,3 +413,70 @@ def test_optimizer_fills_a_reset_lower_block_instead_of_leaving_a_gap(target):
     graph = DrydockManifest.load(path, compatibility=True)
     assert graph.node("home").block == 1
     assert graph.node("store").block == 2
+
+
+@pytest.mark.parametrize("location", ["incoming/tickets", "../inbox", "absolute"])
+def test_configured_ticket_directory_is_conformed_and_preserved(target, monkeypatch, location):
+    from drydock.config import change_ticket_directory_for
+    from drydock.ticket_paths import managed_ticket_directory, ticket_reference
+
+    value = str(target.parent / "external") if location == "absolute" else location
+    monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", value)
+    inbox = change_ticket_directory_for(target)
+    inbox.mkdir(parents=True)
+    original = f"Amends: DATABASE.md\n\nAdd a column.\n\n{GOOD_AC}"
+    source = inbox / "Raw.md"
+    source.write_text(original)
+    seen = []
+
+    def runner(prompt, *args, **kwargs):
+        import re
+
+        label = re.search(r"^- TICKET_PATH: (.+)$", prompt, re.M).group(1)
+        seen.append(label)
+        assert (target / "blueprint" / label).is_file()
+        return FakeRun(
+            text=(
+                "=== MANIFEST_ROWS ===\n"
+                "## story 1: Column\nid: ticket-column\nsummary: Add it.\n"
+                f"implements: {label}\ncontext: DATABASE.md\nstate: pending\n"
+                "=== END MANIFEST_ROWS ===\n"
+            )
+        )
+
+    result = refit_target(target, runner=runner, env=verified())
+    assert result.exit_code() == 0, result
+    assert len(seen) == 1
+    story = DrydockManifest.load(target / "MANIFEST.md").by_id()["ticket-column"]
+    assert story.fields["implements"] == (seen[0],)
+    assert source.read_text() == original
+    assert seen[0].startswith(
+        ticket_reference(managed_ticket_directory(target), target / "blueprint")
+    )
+    again = refit_target(target, runner=runner, env=verified())
+    assert again.exit_code() == 0
+    assert len(seen) == 1
+    assert len(Registry.load(target).requests) == 1
+
+
+def test_external_inbox_changes_are_new_inputs_and_snapshot_tampering_stops(target, monkeypatch):
+    from drydock.ticket_paths import import_ticket_inbox, imported_ticket_path
+
+    inbox = target.parent / "inbox"
+    inbox.mkdir()
+    monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", str(inbox))
+    source = inbox / "request.md"
+    source.write_text("Amends: DATABASE.md\nFirst request\n")
+    first = imported_ticket_path(target, source, source.read_bytes())
+    import_ticket_inbox(target)
+    import_ticket_inbox(target)
+    source.write_text("Amends: DATABASE.md\nSecond request\n")
+    second = imported_ticket_path(target, source, source.read_bytes())
+    import_ticket_inbox(target)
+    assert first != second
+    assert "First" in first.read_text()
+    assert "Second" in second.read_text()
+    second.write_text("tampered\n")
+    with pytest.raises(SpecificationError, match="changed after capture"):
+        import_ticket_inbox(target)
+    assert "Second" in source.read_text()
