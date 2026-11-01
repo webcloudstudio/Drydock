@@ -22,7 +22,7 @@ Drydock remains Python. It generates a Target in the language selected in
 
 ### Current contract
 
-`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
 baseline before repair; application files stay at their prior passing version. Per-copy identity

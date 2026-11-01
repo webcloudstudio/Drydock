@@ -182,7 +182,9 @@ def test_deleted_elements_and_evidenced_rename_survive_history(tmp_path):
     )
 
 
-@pytest.mark.parametrize("record", [{}, {"schema_version": 2}])
+@pytest.mark.parametrize(
+    "record", [{}, {"schema_version": 2}, {"schema_version": True}, {"schema_version": 1.0}]
+)
 def test_invalid_protocol_is_never_empty_success(record):
     with pytest.raises(SpecificationError):
         validate_observation(record)

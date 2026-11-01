@@ -5,7 +5,7 @@
 | Version | 2026-10-31 V2 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py` |
+| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py` |
 | Prompts | `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
@@ -33,7 +33,7 @@ Criterion writes use `refit_transaction.Operation` journals; torn appends preser
 and recover once with the original event IDs before another build. Candidate environment and
 owned empty-directory recovery retain the prior software baseline.
 
-`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
 baseline before repair; application files stay at their prior passing version. Per-copy identity
@@ -66,7 +66,7 @@ and passing declared independent gates authorize publication. Application files 
 ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
 Recovery rejects competing files/heads; SQLite content changes require their resource owner and
 cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
-criteria. This is an implementation increment; stage completion still requires the wide gate.
+criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
 The master specification is unchanged; these are approved methodology-plan behavior additions.
 
 `2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
@@ -249,12 +249,6 @@ the authoritative external source" is withdrawn.
 
 ## Questions
 
-- `2026-10-17`: Define runtime adapter capabilities and persistence contracts for the
-  language-neutral rewrite in [the methodology plan](../refit_methodology_plan.md). Ed confirmed
-  that Python must work, components remain separate, and UNFIXABLE remains terminal. The
-  September direct-edit-to-ticket decision conflicts with the patent's direct-edit versioning
-  path; replacement is proposed, not yet implemented.
-
 - Deferred: two branches or developers each allocate the same `<Blueprint>_refit_<NNN>`.
   Git reports an add/add conflict; renumbering changes the parent and the story id. Who renumbers
   (a deterministic refit pass, or the developer) is undecided.
@@ -268,13 +262,16 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
-  existing-behavior/execution events to Build; implement per-copy identity and baseline,
-  journaled publication coordinated with Manifest updates, candidate recovery including owned
-  ignored outputs and managed resources, then status/report projections. Close with the connected
-  temporary-Target success/failure/interruption/two-copy scenario and the stage-wide regression
-  gate in `design/refit_methodology_plan.md`. The reviewed publisher prototype was removed before
-  commit because it did not yet coordinate those owners safely.
+- `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
+  failure and stage-3 failing-criterion live scenarios in `design/refit_methodology_plan.md`, on a
+  disposable built Target outside `uat/` with a subscription provider. Close with recorded live
+  outcomes proving passing-state preservation and independent measurement. Local fake-runner
+  and native-process tests establish implementation behavior, not model convergence.
+
+- `2026-11-01` · *Closed 2026-11-01.* Stage 2 selection, per-copy baselines, candidate/resource
+  recovery, journaled publication and status/report projections are implemented. Stage 3 adds
+  independent measurement. The connected two-copy scenario, 4,414-pass wide run, 288-pass final
+  focused run and package execution evidence are recorded in the methodology plan.
 
 - `2026-10-31` · *Closed 2026-10-31.* Model-conformed rows on a computed Manifest failed parsing because `type` and `block` are scheduler fields the prompt never asked for. `_patch_computed_manifest` now assigns them from the owning story, ignores model schedule fields and `ac` blocks, then reruns the pending-only scheduler. Fake-runner proof only.
 - `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration
@@ -284,8 +281,7 @@ Future work carried from notes:
 - `2026-10-31` · Plan refresh completed in [the methodology plan](../refit_methodology_plan.md):
   current patent source reconciled, stale language/lifecycle assumptions removed, stage 1
   contracts specified, and conflict prerequisites/publication semantics made explicit. Implement
-  its stages in order. Stage 1 is implemented; stage 2 must distinguish version-aware
-  governing selection from the old `applied_specs` snapshot. Stage 4 must retain prior-pass,
+  its stages in order. Stages 1–3 are implemented; per-copy passing state is distinct from `applied_specs`. Stage 4 must retain prior-pass,
   later-current-pass and changed-element overlap gates, with supersession scoped to builds
   governed by the replacing requirement. Stage 5 must preserve immutable revisions for lagging builds.
 

@@ -38,7 +38,11 @@ def redact(value):
 
 
 def validate_observation(value):
-    if not isinstance(value, dict) or value.get("schema_version") != 1:
+    if (
+        not isinstance(value, dict)
+        or type(value.get("schema_version")) is not int
+        or value["schema_version"] != 1
+    ):
         raise SpecificationError("Unsupported measurement protocol")
     for name in ("producer", "producer_version", "process_id", "service_correlation"):
         if not isinstance(value.get(name), str):

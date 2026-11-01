@@ -203,7 +203,7 @@ class BuildPublication:
 
         if POSTGRES_RIGGING in stack_files(self.target):
             raise SpecificationError(
-                "Refit candidate requires isolated PostgreSQL resource ownership; configure a disposable resource adapter before building"
+                "Refit candidate cannot recover PostgreSQL writes: isolated resource ownership is unavailable; the build remains incomplete"
             )
         build_git.prepare(self.application)
         identity = _git_path(self.application, "drydock-build-identity.json")
@@ -807,6 +807,10 @@ class BuildPublication:
                 shutil.copytree(self.snapshot / name, path, symlinks=True)
 
     def publish(self):
+        if build_git.git(self.application, "diff", "--cached", "--name-only").strip():
+            raise SpecificationError(
+                "Application index changed concurrently; staged work preserved"
+            )
         if self.measured_files is None or files(self.candidate) != self.measured_files:
             raise SpecificationError("Candidate has no unchanged passing governing measurement")
         for name, digest in self.source_files.items():
@@ -916,6 +920,10 @@ class BuildPublication:
     def recover(self):
         if not self.journal_path.exists():
             return
+        if build_git.git(self.application, "diff", "--cached", "--name-only").strip():
+            raise SpecificationError(
+                "Publication recovery refused concurrent staged application work"
+            )
         row = json.loads(self.journal_path.read_text())
         if row.get("schema_version") != 1 or row.get("phase") not in {
             "prepared",

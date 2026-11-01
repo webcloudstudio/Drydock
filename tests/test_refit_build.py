@@ -315,3 +315,16 @@ def test_interrupted_criterion_append_recovers_once_from_its_journal(tmp_path):
     rows = read_records(ledger)
     assert len(rows) == 1 and rows[0]["status"] == "VALID"
     assert list((target / "refit/operations").glob("*.criteria.jsonl.tail"))
+
+
+def test_publication_preserves_operator_staging_even_without_worktree_changes(tmp_path):
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    (app / "operator.txt").write_text("preserve staging")
+    git(app, "add", "operator.txt")
+    (app / "operator.txt").unlink()
+    with pytest.raises(SpecificationError, match="staged work preserved"):
+        publication.publish()
+    assert git(app, "diff", "--cached", "--name-only").strip() == "operator.txt"
+    assert git(app, "show", ":operator.txt") == "preserve staging"

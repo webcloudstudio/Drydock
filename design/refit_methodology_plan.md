@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-01 |
 | Implementation branch | `refit` |
-| Status | Stages 2–3 implemented in working tree; completion verification in progress |
+| Status | Stages 1–3 implemented and locally verified; stage 4 awaits authorization |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -507,3 +507,41 @@ Target, outside `uat/`, with a subscription provider. A failure is fixed in `src
   through the existing transaction owner. Crash injection preserves/replays a torn append once.
   The 241-test CLI/build regression passes; installed-wheel application execution/measurement
   passes. Final stage-wide run and completion-record commit remain in progress.
+
+## Stage 2–3 completion evidence — 2026-11-01
+
+Stages 2 and 3 are implemented. Runtime increments are `a57b719` (private candidates,
+publication and measurement) and `f7ba463` (terminal revisions and criterion recovery), followed
+by the completion commit. Stages 4–6 remain unimplemented and outside this session's scope.
+
+| Contract | Permanent proof |
+|---|---|
+| Committed Core/selected/applied governing revisions, future-ticket exclusion, historical proofs and stable criterion identity | `tests/test_refit_governing.py`, `tests/test_criterion_history.py` |
+| Intake → verified ticket → candidate → independent execution/measurement → passing publication | `tests/test_refit_build.py::test_connected_intake_candidate_pass_fail_and_independent_copy` |
+| No current-copy replay; independent clone identity, empty initial baseline and catch-up without changing the original | The connected test above |
+| Failed/unexecuted required checks cannot advance baseline; ignored outputs, directories and stores remain private | `tests/test_refit_build.py` zero-result, failed-output and store-mutation scenarios |
+| Publication phase interruption, Manifest recovery, concurrent files/indexes and recoverable criterion append | `tests/test_refit_build.py` publication/candidate/criterion crash-injection and concurrency scenarios |
+| Legacy UNFIXABLE cannot re-enter repair; semantic revision invalidates only the derived cache and retains terminal history | `tests/test_refit_build.py::test_legacy_unfixable_remains_terminal_before_any_model` |
+| Application symbols/lines, call and file-write interactions, Python children, failing criteria, no operand/credential values | `tests/test_refit_measurement.py` real subprocess and connected-build cases |
+| Native protocol extensions, missing coverage, shared-scope POSSIBLE attribution, historical/deleted elements and active Core unions | `tests/test_refit_measurement.py` protocol/scope/rename/rollup cases |
+| Python/Go native execution and language-resource contracts | `tests/test_native_applications.py`, `tests/test_language_bundles.py`, wide persistence regressions |
+| Finite failed/diagnosed/incomplete lifecycle termination | Three explicitly selected non-UAT policy tests in `tests/test_lifecycle.py` |
+
+Verification:
+
+- Wide private-resource regression: **4,414 passed, 2 skipped**, 1040.55 seconds:
+  `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
+- Final affected-command/acceptance regression: **288 passed**, 279.32 seconds. Includes
+  `TestPlanInspection`, `test_build_recovery_scenario.py`, `test_build_run.py`,
+  `test_refit_build.py`, `test_refit_measurement.py`, `test_acceptance_status.py`,
+  `test_criterion_history.py`, and `test_refit_governing.py`.
+- Supplemental terminal/cache/journal regression: **86 passed**; latest measurement/protocol/index
+  checks: **12 passed**. Repository lint, changed-file formatting and diff checks pass.
+- Wheel builds successfully. Extracted-wheel execution, outside the source tree, resolves both
+  language resources and measures a real Python application through the packaged acceptance runner.
+- The two skipped tests are Go/Python PostgreSQL integration: `DRYDOCK_TEST_POSTGRES_DSN` is absent.
+  They are not passes. Native/service tracing remains explicitly unknown/unavailable where no
+  producer exists. External/remote resources without a safe recovery owner stop incomplete.
+- No UAT invocation, published UAT inspection/mutation, live provider call or API-credit use.
+  Ed retains the live convergence scenarios described above. Local completion does not establish
+  live model convergence or PostgreSQL resource isolation.

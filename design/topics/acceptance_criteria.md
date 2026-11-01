@@ -5,7 +5,7 @@
 | Version | 2026-10-15 V1 |
 | Description | How a Programmatic Acceptance criterion is recorded, classified, run, repaired, and counted during staged builds. |
 | Route | acceptance_criteria |
-| Modules | `acceptance.py`, `acceptance_status.py`, `ac_repair.py`, `proof_integrity.py`, `status.py`, `build_run.py` |
+| Modules | `acceptance.py`, `acceptance_status.py`, `ac_repair.py`, `proof_integrity.py`, `status.py`, `build_run.py`, `criterion_history.py`, `refit_governing.py`, `refit_measurement.py` |
 | Prompts | `diagnose_ac_repair.md` |
 | Tests | `tests/test_acceptance*.py`, `tests/test_ac_repair.py` |
 | Governs | [build](../commands/build.md), [score](../commands/score.md), [plan](../commands/plan.md), [diagnose](../commands/diagnose.md), [status](../commands/status.md) |
@@ -33,7 +33,7 @@ Criterion writes use `refit_transaction.Operation` journals; torn appends preser
 and recover once with the original event IDs before another build. Candidate environment and
 owned empty-directory recovery retain the prior software baseline.
 
-`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
 baseline before repair; application files stay at their prior passing version. Per-copy identity
@@ -66,7 +66,7 @@ and passing declared independent gates authorize publication. Application files 
 ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
 Recovery rejects competing files/heads; SQLite content changes require their resource owner and
 cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
-criteria. This is an implementation increment; stage completion still requires the wide gate.
+criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
 The master specification is unchanged; these are approved methodology-plan behavior additions.
 
 `2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
@@ -355,6 +355,12 @@ file-exists stubs), and rejects a plan where no story carries it. Deferred becau
 4. **Criterion isolation:** resolved 2026-10-22 by rollback scopes and owned committed records.
 
 ## Actions
+
+- `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
+  failure and stage-3 failing-criterion live scenarios in `design/refit_methodology_plan.md`, on a
+  disposable built Target outside `uat/` with a subscription provider. Close with recorded live
+  outcomes proving passing-state preservation and independent measurement. Local fake-runner
+  and native-process tests establish implementation behavior, not model convergence.
 
 - `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
   existing-behavior/execution events to Build; implement per-copy identity and baseline,

@@ -14,7 +14,9 @@ command surface and Typed Specification contract are unstable and may change bet
   and invalidate code-only caches for new semantic revisions without erasing history. Criterion
   evidence uses the source-transaction journal, allowing interrupted/torn appends to recover once
   with stable event IDs. Candidate recovery covers ignored outputs, empty directories and private
-  Python dependency environments; publication detects competing resource changes.
+  Python dependency environments; publication detects competing resource and Git-index changes.
+  Measurement protocol versions require integers, with invalid producer records reported as
+  explicit measurement errors rather than trusted coverage.
 
 - 2026-11-01: Versioned Refit acceptance records per-criterion measurements under `refit/traces/`.
   The packaged Python producer observes application symbols/lines, call edges and file-write

@@ -25,7 +25,7 @@ Orient the operator and drive batch loops. Without flags it is a read-only dashb
 
 ### Current contract
 
-`2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
 baseline before repair; application files stay at their prior passing version. Per-copy identity
@@ -58,7 +58,7 @@ and passing declared independent gates authorize publication. Application files 
 ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
 Recovery rejects competing files/heads; SQLite content changes require their resource owner and
 cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
-criteria. This is an implementation increment; stage completion still requires the wide gate.
+criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
 The master specification is unchanged; these are approved methodology-plan behavior additions.
 
 ### Syntax
