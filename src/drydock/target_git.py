@@ -182,6 +182,23 @@ def is_ancestor(target_dir: Path, commit: str) -> bool:
     return _run(target_dir, "merge-base", "--is-ancestor", commit, "HEAD")[0] == 0
 
 
+def committed_bytes(target_dir: Path, commit: str, rel_path: str) -> bytes:
+    """Read a pinned source blob without newline conversion; failures never read as empty."""
+    try:
+        completed = subprocess.run(
+            ["git", "show", f"{commit}:{rel_path}"],
+            cwd=target_dir,
+            capture_output=True,
+            check=False,
+            timeout=_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SpecificationError(f"Cannot read committed source {rel_path}: {exc}") from exc
+    if completed.returncode:
+        raise SpecificationError(f"Cannot read committed source {commit}:{rel_path}")
+    return completed.stdout
+
+
 def committed_sha256(target_dir: Path, commit: str, rel_path: str) -> str | None:
     """SHA-256 of a committed blob's exact bytes, or ``None`` when the path is absent there."""
     try:

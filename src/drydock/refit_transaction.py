@@ -24,6 +24,7 @@ from drydock import target_git
 from drydock.errors import SpecificationError
 from drydock.refit_records import (
     CATALOG_FILE,
+    CRITERIA_FILE,
     OPERATIONS_DIR,
     REQUESTS_FILE,
     SCHEMA_VERSION,
@@ -276,7 +277,7 @@ def _append_events(target_dir: Path, operation: Operation) -> None:
         if "source_commit" in record and record["source_commit"] is None:
             record["source_commit"] = operation.source_commit
         by_store.setdefault(entry["file"], []).append(record)
-    for store in (REQUESTS_FILE, SPECIFICATIONS_FILE):
+    for store in (REQUESTS_FILE, SPECIFICATIONS_FILE, CRITERIA_FILE):
         if store in by_store:
             append_records(refit_dir(target_dir) / store, by_store[store])
 
@@ -284,7 +285,7 @@ def _append_events(target_dir: Path, operation: Operation) -> None:
 def _evidence_paths(target_dir: Path, operation: Operation) -> list[str]:
     prefix = refit_dir(target_dir).name
     paths = [f"{prefix}/{OPERATIONS_DIR}/{operation.operation_id}.json", f"{prefix}/{CATALOG_FILE}"]
-    for store in (REQUESTS_FILE, SPECIFICATIONS_FILE):
+    for store in (REQUESTS_FILE, SPECIFICATIONS_FILE, CRITERIA_FILE):
         if (refit_dir(target_dir) / store).is_file():
             paths.append(f"{prefix}/{store}")
     paths.extend(operation.payload.get("evidence_paths", ()))
@@ -352,7 +353,7 @@ def recover_operations(target_dir: Path, env: RefitEnv | None = None) -> list[Op
     recovered = []
     pending = incomplete_operations(target_dir)
     if pending:
-        for store in (REQUESTS_FILE, SPECIFICATIONS_FILE):
+        for store in (REQUESTS_FILE, SPECIFICATIONS_FILE, CRITERIA_FILE):
             repair_interrupted_tail(
                 refit_dir(target_dir) / store,
                 refit_dir(target_dir) / OPERATIONS_DIR / f"{pending[0].operation_id}.{store}.tail",

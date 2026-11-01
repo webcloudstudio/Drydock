@@ -22,6 +22,7 @@ REFIT_DIR = "refit"
 REQUESTS_FILE = "requests.jsonl"
 SPECIFICATIONS_FILE = "specifications.jsonl"
 CATALOG_FILE = "catalog.json"
+CRITERIA_FILE = "criteria.jsonl"
 OPERATIONS_DIR = "operations"
 
 BLUEPRINT_ID_FIELD = "drydock_blueprint_id"
@@ -38,6 +39,15 @@ PROPOSED = "PROPOSED"
 READINESS_STATES = frozenset({PROPOSED, READY_TO_BUILD})
 
 _REQUIRED: dict[str, tuple[str, ...]] = {
+    "criterion": (
+        "criterion_id",
+        "revision_sha256",
+        "blueprint_id",
+        "specification_revision",
+        "kind",
+        "recorded_at",
+        "environment_sha256",
+    ),
     "request": (
         "request_id",
         "ticket_id",
@@ -164,6 +174,10 @@ def validate_record(record: Mapping[str, Any], *, source: str) -> None:
     missing = [name for name in required if name not in record or record[name] is None]
     if missing:
         raise SpecificationError(f"{source}: {kind} record missing {', '.join(missing)}")
+    if kind == "criterion":
+        from drydock.criterion_history import validate_criterion_event
+
+        validate_criterion_event(record, source=source)
     if kind == "readiness" and record["state"] not in READINESS_STATES:
         raise SpecificationError(f"{source}: invalid readiness state {record['state']!r}")
 
@@ -211,12 +225,19 @@ def repair_interrupted_tail(path: Path, preserve_to: Path) -> bool:
 
 def append_records(path: Path, records: Iterable[Mapping[str, Any]]) -> int:
     """Append records not already present by ``event_id``; retries never duplicate an event."""
-    seen = {record["event_id"] for record in read_records(path)}
-    fresh = [record for record in records if record["event_id"] not in seen]
+    seen = {record["event_id"]: record for record in read_records(path)}
+    fresh = []
+    for record in records:
+        validate_record(record, source=path.name)
+        identity = record["event_id"]
+        if identity in seen:
+            if seen[identity] != record:
+                raise SpecificationError(f"{path.name}: conflicting event_id {identity}")
+            continue
+        seen[identity] = dict(record)
+        fresh.append(record)
     if not fresh:
         return 0
-    for record in fresh:
-        validate_record(record, source=path.name)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = "".join(json.dumps(record, sort_keys=True) + "\n" for record in fresh)
     with path.open("ab") as handle:

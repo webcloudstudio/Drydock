@@ -289,7 +289,9 @@ def _default_verifier(check: ProgrammaticAcceptance, target_dir: Path) -> str | 
     return status.status if status else None
 
 
-def verify_ticket(path: Path, target_dir: Path, env: RefitEnv) -> tuple[str, str]:
+def verify_ticket(
+    path: Path, target_dir: Path, env: RefitEnv, *, criterion_events: list | None = None
+) -> tuple[str, str]:
     """Return a ticket's readiness and reason; only a verified usable criterion set is READY."""
     from drydock.acceptance_status import (
         EXCLUDED_STATUSES,
@@ -297,8 +299,22 @@ def verify_ticket(path: Path, target_dir: Path, env: RefitEnv) -> tuple[str, str
         code_digest,
         read_acceptance_status,
     )
+    from drydock.criterion_history import (
+        freeze_verification_environment,
+        reduce_criteria,
+        verification_environment,
+    )
     from drydock.proof_integrity import analyze_proof
-    from drydock.specification_lineage import parse_criteria
+    from drydock.refit_records import CRITERIA_FILE, read_records
+    from drydock.specification_lineage import Registry, criterion_digest, parse_criteria
+
+    registry = Registry.load(target_dir)
+    identity = registry.id_at_path(path.relative_to(target_dir).as_posix())
+    revision = registry.latest(identity) if identity else None
+    history = reduce_criteria(read_records(target_dir / "refit" / CRITERIA_FILE))
+    environment_commit = freeze_verification_environment(target_dir)
+    environment = verification_environment(target_dir)
+    references = {item["local_id"]: item for item in revision["criteria"]} if revision else {}
 
     text = authored_bytes(path.read_bytes()).decode("utf-8")
     try:
@@ -313,13 +329,54 @@ def verify_ticket(path: Path, target_dir: Path, env: RefitEnv) -> tuple[str, str
         integrity = analyze_proof(check.code)
         if not integrity.ok:
             return PROPOSED, f"{check.check_id} cannot fail: {'; '.join(integrity.reasons)}"
+        reference = references.get(check.check_id)
+        digest = criterion_digest(check)
+        key = (reference["criterion_id"], digest, environment) if reference else None
+        verified = history.verification.get(key) if key else None
+        terminal = next(
+            (
+                row
+                for history_key, row in history.verification.items()
+                if key and history_key[:2] == key[:2] and row["status"] == "UNFIXABLE"
+            ),
+            None,
+        )
+        if terminal is not None:
+            return PROPOSED, f"{check.check_id} is UNFIXABLE"
+        if verified and verified["status"] == STATUS_VALID:
+            continue
         status = recorded.get(check.check_id)
-        if status is not None and status.code_sha256 == code_digest(check.code):
+        prior = registry.revisions.get(identity, ())[:-1] if identity else ()
+        revised = any(
+            item["local_id"] == check.check_id and item["revision_sha256"] != digest
+            for row in prior
+            for item in row["criteria"]
+        )
+        verdict = None
+        if not revised and status is not None and status.code_sha256 == code_digest(check.code):
             if status.status in EXCLUDED_STATUSES:
-                return PROPOSED, f"{check.check_id} is {status.status}"
-            if status.status == STATUS_VALID:
-                continue
-        verdict = verifier(check, target_dir)
+                verdict = status.status
+        if verdict is None:
+            verdict = verifier(check, target_dir)
+        if reference and criterion_events is not None:
+            criterion_events.append({
+                "file": CRITERIA_FILE,
+                "record": {
+                    "schema_version": 1,
+                    "event": "criterion",
+                    "event_id": env.new_id(),
+                    "kind": "verification",
+                    "criterion_id": reference["criterion_id"],
+                    "revision_sha256": digest,
+                    "blueprint_id": identity,
+                    "specification_revision": revision["revision"],
+                    "environment_sha256": environment,
+                    "recorded_at": env.clock(),
+                    "status": verdict or "ERROR",
+                    "source_commit": revision["source_commit"],
+                    "environment_commit": environment_commit,
+                },
+            })
         if verdict != STATUS_VALID:
             return PROPOSED, f"{check.check_id} is not verified usable: {verdict or 'ambiguous'}"
     return READY_TO_BUILD, "criteria verified"
@@ -345,15 +402,18 @@ def refresh_readiness(
         if request["source_kind"] in DERIVED_SOURCE_KINDS:
             continue
         current = registry.readiness.get(ticket_id, {})
-        if current.get("state") == READY_TO_BUILD:
-            continue
         path = target_dir / registry.paths[ticket_id]
         if not path.is_file():
             reasons[ticket_id] = "ticket file is missing"
             continue
-        state, reason = verify_ticket(path, target_dir, env)
+        criterion_events: list = []
+        state, reason = verify_ticket(path, target_dir, env, criterion_events=criterion_events)
         reasons[ticket_id] = reason
-        if state != READY_TO_BUILD and current.get("reason") == reason:
+        if (
+            current.get("state") == state
+            and current.get("reason") == reason
+            and not criterion_events
+        ):
             continue
         operation_id = env.new_id()
         payload: dict[str, object] = dict(retry_payload or {})
@@ -371,6 +431,7 @@ def refresh_readiness(
                 operation_id=operation_id,
                 kind="readiness",
                 events=[
+                    *criterion_events,
                     _spec_event(
                         operation_id,
                         0,
@@ -379,7 +440,7 @@ def refresh_readiness(
                         revision=registry.latest(ticket_id)["revision"],  # type: ignore[index]
                         state=state,
                         reason=reason,
-                    )
+                    ),
                 ],
                 payload=payload,
                 message=f"Record {path.name} readiness {state}",

@@ -26,6 +26,16 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
+selected ticket and previously applied revisions, excludes future tickets, and loads historical
+proofs from Git after source deletion. Persistent criterion IDs prevent local-label collisions.
+`criterion_history` independently reduces verification, existing-behavior and execution events;
+UNFIXABLE semantic revisions remain terminal. Refit readiness journals `criteria.jsonl` events,
+reuses exact revision/environment verification, and re-verifies changed Intent or supplied
+fixture bytes. Verification inputs are committed before the verifier runs. Conflicting event-ID
+retries are rejected. These selectors are not yet connected to Build: its existing applied-state
+rule remains in force. No backwards compatibility is required.
+
 `2026-10-31` · Build runs `refit.version_preflight` before status, staging or any model. It recovers interrupted Refit journals, registers uncommitted Core and ticket revisions, and refuses a Core edit with active tickets, an unresolved ticket owner, or a pending story on a ticket that is not READY_TO_BUILD. Applied state is unchanged until Refit stage 2. Stamped identity metadata does not stale `applied_specs` or compact provenance. `plan_graph` block optimization now keeps frozen numbers, numbers work after the frozen blocks already scheduled, and fills unused numbers before them, which fixes the non-contiguous Manifest left when a lower block was reset. A pending block scheduled after a frozen block can still leave a lower gap when an unrelated earlier block has no remaining work.
 
 `2026-10-28` · Repair guidance groups related failures by cause and asks the agent to fix each
@@ -398,6 +408,14 @@ an unchanged rebuild against the same immutable criterion.
 -
 
 ## Actions
+
+- `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
+  existing-behavior/execution events to Build; implement per-copy identity and baseline,
+  journaled publication coordinated with Manifest updates, candidate recovery including owned
+  ignored outputs and managed resources, then status/report projections. Close with the connected
+  temporary-Target success/failure/interruption/two-copy scenario and the stage-wide regression
+  gate in `design/refit_methodology_plan.md`. The reviewed publisher prototype was removed before
+  commit because it did not yet coordinate those owners safely.
 
 - `2026-10-26` · CommonMark convergence review: story status, regression feedback and one
   deterministic acceptance owner are implemented with synthetic build regressions. Ed must

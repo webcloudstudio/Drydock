@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-01: Refit readiness records append-only criterion verification in `refit/criteria.jsonl`.
+  Verification reuse is bound to persistent criterion identity, semantic revision and supplied
+  fixture/stack content; changed Intent or fixtures trigger fresh verification. UNFIXABLE
+  revisions stay terminal. Verification inputs are committed before execution. Revision-pinned
+  governing selection is available internally; Build publication remains on its existing contract.
+
 - 2026-10-31: `drydock refit` keeps persistent Specification Lineage. Cores and tickets receive
   `drydock_blueprint_id`, `drydock_core_id` and `drydock_request_id` front matter, and
   `<Target>/refit/` holds `requests.jsonl`, `specifications.jsonl`, a derived `catalog.json` and

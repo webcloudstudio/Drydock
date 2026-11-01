@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-10-31 |
 | Implementation branch | `refit` |
-| Status | Stage 1 implemented; stage 2 is next |
+| Status | Stage 1 implemented; stage 2 selection/verification increment implemented; publication remains |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -473,3 +473,11 @@ Target, outside `uat/`, with a subscription provider. A failure is fixed in `src
   `design/commands/refit.md`.
 - 2026-10-31: Computed-Manifest conformance defect fixed before stage 2; live test plan added.
 - Next: stage 2 only when Ed authorizes it.
+
+- 2026-11-01: Stage 2 partial increment implements revision-pinned governing selection and
+  append-only criterion events. Refit readiness uses the verification ledger and invalidates reuse
+  after semantic or fixture changes. Build integration and passing publication remain unfinished;
+  a publisher prototype was removed after review exposed missing Manifest/resource coordination.
+  Next: integrate selection, baseline/identity, candidate recovery, publication and status/report
+  projections; extend the connected stage-1 Target scenario through success/failure/interruption
+  and independent copies. Stage 2 completion is not established by the component tests.

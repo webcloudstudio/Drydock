@@ -26,6 +26,16 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
+selected ticket and previously applied revisions, excludes future tickets, and loads historical
+proofs from Git after source deletion. Persistent criterion IDs prevent local-label collisions.
+`criterion_history` independently reduces verification, existing-behavior and execution events;
+UNFIXABLE semantic revisions remain terminal. Refit readiness journals `criteria.jsonl` events,
+reuses exact revision/environment verification, and re-verifies changed Intent or supplied
+fixture bytes. Verification inputs are committed before the verifier runs. Conflicting event-ID
+retries are rejected. These selectors are not yet connected to Build: its existing applied-state
+rule remains in force. No backwards compatibility is required.
+
 `2026-10-31` · Refit intake reuses `parse_programmatic_acceptance_text`, `analyze_proof`, `acceptance-status.json` and the empty-tree baseline to decide READY_TO_BUILD. A recorded terminal or excluded status for unchanged code blocks readiness. Revision references in `specifications.jsonl` digest Intent, proof and declared prerequisites, unlike `code_sha256`, which binds only code. Per-build selection and append-only execution history remain Refit stage 2.
 
 `2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.
@@ -303,6 +313,14 @@ file-exists stubs), and rejects a plan where no story carries it. Deferred becau
 4. **Criterion isolation:** resolved 2026-10-22 by rollback scopes and owned committed records.
 
 ## Actions
+
+- `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
+  existing-behavior/execution events to Build; implement per-copy identity and baseline,
+  journaled publication coordinated with Manifest updates, candidate recovery including owned
+  ignored outputs and managed resources, then status/report projections. Close with the connected
+  temporary-Target success/failure/interruption/two-copy scenario and the stage-wide regression
+  gate in `design/refit_methodology_plan.md`. The reviewed publisher prototype was removed before
+  commit because it did not yet coordinate those owners safely.
 
 - `2026-10-24` · CommonMark `20261024.233753`: bounded literal-abspath resolution and
   unresolved-argument repair routing are verified locally in `test_acceptance.py` and

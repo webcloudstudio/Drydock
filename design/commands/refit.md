@@ -26,6 +26,16 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
+selected ticket and previously applied revisions, excludes future tickets, and loads historical
+proofs from Git after source deletion. Persistent criterion IDs prevent local-label collisions.
+`criterion_history` independently reduces verification, existing-behavior and execution events;
+UNFIXABLE semantic revisions remain terminal. Refit readiness journals `criteria.jsonl` events,
+reuses exact revision/environment verification, and re-verifies changed Intent or supplied
+fixture bytes. Verification inputs are committed before the verifier runs. Conflicting event-ID
+retries are rejected. These selectors are not yet connected to Build: its existing applied-state
+rule remains in force. No backwards compatibility is required.
+
 `2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
 `..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
 copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input
@@ -215,6 +225,14 @@ Future work carried from notes:
   required at execution time.
 
 ## Actions
+
+- `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
+  existing-behavior/execution events to Build; implement per-copy identity and baseline,
+  journaled publication coordinated with Manifest updates, candidate recovery including owned
+  ignored outputs and managed resources, then status/report projections. Close with the connected
+  temporary-Target success/failure/interruption/two-copy scenario and the stage-wide regression
+  gate in `design/refit_methodology_plan.md`. The reviewed publisher prototype was removed before
+  commit because it did not yet coordinate those owners safely.
 
 - `2026-10-31` · *Closed 2026-10-31.* Model-conformed rows on a computed Manifest failed parsing because `type` and `block` are scheduler fields the prompt never asked for. `_patch_computed_manifest` now assigns them from the owning story, ignores model schedule fields and `ac` blocks, then reruns the pending-only scheduler. Fake-runner proof only.
 - `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration

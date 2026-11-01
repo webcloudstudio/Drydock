@@ -229,6 +229,10 @@ asserts the returned exit code.
 | **build** | `drydock build <Target>` | Executes the refit-reconciled Manifest frontier, gated by deterministic acceptance criteria. Failure reports show the complete block acceptance tally and retain criterion disputes across repairs, directing verification before another build. It first registers uncommitted Blueprint revisions, and exits with an error when any applied Blueprint changed or disappeared, or a pending story's ticket is not ready; run `drydock refit <Target>` first. Test-scoped Python acceptance dependencies are automatically authorized; runtime dependencies and external executables remain governed.<br>**Creates:** `\$drydock_build_directory/<Target>` with working software. |
 | **refit** | `drydock refit <Target>` | Record edited Blueprints as committed Core revisions and reset only their affected build frontier; no ticket is created for a direct edit. A direct edit of a Blueprint with active tickets stops explicitly until ticket integration exists. `drydock refit add <Target> <Blueprint> <File> [--request-id <UUID>]` commits the next REFIT ticket, `blueprint/<Blueprint>_refit_<NNN>.md`, and appends its Manifest story only when its acceptance criteria verify as usable; otherwise the ticket stays PROPOSED with no story. Identity and history live in `refit/`. Both commands automatically optimize unbuilt work in computed Manifests by shared context savings, including tickets from earlier calls. Started blocks retain their membership and numbering.<br>**Updates:** `MANIFEST.md`; continue with a `build`. |
 
+Refit readiness retains criterion verification in `refit/criteria.jsonl`. Unchanged verified
+revisions reuse their evidence; changed Intent or supplied fixtures require fresh verification.
+Stage 2 per-build passing publication is still under implementation.
+
 `change_ticket_directory` defaults to `blueprint/changes` relative to the Target. Absolute paths
 and `..` are accepted. An external directory is a read-only inbox: Refit captures versioned copies
 inside the Target and preserves external originals. Plan reads the configured directory. Refit
