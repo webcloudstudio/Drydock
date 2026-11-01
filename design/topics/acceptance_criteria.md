@@ -45,7 +45,8 @@ per-copy retirement persists after replacement revisions or subsequent retiremen
 sweep respects this same eligibility, including during clone catch-up. Status/build reports show
 per-copy superseded counts and active Core radii. No new CLI options are introduced.
 Specification divergence: the approved methodology plan supplies these contracts; the master
-specification remains unchanged. Stage 4's wide regression/package gate is pending.
+specification remains unchanged. Stage 4 is implemented: the 4,452-pass wide regression, focused completion checks and
+extracted-wheel proof are recorded in `design/refit_methodology_plan.md`.
 
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
@@ -378,7 +379,7 @@ file-exists stubs), and rejects a plan where no story carries it. Deferred becau
 ## Actions
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure and stage-3 failing-criterion live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.

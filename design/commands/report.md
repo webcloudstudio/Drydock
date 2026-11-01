@@ -24,6 +24,16 @@ Present existing Target state and evidence through a common, named report interf
 
 ### Current contract
 
+`2026-11-01` · Stage 4 extends the shared `refit_build.projection` with per-copy
+`superseded=<count>`. Active Core radii use committed supersession evidence plus that copy's
+adopted versions and permanent retirement set, so lagging copies retain their historical scope.
+Pending publication still projects the prior passing state. Projection reads never invoke review
+or change acceptance, lineage, application or Manifest state. Existing syntax and gate exit codes
+remain unchanged. The approved methodology plan governs this addition; the master specification
+has not been edited. Proof: connected blue→green, lagging-copy, permanent-retirement and
+publication recovery cases in `tests/test_refit_build.py`, plus the wide regression gate recorded
+in `design/refit_methodology_plan.md`.
+
 `2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private

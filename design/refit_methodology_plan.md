@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-01 |
 | Implementation branch | `refit` |
-| Status | Stages 1–3 complete; stage 4 runtime implemented, completion verification in progress |
+| Status | Stages 1–4 implemented and locally verified; stages 5–6 remain |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -550,8 +550,49 @@ Verification:
 ## Stage 4 implementation progress — 2026-11-01
 
 Ed authorized stage 4. `10bea9f` delivers deterministic filtering, validated review and criterion
-retirement contracts. The next increment connects Build grading, measured changed-symbol
-selection, permanent/adoption-scoped retirement and atomic publication. Temporary-Target tests
-cover blue→green, lagging catch-up, same-step chronology, later retirement, unresolved/malformed
-reviews, unrelated failures and publication phase recovery. Wide private-resource regression and
-installed-wheel verification remain the completion gate. Stages 5–6 remain unimplemented.
+retirement contracts. `47e7069` connects Build grading, measured changed-symbol selection,
+permanent/adoption-scoped retirement and atomic publication. Temporary-Target tests cover
+blue→green, lagging catch-up, same-step chronology, later retirement, unresolved/malformed reviews,
+unrelated failures and publication phase recovery. The wide private-resource regression and
+installed-wheel gate pass; completion evidence follows. Stages 5–6 remain unimplemented.
+
+
+## Stage 4 completion evidence — 2026-11-01
+
+Stage 4 is implemented. Local increments are `10bea9f` (conflict eligibility, structured review
+and retirement contracts) and `47e7069` (Build grading, changed-symbol evidence, publication and
+recovery), followed by this completion record. Stages 5–6 remain unimplemented and require a
+separately authorized implementation session.
+
+| Contract | Permanent proof |
+|---|---|
+| Prior last-passing-baseline PASS, unchanged revision/environment, current FAIL, later current PASS, same-Core ordinal, positively measured changed-symbol overlap | `tests/test_refit_conflicts.py` eligibility, changed-revision/environment/correlation and unchanged-shared-symbol cases |
+| Unknown coverage never proves non-impact; deleted/unreachable elements retain prior passing trace | Missing-trace and deleted-element cases in `tests/test_refit_conflicts.py`; historical measurement cases in `tests/test_refit_measurement.py` |
+| Exact pair/revision/evidence validation, unresolved verdicts and bounded malformed-response recovery through the configured text-only CLI adapter | `tests/test_refit_conflicts.py` review validation, two-call recovery and failed-provider cases; versioned `prompts/refit_conflict_review.md` and its registry entry |
+| Connected intake → governing execution → independent measurement → blue→green review → passing publication; current-copy no-replay and independent lagging catch-up | `tests/test_refit_build.py::test_connected_blue_green_review_publication_and_lagging_build` |
+| Same-step request chronology; permanent retirement when green is subsequently retired for a new red ticket | `tests/test_refit_build.py::test_same_step_ticket_order_and_permanent_retirement`; replacement-revision adoption case in `tests/test_refit_conflicts.py` |
+| Provisional decisions cannot hide unrelated failures; unresolved/malformed or failed final review preserves the prior passing baseline | Unresolved, unrelated-regression and final-review cases in `tests/test_refit_build.py` |
+| Four publication phase interruptions recover once; failed publication commit exposes no effective retirement; concurrent ledger edits are preserved/refused | Supersession publication/recovery, commit-failure and concurrent-history cases in `tests/test_refit_build.py` |
+| Effective events retain exact result references and original history; passing Build Step names adopted versions and supersession events | `tests/test_criterion_history.py::test_supersession_preserves_results_and_validates_references`; publication recovery checks of `last_step` |
+| Native Python/Go execution, existing build recovery/lineage, finite lifecycle termination and shipped prompt/resources | Native/workflow and lifecycle checks below; extracted-wheel smoke test outside the source tree |
+
+Verification:
+
+- Wide private-resource regression: **4,452 passed, 2 skipped**, 846.10 seconds:
+  `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
+- Focused conflict/build/measurement/governing/history run: **73 passed**, 275.15 seconds.
+  Six additional permanent checks pass: five supersession-history validation cases and the
+  publication commit-failure scenario. They are also included in the final wide run.
+- Prompt/registry, Memory File format/coverage, package metadata and three explicitly selected
+  non-UAT finite lifecycle checks: **90 passed**. Final Memory File coverage recheck: **48 passed**.
+- Python/Go native execution, BuildLineage and existing build-recovery scenario: **20 passed**.
+- Repository `ruff check src/ tests/`, changed-file formatting and `git diff --check` pass.
+- Wheel and sdist build successfully. Extracted-wheel execution from `/tmp`, outside the source
+  tree, resolves the versioned conflict prompt, registry and both language resources and validates
+  a configured text-only fake review through the packaged module.
+- The two skipped tests are Python/Go PostgreSQL integration: `DRYDOCK_TEST_POSTGRES_DSN` is
+  absent. They are not passes. Native/service coverage without a producer remains unknown;
+  unsupported impact cannot authorize supersession.
+- No UAT invocation, published UAT inspection/mutation, live provider call or API-credit use.
+  Ed retains the stage-4 live conflict scenario on a disposable built Target outside `uat/` with
+  a subscription provider. Local completion does not establish live model convergence.

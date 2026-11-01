@@ -10,7 +10,7 @@
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
 | Pending spec | 0 |
-| Pending impl | 3 |
+| Pending impl | 2 |
 
 ## Intent
 
@@ -45,7 +45,8 @@ per-copy retirement persists after replacement revisions or subsequent retiremen
 sweep respects this same eligibility, including during clone catch-up. Status/build reports show
 per-copy superseded counts and active Core radii. No new CLI options are introduced.
 Specification divergence: the approved methodology plan supplies these contracts; the master
-specification remains unchanged. Stage 4's wide regression/package gate is pending.
+specification remains unchanged. Stage 4 is implemented: the 4,452-pass wide regression, focused completion checks and
+extracted-wheel proof are recorded in `design/refit_methodology_plan.md`.
 
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
@@ -283,10 +284,11 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-11-01` · Stage 4 first increment: connect filtered review to Build and atomic passing
-  publication, prove blue→green, unrelated failures, permanent/adoption-scoped retirement and
-  crash recovery, then run wide private-resource regressions and packaged prompt verification.
-  Close with the completion evidence in `design/refit_methodology_plan.md`.
+- `2026-11-01` · *Closed 2026-11-01.* Stage 4 is implemented by `10bea9f` and
+  `47e7069`. Filtered review, atomic passing supersession, permanent/adoption-scoped retirement,
+  same-step order, unrelated failures, clone catch-up and publication recovery pass the focused
+  checks and 4,452-pass wide run. Wheel/sdist and extracted-wheel review/resource checks pass;
+  completion evidence and remaining operator-only live verification are in the methodology plan.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
   failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
