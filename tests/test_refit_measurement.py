@@ -26,7 +26,10 @@ def test_application_is_measured_per_criterion_including_python_child_and_failur
     app.mkdir()
     target = tmp_path / "target"
     target.mkdir()
-    (app / "product.py").write_text("def value():\n    return 1\n")
+    (app / "product.py").write_text(
+        "from pathlib import Path\ndef helper(): return 1\n"
+        'def value():\n    Path("observed.txt").write_text("credentialvalue")\n    return helper()\n'
+    )
     build_git.prepare(app)
     build_git.checkpoint(app, "application")
     checks = (
@@ -73,6 +76,21 @@ def test_application_is_measured_per_criterion_including_python_child_and_failur
             item["path"] != "<string>" for obs in row["observations"] for item in obs["elements"]
         )
         assert row["coverage"] == "lower-bound"
+    interactions = [
+        interaction
+        for row in rows
+        for obs in row["observations"]
+        for interaction in obs["interactions"]
+    ]
+    assert any(
+        item["kind"] == "call" and item["source"][1] == "value" and item["target"][1] == "helper"
+        for item in interactions
+    )
+    assert any(
+        item["kind"] == "file-write" and item["target"][0] == "observed.txt"
+        for item in interactions
+    )
+    assert "credentialvalue" not in json.dumps(rows)
     child = next(row for row in rows if row["criterion_id"] == "two")
     assert len(child["observations"]) >= 2
     criteria, cores = radii(target)
@@ -220,3 +238,31 @@ def test_core_rollup_selects_active_revisions_without_erasing_history(tmp_path):
     assert core_rollups(tmp_path, active)["core"] == {("b.py", "function", 0)}
     history, _ = radii(tmp_path)
     assert history[("criterion", "a")] == {("a.py", "function", 0)}
+
+
+def test_shared_build_counts_cores_and_retains_possible_attribution(tmp_path):
+    from test_refit_build import AC
+    from test_refit_records import sync, verified
+
+    target, app = setup(tmp_path)
+    (target / "blueprint/OTHER.md").write_text("# Other Core\n" + AC)
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(
+        manifest.read_text()
+        + """\n## story 2: Other
+id: other
+summary: Other
+type: service
+phase: 1
+block: 1
+implements: OTHER.md
+state: pending
+"""
+    )
+    sync(target, verified())
+    result = build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0)
+    assert result.exit_code() == 0
+    traces = read_measurements(target)
+    assert traces and all(row["confidence"] == "POSSIBLE" for row in traces)
+    assert all(len(row["scope_blueprints"]) == 2 for row in traces)
+    assert len({row["criterion_id"] for row in traces}) == 2

@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-01: Refit builds preserve terminal acceptance revisions across legacy status migration
+  and invalidate code-only caches for new semantic revisions without erasing history. Criterion
+  evidence uses the source-transaction journal, allowing interrupted/torn appends to recover once
+  with stable event IDs. Candidate recovery covers ignored outputs, empty directories and private
+  Python dependency environments; publication detects competing resource changes.
+
 - 2026-11-01: Versioned Refit acceptance records per-criterion measurements under `refit/traces/`.
   The packaged Python producer observes application symbols/lines, call edges and file-write
   targets, including instrumented Python children. Versioned envelopes retain criterion revisions,

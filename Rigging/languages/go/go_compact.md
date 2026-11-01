@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/languages/go/go.md sha256=1126e6e8affc974e2eedef2e5e2091419a6a39dbf24ca6af7dd28df24eb4ef7a on 2026-10-26 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/languages/go/go.md sha256=7b0b6a4c62cc322dcb2bbb50769f47aefc74574e1ca06c3429e28e2f0f20544f on 2026-11-01 by Rigging maintenance -->
 
 ## Foundation Contract
 

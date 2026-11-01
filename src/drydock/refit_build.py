@@ -12,6 +12,7 @@ import os
 import shutil
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -21,7 +22,7 @@ from drydock.build_lineage import now
 from drydock.criterion_history import reduce_criteria, verification_environment
 from drydock.errors import SpecificationError
 from drydock.refit_governing import governing_versions, load_governing, select_governing
-from drydock.refit_records import append_records, read_records, write_json_atomic
+from drydock.refit_records import read_records, write_json_atomic
 from drydock.specification_lineage import Registry
 
 # Dependency/tool state is prepared by its language owner, never published as product output.
@@ -236,6 +237,11 @@ class BuildPublication:
             raise SpecificationError("Candidate build requires an unstaged application index")
         self.initial = files(self.application)
         self.initial_directories = directories(self.application)
+        if (
+            self.state.get("directories") is not None
+            and sorted(self.initial_directories) != self.state["directories"]
+        ):
+            raise SpecificationError("Application directories differ from passing baseline")
         self.initial_head = build_git.head(self.application)
         self.initial_resources = {
             name: environment_digest(self.application / name) for name in (".venv", "venv")
@@ -369,6 +375,119 @@ class BuildPublication:
         if updates:
             batch_set_block_fields(self.target / "MANIFEST.md", updates)
 
+    def append_criteria(self, rows):
+        """Reuse source-transaction recovery so a torn ledger append can be replayed once."""
+        if not rows:
+            return
+        from drydock.refit_transaction import Operation, RefitEnv, execute
+
+        operation_id = str(uuid4())
+        events = []
+        for row in rows:
+            events.append({
+                "file": "criteria.jsonl",
+                "record": {
+                    **row,
+                    "operation_id": operation_id,
+                    "build_operation_id": self.operation_id,
+                },
+            })
+        execute(
+            self.target,
+            Operation(
+                operation_id=operation_id,
+                kind="build-criteria",
+                events=events,
+                message="Record independent build criterion evidence",
+            ),
+            RefitEnv(failpoint=self.failpoint),
+        )
+
+    def import_terminal_statuses(self):
+        """Carry existing repair-owned terminal statuses into persistent criterion identity."""
+        from drydock.acceptance_status import TERMINAL_STATUSES, code_digest, read_acceptance_status
+
+        known = read_acceptance_status(self.target / "evidence")
+        history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        for item, check in zip(self.criteria, self.checks, strict=True):
+            status = known.get(item.criterion_id) or known.get(item.local_id)
+            if (
+                status is None
+                or status.status not in TERMINAL_STATUSES
+                or status.code_sha256 != code_digest(check.code)
+            ):
+                continue
+            current = history.verification.get((
+                item.criterion_id,
+                item.revision_sha256,
+                self.environment,
+            ))
+            previous = [
+                row for key, row in history.verification.items() if key[0] == item.criterion_id
+            ]
+            changed_semantics = any(
+                row["revision_sha256"] != item.revision_sha256 for row in previous
+            )
+            if changed_semantics and (
+                current is None
+                or datetime.fromisoformat(status.updated_at)
+                <= datetime.fromisoformat(current["recorded_at"])
+            ):
+                from drydock.acceptance_status import invalidate_semantic_status
+
+                cache_id = item.criterion_id if item.criterion_id in known else item.local_id
+                invalidate_semantic_status(
+                    self.target / "evidence", cache_id, code_sha256=status.code_sha256
+                )
+                continue  # Only the new semantic revision's cache is invalidated; history stays terminal.
+            if previous and current is None:
+                continue
+            if current is not None:
+                try:
+                    if datetime.fromisoformat(status.updated_at) <= datetime.fromisoformat(
+                        current["recorded_at"]
+                    ):
+                        continue
+                except (TypeError, ValueError) as exc:
+                    raise SpecificationError(
+                        "Cannot reconcile undated terminal criterion evidence"
+                    ) from exc
+            if (
+                item.criterion_id not in known
+                and sum(other.local_id == item.local_id for other in self.criteria) != 1
+            ):
+                raise SpecificationError(
+                    f"Ambiguous legacy terminal criterion ownership: {item.local_id}"
+                )
+            self.append_criteria(
+                [
+                    {
+                        "schema_version": 1,
+                        "event": "criterion",
+                        "event_id": str(uuid4()),
+                        "operation_id": self.operation_id,
+                        "criterion_id": item.criterion_id,
+                        "revision_sha256": item.revision_sha256,
+                        "blueprint_id": item.blueprint_id,
+                        "specification_revision": item.specification_revision,
+                        "environment_sha256": self.environment,
+                        "kind": "verification",
+                        "recorded_at": now(),
+                        "status": status.status,
+                    }
+                ],
+            )
+        history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        for item in self.criteria:
+            if any(
+                key[:2] == (item.criterion_id, item.revision_sha256)
+                and row["status"] == "UNFIXABLE"
+                for key, row in history.verification.items()
+            ):
+                raise SpecificationError(
+                    f"Required criterion is terminal UNFIXABLE: {item.local_id}; its semantic revision cannot re-enter repair"
+                )
+
     def begin(self, steps):
         selected = {}
         for block in steps:
@@ -391,6 +510,7 @@ class BuildPublication:
         self.checks = tuple(
             replace(loaded[item.criterion_id], check_id=item.criterion_id) for item in self.criteria
         )
+        self.import_terminal_statuses()
         self.measured_files = None
         self.source_files = {
             str(path.relative_to(self.target)): sha256(path.read_bytes()).hexdigest()
@@ -506,8 +626,7 @@ class BuildPublication:
             status = statuses.get(item.criterion_id)
             if status is None:
                 continue
-            append_records(
-                self.target / "refit/criteria.jsonl",
+            self.append_criteria(
                 [
                     {
                         "schema_version": 1,
@@ -529,6 +648,23 @@ class BuildPublication:
 
     def events(self, results, kind, commit, run_id):
         by_id = {result.check_id: result for result in results}
+        execution_environment = sha256(
+            json.dumps(
+                {
+                    "verification_environment": self.environment,
+                    "python": {
+                        name: environment_digest(self.candidate / name)
+                        for name in (".venv", "venv")
+                    },
+                    "declarations": {
+                        name: sha256((self.candidate / name).read_bytes()).hexdigest()
+                        for name in ("pyproject.toml", "uv.lock", "go.mod", "go.sum")
+                        if (self.candidate / name).is_file()
+                    },
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
         rows = []
         for item in self.criteria:
             result = by_id.get(item.criterion_id)
@@ -557,6 +693,7 @@ class BuildPublication:
                 "run_id": run_id,
                 "application_commit": commit,
                 "outcome": outcome,
+                "execution_environment_sha256": execution_environment,
             }
             if kind == "existing_behavior":
                 row["is_existing_behavior"] = outcome == "PASS"
@@ -574,7 +711,7 @@ class BuildPublication:
                     and trace.get("phase") == "execution"
                 ]
             rows.append(row)
-        append_records(self.target / "refit/criteria.jsonl", rows)
+        self.append_criteria(rows)
 
     def observe(self, results, run_id):
         if self.state["last_passing_commit"]:
@@ -741,6 +878,7 @@ class BuildPublication:
             "last_passing_commit": build_git.head(self.candidate),
             "publication_operation": self.operation_id,
             "files": post,
+            "directories": sorted(directories(self.candidate)),
             "resources": {name: resource["post"] for name, resource in resources.items()},
         }
         journal = {

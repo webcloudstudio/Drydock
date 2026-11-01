@@ -55,6 +55,12 @@ def test_connected_intake_candidate_pass_fail_and_independent_copy(tmp_path):
     assert state["last_passing_commit"] == git(app, "rev-parse", "HEAD").strip()
     assert len(state["applied"]) == 1
     baseline = files(app)
+
+    def unexpected_replay(*args, **kwargs):
+        pytest.fail("current passing copy replayed completed work")
+
+    assert build_target("Demo", target, build_dir=app, runner=unexpected_replay).exit_code() == 0
+    assert passing_states(target)[0] == state
     ticket = intake_ticket(target, "SERVICE", "Keep value\n" + AC, env=verified())
     failed = build_target("Demo", target, build_dir=app, runner=runner(2), repair_attempts=0)
     assert failed.exit_code() == 1
@@ -243,3 +249,69 @@ def test_standard_python_environment_relocation_keeps_source_private(tmp_path):
     relocate_environment(root, "/original", "/candidate")
     assert (root / "lib/project.pth").read_text() == "/candidate/src\n"
     assert (root / "bin/tool").read_text().startswith("#!/candidate/.venv/bin/python")
+
+
+def test_legacy_unfixable_remains_terminal_before_any_model(tmp_path):
+    from drydock.acceptance import parse_programmatic_acceptance_text
+    from drydock.acceptance_status import (
+        STATUS_UNFIXABLE,
+        CriterionStatus,
+        code_digest,
+        record_baseline_status,
+    )
+    from drydock.build_lineage import now
+
+    target, app = setup(tmp_path)
+    (check,) = parse_programmatic_acceptance_text(AC, source="SERVICE.md")
+    record_baseline_status(
+        target / "evidence",
+        {"value": CriterionStatus(STATUS_UNFIXABLE, "unfixable", code_digest(check.code), now())},
+    )
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("terminal criterion re-entered model repair")
+
+    with pytest.raises(SpecificationError, match="terminal UNFIXABLE"):
+        build_target("Demo", target, build_dir=app, runner=forbidden)
+    assert passing_states(target)[0]["last_passing_commit"] is None
+    assert read_records(target / "refit/criteria.jsonl")[-1]["status"] == STATUS_UNFIXABLE
+    # Intent changes are semantic revisions even with identical executable proof.
+    source = target / "blueprint/SERVICE.md"
+    source.write_text(
+        source.read_text().replace("Intent: Product value", "Intent: Revised product value")
+    )
+    sync(target, verified())
+    result = build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0)
+    assert result.exit_code() == 0
+    events = read_records(target / "refit/criteria.jsonl")
+    assert any(row.get("status") == STATUS_UNFIXABLE for row in events)
+    assert passing_states(target)[0]["last_passing_commit"] is not None
+
+
+def test_interrupted_criterion_append_recovers_once_from_its_journal(tmp_path):
+    from drydock.acceptance_status import classify_baseline, observe_empty_baseline
+    from drydock.refit_transaction import recover_operations, target_lock
+
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    empty = observe_empty_baseline(
+        publication.checks, target_dir=target, blueprint_dir=target / "blueprint"
+    )
+    statuses = {
+        check.check_id: classify_baseline(obs, check, empty=obs)
+        for check, obs in zip(publication.checks, empty, strict=True)
+    }
+    publication.failpoint = lambda phase: (
+        (_ for _ in ()).throw(Crash()) if phase == "after_intent" else None
+    )
+    with pytest.raises(Crash):
+        publication.verification(statuses)
+    ledger = target / "refit/criteria.jsonl"
+    ledger.write_bytes(b'{"schema_version":1,"event":')
+    with target_lock(target):
+        recover_operations(target)
+        recover_operations(target)
+    rows = read_records(ledger)
+    assert len(rows) == 1 and rows[0]["status"] == "VALID"
+    assert list((target / "refit/operations").glob("*.criteria.jsonl.tail"))

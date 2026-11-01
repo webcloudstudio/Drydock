@@ -211,6 +211,18 @@ def _write(evidence_dir: Path, statuses: Mapping[str, CriterionStatus]) -> None:
     )
 
 
+def invalidate_semantic_status(evidence_dir: Path, check_id: str, *, code_sha256: str) -> None:
+    """Drop a code-only cache entry when Specification Lineage establishes a new semantic revision.
+
+    The append-only revision history remains authoritative, including terminal old revisions.
+    """
+    statuses = read_acceptance_status(evidence_dir)
+    existing = statuses.get(check_id)
+    if existing is not None and existing.code_sha256 == code_sha256:
+        del statuses[check_id]
+        _write(evidence_dir, statuses)
+
+
 def record_baseline_status(
     evidence_dir: Path,
     incoming: Mapping[str, CriterionStatus],

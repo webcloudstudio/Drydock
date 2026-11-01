@@ -4859,6 +4859,14 @@ def build_target(target: str, target_dir: Path, **kwargs) -> BuildResult:
                     if result.readme_path is not None
                     else None
                 )
-                return replace(result, build_dir=application, readme_path=readme)
+                env_result = result.env_result
+                if env_result is not None and env_result.path is not None:
+                    env_result = replace(
+                        env_result,
+                        path=application / env_result.path.relative_to(publication.candidate),
+                    )
+                return replace(
+                    result, build_dir=application, readme_path=readme, env_result=env_result
+                )
         finally:
             publication.abandon()

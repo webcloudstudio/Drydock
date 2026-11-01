@@ -26,6 +26,13 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
+before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
+revision invalidates only its code-only status cache, preserving immutable old-revision history.
+Criterion writes use `refit_transaction.Operation` journals; torn appends preserve their bytes
+and recover once with the original event IDs before another build. Candidate environment and
+owned empty-directory recovery retain the prior software baseline.
+
 `2026-11-01` · Stages 2–3 runtime additions under completion verification: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private

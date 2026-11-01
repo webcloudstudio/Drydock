@@ -501,3 +501,9 @@ Target, outside `uat/`, with a subscription provider. A failure is fixed in `src
   measurement, native protocol extensions, deleted elements, evidenced renames, credential
   redaction and active Core rollups have focused coverage. Wide regression and final package
   recheck remain the completion gate. Stages 4–6 remain outside this authorization.
+
+- 2026-11-01: Additional passing increment migrates legacy terminal criteria before model work,
+  invalidates only derived code-only caches on semantic revision, and journals criterion evidence
+  through the existing transaction owner. Crash injection preserves/replays a torn append once.
+  The 241-test CLI/build regression passes; installed-wheel application execution/measurement
+  passes. Final stage-wide run and completion-record commit remain in progress.

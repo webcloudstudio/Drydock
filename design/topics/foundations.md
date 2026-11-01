@@ -28,6 +28,13 @@ was given.
 
 ### Current contract
 
+`2026-11-01` · Language Foundation Contracts now describe the actual measurement adapters:
+Python structural application/child traces, Go native limitation envelopes, and explicit unknown
+service/native dimensions. Full/compact guidance and source hashes agree. Versioned Build uses
+private Python environments and journals their relocation/publication alongside application state;
+external/remote stores without recoverable ownership stop before model execution. Managed SQLite
+protection remains the store owner's responsibility; Git is never database rollback.
+
 `2026-10-27` · Agent calls receive the shipped acceptance configuration helper alongside their disposable-store pytest plugin. The helper creates a scratch DSN, not a schema; product initialization is exercised explicitly. Canonical-store fingerprint changes receive logical SQLite comparison and retain backups on change or uncertainty.
 
 
