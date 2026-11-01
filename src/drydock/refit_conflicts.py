@@ -26,7 +26,9 @@ def _radius(trace):
     return radius
 
 
-def filter_conflicts(registry, criteria, events, traces, *, build_id, run_id, commit, changes):
+def filter_conflicts(
+    registry, criteria, events, traces, *, build_id, run_id, commit, changes, baseline_commit
+):
     """Positive measured overlap is required; missing coverage leaves failure unresolved.
 
     Only exact execution-correlated envelopes are admissible. Earlier historical passing traces
@@ -65,6 +67,22 @@ def filter_conflicts(registry, criteria, events, traces, *, build_id, run_id, co
 
     changed_paths = {change["path"] for change in changes}
     changed_paths.update(change["old_path"] for change in changes if "old_path" in change)
+    changed_elements = set()
+    for change in changes:
+        elements = change.get("elements", ())
+        before = {
+            item["symbol"]: item.get("semantic_sha256")
+            for item in elements
+            if item["side"] == "before"
+        }
+        after = {
+            item["symbol"]: item.get("semantic_sha256")
+            for item in elements
+            if item["side"] == "after"
+        }
+        for item in elements:
+            if before.get(item["symbol"]) != after.get(item["symbol"]):
+                changed_elements.add((item["path"], item["symbol"]))
     pairs = []
     for earlier in criteria:
         failure = current.get(earlier.criterion_id)
@@ -83,6 +101,7 @@ def filter_conflicts(registry, criteria, events, traces, *, build_id, run_id, co
             and event["revision_sha256"] == earlier.revision_sha256
             and event["outcome"] == "PASS"
             and event["application_commit"] != commit
+            and event["application_commit"] == baseline_commit
             and event.get("execution_environment_sha256")
             == failure.get("execution_environment_sha256")
             and event["environment_sha256"] == failure["environment_sha256"]
@@ -102,7 +121,12 @@ def filter_conflicts(registry, criteria, events, traces, *, build_id, run_id, co
                 continue
             for previous in reversed(prior):
                 overlap = (radius(previous) | radius(failure)) & radius(passing)
-                overlap = sorted(element for element in overlap if element[0] in changed_paths)
+                overlap = sorted(
+                    element
+                    for element in overlap
+                    if element in changed_elements
+                    or (element[1] == "<file-write>" and element[0] in changed_paths)
+                )
                 if not overlap:
                     continue
                 evidence = [previous["event_id"], failure["event_id"], passing["event_id"]]
@@ -207,3 +231,19 @@ def retired_criteria(events, versions):
         and versions.get(event["replacement_blueprint_id"], 0)
         >= event["replacement_specification_revision"]
     }
+
+
+def published_supersessions(target):
+    """Read effective events only from committed publication evidence, never provisional files."""
+    from drydock import build_git, target_git
+    from drydock.criterion_history import reduce_criteria
+
+    if (
+        not target_git.full_head(target)
+        or not build_git.git(target, "ls-tree", "HEAD", "--", "refit/criteria.jsonl").strip()
+    ):
+        return []
+    data = target_git.committed_bytes(target, "HEAD", "refit/criteria.jsonl")
+    return reduce_criteria(
+        json.loads(line) for line in data.splitlines() if line.strip()
+    ).supersessions

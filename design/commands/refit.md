@@ -5,8 +5,8 @@
 | Version | 2026-10-31 V2 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py` |
-| Prompts | `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
+| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py` |
+| Prompts | `refit_conflict_review.md`, `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
 | Pending spec | 0 |
@@ -26,15 +26,26 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
-`2026-11-01` · Stage 4 first increment supplies deterministic prior-pass/current-fail,
-later-current-pass, same-Core ordinal and execution-correlated measured-overlap filtering in
-`refit_conflicts.py`. The versioned `refit_conflict_review` prompt uses the configured text-only
-CLI adapter with one structural correction retry; invalid, incomplete or unsupported replies
-cannot retire criteria. The criterion ledger validates supersession events and the selector can
-exclude published/adopted retirements by identity, including after replacement revision.
-Build/publication wiring and the stage-wide completion gate remain pending; this increment alone
-does not enable effective runtime supersession. Specification divergence: these engineering
-contracts are approved in `design/refit_methodology_plan.md`, not yet in the master specification.
+`2026-11-01` · Stage 4 conflict review runs inside the existing Build attempt and repair budget.
+`refit_conflicts` filters exact prior-pass/current-fail revisions, matching execution/fixture
+conditions, a later passing requirement in the same Core's durable ordinal order, and measured
+overlap on semantically changed symbols or changed file-write targets. Missing native/service
+coverage remains unknown and cannot authorize retirement. The configured text-only CLI review
+receives code, Intent, order, results and overlap; exact pair/revision/evidence validation permits
+one structural correction retry. Unresolved or malformed replies preserve failures.
+
+Decisions remain provisional in attempt evidence. All surviving criteria must be VALID and pass;
+independent governed gates retain authority. Final candidate verification repeats review before
+publication. The existing publication journal pins ledger pre/post images, application, Manifest
+and passing state; recovery rejects concurrent ledger changes and completes evidenced publication
+once. Only committed publication exposes SUPERSEDED events and a passing `last_step` containing
+the governing versions and retirement event IDs. Original verification/results/traces survive.
+Published retirement excludes the earlier identity only when the replacing version is adopted;
+per-copy retirement persists after replacement revisions or subsequent retirement. The regression
+sweep respects this same eligibility, including during clone catch-up. Status/build reports show
+per-copy superseded counts and active Core radii. No new CLI options are introduced.
+Specification divergence: the approved methodology plan supplies these contracts; the master
+specification remains unchanged. Stage 4's wide regression/package gate is pending.
 
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
@@ -278,7 +289,7 @@ Future work carried from notes:
   Close with the completion evidence in `design/refit_methodology_plan.md`.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure and stage-3 failing-criterion live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.

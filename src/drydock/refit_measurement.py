@@ -230,12 +230,28 @@ def element_deltas(root, before, after):
                             "symbol": symbol,
                             "line": child.lineno,
                             "side": side,
+                            "semantic_sha256": sha256(ast.dump(child).encode()).hexdigest(),
                         })
                         walk(child, symbol + ".")
                     else:
                         walk(child, prefix)
 
             walk(tree)
+            module = ast.Module(
+                body=[
+                    node
+                    for node in tree.body
+                    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ],
+                type_ignores=[],
+            )
+            row["elements"].append({
+                "path": name,
+                "symbol": "<module>",
+                "line": 1,
+                "side": side,
+                "semantic_sha256": sha256(ast.dump(module).encode()).hexdigest(),
+            })
         result.append(row)
     return result
 

@@ -153,7 +153,8 @@ def projection(target: Path) -> list[str]:
     for state in passing_states(target):
         lines.append(
             f"Build {state['build_id']}: passing={state['last_passing_commit'] or 'none'} "
-            f"applied={len(state['applied'])} workspace={state['workspace']}"
+            f"applied={len(state['applied'])} superseded={len(state.get('retired_criteria', ()))} "
+            f"workspace={state['workspace']}"
         )
     ledger = target / "refit/criteria.jsonl"
     history = reduce_criteria(read_records(ledger))
@@ -180,7 +181,15 @@ def projection(target: Path) -> list[str]:
         lines.append("Coverage dimensions: " + ", ".join(dimensions))
         registry = Registry.load(target)
         for state in passing_states(target):
-            active = select_governing(registry, applied=state["applied"], selected={})
+            from drydock.refit_conflicts import published_supersessions
+
+            active = select_governing(
+                registry,
+                applied=state["applied"],
+                selected={},
+                supersessions=published_supersessions(target),
+                retired=state.get("retired_criteria", ()),
+            )
             for core_id, radius in sorted(core_rollups(target, active).items()):
                 lines.append(
                     f"Core {core_id}: active measured radius={len(radius)}; build={state['build_id']}"
@@ -503,8 +512,19 @@ class BuildPublication:
         self.versions = governing_versions(
             self.registry, applied=self.state["applied"], selected=selected
         )
+        from drydock.refit_conflicts import published_supersessions, retired_criteria
+
+        supersessions = published_supersessions(self.target)
+        self.retired = set(self.state.get("retired_criteria", ())) | retired_criteria(
+            supersessions, self.versions
+        )
+        self.provisional = []
         self.criteria = select_governing(
-            self.registry, applied=self.state["applied"], selected=selected
+            self.registry,
+            applied=self.state["applied"],
+            selected=selected,
+            supersessions=supersessions,
+            retired=self.retired,
         )
         loaded = load_governing(self.target, self.registry, self.criteria)
         self.checks = tuple(
@@ -699,6 +719,7 @@ class BuildPublication:
                 row["is_existing_behavior"] = outcome == "PASS"
             if kind == "execution":
                 row["element_delta"] = self.delta_reference
+            if kind in {"execution", "existing_behavior"}:
                 from drydock.refit_measurement import read_measurements
 
                 row["measurement_runs"] = [
@@ -708,7 +729,7 @@ class BuildPublication:
                     and trace["application_commit"] == commit
                     and trace["build_id"] == self.build_id
                     and trace.get("execution_run_id") == run_id
-                    and trace.get("phase") == "execution"
+                    and trace.get("phase") == kind
                 ]
             rows.append(row)
         self.append_criteria(rows)
@@ -737,15 +758,89 @@ class BuildPublication:
             self.delta_reference = str(path.relative_to(self.target))
             self.events(results, "execution", commit, run_id)
 
+    def review(self, results, run_id, *, runner=None, model=None, llm=None, on_text=None):
+        from drydock.refit_conflicts import filter_conflicts, review_conflicts
+        from drydock.refit_measurement import element_deltas, read_measurements
+
+        self.record(results, run_id)
+        self.provisional = []
+        pairs = filter_conflicts(
+            self.registry,
+            self.criteria,
+            read_records(self.target / "refit/criteria.jsonl"),
+            read_measurements(self.target),
+            build_id=self.build_id,
+            run_id=run_id,
+            commit=build_git.head(self.candidate),
+            baseline_commit=self.state["last_passing_commit"],
+            changes=element_deltas(self.candidate, self.step_head, build_git.head(self.candidate)),
+        )
+        if not pairs:
+            return
+        decisions = review_conflicts(
+            pairs,
+            {check.check_id: check for check in self.checks},
+            target=self.target,
+            runner=runner,
+            model=model,
+            llm=llm,
+            on_text=on_text,
+        )
+        supplied = {pair["pair_id"]: pair for pair in pairs}
+        for decision in decisions:
+            if decision["verdict"] != "incompatible":
+                continue
+            pair = supplied[decision["pair_id"]]
+            earlier, later = pair["earlier"], pair["later"]
+            self.provisional.append({
+                "schema_version": 1,
+                "event": "criterion",
+                "kind": "supersession",
+                "event_id": str(uuid4()),
+                "operation_id": self.operation_id,
+                "publication_operation": self.operation_id,
+                "build_id": self.build_id,
+                "criterion_id": earlier["criterion_id"],
+                "revision_sha256": earlier["revision_sha256"],
+                "blueprint_id": earlier["blueprint_id"],
+                "specification_revision": earlier["specification_revision"],
+                "environment_sha256": self.environment,
+                "recorded_at": now(),
+                "replacement_criterion_id": later["criterion_id"],
+                "replacement_revision_sha256": later["revision_sha256"],
+                "replacement_blueprint_id": later["blueprint_id"],
+                "replacement_specification_revision": later["specification_revision"],
+                "pair_id": pair["pair_id"],
+                "rationale": decision["rationale"],
+                "evidence_refs": decision["evidence_refs"],
+                "state": "SUPERSEDED",
+            })
+        write_json_atomic(
+            self.directory / "conflict-review.json",
+            {
+                "schema_version": 1,
+                "application_commit": build_git.head(self.candidate),
+                "pairs": pairs,
+                "decisions": decisions,
+                "provisional": self.provisional,
+            },
+        )
+        if on_text:
+            on_text(
+                f"refit conflict review: {len(pairs)} pair(s), {len(self.provisional)} provisional retirement(s)"
+            )
+
     def passes(self, results, gates):
         by_id = {result.check_id: result for result in results}
+        retired = {row["criterion_id"] for row in self.provisional}
+        required = tuple(item for item in self.criteria if item.criterion_id not in retired)
         passing = (
-            bool(self.criteria)
+            bool(required)
             and all(
                 item.criterion_id in by_id
                 and by_id[item.criterion_id].outcome == "PASS"
                 and not by_id[item.criterion_id].skipped
-                for item in self.criteria
+                for item in required
             )
             and all(gate.passed for gate in gates.values())
         )
@@ -760,7 +855,7 @@ class BuildPublication:
                 and row["status"] == "UNFIXABLE"
                 for key, row in history.verification.items()
             )
-            for item in self.criteria
+            for item in required
         )
         if passing:
             self.last_gates = gates
@@ -879,15 +974,41 @@ class BuildPublication:
         state = {
             **self.state,
             "applied": self.versions,
+            "retired_criteria": sorted(
+                self.retired | {event["criterion_id"] for event in self.provisional}
+            ),
             "last_passing_commit": build_git.head(self.candidate),
+            "last_step": {
+                "operation_id": self.operation_id,
+                "application_commit": build_git.head(self.candidate),
+                "versions": self.versions,
+                "supersessions": [event["event_id"] for event in self.provisional],
+                "governing": [
+                    vars(item)
+                    for item in self.criteria
+                    if item.criterion_id
+                    not in {event["criterion_id"] for event in self.provisional}
+                ],
+            },
             "publication_operation": self.operation_id,
             "files": post,
             "directories": sorted(directories(self.candidate)),
             "resources": {name: resource["post"] for name, resource in resources.items()},
         }
+        ledger = self.target / "refit/criteria.jsonl"
+        before = ledger.read_bytes() if ledger.exists() else b""
+        from drydock.refit_records import validate_record
+
+        for event in self.provisional:
+            validate_record(event, source="publication supersession")
+        after = before + b"".join(
+            (json.dumps(event, sort_keys=True) + "\n").encode() for event in self.provisional
+        )
         journal = {
             "schema_version": 1,
             "phase": "prepared",
+            "criteria_before": base64.b64encode(before).decode(),
+            "criteria_after": base64.b64encode(after).decode(),
             "state": state,
             "prior_state": self.state,
             "resources": resources,
@@ -950,6 +1071,14 @@ class BuildPublication:
             path = self.target / name
             if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
                 raise SpecificationError(f"Publication pinned source changed: {name}")
+        ledger = self.target / "refit/criteria.jsonl"
+        before = base64.b64decode(row.get("criteria_before", ""))
+        after = base64.b64decode(row.get("criteria_after", ""))
+        if "criteria_after" in row:
+            current_ledger = ledger.read_bytes() if ledger.exists() else b""
+            if current_ledger not in (before, after):
+                raise SpecificationError("Publication criterion ledger changed concurrently")
+            reduce_criteria(json.loads(line) for line in after.splitlines() if line.strip())
         current = files(self.application)
         if directories(self.application) - (
             set(row["initial_directories"]) | set(row["post_directories"])
@@ -1043,6 +1172,10 @@ class BuildPublication:
                 ):
                     raise SpecificationError("Publication recovery refused concurrent Target HEAD")
             manifest.write_bytes(base64.b64decode(row["manifest"]))
+            if "criteria_after" in row:
+                temporary = ledger.with_suffix(".publication.tmp")
+                temporary.write_bytes(after)
+                temporary.replace(ledger)
             write_json_atomic(self.state_path, row["state"])
             target_git.commit_evidence_paths(
                 self.target,
@@ -1079,7 +1212,7 @@ class BuildPublication:
             identity: run_gate(gate.name, gate.argv, build_dir=self.candidate)
             for identity, gate in self.last_gates.items()
         }
-        self.record(results, self.run_id)
+        self.review(results, self.run_id, **self.review_options)
         if not self.passes(results, gates):
             self.recover_candidate()
             raise SpecificationError(

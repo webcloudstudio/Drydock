@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-01 |
 | Implementation branch | `refit` |
-| Status | Stages 1–3 implemented and locally verified; stage 4 awaits authorization |
+| Status | Stages 1–3 complete; stage 4 runtime implemented, completion verification in progress |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -545,3 +545,13 @@ Verification:
 - No UAT invocation, published UAT inspection/mutation, live provider call or API-credit use.
   Ed retains the live convergence scenarios described above. Local completion does not establish
   live model convergence or PostgreSQL resource isolation.
+
+
+## Stage 4 implementation progress — 2026-11-01
+
+Ed authorized stage 4. `10bea9f` delivers deterministic filtering, validated review and criterion
+retirement contracts. The next increment connects Build grading, measured changed-symbol
+selection, permanent/adoption-scoped retirement and atomic publication. Temporary-Target tests
+cover blue→green, lagging catch-up, same-step chronology, later retirement, unresolved/malformed
+reviews, unrelated failures and publication phase recovery. Wide private-resource regression and
+installed-wheel verification remain the completion gate. Stages 5–6 remain unimplemented.

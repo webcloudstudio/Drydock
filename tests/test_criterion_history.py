@@ -81,3 +81,49 @@ def test_retry_event_id_cannot_change_evidence():
     row = event()
     with pytest.raises(SpecificationError, match="Conflicting criterion event ID"):
         reduce_criteria([row, {**row, "status": "ERROR"}])
+
+
+@pytest.mark.parametrize("defect", [None, "missing", "contradiction", "replacement", "environment"])
+def test_supersession_preserves_results_and_validates_references(defect):
+    common = dict(build_id="copy", run_id="run", execution_environment_sha256="e" * 64)
+    prior = event("execution", **common, application_commit="1" * 40, outcome="PASS")
+    failure = event("execution", **common, application_commit="2" * 40, outcome="FAIL")
+    replacement = event(
+        "execution",
+        **common,
+        application_commit="2" * 40,
+        outcome="PASS",
+        criterion_id="replacement",
+        blueprint_id="ticket",
+        revision_sha256="c" * 64,
+    )
+    retirement = event(
+        "supersession",
+        build_id="copy",
+        publication_operation="publication",
+        replacement_criterion_id="replacement",
+        replacement_blueprint_id="ticket",
+        replacement_revision_sha256="c" * 64,
+        replacement_specification_revision=1,
+        pair_id="pair",
+        rationale="Mutually exclusive same-condition behavior",
+        state="SUPERSEDED",
+        evidence_refs=[row["event_id"] for row in (prior, failure, replacement)],
+    )
+    if defect == "missing":
+        retirement["evidence_refs"][0] = "missing"
+    elif defect == "contradiction":
+        failure["outcome"] = "PASS"
+    elif defect == "replacement":
+        retirement["replacement_specification_revision"] = 2
+    elif defect == "environment":
+        prior["execution_environment_sha256"] = "f" * 64
+    rows = [prior, failure, replacement, retirement]
+    if defect:
+        with pytest.raises(SpecificationError, match="Supersession"):
+            reduce_criteria(rows)
+    else:
+        history = reduce_criteria(rows)
+        assert history.executions == rows[:3]
+        assert history.supersessions == [retirement]
+        assert reduce_criteria([*rows, retirement]).supersessions == [retirement]

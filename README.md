@@ -582,5 +582,15 @@ Manifest completion. Python criteria produce independent structural measurements
 instrumented Python children. Envelopes retain exact criterion revisions/application commits,
 process correlation, raw references and coverage limitations. Native/service coverage can be
 unavailable; missing traces mean unknown impact. Go execution retains its native result contract.
-Core rollups union active criterion radii; deleted elements remain in history. Supersession and
-integration remain stages 4–5.
+Core rollups union active criterion radii; deleted elements remain in history.
+
+Build reviews a possible requirement replacement only after an unchanged earlier criterion has
+passed previously and now fails, a later same-Core requirement passes, and their measured radii
+overlap on a changed symbol or file-write target. The configured CLI model reviews exact code,
+Intent, order and evidence. An unresolved or malformed review leaves the build failed. A validated
+incompatible pair remains provisional until every surviving criterion and independent gate passes;
+passing publication records `SUPERSEDED` with the exact revisions and replacing version. Original
+results remain in `refit/criteria.jsonl`. Lagging copies retain historical requirements until they
+adopt that version; adopted retirement remains permanent after replacement changes. Publication
+recovery checks ledger images alongside application and Manifest state. Status/build reports show
+per-copy superseded counts. Explicit ticket integration remains stage 5.

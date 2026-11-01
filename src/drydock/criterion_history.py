@@ -126,6 +126,29 @@ def reduce_criteria(events: Iterable[Mapping[str, Any]]) -> CriterionHistory:
         elif row["kind"] == "existing_behavior":
             state.observations.append(row)
         elif row["kind"] == "supersession":
+            refs = [seen.get(ref) for ref in row["evidence_refs"]]
+            if any(ref is None for ref in refs):
+                raise SpecificationError("Supersession references missing execution evidence")
+            prior, failure, replacement = refs
+            if (
+                any(ref.get("kind") not in {"execution", "existing_behavior"} for ref in refs)
+                or any(ref.get("build_id") != row["build_id"] for ref in refs)
+                or any(
+                    ref.get("criterion_id") != row["criterion_id"]
+                    or ref.get("revision_sha256") != row["revision_sha256"]
+                    for ref in (prior, failure)
+                )
+                or [ref.get("outcome") for ref in refs] != ["PASS", "FAIL", "PASS"]
+                or replacement.get("criterion_id") != row["replacement_criterion_id"]
+                or replacement.get("revision_sha256") != row["replacement_revision_sha256"]
+                or replacement.get("blueprint_id") != row["replacement_blueprint_id"]
+                or replacement.get("specification_revision")
+                != row["replacement_specification_revision"]
+                or failure.get("application_commit") != replacement.get("application_commit")
+                or len({ref.get("execution_environment_sha256") for ref in refs}) != 1
+                or not prior.get("execution_environment_sha256")
+            ):
+                raise SpecificationError("Supersession contradicts execution evidence")
             state.supersessions.append(row)
         else:
             state.executions.append(row)

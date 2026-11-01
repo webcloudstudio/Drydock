@@ -26,6 +26,27 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-01` · Stage 4 conflict review runs inside the existing Build attempt and repair budget.
+`refit_conflicts` filters exact prior-pass/current-fail revisions, matching execution/fixture
+conditions, a later passing requirement in the same Core's durable ordinal order, and measured
+overlap on semantically changed symbols or changed file-write targets. Missing native/service
+coverage remains unknown and cannot authorize retirement. The configured text-only CLI review
+receives code, Intent, order, results and overlap; exact pair/revision/evidence validation permits
+one structural correction retry. Unresolved or malformed replies preserve failures.
+
+Decisions remain provisional in attempt evidence. All surviving criteria must be VALID and pass;
+independent governed gates retain authority. Final candidate verification repeats review before
+publication. The existing publication journal pins ledger pre/post images, application, Manifest
+and passing state; recovery rejects concurrent ledger changes and completes evidenced publication
+once. Only committed publication exposes SUPERSEDED events and a passing `last_step` containing
+the governing versions and retirement event IDs. Original verification/results/traces survive.
+Published retirement excludes the earlier identity only when the replacing version is adopted;
+per-copy retirement persists after replacement revisions or subsequent retirement. The regression
+sweep respects this same eligibility, including during clone catch-up. Status/build reports show
+per-copy superseded counts and active Core radii. No new CLI options are introduced.
+Specification divergence: the approved methodology plan supplies these contracts; the master
+specification remains unchanged. Stage 4's wide regression/package gate is pending.
+
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
 revision invalidates only its code-only status cache, preserving immutable old-revision history.
@@ -457,13 +478,9 @@ an unchanged rebuild against the same immutable criterion.
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.
 
-- `2026-11-01` · Stage 2 remains incomplete. Connect pinned governing selection and independent
-  existing-behavior/execution events to Build; implement per-copy identity and baseline,
-  journaled publication coordinated with Manifest updates, candidate recovery including owned
-  ignored outputs and managed resources, then status/report projections. Close with the connected
-  temporary-Target success/failure/interruption/two-copy scenario and the stage-wide regression
-  gate in `design/refit_methodology_plan.md`. The reviewed publisher prototype was removed before
-  commit because it did not yet coordinate those owners safely.
+- `2026-11-01` · *Closed 2026-11-01.* Stage 2–3 build integration, independent
+  measurement and publication are complete; proof is in `design/refit_methodology_plan.md`.
+
 
 - `2026-10-26` · CommonMark convergence review: story status, regression feedback and one
   deterministic acceptance owner are implemented with synthetic build regressions. Ed must

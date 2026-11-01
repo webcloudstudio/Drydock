@@ -58,7 +58,30 @@ def inputs():
 
 def pairs_for(data):
     return filter_conflicts(
-        *data, build_id="build", run_id="now", commit="2" * 40, changes=[{"path": "product.py"}]
+        *data,
+        build_id="build",
+        run_id="now",
+        commit="2" * 40,
+        baseline_commit="1" * 40,
+        changes=[
+            {
+                "path": "product.py",
+                "elements": [
+                    {
+                        "path": "product.py",
+                        "symbol": "value",
+                        "side": "before",
+                        "semantic_sha256": "old",
+                    },
+                    {
+                        "path": "product.py",
+                        "symbol": "value",
+                        "side": "after",
+                        "semantic_sha256": "new",
+                    },
+                ],
+            }
+        ],
     )
 
 
@@ -190,3 +213,31 @@ def test_retirement_requires_adoption_and_survives_replacement_revision():
     assert retired_criteria([event], {"ticket": 1}) == set()
     assert retired_criteria([event], {"ticket": 2}) == {"blue"}
     assert retired_criteria([event], {"ticket": 3}) == {"blue"}
+
+
+def test_unchanged_shared_symbol_is_not_a_changed_element():
+    data = inputs()
+    for trace in data[3]:
+        trace["observations"][0]["elements"][0]["symbol"] = "stable"
+    assert not pairs_for(data)
+
+
+def test_deleted_unreachable_element_uses_prior_passing_trace():
+    data = inputs()
+    data[3][1]["observations"] = []
+    assert pairs_for(data)
+
+
+def test_failed_provider_does_not_retry_or_retire(tmp_path):
+    pairs = pairs_for(inputs())
+    calls = []
+
+    def failed(*args, **kwargs):
+        calls.append(True)
+        return SimpleNamespace(ok=False, text="")
+
+    checks = {
+        name: SimpleNamespace(code="assert value()", intent_lines=()) for name in ("blue", "green")
+    }
+    assert review_conflicts(pairs, checks, target=tmp_path, runner=failed) == []
+    assert len(calls) == 1

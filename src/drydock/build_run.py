@@ -2993,7 +2993,9 @@ def _build_target(
         # criteria it is not being asked to satisfy spends context on work it must not do.
         unit_check_ids = {check.check_id for check in checks}
         regression_checks = tuple(
-            check for check_id, check in proven_checks.items() if check_id not in unit_check_ids
+            check
+            for check_id, check in proven_checks.items()
+            if check_id not in unit_check_ids and (_refit is None or check_id not in _refit.retired)
         )
         # Criteria owned by the stories being built now. Only these may be recorded as
         # baseline-green: a criterion carried in from an earlier block is green because that
@@ -4100,6 +4102,18 @@ def _build_target(
                     (target_dir / "evidence/persistence-verification.json").write_text(
                         runtime_schema.detail + "\n", encoding="utf-8"
                     )
+            if _refit is not None:
+                _refit.review_options = dict(
+                    runner=runner, model=model, llm=llm_provider, on_text=on_text
+                )
+                _refit.review(acceptance, lineage.run_id, **_refit.review_options)
+                if (
+                    status == "failed"
+                    and (error or "").startswith("programmatic acceptance failed")
+                    and not regressed_checks
+                    and _refit.passes(acceptance, gate_results)
+                ):
+                    state, status, error, failure_detail = "closed/verified", "built", "", ""
             measured = bool(acceptance or gate_results)
             if checks and not acceptance:
                 _emit(on_text, f"    status  not measured — {_clip(error or 'not graded', 120)}")
@@ -4233,7 +4247,6 @@ def _build_target(
                 },
             )
             if _refit is not None:
-                _refit.record(acceptance, lineage.run_id)
                 if status == "failed":
                     _refit.restore_attempt()
                     from drydock import build_git
@@ -4765,6 +4778,7 @@ def _build_target(
             details={
                 "nodes": [node_record(final_plan.by_id()[block.block_id]) for block in unit.steps],
                 "attempts": attempt_records,
+                "provisional_supersessions": _refit.provisional if _refit is not None else [],
                 "acceptance": acceptance,
                 "gates": gate_results,
                 "evidence": evidence_path,

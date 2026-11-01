@@ -10,11 +10,15 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
-- 2026-11-01: Refit conflict infrastructure filters exact prior-pass/current-fail and later-pass
-  pairs by Core chronology, environment and measured overlap on changed files. A versioned
-  text-only review contract validates pair revisions and evidence with bounded structural retry;
-  criterion history and governing selection represent permanent, version-scoped retirement.
-  Runtime publication integration is pending.
+- 2026-11-01: `drydock build` resolves intentional Refit requirement conflicts through exact
+  prior-pass/current-fail and later-current-pass evidence, same-Core request chronology and
+  independent measured overlap on changed symbols or file-write targets. The versioned
+  `refit_conflict_review` CLI prompt validates exact pairs, revisions and evidence with bounded
+  recovery. Incompatibility decisions remain provisional until the surviving governing set and
+  independent gates pass. Journaled publication records permanent, adoption-scoped SUPERSEDED
+  events with the passing Build Step; unresolved reviews and unrelated regressions preserve the
+  prior baseline. Clone catch-up and regression sweeps respect the same retirement eligibility;
+  status/build reports expose per-copy retirement counts.
 
 - 2026-11-01: Refit builds preserve terminal acceptance revisions across legacy status migration
   and invalidate code-only caches for new semantic revisions without erasing history. Criterion

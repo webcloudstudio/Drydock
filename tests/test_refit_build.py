@@ -328,3 +328,299 @@ def test_publication_preserves_operator_staging_even_without_worktree_changes(tm
         publication.publish()
     assert git(app, "diff", "--cached", "--name-only").strip() == "operator.txt"
     assert git(app, "show", ":operator.txt") == "preserve staging"
+
+
+def color_runner(color, *, verdict="incompatible", reviews=None, unrelated=False):
+    import json
+
+    from test_refit_conflicts import answer
+
+    def run(prompt, working_directory, **kwargs):
+        if kwargs.get("command_name") == "refit conflict review":
+            pairs = json.loads(prompt.split("REVIEW_INPUT_JSON\n", 1)[1].split("\n\nCorrect", 1)[0])
+            if reviews is not None:
+                reviews.append(pairs)
+            return FakeResult(text=answer(pairs, verdict))
+        (working_directory / "product.py").write_text(
+            f'def value():\n    return "{color}"\n\ndef stable():\n    return {0 if unrelated else 1}\n'
+        )
+        return FakeResult(text="RESULT: SUCCESS\nSUMMARY: Product color implemented")
+
+    return run
+
+
+def color_setup(tmp_path, *, unrelated=False):
+    target, app = setup(tmp_path)
+    path = target / "blueprint/SERVICE.md"
+    path.write_text(path.read_text().replace("== 1", '== "blue"'))
+    if unrelated:
+        path.write_text(
+            path.read_text()
+            + "\n=== AC stable ===\nIntent: Stable behavior\nfrom product import stable\nassert stable() == 1\n=== END AC stable ===\n"
+        )
+    sync(target, verified())
+    result = build_target(
+        "Demo", target, build_dir=app, runner=color_runner("blue"), repair_attempts=0
+    )
+    assert result.exit_code() == 0
+    return target, app
+
+
+def green_ticket(target):
+    return intake_ticket(
+        target,
+        "SERVICE",
+        "Change product color to green\n" + AC.replace("== 1", '== "green"'),
+        env=verified(),
+    )
+
+
+def test_connected_blue_green_review_publication_and_lagging_build(tmp_path):
+    from drydock.refit_conflicts import published_supersessions
+    from drydock.refit_governing import select_governing
+    from drydock.specification_lineage import Registry
+
+    target, app = color_setup(tmp_path)
+    original = passing_states(target)[0]
+    clone = tmp_path / "lagging"
+    git(tmp_path, "clone", "-q", str(app), str(clone))
+    lagging = BuildPublication(target, clone)
+    ticket = green_ticket(target)
+    reviews = []
+    result = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=color_runner("green", reviews=reviews),
+        repair_attempts=0,
+    )
+    assert result.exit_code() == 0
+    assert reviews and all(pair["later"]["blueprint_id"] == ticket.ticket_id for pair in reviews[0])
+    state = next(row for row in passing_states(target) if row["build_id"] == original["build_id"])
+    effective = published_supersessions(target)
+    assert len(effective) == 1
+    retired = effective[0]["criterion_id"]
+    assert state["retired_criteria"] == [retired]
+    registry = Registry.load(target)
+    assert retired in {
+        item.criterion_id
+        for item in select_governing(
+            registry, applied=original["applied"], selected={}, supersessions=effective
+        )
+    }
+    assert retired not in {
+        item.criterion_id
+        for item in select_governing(
+            registry, applied=state["applied"], selected={}, supersessions=effective
+        )
+    }
+
+    def no_replay(*args, **kwargs):
+        pytest.fail("published work replayed")
+
+    assert build_target("Demo", target, build_dir=app, runner=no_replay).exit_code() == 0
+    assert lagging.state["applied"] == {} and lagging.state["last_passing_commit"] is None
+    catchup_calls = []
+
+    def catchup(prompt, working_directory, **kwargs):
+        if kwargs.get("command_name") != "refit conflict review":
+            catchup_calls.append(True)
+        return color_runner("blue" if len(catchup_calls) == 1 else "green")(
+            prompt, working_directory, **kwargs
+        )
+
+    caught_up = build_target("Demo", target, build_dir=clone, runner=catchup, repair_attempts=0)
+    assert caught_up.exit_code() == 0
+    assert len(published_supersessions(target)) == 1
+
+
+@pytest.mark.parametrize("verdict", ["unresolved", "malformed"])
+def test_conflict_unresolved_preserves_passing_state(tmp_path, verdict):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    before = passing_states(target)[0]
+    green_ticket(target)
+    run = color_runner("green", verdict=verdict)
+
+    def unresolved(prompt, working_directory, **kwargs):
+        if verdict == "malformed" and kwargs.get("command_name") == "refit conflict review":
+            return FakeResult(text="malformed")
+        return run(prompt, working_directory, **kwargs)
+
+    result = build_target("Demo", target, build_dir=app, runner=unresolved, repair_attempts=0)
+    assert result.exit_code() == 1
+    assert passing_states(target)[0] == before
+    assert published_supersessions(target) == []
+    assert 'return "blue"' in (app / "product.py").read_text()
+
+
+def test_valid_review_cannot_hide_unrelated_regression(tmp_path):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path, unrelated=True)
+    before = passing_states(target)[0]
+    green_ticket(target)
+    reviews = []
+    result = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=color_runner("green", unrelated=True, reviews=reviews),
+        repair_attempts=0,
+    )
+    assert result.exit_code() == 1
+    assert reviews  # one eligible color conflict, plus a distinct failing requirement
+    assert passing_states(target)[0] == before
+    assert not published_supersessions(target)
+
+
+@pytest.mark.parametrize("phase", ["prepared", "files", "application", "complete"])
+def test_supersession_publication_recovery_is_effective_once(tmp_path, monkeypatch, phase):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    green_ticket(target)
+    publish = BuildPublication.publish
+
+    def crash(publication):
+        publication.failpoint = lambda point: (
+            (_ for _ in ()).throw(Crash()) if point == phase else None
+        )
+        publish(publication)
+
+    monkeypatch.setattr(BuildPublication, "publish", crash)
+    with pytest.raises(Crash):
+        build_target("Demo", target, build_dir=app, runner=color_runner("green"), repair_attempts=0)
+    if phase != "complete":
+        assert not published_supersessions(target)
+    restored = BuildPublication(target, app)
+    effective = published_supersessions(target)
+    assert len(effective) == 1
+    assert restored.state["retired_criteria"] == [effective[0]["criterion_id"]]
+    assert restored.state["last_step"]["supersessions"] == [effective[0]["event_id"]]
+    assert 'return "green"' in (app / "product.py").read_text()
+    BuildPublication(target, app)
+    assert published_supersessions(target) == effective
+
+
+def test_same_step_ticket_order_and_permanent_retirement(tmp_path):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    first = intake_ticket(
+        target, "SERVICE", "Retain blue\n" + AC.replace("== 1", '== "blue"'), env=verified()
+    )
+    second = green_ticket(target)
+    manifest = target / "MANIFEST.md"
+    text = manifest.read_text().replace("blocks: 3", "blocks: 2").replace("block: 3", "block: 2")
+    manifest.write_text(text)
+    reviews = []
+    result = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=color_runner("green", reviews=reviews),
+        repair_attempts=0,
+    )
+    assert result.exit_code() == 0
+    assert any(
+        pair["earlier"]["blueprint_id"] == first.ticket_id
+        and pair["later"]["blueprint_id"] == second.ticket_id
+        for batch in reviews
+        for pair in batch
+    )
+    retired = {event["criterion_id"] for event in published_supersessions(target)}
+    assert len(retired) == 2  # Core blue and earlier ticket blue
+    third = intake_ticket(
+        target,
+        "SERVICE",
+        "Change product color to red\n" + AC.replace("== 1", '== "red"'),
+        env=verified(),
+    )
+    before = len(read_records(target / "refit/criteria.jsonl"))
+    result = build_target(
+        "Demo", target, build_dir=app, runner=color_runner("red"), repair_attempts=0
+    )
+    assert result.exit_code() == 0
+    events = read_records(target / "refit/criteria.jsonl")
+    assert not any(
+        event["criterion_id"] in retired
+        for event in events[before:]
+        if event["kind"] == "execution"
+    )
+    assert len(published_supersessions(target)) == 3
+    assert third.ticket_id in passing_states(target)[0]["applied"]
+
+
+def test_final_unresolved_review_abandons_provisional_retirement(tmp_path):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    before = passing_states(target)[0]
+    green_ticket(target)
+    reviews = []
+
+    def changing_review(prompt, working_directory, **kwargs):
+        verdict = "incompatible" if not reviews else "unresolved"
+        return color_runner("green", verdict=verdict, reviews=reviews)(
+            prompt, working_directory, **kwargs
+        )
+
+    with pytest.raises(SpecificationError, match="Final candidate failed"):
+        build_target("Demo", target, build_dir=app, runner=changing_review, repair_attempts=0)
+    assert len(reviews) == 2
+    assert passing_states(target)[0] == before
+    assert not published_supersessions(target)
+
+
+def test_publication_refuses_concurrent_criterion_history(tmp_path, monkeypatch):
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    before = passing_states(target)[0]
+    green_ticket(target)
+    publish = BuildPublication.publish
+
+    def crash(publication):
+        publication.failpoint = lambda phase: (
+            (_ for _ in ()).throw(Crash()) if phase == "prepared" else None
+        )
+        publish(publication)
+
+    monkeypatch.setattr(BuildPublication, "publish", crash)
+    with pytest.raises(Crash):
+        build_target("Demo", target, build_dir=app, runner=color_runner("green"), repair_attempts=0)
+    ledger = target / "refit/criteria.jsonl"
+    ledger.write_bytes(ledger.read_bytes() + b"\n")
+    with pytest.raises(SpecificationError, match="ledger changed concurrently"):
+        BuildPublication(target, app)
+    assert passing_states(target)[0] == before
+    assert not published_supersessions(target)
+
+
+def test_failed_publication_commit_cannot_expose_retirement(tmp_path, monkeypatch):
+    from drydock import target_git
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    before = passing_states(target)[0]
+    green_ticket(target)
+    commit = target_git.commit_evidence_paths
+
+    def fail_commit(root, paths, message):
+        if message.startswith("Publish verified Refit build baseline"):
+            raise SpecificationError("injected publication commit failure")
+        return commit(root, paths, message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target_git, "commit_evidence_paths", fail_commit)
+        with pytest.raises(SpecificationError, match="injected publication commit failure"):
+            build_target(
+                "Demo", target, build_dir=app, runner=color_runner("green"), repair_attempts=0
+            )
+    assert passing_states(target)[0] == before
+    assert not published_supersessions(target)
+    resumed = BuildPublication(target, app)
+    assert len(published_supersessions(target)) == 1
+    assert resumed.state["retired_criteria"]
