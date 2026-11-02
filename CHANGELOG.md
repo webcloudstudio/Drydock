@@ -19,7 +19,10 @@ command surface and Typed Specification contract are unstable and may change bet
   consumed provider revisions. Interface changes schedule affected consumers; private edits rebuild
   only their owner while unrepresented dependencies remain conservative. Per-copy passing
   publication journals consumed signatures only for executed consumers, preserving failed-state
-  recovery and lagging-copy propagation. DATABASE storage-only changes retain their scoped policy.
+  recovery and lagging-copy propagation. DATABASE callers use the same per-copy publication through
+  existing operation fingerprints; storage-only changes retain their scoped policy. Consumed
+  references validate before model execution, and constructor recovery independently reloads the
+  revision registry before checking publication signatures.
 
 - 2026-11-01: `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`
   rolls explicitly selected READY_TO_BUILD same-Core tickets into a new Core revision in request order. Active

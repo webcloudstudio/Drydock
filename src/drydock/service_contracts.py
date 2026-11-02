@@ -219,11 +219,38 @@ def consumption_snapshot(target, registry, identity, versions):
             "revision": revision,
             "signature": actual.provides.get(use["interface"]) if actual else None,
         })
+    # DATABASE retains its existing operation schema and caller-facing fingerprint owner.
+    from drydock.database_contract import (
+        database_operation_fingerprints,
+        parse_database_interface,
+        parse_database_operation_fingerprints,
+    )
+
+    uses = parse_database_interface(committed_source(target, consumer))
+    if uses:
+        database_id = registry.id_at_path("blueprint/DATABASE.md")
+        if database_id is None or database_id not in versions:
+            raise SpecificationError("Consumed DATABASE has no applied/selected revision")
+        database = revision_at(registry, database_id, versions[database_id])
+        fingerprints = parse_database_operation_fingerprints(
+            database_operation_fingerprints(committed_source(target, database))
+        )
+        for use in uses:
+            if use.identifier not in fingerprints:
+                raise SpecificationError(
+                    f"Consumed database operation is unavailable: {use.identifier}"
+                )
+            result.append({
+                "provider": database_id,
+                "revision": versions[database_id],
+                "interface": use.identifier,
+                "signature": {"database_operation": fingerprints[use.identifier]},
+            })
     return result
 
 
 def consumer_owed(target, registry, identity, versions, snapshots):
-    if identity not in versions:
+    if identity not in versions or registry.latest(identity)["role"] != "core":
         return False  # The existing revision selector already owes the entire new consumer.
     prior = snapshots.get(identity)
     if prior is None:
@@ -234,6 +261,22 @@ def consumer_owed(target, registry, identity, versions, snapshots):
             declared[use["provider"]] = use["revision"]
         prior = consumption_snapshot(target, registry, identity, declared)
     for use in prior:
+        if isinstance(use["signature"], dict) and "database_operation" in use["signature"]:
+            from drydock.database_contract import (
+                changed_operation_contracts,
+                parse_database_contract,
+            )
+
+            text = committed_source(target, registry.latest(use["provider"]))
+            changed = changed_operation_contracts(
+                {use["interface"]: use["signature"]["database_operation"]}, text
+            )
+            pattern = parse_database_contract(text).by_id().get(use["interface"])
+            if use["interface"] in changed and (
+                pattern is None or pattern.compatibility == "rebuild"
+            ):
+                return True
+            continue
         current = parse_service_contracts(
             committed_source(target, registry.latest(use["provider"]))
         )

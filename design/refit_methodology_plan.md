@@ -709,3 +709,17 @@ remains pending focused/wide regressions, native/lifecycle checks, installed-whe
 Shipped `ddk-refit` 1.4.0 is updated; this session's installed `.agents` copy is read-only.
 `drydock init` remains the versioned skill upgrade owner. The generic skill validator rejects the
 repository-required `version` frontmatter field; package sync tests validate that lifecycle instead.
+
+
+- First stage-6 increment committed locally as `27ded13`. The 22-test routing/skill/connected
+  scenario and 71-test routing/skill/Memory File/blocker-query checks pass. Follow-up crash tests
+  exposed Registry initialization order during constructor recovery; the correction and per-copy
+  DATABASE fingerprint consumption are under verification. Earlier interrupted focused/wide/package
+  runs are not completion evidence. Native Python/Go, language bundles, build recovery and three
+  selected finite lifecycle checks: **17 passed**, 115.14 seconds. No UAT/provider invocation.
+
+
+- Corrected consumption/recovery increment: **43 passed**, 132.74 seconds, across
+  `tests/test_refit_routing.py` and `tests/test_refit_build.py`. DATABASE per-copy fingerprints,
+  storage-only exclusions and four consumed-signature publication phases pass. Lint, changed-file
+  formatting and diff checks pass. Final focused and wide regressions remain pending.

@@ -546,6 +546,13 @@ class BuildPublication:
         self.versions = governing_versions(
             self.registry, applied=self.state["applied"], selected=selected
         )
+        from drydock.service_contracts import consumption_snapshot
+
+        # Validate consumed revisions before any model or application execution.
+        self.step_consumption = {
+            identity: consumption_snapshot(self.target, self.registry, identity, self.versions)
+            for identity in self.executed_owners
+        }
         from drydock.refit_conflicts import published_supersessions, retired_criteria
 
         supersessions = published_supersessions(self.target)
@@ -1006,14 +1013,7 @@ class BuildPublication:
                 "staged": str(staged),
                 "backup": str(directory / "before"),
             }
-        from drydock.service_contracts import consumption_snapshot
-
-        consumed = dict(self.state.get("consumed_contracts", {}))
-        for identity in self.executed_owners:
-            if self.registry.latest(identity)["role"] == "core":
-                consumed[identity] = consumption_snapshot(
-                    self.target, self.registry, identity, self.versions
-                )
+        consumed = {**self.state.get("consumed_contracts", {}), **self.step_consumption}
         state = {
             **self.state,
             "consumed_contracts": consumed,
@@ -1117,10 +1117,11 @@ class BuildPublication:
         if "executed_owners" in row["governing"]:
             from drydock.service_contracts import consumption_snapshot
 
+            recovery_registry = Registry.load(self.target)
             expected_consumption = dict(row["prior_state"].get("consumed_contracts", {}))
             for identity in row["governing"]["executed_owners"]:
                 expected_consumption[identity] = consumption_snapshot(
-                    self.target, self.registry, identity, row["governing"]["versions"]
+                    self.target, recovery_registry, identity, row["governing"]["versions"]
                 )
             if row["state"].get("consumed_contracts") != expected_consumption:
                 raise SpecificationError(

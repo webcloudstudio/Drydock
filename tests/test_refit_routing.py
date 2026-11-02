@@ -432,3 +432,87 @@ def test_blocked_route_never_admits_a_refit_owner_or_changes_blockers(tmp_path, 
     assert json.loads(out)["status"] == "matched"
     assert blocker.read_bytes() == before
     assert not git(target, "ls-files", "--", "BLOCKERS.md")
+
+
+def test_database_consumption_uses_existing_fingerprints_per_copy(tmp_path):
+    from test_database_operations import _declaration
+
+    target = make_target(tmp_path)
+    database = target / "blueprint/DATABASE.md"
+    original = _declaration().replace(
+        "| Compatibility | unchanged |", "| Compatibility | rebuild |"
+    )
+    database.write_text(original)
+    consumer = target / "blueprint/SCREEN-HOME.md"
+    consumer.write_text(
+        "# Caller\n## Database Interface\n- `FEATURE-RATE-002` — read: get - supplies: `date`, `currency` - returns: `id`\n\n## Programmatic Acceptance\n"
+        + GOOD_AC
+    )
+    sync(target)
+    registry = Registry.load(target)
+    consumer_id = registry.id_at_path("blueprint/SCREEN-HOME.md")
+    versions = {identity: rows[-1]["revision"] for identity, rows in registry.revisions.items()}
+    snapshots = {consumer_id: consumption_snapshot(target, registry, consumer_id, versions)}
+    assert snapshots[consumer_id][0]["revision"] == 1
+    database.write_text(
+        original.replace("| rate | TEXT NOT NULL | |", "| rate | VARCHAR(40) DEFAULT '0' | |")
+    )
+    sync(target)
+    registry = Registry.load(target)
+    assert not consumer_owed(target, registry, consumer_id, versions, snapshots)
+    database.write_text(original.replace("| rate | TEXT |", "| rate | INTEGER |"))
+    sync(target)
+    registry = Registry.load(target)
+    assert consumer_owed(target, registry, consumer_id, versions, snapshots)
+    current = {identity: rows[-1]["revision"] for identity, rows in registry.revisions.items()}
+    adopted = {consumer_id: consumption_snapshot(target, registry, consumer_id, current)}
+    assert not consumer_owed(target, registry, consumer_id, current, adopted)
+    assert consumer_owed(target, registry, consumer_id, current, snapshots)
+
+
+@pytest.mark.parametrize("phase", ["prepared", "files", "application", "complete"])
+def test_consumed_signature_publication_recovers_once(tmp_path, phase):
+    from test_refit_build import Crash
+
+    from drydock import build_git
+    from drydock.acceptance import run_programmatic_acceptance
+    from drydock.acceptance_status import classify_baseline, observe_empty_baseline
+    from drydock.refit_build import BuildPublication
+
+    target, provider, consumer, use = service_target(tmp_path)
+    app = tmp_path / "app"
+    publication = BuildPublication(target, app)
+    (publication.candidate / "product.py").write_text("def f():\n    return 1\n")
+    build_git.checkpoint(publication.candidate, "passing candidate")
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    empty = observe_empty_baseline(
+        publication.checks, target_dir=target, blueprint_dir=target / "blueprint"
+    )
+    publication.verification({
+        check.check_id: classify_baseline(obs, check, empty=obs)
+        for check, obs in zip(publication.checks, empty, strict=True)
+    })
+    results = run_programmatic_acceptance(
+        publication.checks,
+        build_dir=publication.candidate,
+        target_dir=target,
+        blueprint_dir=target / "blueprint",
+    )
+    assert publication.passes(results, {})
+    publication.failpoint = lambda point: (_ for _ in ()).throw(Crash()) if point == phase else None
+    with pytest.raises(Crash):
+        publication.publish()
+    publication.close()
+    recovered = BuildPublication(target, app)
+    registry = Registry.load(target)
+    consumer_id = registry.id_at_path("blueprint/SCREEN-HOME.md")
+    assert recovered.state["consumed_contracts"][consumer_id][0]["signature"] == SIGNATURE
+    assert (
+        recovered.state["consumed_contracts"] == recovered.state["last_step"]["consumed_contracts"]
+    )
+    assert not recovered.journal_path.exists()
+    state = recovered.state
+    recovered.close()
+    second = BuildPublication(target, app)
+    assert second.state == state
+    second.close()

@@ -26,6 +26,16 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-02` · Stage-6 follow-up extends `consumed_contracts` to DATABASE operations using
+existing caller-facing fingerprints and `changed_operation_contracts`; no second database schema
+is introduced. Passing consumer execution records its exact provider Core revision. Continuing
+lagging copies retain owed rebuilding operations after another copy closes the shared Manifest;
+length/default/nullability changes remain non-impacting for callers. Provider compatibility policy
+remains authoritative. Consumed provider references validate before model execution. Publication
+recovery loads its Registry before recomputing consumed snapshots, including during constructor
+recovery; four-phase crash tests permanently cover the initialization boundary. Consumption is
+owned by Cores, so historical integrated ticket rows cannot reopen independently through it.
+
 `2026-11-02` · Stage 6 of the approved methodology plan adds read-only ownership routing
 through `refit_routing`: committed Core IDs/paths and exact declared provider interfaces resolve
 ownership; description/measurement matches remain candidates. Missing impact never proves

@@ -48,5 +48,6 @@ previous snapshots; a lagging copy still owes changed interfaces after another c
 Integration preserves consumed references and does not publish consumption or applied state.
 
 `DATABASE.md` continues using its existing `## Access Patterns` / `## Database Interface`
-contract and `changed_operation_contracts`. Storage length, defaults, indexes and SQL alone do
-not change caller contracts. Service JSON is not a second database contract or a migration engine.
+contract and `changed_operation_contracts`. Passing consumer snapshots record the exact DATABASE revision and existing operation fingerprint;
+lagging copies compare through `changed_operation_contracts` and preserve its compatibility policy.
+Storage length, defaults, indexes and SQL alone do not change caller contracts. Service JSON is not a second database contract or a migration engine.
