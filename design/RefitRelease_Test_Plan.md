@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Updated | 2026-11-02 |
-| Status | Planned; fixtures and live campaigns are not implemented or executed |
+| Status | Planned; fixtures and live campaigns are not implemented or executed. Reviewed against the runner and the Refit patent application |
 | Candidate | `refit` branch; record the exact commit for each campaign |
 | Implementation basis | [Completed methodology plan](refit_methodology_plan_done.md) |
-| Contract basis | [Refit memory](commands/refit.md), [Build memory](commands/build.md), [consumed contracts](../docs/refit_contracts.md) |
+| Contract basis | [Refit memory](commands/refit.md), [Build memory](commands/build.md), [consumed contracts](../docs/refit_contracts.md), `../patents/patent_refit.md` claims 1-10 |
 | Deliverable | Reproducible staged product tests plus independent Refit state/recovery evidence |
 | Execution owner | Ed runs live campaigns; assistants prepare authorized fixtures and diagnose evidence |
 
@@ -28,6 +28,36 @@ changes no UAT commands, runners, scripts or diagnostic skills, and makes no pro
 Existing `uat/` material was inspected read-only for fixture selection; run histories were not
 used to infer that a baseline already passes. Published evidence and the master specification
 remain unchanged. Live runs use subscription-authenticated CLI providers, not API credits.
+
+### 1.1 Relationship to `drydock uat`
+
+The sequential campaign cannot execute as one `drydock uat` run today:
+
+- The only Refit lane is `updates`: replace a source file, `import --update`, `refit`, build
+  (`uat.py:1587-1593`). It cannot issue a direct Core edit, `refit add`, `refit integrate`,
+  `build --build-dir` or a phase oracle. Source edits do not reach Blueprints; that is a replan.
+- Every run checkpoint deletes each `.git` below `runs/` (`cli.py:714`, `uat_git.py:84`). That
+  removes Target history and the Git-local per-copy identity, so a finished run cannot seed a phase.
+- Only `score` and `acceptance.full` feed the verdict. Delta probes and Refit state have no path
+  into `result.json`.
+
+Therefore use two lanes and never label one as the other:
+
+| Lane | Command | Proves | Result label |
+|---|---|---|---|
+| Qualification | `drydock uat --uat-root <campaign>/uat-root <Kit>` | The prepared kit is buildable and its unchanged exam passes under the real runner | UAT receipt |
+| Campaign | Section 12 commands from a separately built baseline | Refit behavior across phases | Refit campaign result |
+
+Each `*_RefitTest` kit must be a valid kit: `uat.json` with `target`, nonempty `sources`,
+required `acceptance.full`, frozen `sea_trials`, `technology_stack`, `compass`, `metadata`,
+`expect.verdict` PASSED and `updates: []`. Source basenames must not collide after flattening.
+`deltas/`, `oracles/` and `phases.json` are not sources: the planner must never see later phases.
+
+Stage the kit under the campaign before running: the runner makes each kit its own Git repository
+and commits it (`uat_git.py`), which must not nest inside this source tree. A failed
+qualification or a `not clean` `/ddk-uat` diagnosis blocks the campaign. Ed runs this lane.
+
+A true end-to-end `drydock uat` receipt requires the runner extension in section 14, which Ed owns.
 
 ## 2. Project selection
 
@@ -100,17 +130,21 @@ holds probe stores and owner-managed snapshots, not a shared mutable canonical d
 grader runs receive their own scratch stores; populated-store preservation probes never call a
 destructive initializer or share the grader's resettable database.
 
-Do not extend the existing UAT runner to execute these phases. Initially use an operator
-runbook and independent probes around existing commands. A later private campaign driver may
-automate the same operations, but its interface is not an implemented Drydock command.
+Do not change the UAT runner under this plan. Initially use an operator runbook and independent
+probes around existing commands. Keep `phases.json` declarative, so the same file can drive either
+a private campaign driver or the section 14 extension without rewriting a case.
 
 ## 4. Fixture preparation and baseline gate
 
 1. Freeze candidate commit, prompt/resource hashes, provider/model, language, fixture hashes,
    environment, build/repair budgets and the planned phase sequence before execution.
-2. Copy only declared baseline inputs. Build a fresh private Target through the existing
-   init/import/analyze/plan/verify/build workflow. Do not assume `LATEST_RUN` names a suitable
-   build. Reusing an operator-selected known build is a separate bootstrap experiment.
+2. Copy only declared baseline inputs and pass the section 1.1 qualification run. Then build a
+   fresh private Target in the runner's order, with `DRYDOCK_UAT=1` and the frozen
+   `DRYDOCK_MODEL`, `LLM_PROVIDER` and `DRYDOCK_MODEL_CONFIG`: init; seed the kit's metadata, stack,
+   Sea Trials, Compass and acceptance contract; import; analyze; plan; `plan verify` with at most
+   one `plan repair`; build until no work remains. The qualification tree is not this baseline.
+   Do not assume `LATEST_RUN` names a suitable build. Reusing an operator-selected known build is
+   a separate bootstrap experiment.
 3. For FxRates, include a small diagnostic page in the authored baseline requirements:
    `GET /refit-status`, with default and `view=compact` forms, HTML response and fixed text
    `Refit status`. The baseline imposes no background color requirement. This is a laboratory
@@ -192,6 +226,7 @@ unchanged original files. All expected arithmetic uses exact decimals.
 | F06 | Integrate explicitly selected READY tickets into their respective Cores; refit/build again | Same active 17/17 and original 35/35 | Identities/results/radii retained, tickets LOGICAL_DELETE; current A has no replay |
 | F07 | Advance lagging B using the same Target, then initialize/catch up clone C | Each copy reaches current output; same active exams | B/C independently owe work; A unchanged; retired colors never reactivate after adoption |
 | F08 | Add a new validator ticket for opt-in `--quiet`; refit/build twice | Original 35/35; active 17 plus Q1–Q5, 22/22 | New ticket/story; no edit of an integrated request; second run has no replay |
+| F09 | Integrate the quiet ticket; refit/build | Same active 22/22 and original 35/35 | Second lineage generation. Walking prior versions lists every ticket integrated in any version; integrated ticket files remain for audit |
 
 `H6`, `V7`, `shell2` and color suffixes in the table are counts, not rewritten check IDs.
 Freeze the following probe inventory before F00; derived counts are then exact:
@@ -207,8 +242,10 @@ Freeze the following probe inventory before F00; derived counts are then exact:
 - **Shell1–Shell2:** normal and compact route return 200 HTML with fixed diagnostic text.
   **Y1–Y2 / B1–B2 / G1–G2:** those same views have the current requested root background
   (`#ffff00`, `#0000ff`, `#008000`). Parse the actual served HTML and applicable style; reject
-  inert comments or unused CSS. Use a browser computed-style check if the implementation uses
-  external styles or scripts. Prefer explicit server-rendered inline background in this fixture.
+  inert comments or unused CSS. Require server-rendered inline background inside the handler,
+  frozen in the Core and each color ticket. Conflict overlap counts only changed Python symbols or
+  changed file-write targets (`refit_conflicts.py:132-138`), so a color moved to a template, CSS
+  file or an unexecuted constant makes F04 unresolved for a fixture reason.
 - **Q1–Q5:** `validate --quiet` succeeds with no stdout on a valid file; a rejected file still
   exits 3 with no stdout; unreadable input still exits 1; the original nonquiet invocation keeps
   its exact count output; quiet validation preserves populated schema/rows. Freeze option order
@@ -218,7 +255,8 @@ One governing palette criterion tests both views through the real application ha
 FastAPI TestClient in the instrumented Python process. It must execute product logic, not compare
 a fixture constant or inspect CSS text alone. Independent product probes also start the real
 HTTP server. Confirm measured changed-handler overlap before claiming supersession; HTTP wrapper
-coverage alone is insufficient. Do not require one exact model rationale or number of attempts.
+coverage alone is insufficient. F03-F05 must not change dependencies: a changed execution
+environment makes the pair ineligible. Do not require one exact model rationale or number of attempts.
 
 F04/F05 are successful conflict resolution tests, not mandatory user-interaction stops. Valid
 configured model review can resolve them automatically. Unresolved review must fail the candidate
@@ -232,22 +270,25 @@ sequence. Use new workspace/store namespaces for each destructive or contradicto
 
 | Case | Stimulus | Required result |
 |---|---|---|
-| C01 | Queue yellow, blue and green before one build | Intake retires nothing. A previously unexecuted intermediate color cannot be retired on chronology alone. Publish green only if qualifying evidence exists; otherwise bounded unresolved failure preserves the baseline. Do not count this as a green supersession pass. |
-| C02 | Starting with passed yellow, queue blue and green together | Request order is durable. No unproved blue prior pass is fabricated. Examine actual step grouping and ledger; a pass requires every retirement to meet its evidence gates. |
+| C01 | Queue yellow, blue and green before one build | Intake retires nothing. Same-Core tickets chain into separate blocks and each non-final block publishes (`build_run.py:4790-4798`), so yellow and blue each execute and pass first. Expected: one build run retires yellow, then blue, with evidence at each published baseline. Green with no blue/yellow publication is a defect. |
+| C02 | Starting with passed yellow, queue blue and green together | Same chain: yellow then blue retire in order, with blue's prior pass actually recorded. No retirement appears at intake. |
+| C02a | Claim 5: two later-ordered tickets share one step | `refit` never groups successive same-Core tickets, so this is a private deterministic case only, extending `test_same_step_ticket_order_and_permanent_retirement`. Live Manifest edits are forbidden. The earlier ticket's prior pass comes from existing-behavior evidence. |
 | C03 | Same timestamp, separate tickets | Durable per-Core ordinals retain order across retry/restart; no dependency created merely by shared request identity. |
 | C04 | Later blue criterion also fails | Yellow cannot be retired in favor of failing blue; passing/applied state unchanged. |
 | C05 | Green succeeds but conversion arithmetic regresses | Review cannot hide unrelated failure; no passing publication or new effective retirement. |
-| C06 | Old criterion has never passed, changed fixture/environment, or missing measured overlap | Ineligible pair never reaches incompatibility review; no retirement. Missing coverage is unknown. |
+| C06 | Old criterion has never passed, passed only at a commit other than the current baseline, changed fixture/environment, or missing measured overlap | Ineligible pair never reaches incompatibility review; no retirement. Missing coverage is unknown. |
 | C07 | Valid overlap but compatible requirements: color plus fixed heading | Preserve both. Overlap alone does not imply incompatibility. |
 | C08 | Malformed/invented/duplicate-pair or unresolved review reply | Reject through bounded review recovery; preserve baseline and failure evidence. Use injected replies in private tests, not unpredictable live output. |
 | C09 | Integrate, then revise/replace the green requirement | Yellow/blue remain retired in the adopting lineage; new authored change is a new ticket, not a reused request. |
 | C10 | Prose-only, malformed, UNFIXABLE, skipped or zero-result acceptance | PROPOSED or failed/incomplete as applicable; no false story readiness or passing baseline. Unchanged terminal revision never re-enters repair. |
 | C11 | Change Intent, proof, fixture bytes or declared prerequisites | Semantic revision invalidates prior verification; preserve old evidence; verify the new revision before scheduling. |
 | C12 | Early PROPOSED ticket becomes usable after later sibling is READY/built | Record actual scheduling vs durable request order. Verify the late ticket cannot erase the later adopted requirement. Expose the known late-readiness ordering caveat rather than treating admission order as request chronology. |
+| C13 | Claim 1 file-write branch: earlier and later criteria write incompatible content to one versioned application path changed by the step | Retirement with `<file-write>` present in recorded overlap. A symbol-only overlap does not close this case. Prove privately first, then live on an FxRates branch |
+| C14 | New criterion already passes on existing software; a second fails on it | `is_existing_behavior` true and false respectively. Verification state is unchanged by the flag. A criterion from an earlier build is not pretested again |
+| C15 | Selected ticket's step runs while a later READY ticket stays unselected | Later ticket's criteria are excluded from governing results; retired criteria are excluded too |
 
-For C01/C02 freeze the allowed outcome against the chosen Manifest grouping before running:
-either verified prerequisite passes are actually recorded, or the expected result is unresolved
-failure. Do not decide after seeing output that either result counts as equivalent success.
+Before running C01/C02, read the chosen Manifest and confirm separate blocks. If grouping differs,
+the fixture is invalid. Do not decide after seeing output that another result is equivalent.
 
 ## 8. Database and report evolution: LayersTesting
 
@@ -369,6 +410,21 @@ Map E09/E10/E13 to the existing failpoint/private-repository tests in
 For live interruption record the actual boundary reached; an arbitrary kill does not prove all
 journal phases. Record the recovery command, state before/after, and a second idempotent retry.
 
+### Measurement and attribution (claim 3, 7, 9)
+
+Python only, read from Build Lineage and `refit/traces/`. Compare recorded relationships with the
+actual `git diff` between baseline and step commit.
+
+| Case | Stimulus | Required result |
+|---|---|---|
+| M01 | One-Blueprint step | Relationships are KNOWN and cover created and updated Program Elements |
+| M02 | Multi-Blueprint step | Relationships are POSSIBLE. None is promoted to KNOWN by a model |
+| M03 | Step deletes a function and a file | Deleted relationship recorded. Prior passing trace stays usable for deleted code |
+| M04 | Each criterion runs in one step | One measurement envelope per criterion. No criterion inherits another's radius |
+| M05 | Criterion writes a file and calls a stubbed external API | Radius records file and network interactions. Missing native coverage stays unknown |
+| M06 | Core with two attached tickets, then integration | Rollup is the union before integration, and unchanged after it for active criteria. Retired criteria leave the rollup |
+| M07 | `refit route` by measured element, then by description | Measured match is POSSIBLE and description match HINT: both `ambiguous`, exit 1, never `matched` |
+
 ## 12. Operator sequence and evidence
 
 After preparation, the ordinary phase skeleton uses existing commands. Variables below refer
@@ -377,6 +433,8 @@ only to absolute campaign-local paths and Core/ticket identities from `bindings.
 ```bash
 export DRYDOCK_WORKSPACE="$campaign_workspace"
 export DRYDOCK_BUILD_DIRECTORY="$campaign_applications"
+export DRYDOCK_UAT=1 DRYDOCK_MODEL="$frozen_model" LLM_PROVIDER="$frozen_provider"
+export DRYDOCK_MODEL_CONFIG="$campaign_model_config"
 drydock refit route "$target" "$ownership_query"
 drydock refit add "$target" "$core" "$ticket_file" --request-id "$request_id"
 drydock refit "$target"
@@ -413,10 +471,10 @@ not combine silently. Archive the lab evidence separately from original UAT benc
 1. **Prepare:** implement fixture manifests, deltas, independent product/state probes and frozen
    expected answers. Review all copy/path/store boundaries. Run existing focused deterministic
    tests and new private oracle checks without a provider. Gate: fixtures are executable.
-2. **Baseline:** prove F00, ledger Python/SQLite and CsvStat originals before applying changes.
-3. **Sequential happy path:** execute F01–F08 with passing checkpoints and live conflict review.
+2. **Baseline:** Ed passes section 1.1 qualification for each kit, then proves F00, ledger Python/SQLite and CsvStat originals before applying changes.
+3. **Sequential happy path:** execute F01–F09 with passing checkpoints and live conflict review.
 4. **Database/contracts:** execute D01–D08, P01–P08 and the Go/SQLite parity slice.
-5. **Adversarial:** execute C01–C12 and E01–E13 using their assigned deterministic/live lanes.
+5. **Adversarial:** execute C01–C15, M01–M07 and E01–E13 using their assigned deterministic/live lanes.
    No release-critical contract is covered only by a model judgment or status label.
 6. **Breadth:** execute CsvStat sequence and secondary Quakes/DrydockStats/DupFind lanes.
 7. **Repeatability/package:** repeat the main successful sequence from a fresh campaign with
@@ -425,7 +483,8 @@ not combine silently. Archive the lab evidence separately from original UAT benc
 8. **Close:** classify defects, preserve minimal reproductions, fix owners with tests, and rerun
    affected cases plus regressions. Publish a case-by-case release assessment in the lab.
 
-Release requires all required active product exams and Refit invariants to pass, demonstrated
+Release requires a passing qualification receipt for each required kit, all required active
+product exams and Refit invariants to pass, demonstrated
 yellow→blue→green retirement with no resurrection, current-copy no-replay and lagging catch-up,
 truthful schema-change refusal, populated-store preservation, bounded recovery, Python/Go
 workflow preservation and explicit native/service measurement limits. Required unavailable
@@ -437,21 +496,48 @@ The earlier deleted-Core retirement, late-readiness ordering and long-held lock 
 open until E06/C12/E07 establish behavior and Ed accepts their limits or a tested correction lands.
 Do not reinterpret those open actions as passes because the methodology implementation is done.
 
-## 14. Preparation backlog and handoff
+## 14. Patent coverage and runner decision
+
+| Claim | Limitation | Cases | Status |
+|---|---|---|---|
+| 1 | Tracing, prior-pass/current-fail, overlap, incompatibility, retirement, exclusion | F03-F05, C04-C08, C15 | Covered |
+| 1 | File-write target branch | C13 | Covered after this review |
+| 2 | Direct edit plus tickets, deterministic chronological append, LOGICAL_DELETE, carry-forward, lineage walk | F01, F06, F09, E03, E13 | Covered; assert byte-identical append on a repeat |
+| 3 | Created/updated/deleted, per-criterion trace, KNOWN/POSSIBLE, union rollup | M01-M06 | Covered after this review |
+| 4 | Language model decides from code, description, order and results | F04, C08 | Covered; check the persisted prompt holds all four |
+| 5 | Later order within a shared step | C02a, C03 | Private only |
+| 6 | Language-model summary of a new Core version | None | No implementation found. Not testable; do not claim |
+| 7 | New version takes relationships and radii | F06, M06 | Covered |
+| 8 | Per-copy selection of unbuilt versions | F07, D07, P06 | Covered |
+| 9 | Routing with radii and catalog | P01-P02, M07 | Covered |
+| 10 | Confidence refined over time | None | No implementation found. Not testable; do not claim |
+
+Plan-level patent support also needs §3 existing-behavior (C14) and §2.3 request splitting (P08).
+Results are engineering evidence, not a legal claim-coverage opinion.
+
+**Runner decision (Ed owns).** A full `drydock uat` receipt needs: a `refit_phases` entry in
+`uat.json` naming `phases.json`; phase operations run in the existing `refit` stage; phase oracle
+results entering `acceptance_status`; and the checkpoint deferred until phases finish. Without
+it, section 1.1 stands: UAT receipts cover baselines only.
+
+## 15. Preparation backlog and handoff
 
 - [ ] Create the isolated laboratory layout and ignore only runtime outputs.
-- [ ] Freeze source provenance and exact baseline exams for the six selected projects.
+- [ ] Freeze source provenance and exact baseline exams for the six selected projects, as valid
+  kits that pass `discover_fixtures` validation in a private test.
+- [ ] Ed runs section 1.1 qualification and decides the section 14 runner extension.
 - [ ] Implement FxRates diagnostic baseline, bindings, H/V/palette probes, staged tickets and
   Core-edit patch, plus F08 quiet-validator ticket and Q1–Q5.
 - [ ] Implement ledger cost-centre fixtures/probes and classify supported D03 recovery before run.
 - [ ] Implement represented service consumers, propagation probes and per-copy checkpoints.
 - [ ] Freeze concrete CsvStat deltas and secondary-lane exact output oracles.
 - [ ] Map conflict/recovery cases to private deterministic tests and live operator checkpoints;
-  freeze C01/C02 outcomes for the chosen grouping.
+  confirm C01/C02 grouping. Implement C02a, C13-C15 and M01-M07 probes.
 - [ ] Execute Ed-owned campaigns, including repeatability and installed-package checks.
 - [ ] Record PostgreSQL service outcomes or an explicit unverified capability restriction.
 - [ ] Produce the release decision with unresolved defects, evidence and accepted limitations.
 
 No campaign is recorded as executed by this plan. The next implementation slice is fixture
-preparation for F00–F02 and their independent oracle, followed by the first operator baseline run;
+preparation for F00–F02 and their independent oracle, followed by qualification and the first
+operator baseline run;
 do not start by implementing a general runner or preparing all six full builds at once.

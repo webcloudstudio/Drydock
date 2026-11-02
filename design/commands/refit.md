@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V6 |
+| Version | 2026-11-02 V7 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -25,6 +25,13 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Test plan review against `uat.py`, `uat_git.py` and the Refit patent application: the
+campaign cannot be one `drydock uat` run. `updates` is source-only, and each checkpoint deletes
+`.git` below `runs/`, which removes Target history and per-copy identity. The plan now separates a
+real UAT qualification lane from the Refit campaign, corrects C01/C02 (chained blocks publish per
+block), and adds F09, C02a, C13-C15, M01-M07 and a claim map. No search found implementation of
+claims 6 (model summary) or 10 (confidence refinement). No tooling changed.
 
 `2026-11-02` · [The release test plan](../RefitRelease_Test_Plan.md) defines an isolated
 `refit_tests/` laboratory, staged FxRates direct-edit/ticket/color changes, ledger schema/report
@@ -377,6 +384,8 @@ the authoritative external source" is withdrawn.
 
 ## Questions
 
+- `2026-11-02` · Add `refit_phases` to `drydock uat` so the campaign yields a full receipt? See
+  [the plan](../RefitRelease_Test_Plan.md) section 14. Ed owns UAT tooling. Closes on his decision.
 - Deferred: two branches or developers each allocate the same `<Blueprint>_refit_<NNN>`.
   Git reports an add/add conflict; renumbering changes the parent and the story id. Who renumbers
   (a deterministic refit pass, or the developer) is undecided.
