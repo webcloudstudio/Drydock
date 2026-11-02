@@ -231,7 +231,7 @@ def test_preflight_refuses_core_edit_with_attached_ticket(target):
     intake_ticket(target, "SCREEN-HOME", TEXT, env=verified())
     path = target / "blueprint/SCREEN-HOME.md"
     path.write_bytes(path.read_bytes() + b"\nEdit.\n")
-    with pytest.raises(SpecificationError, match="integration is not available"):
+    with pytest.raises(SpecificationError, match="integration requires explicit selection"):
         version_preflight(target)
 
 
@@ -276,7 +276,7 @@ def test_cli_runs_preflight_before_any_model(tmp_path, monkeypatch, command):
     monkeypatch.setattr("drydock.build_run.build_target", no_model)
     rc, out, err = run_cli(command, "Demo")
     assert rc == 1
-    assert "integration is not available" in out + err
+    assert "integration requires explicit selection" in out + err
 
 
 # ── End-to-end scenario; later stages extend it. ─────────────────────────────

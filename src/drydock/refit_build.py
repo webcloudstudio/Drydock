@@ -360,6 +360,9 @@ class BuildPublication:
         from drydock.manifest_edit import batch_set_block_fields
 
         plan = parse_build_plan(self.target / "MANIFEST.md")
+        from drydock.refit_governing import equivalent_versions
+
+        satisfied = equivalent_versions(self.registry, self.state["applied"])
         updates = {}
         for block in plan.blocks:
             if block.block_type not in {"story", "spike"}:
@@ -369,9 +372,7 @@ class BuildPublication:
                 names = (names,)
             identities = [self.registry.id_at_path("blueprint/" + name) for name in names]
             owed = any(
-                identity
-                and self.state["applied"].get(identity)
-                != self.registry.latest(identity)["revision"]
+                identity and satisfied.get(identity) != self.registry.latest(identity)["revision"]
                 for identity in identities
             )
             if owed and block.state.startswith("closed/"):

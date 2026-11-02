@@ -69,6 +69,15 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
         "source_commit",
         "criteria",
     ),
+    "integrated": (
+        "blueprint_id",
+        "core_id",
+        "core_revision",
+        "revision",
+        "recorded_at",
+        "reason",
+        "source_commit",
+    ),
     "relocated": ("blueprint_id", "source_path", "source_commit"),
     "readiness": ("blueprint_id", "revision", "state", "reason"),
 }

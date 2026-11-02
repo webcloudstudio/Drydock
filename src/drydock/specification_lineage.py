@@ -108,6 +108,7 @@ class Registry:
     paths: dict[str, str] = field(default_factory=dict)
     readiness: dict[str, dict[str, Any]] = field(default_factory=dict)
     requests: list[dict[str, Any]] = field(default_factory=list)
+    integrated: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, target_dir: Path) -> Registry:
@@ -118,12 +119,51 @@ class Registry:
             if record["event"] == "revision":
                 registry.revisions.setdefault(blueprint_id, []).append(record)
                 registry.paths[blueprint_id] = record["source_path"]
+            elif record["event"] == "integrated":
+                registry.integrated[blueprint_id] = record
             elif record["event"] == "relocated":
                 registry.paths[blueprint_id] = record["source_path"]
             elif record["event"] == "readiness":
                 registry.readiness[blueprint_id] = record
         registry.requests = read_records(directory / REQUESTS_FILE)
+        registry.validate_integrations()
         return registry
+
+    def validate_integrations(self) -> None:
+        """Integration references must resolve to exact same-Core historical revisions."""
+
+        def version(identity, revision):
+            matches = [
+                row for row in self.revisions.get(identity, ()) if row["revision"] == revision
+            ]
+            if len(matches) != 1:
+                raise SpecificationError(f"Invalid integration reference: {identity}@{revision}")
+            return matches[0]
+
+        for identity, history in self.revisions.items():
+            for row in history:
+                if "pure_integration" in row and type(row["pure_integration"]) is not bool:
+                    raise SpecificationError("Invalid pure_integration flag")
+                if row.get("pure_integration"):
+                    base = row.get("integration_base")
+                    if type(base) is not int or not 0 < base < row["revision"]:
+                        raise SpecificationError("Invalid integration base revision")
+                    version(identity, base)
+                parents = row.get("integration_parents", {})
+                if not isinstance(parents, dict):
+                    raise SpecificationError("Invalid integration parents")
+                for ticket, revision in parents.items():
+                    parent = version(ticket, revision)
+                    if (
+                        row["role"] != ROLE_CORE
+                        or parent["role"] != ROLE_TICKET
+                        or parent["core_id"] != identity
+                    ):
+                        raise SpecificationError("Integration parent belongs to another Core")
+        for ticket, event in self.integrated.items():
+            parent = version(event["core_id"], event["core_revision"])
+            if parent.get("integration_parents", {}).get(ticket) != event["revision"]:
+                raise SpecificationError("Logical deletion lacks its exact integration parent")
 
     def latest(self, blueprint_id: str) -> dict[str, Any] | None:
         history = self.revisions.get(blueprint_id)
@@ -148,7 +188,9 @@ class Registry:
         return [
             request
             for request in self.requests
-            if request["core_id"] == core_id and request["source_kind"] not in DERIVED_SOURCE_KINDS
+            if request["core_id"] == core_id
+            and request["ticket_id"] not in self.integrated
+            and request["source_kind"] not in DERIVED_SOURCE_KINDS
         ]
 
 
@@ -260,8 +302,8 @@ def discover_sources(target_dir: Path, registry: Registry) -> tuple[list[SourceF
 def attached_refusal(core_name: str) -> str:
     return (
         f"{core_name} was edited directly and has active attached tickets. Selected-ticket "
-        "integration is not available yet, so this edit was not recorded or scheduled. Restore "
-        f"{core_name} and express the change with: drydock refit add <Target> {core_name} <File>"
+        "integration requires explicit selection. Run: "
+        f"drydock refit integrate <Target> {core_name} --ticket <ID> [--ticket <ID> ...]"
     )
 
 
@@ -369,6 +411,12 @@ def sync_registry(target_dir: Path, env: RefitEnv) -> SyncResult:
             core_id = core_ids[source.core_name]
         latest = registry.latest(blueprint_id)
         digest = authored_sha256(data)
+        if blueprint_id in registry.integrated:
+            if latest["source_sha256"] != digest:
+                raise SpecificationError(
+                    f"Integrated ticket {blueprint_id} is immutable; create a new ticket"
+                )
+            continue
         changed = latest is None or latest["source_sha256"] != digest
         if (
             changed
@@ -404,19 +452,31 @@ def sync_registry(target_dir: Path, env: RefitEnv) -> SyncResult:
         if not changed:
             continue
         revision = (latest["revision"] + 1) if latest else 1
-        event(
-            _spec_event,
-            **revision_fields(
-                blueprint_id=blueprint_id,
-                core_id=core_id,
-                role=source.role,
-                revision=revision,
-                parent_revision=latest["revision"] if latest else None,
-                rel_path=source.rel_path,
-                data=stamped,
-                request_id=request_id,
-            ),
+        fields = revision_fields(
+            blueprint_id=blueprint_id,
+            core_id=core_id,
+            role=source.role,
+            revision=revision,
+            parent_revision=latest["revision"] if latest else None,
+            rel_path=source.rel_path,
+            data=stamped,
+            request_id=request_id,
         )
+        if latest:
+            previous = {item["local_id"]: item for item in latest["criteria"]}
+            for item in fields["criteria"]:
+                if item["local_id"] in previous:
+                    item.update({
+                        key: value
+                        for key, value in previous[item["local_id"]].items()
+                        if key not in {"local_id", "revision_sha256"}
+                    })
+            for key in ("integration_parents", "integration_base", "retired_criteria"):
+                if key in latest:
+                    fields[key] = latest[key]
+            # An authored edit is never equivalent to the preceding integration.
+            fields["pure_integration"] = False
+        event(_spec_event, **fields)
         if latest is None:
             result.created.append(source.rel_path)
         else:
@@ -481,6 +541,7 @@ def write_catalog(target_dir: Path) -> None:
             "revision": latest["revision"],
             "source_sha256": latest["source_sha256"],
             "readiness": registry.readiness.get(blueprint_id, {}).get("state", ""),
+            "lifecycle": "LOGICAL_DELETE" if blueprint_id in registry.integrated else "Active",
         }
     write_json_atomic(
         refit_dir(target_dir) / CATALOG_FILE,
@@ -498,6 +559,7 @@ def pending_unready_stories(target_dir: Path) -> list[str]:
         Path(registry.paths[request["ticket_id"]]).name
         for request in registry.requests
         if request["source_kind"] not in DERIVED_SOURCE_KINDS
+        and request["ticket_id"] not in registry.integrated
         and registry.readiness.get(request["ticket_id"], {}).get("state") != READY_TO_BUILD
     }
     graph = DrydockManifest.load(manifest, compatibility=True)

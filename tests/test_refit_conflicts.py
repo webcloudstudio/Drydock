@@ -22,7 +22,8 @@ def inputs():
     )
     later = replace(earlier, criterion_id="green", blueprint_id="ticket", revision_sha256="b" * 64)
     registry = SimpleNamespace(
-        request_for_ticket=lambda identity: {"ordinal": 1} if identity == "ticket" else None
+        revisions={},
+        request_for_ticket=lambda identity: {"ordinal": 1} if identity == "ticket" else None,
     )
     events, traces = [], []
     for identity, revision, commit, outcome, run in (

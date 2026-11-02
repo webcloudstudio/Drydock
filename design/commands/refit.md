@@ -5,7 +5,7 @@
 | Version | 2026-10-31 V2 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py` |
+| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py` |
 | Prompts | `refit_conflict_review.md`, `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
@@ -25,6 +25,30 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-01` · Stage 5 adds `drydock refit integrate <Target> <Core> --ticket <ID>`
+(repeat `--ticket` for explicit selection). `refit_integration` owns deterministic chronological
+append and active-criterion transfer through `refit_transaction`; the Registry owns exact
+integration parents and LOGICAL_DELETE lifecycle events. Criterion UUIDs, original revisions,
+request order, dependency references, results and measured radii survive. Local criterion labels
+are namespaced on transfer; future semantic edits preserve the transferred identity. Delimited
+acceptance is required for integration; legacy fenced acceptance is refused with a conversion
+instruction. Unknown, duplicate, mixed-Core or partially deleted selections fail without roll-in.
+An exact completed selection retries without another revision. Selection needs no dependency closure.
+
+Integration accepts unbuilt tickets and never writes per-copy passing/applied state. The governing
+selector expands exact integration parents and loads transferred criteria from committed Core
+blobs; historical ticket proofs remain available to pinned builds. Build projects pure integration
+equivalence into owed work without publishing a fabricated pass. A combined direct edit records
+its own committed revision before integration; it remains owed by older builds. Effective permanent
+retirements transfer into the Core and never reactivate after replacement changes. Refit skips
+logically deleted tickets; subsequent requests create new IDs/stories. Existing source journals
+recover source/evidence interruptions once and refuse competing source changes. Integration drops
+only the Core's stale Manifest source provenance; execution dependencies remain untouched.
+CLI exit 0 means integrated/unchanged, 1 means validation/recovery failure and 2 means malformed
+usage; output names Core/revision, selected IDs, lifecycle and unchanged applied state. Integration
+uses no model. The master specification remains unchanged; the approved methodology plan governs
+this addition. Temporary-Target completion tests are in `tests/test_refit_integration.py`.
 
 `2026-11-01` · Stage 4 conflict review runs inside the existing Build attempt and repair budget.
 `refit_conflicts` filters exact prior-pass/current-fail revisions, matching execution/fixture

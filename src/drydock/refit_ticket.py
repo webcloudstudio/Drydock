@@ -399,7 +399,7 @@ def refresh_readiness(
     reasons: dict[str, str] = {}
     for request in registry.requests:
         ticket_id = request["ticket_id"]
-        if request["source_kind"] in DERIVED_SOURCE_KINDS:
+        if ticket_id in registry.integrated or request["source_kind"] in DERIVED_SOURCE_KINDS:
             continue
         current = registry.readiness.get(ticket_id, {})
         path = target_dir / registry.paths[ticket_id]

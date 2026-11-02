@@ -12,7 +12,16 @@ from drydock.prompts import load_prompt
 
 def _order(registry, item):
     request = registry.request_for_ticket(item.blueprint_id)
-    return request["ordinal"] if request else 0
+    if request:
+        return request["ordinal"]
+    for row in registry.revisions.get(item.blueprint_id, ()):
+        if row["revision"] != item.specification_revision:
+            continue
+        for reference in row["criteria"]:
+            if reference["criterion_id"] == item.criterion_id:
+                origin = registry.request_for_ticket(reference.get("origin_blueprint_id", ""))
+                return origin["ordinal"] if origin else 0
+    return 0
 
 
 def _radius(trace):

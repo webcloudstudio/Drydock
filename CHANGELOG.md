@@ -10,6 +10,15 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-01: `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`
+  rolls explicitly selected same-Core tickets into a new Core revision in request order. Active
+  criterion identities, original revisions/results, measured radii and dependency references
+  survive logical deletion. Exact lineage closure avoids replay for satisfied builds while
+  lagging copies and unbuilt tickets retain owed work. Combined direct edits receive separate
+  revisions and cannot disappear through equivalence. Integration preserves permanent retirement,
+  leaves passing/applied state unchanged, uses no model and recovers through the source journal.
+  Delimited acceptance is required; legacy fenced criteria receive a conversion instruction.
+
 - 2026-11-01: `drydock build` resolves intentional Refit requirement conflicts through exact
   prior-pass/current-fail and later-current-pass evidence, same-Core request chronology and
   independent measured overlap on changed symbols or file-write targets. The versioned

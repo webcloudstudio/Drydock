@@ -596,3 +596,20 @@ Verification:
 - No UAT invocation, published UAT inspection/mutation, live provider call or API-credit use.
   Ed retains the stage-4 live conflict scenario on a disposable built Target outside `uat/` with
   a subscription provider. Local completion does not establish live model convergence.
+
+
+## Stage 5 implementation progress — 2026-11-01
+
+Ed authorized stage 5. Explicit same-Core integration, chronological append, persistent criterion
+transfer, logical deletion and exact lineage equivalence are implemented in the working increment.
+Build continues to own execution/publication; integration never writes passing/applied state.
+Temporary-Target tests cover source journal recovery, combined direct edits, unbuilt work,
+current-copy no-replay and independent lagging catch-up. Completion verification is in progress;
+stage 5 is not declared complete until its focused and wide regressions pass and work is committed.
+Stage 6 remains outside this authorization.
+
+
+- Stage-5 first increment verification: **85 focused tests passed** (118.38 seconds), covering
+  integration, governing selection, conflict review and source recovery. Four dedicated
+  index/history checks also passed. Repository lint and diff checks pass. Wide regression,
+  native/lifecycle checks and package verification are running; completion remains pending.

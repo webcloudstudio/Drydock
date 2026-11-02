@@ -860,7 +860,7 @@ def _refit_target(
         if normalized.drydock_fields["drydock_status"] != "pending":
             continue
         ticket_id = registry.id_at_path(path.relative_to(target_dir).as_posix())
-        if ticket_id is None:
+        if ticket_id is None or ticket_id in registry.integrated:
             continue
         if registry.readiness.get(ticket_id, {}).get("state") != READY_TO_BUILD:
             proposed_items.append(
@@ -876,6 +876,7 @@ def _refit_target(
         path = target_dir / registry.paths[request["ticket_id"]]
         if (
             request["source_kind"] == "refit-add"
+            and request["ticket_id"] not in registry.integrated
             and registry.readiness.get(request["ticket_id"], {}).get("state") != READY_TO_BUILD
         ):
             proposed_items.append(

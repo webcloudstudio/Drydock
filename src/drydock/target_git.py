@@ -339,3 +339,18 @@ def tracked_sources(target_dir: Path, sources_dir: str = "blueprint/sources") ->
         ):
             seen.setdefault(path[len(sources_dir) + 1 :], None)
     return tuple(sorted(seen))
+
+
+def require_source_index_isolation(target_dir: Path, paths: Sequence[str]) -> None:
+    """Refuse partially staged owned sources before a transaction could overwrite their index."""
+    for path in paths:
+        code, staged = _run(target_dir, "diff", "--cached", "--name-only", "--", path)
+        if code:
+            raise SpecificationError("Cannot inspect staged integration sources")
+        code, unstaged = _run(target_dir, "diff", "--name-only", "--", path)
+        if code:
+            raise SpecificationError("Cannot inspect integration source worktree")
+        if staged.strip() and unstaged.strip():
+            raise SpecificationError(
+                f"Integration cannot isolate partially staged source {path}; index and worktree preserved"
+            )

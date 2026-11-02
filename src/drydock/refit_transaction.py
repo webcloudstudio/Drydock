@@ -225,6 +225,12 @@ def _restore_owned_writes(target_dir: Path, operation: Operation) -> None:
 def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> None:
     _check_no_competing_change(target_dir, operation)
     paths = sorted(operation.writes)
+    if operation.kind.startswith("integration"):
+        if target_git.full_head(target_dir) != operation.expected_head:
+            raise SpecificationError(
+                "Integration cannot resume: repository HEAD changed concurrently"
+            )
+        target_git.require_source_index_isolation(target_dir, paths)
     for rel_path in paths:
         write = operation.writes[rel_path]
         path = target_dir / rel_path
@@ -301,6 +307,16 @@ def _finish(target_dir: Path, operation: Operation, env: RefitEnv) -> None:
     from drydock.refit_ticket import apply_operation_effects
     from drydock.specification_lineage import write_catalog
 
+    if operation.kind == "integration" and operation.phase in {
+        PHASE_SOURCE_COMMITTED,
+        PHASE_RECORDED,
+    }:
+        for rel_path, write in operation.writes.items():
+            path = target_dir / rel_path
+            if not path.is_file() or sha256_bytes(path.read_bytes()) != write["post_sha256"]:
+                raise SpecificationError(
+                    f"Integration cannot resume: {rel_path} changed concurrently; file preserved"
+                )
     if operation.phase == PHASE_SOURCE_COMMITTED:
         if operation.source_commit and not target_git.is_ancestor(
             target_dir, operation.source_commit

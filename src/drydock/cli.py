@@ -929,7 +929,29 @@ def cmd_refit_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_refit_integrate(args: argparse.Namespace) -> int:
+    from drydock.config import require_target_dir
+    from drydock.refit_integration import integrate_tickets
+
+    if not args.ticket or args.refit_add or args.request_id:
+        raise UsageError(
+            "integrate requires --ticket <ID> and cannot combine with --add or --request-id"
+        )
+    result = integrate_tickets(require_target_dir(args.Target), args.refit_integrate, args.ticket)
+    print(f"Core {result.core_id}@{result.revision} {result.result}")
+    print("  tickets: " + ", ".join(result.tickets))
+    print("  lifecycle: LOGICAL_DELETE; historical revisions retained")
+    print("  applied state: unchanged; unbuilt work remains owed")
+    if result.direct_edit:
+        print("  direct edit: recorded separately; build required")
+    return 0
+
+
 def cmd_refit(args: argparse.Namespace) -> int:
+    if getattr(args, "refit_integrate", None):
+        return cmd_refit_integrate(args)
+    if getattr(args, "ticket", None):
+        raise UsageError("--ticket requires drydock refit integrate <Target> <Core>")
     if getattr(args, "refit_add", None):
         return cmd_refit_add(args)
     from drydock.config import get_model, get_workspace, require_target_dir
@@ -4086,6 +4108,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_iter = sub.add_parser(
         "refit",
         help="Reconcile Blueprint changes and change tickets into the build process.",
+        description=(
+            "Record Core revisions and conform tickets. Integration: drydock refit integrate "
+            "<Target> <Core> --ticket <ID> [--ticket <ID> ...]. Select same-Core ticket IDs "
+            "explicitly; append in request order, transfer active criteria, retain history "
+            "and logically delete selected tickets. Unbuilt work remains owed; applied "
+            "build state is unchanged. Exit 0: integrated/unchanged; 1: validation or "
+            "recovery failure; 2: malformed usage."
+        ),
     )
     _add_llm_override_flags(p_iter)
     p_iter.add_argument("Target", metavar="<Target>")
@@ -4109,6 +4139,16 @@ def _build_parser() -> argparse.ArgumentParser:
             "Persistent request identity for --add. The same request, Blueprint and text is an "
             "idempotent retry; changed text under the same ID is rejected."
         ),
+    )
+
+    p_iter.add_argument(
+        "--integrate", dest="refit_integrate", metavar="<Core>", help=argparse.SUPPRESS
+    )
+    p_iter.add_argument(
+        "--ticket",
+        action="append",
+        metavar="<ID>",
+        help="Explicit ticket selection for integrate; repeat for each ticket.",
     )
 
     # ── analyze ───────────────────────────────────────────────────────────────
@@ -5906,6 +5946,8 @@ def _invocation_uses_llm(args: argparse.Namespace) -> bool:
     it starts append to its transcript, so that transcript holds provider-bound work.
     """
     command = getattr(args, "command", None) or ""
+    if command == "refit" and getattr(args, "refit_integrate", None):
+        return False
     if command in _LLM_COMMANDS:
         return True
     if command in _LLM_SUB_COMMANDS:
@@ -6054,6 +6096,10 @@ def _normalize_refit_verbs(argv: list[str]) -> list[str]:
     ``refit`` keeps its compact ``drydock refit <Target>`` invocation, so the sub-verb normalizes
     before argparse the same way the UAT verbs do.
     """
+    if len(argv) >= 2 and argv[:2] == ["refit", "integrate"]:
+        if "--help" in argv or "-h" in argv:
+            return ["refit", "--help"]
+        return ["refit", *argv[2:3], "--integrate", *argv[3:]]
     if len(argv) < 2 or argv[0] != "refit" or argv[1] != "add":
         return argv
     if len(argv) < 5:
