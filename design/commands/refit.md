@@ -46,7 +46,9 @@ retirements transfer into the Core and never reactivate after replacement change
 logically deleted tickets; subsequent requests create new IDs/stories. Existing source journals
 recover source/evidence interruptions once and refuse competing source changes. Precommit
 cleanup restores only planned images, preserving competing writer bytes. Partially staged
-owned sources are refused while their index/worktree and unrelated staged work survive. Integration drops
+owned sources are refused while their index/worktree and unrelated staged work survive.
+The integration CLI skips the common Refit checkpoint because its transaction already commits
+explicit inputs/evidence; unselected inbox files remain untracked and untouched. Integration drops
 only the Core's stale Manifest source provenance; execution dependencies remain untouched.
 CLI exit 0 means integrated/unchanged, 1 means validation/recovery failure and 2 means malformed
 usage; output names Core/revision, selected IDs, lifecycle and unchanged applied state. Integration

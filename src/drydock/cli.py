@@ -6062,6 +6062,9 @@ def _prepare_target_repository(args: argparse.Namespace) -> None:
 
 def _commit_target_repository(args: argparse.Namespace) -> None:
     """Checkpoint all Target workspace changes made by one command."""
+    if getattr(args, "command", None) == "refit" and getattr(args, "refit_integrate", None):
+        # Integration's source journal commits its explicit inputs and evidence already.
+        return
     target_dir = _target_repository(args)
     if target_dir is None:
         return

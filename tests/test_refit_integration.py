@@ -454,3 +454,24 @@ def test_ordinary_precommit_failure_preserves_competing_source_edit(tmp_path, ph
         )
     assert path.read_bytes() == concurrent
     assert not Registry.load(target).integrated
+
+
+def test_cli_integration_does_not_checkpoint_unselected_inbox_files(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    target_root = tmp_path / "targets"
+    target = make_target(target_root)
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    sync(target)
+    ticket = intake_ticket(target, "SCREEN-HOME", GOOD_AC, env=verified())
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    unselected = changes / "operator.md"
+    unselected.write_text("Unselected operator request.\n")
+    rc, out, err = run_cli(
+        "refit", "integrate", "Demo", "SCREEN-HOME", "--ticket", ticket.ticket_id
+    )
+    assert rc == 0, out + err
+    assert unselected.read_text() == "Unselected operator request.\n"
+    assert not git(target, "ls-files", "--", "blueprint/changes/operator.md")
+    assert "?? blueprint/changes/" in git(target, "status", "--short")

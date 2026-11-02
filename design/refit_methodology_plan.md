@@ -635,3 +635,11 @@ Stage 6 remains outside this authorization.
   precommit/staging tests pass, including ordinary failure after a competing source edit;
   cleanup now preserves bytes outside its planned images. Final wide and connected focused
   runs restarted against this frozen source; completion is still pending.
+
+
+- Combined Refit completion regression: **200 passed**, 209.40 seconds. A further real-configured
+  CLI regression proved the common Refit checkpoint staged an unselected inbox file after a
+  successful integration. Integration now uses only its transaction's explicit commits; the
+  regression passes and preserves the inbox file untracked. Final focused/wide/package checks
+  restarted against this correction. The final wide run collects 4,491 tests; earlier partial
+  runs are not completion evidence.
