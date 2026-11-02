@@ -36,8 +36,10 @@ and `SHA256SUMS` attest to completed builds. Any write under it invalidates that
   `--report`, or diagnostic invocation. Ed alone runs UAT.
 - No LLM writes, stages, commits, deletes, or runs git commands under `uat/`, including clearing
   lock files. Read-only inspection occurs only when Ed requests it.
-- A test, script, or command that reaches `uat/` is a defect. Report it and stop; do not run it
-  to find out.
+- No LLM changes UAT tooling, including UAT commands, runners, scripts, or diagnostic skills.
+  Ed owns those changes. Ordinary packaging and private unit/integration checks may proceed;
+  directory discovery alone is not a UAT invocation or authority to modify UAT evidence.
+  Keep verification inputs and outputs outside published `uat/`.
 - `/ddk-uat` keeps one diagnosis memory per Target under `design/skills/ddk-uat/targets/`,
   resolving actual Target identity and filename casing before creation/update.
   `design/skills/ddk-uat.md` defines the contract, indexes these memories and retains the historical

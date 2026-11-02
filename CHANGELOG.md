@@ -532,6 +532,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-02: Source-release packaging starts only from the existing explicit release-input
+  list. Building the source archive no longer searches unrelated repository directories before
+  filtering files; the packaged resource set remains unchanged.
+
 - 2026-11-01: Refit source-transaction aborts restore only their planned file images. A competing
   writer's bytes survive precommit failure instead of being overwritten by a stale pre-image.
   Integration also refuses partially staged owned sources while preserving their index/worktree.

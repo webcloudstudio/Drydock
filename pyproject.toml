@@ -79,7 +79,7 @@ packages = ["src/drydock"]
 "docs/Drydock_Specification.md" = "drydock/resources/docs/Drydock_Specification.md"
 
 [tool.hatch.build.targets.sdist]
-include = [
+only-include = [
     "src/",
     "Rigging/",
     "prompts/",

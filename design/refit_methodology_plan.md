@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-02 |
 | Implementation branch | `refit` |
-| Status | Stages 1–5 complete; stage 6 runtime committed, completion blocked by sdist traversal |
+| Status | Stages 1–5 complete; stage 6 runtime committed, final verification resumed |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -767,3 +767,15 @@ Refit/contract regression, reviewed wide regression, native/lifecycle checks, wh
 installed-wheel checks, lint/format/diff gates; record completion and commit. Keep master
 specification unchanged and published UAT entirely outside the traversal. PostgreSQL service
 verification and live provider convergence remain operator-owned, as in earlier stages.
+
+
+## Stage 6 resumed — 2026-11-02
+
+Ed instructed completion and clarified that the protected boundary is UAT tooling and published
+benchmark evidence. No separate repository is needed. The earlier stop interpreted the rule too
+broadly: the release builder was performing file discovery, not rewriting test projects. No UAT
+code or evidence was changed. AGENTS.md now records Ed's clarified intent to preserve it across
+cleared sessions. The same approved release-input list now uses `only-include`; a private-project
+regression proves actual source-archive traversal never starts at the repository root or visits
+unrelated operator data. This resolves the packaging blocker. Fresh final completion runs follow.
+The stopped handoff above is historical and its request for authorization is superseded.

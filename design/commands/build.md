@@ -26,6 +26,14 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-02` · Ed clarified that UAT tooling and published evidence must remain untouched;
+ordinary release packaging and private verification may continue. Source archives now use the
+existing explicit `only-include` release-input list, preventing whole-repository file discovery.
+The package owner still includes every forced wheel resource; source files and resource owners
+are unchanged. `tests/test_packaging.py` checks resources and the builder's actual traversal in a
+private project, failing if it starts from the project root or visits unrelated operator data.
+Stage-6 completion verification is resumed; earlier stopped runs remain non-evidence.
+
 `2026-11-02` · Stage-6 follow-up extends `consumed_contracts` to DATABASE operations using
 existing caller-facing fingerprints and `changed_operation_contracts`; no second database schema
 is introduced. Passing consumer execution records its exact provider Core revision. Continuing
