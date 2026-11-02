@@ -543,9 +543,15 @@ def write_catalog(target_dir: Path) -> None:
             "readiness": registry.readiness.get(blueprint_id, {}).get("state", ""),
             "lifecycle": "LOGICAL_DELETE" if blueprint_id in registry.integrated else "Active",
         }
+    from drydock.refit_routing import ownership_catalog
+
     write_json_atomic(
         refit_dir(target_dir) / CATALOG_FILE,
-        {"schema_version": SCHEMA_VERSION, "blueprints": blueprints},
+        {
+            "schema_version": SCHEMA_VERSION,
+            "blueprints": blueprints,
+            "ownership": ownership_catalog(target_dir),
+        },
     )
 
 

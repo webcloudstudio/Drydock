@@ -227,6 +227,10 @@ def test_connected_measurement_conflict_integration_no_replay_and_lagging_catchu
         == 0
     )
 
+    from test_refit_routing import exercise_connected_propagation
+
+    exercise_connected_propagation(target, app, tmp_path)
+
 
 @pytest.mark.parametrize("direct", [False, True])
 def test_unbuilt_rollin_builds_and_direct_edit_remains_pending(tmp_path, direct):

@@ -10,6 +10,17 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: `drydock refit route <Target> <query>` resolves committed Core ownership using
+  declared interfaces and conservative measured-impact candidates, returning JSON and an explicit
+  new-Core planning handoff for unmatched requests. Related tickets share persistent request IDs;
+  explicit ticket/Blueprint references retain actual execution prerequisites. Shipped `ddk-refit`
+  1.4.0 aligns ownership resolution, related intake and validated conflict retirement.
+- 2026-11-02: Refit compares canonical represented service input/output contracts against explicit
+  consumed provider revisions. Interface changes schedule affected consumers; private edits rebuild
+  only their owner while unrepresented dependencies remain conservative. Per-copy passing
+  publication journals consumed signatures only for executed consumers, preserving failed-state
+  recovery and lagging-copy propagation. DATABASE storage-only changes retain their scoped policy.
+
 - 2026-11-01: `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`
   rolls explicitly selected READY_TO_BUILD same-Core tickets into a new Core revision in request order. Active
   criterion identities, original revisions/results, measured radii and dependency references

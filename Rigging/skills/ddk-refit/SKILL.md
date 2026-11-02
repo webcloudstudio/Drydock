@@ -1,7 +1,7 @@
 ---
 name: ddk-refit
 description: 'Turn a change request for a built Drydock Target into REFIT tickets, resolving a page URL, API route, command, error, or plain description to its owning Blueprints. Invoke with "/ddk-refit <Target> <change request>" (Claude Code) or "$ddk-refit <Target> <change request>" (Codex). One-shot; never builds. Trigger: "/ddk-refit", "$ddk-refit".'
-version: 1.3.0
+version: 1.4.0
 ---
 
 # ddk-refit — plain text to REFIT tickets
@@ -24,19 +24,18 @@ or Blueprint.
 
 1. Resolve the workspace with `drydock config show` and the Target under `targets/<Target>/`. If
    the Target is missing or ambiguous, ask once and stop.
-2. Split the request into changes and resolve each change to exactly one authored Blueprint in
-   `blueprint/`, ignoring `*_compact.md` and `*_refit_*.md`. Use `Provides`, `Consumes`, `Route`,
-   `Description`, and relevant content as the ownership index. For a URL, match its path to the
-   screen's provided route; host, port, and query string are context, not Target identity. For an
-   API call, match method and path to its provider. For a CLI command, match the verb and behavior.
-   A feature name, file, or error message is a clue to trace to the owning contract, not a required
-   input format. Start with the Blueprints; inspect implementation or the page only when needed to
-   establish ownership or the requested end state. Do not run a broad diagnostic workflow by
-   default. A page request belongs to its `SCREEN-*` Blueprint; use `UI-GENERAL.md` or a UI
-   component Blueprint for a shared presentation change. Split out a `FEATURE-*` or `DATABASE.md`
-   item only when the requested behavior requires an API, service, data, or schema change. Do not
-   assume a page change requires an API change. If the Target or owner cannot be matched with
-   confidence, ask one focused question and stop.
+2. Split the request into changes. Run `drydock refit route <Target> <query>` for each
+   identified URL, method/route, command, file or feature. Routing reads committed Cores and
+   measured impact. Exact declared providers can resolve ownership; `ambiguous` candidates need
+   one focused ownership question before intake. Inspect the authored Blueprints and relevant
+   implementation to resolve plain descriptions; measured overlap is a clue, never proof of
+   ownership or non-impact. A page-only change does not imply a service/schema change.
+   If `new_core` and source inspection confirm no existing owner, report the new-Core planning
+   handoff `drydock plan <Target>` with the requested capability and stop; never attach it to an
+   arbitrary Core or start planning/building. If inputs are not registered, run `drydock refit
+   <Target>` before routing. Resolve each change to one Core; group all changes for a Core into
+   one ticket. Include additional Cores only for actual requested contract changes or explicit
+   consumed-contract impact. Do not route every measured overlap as another ticket.
 3. For each Blueprint, read it and its existing `_refit_` chain in order, then write one ticket
    body covering all its items.
 4. Write the body as acceptance criteria in the Blueprint's own form, never as narrative:
@@ -60,18 +59,23 @@ or Blueprint.
    reads Process Raw". Quote required text exactly as the user gave it. State removals as absence.
    Never write "the user wants". Add a `## Layout` section only when element order or composition
    changes, and restate the full layout it replaces.
-5. Save each body to a temporary file and run, once per Blueprint:
+5. Allocate one request UUID and save one body per affected Core. Reuse the UUID for every
+   related ticket and exact retry. Add a `| Depends On | <ticket UUID or Blueprint filename> |`
+   header only for actual work references, not merely because tickets share a request. Submit
+   prerequisite tickets first; a reference requires an executable story. Preserve Core dependency
+   references. Never claim later chronology automatically supersedes earlier criteria: validated
+   Build conflict review and passing publication own retirement. Run once per Blueprint:
 
    ```bash
-   drydock refit add <Target> <Blueprint> <file>
+   drydock refit add <Target> <Blueprint> <file> --request-id <UUID>
    ```
 
-6. Print only the command output, for example:
+6. Print command output, or the unresolved ownership/new-Core planning handoff, for example:
 
    ```text
    Ticket SCREEN-SETUP-WORKSPACE_refit_001 created
    Manifest updated
    ```
 
-Do not show drafts, do not ask for confirmation, and do not run `drydock build`. A wrong ticket is
+Do not show drafts or ask for confirmation after ownership is resolved. do not run `drydock build`. A wrong ticket is
 corrected by the next `/ddk-refit`.

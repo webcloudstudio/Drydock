@@ -774,7 +774,12 @@ def reset_blueprint_consumers(
                 cascade_reset_ids(plan, [rel_path]) if scoped is None else scoped
             )
         else:
-            resets_by_path[rel_path] = cascade_reset_ids(plan, [rel_path])
+            from drydock.service_contracts import service_reset_ids
+
+            scoped = service_reset_ids(plan, blueprint_dir, rel_path)
+            resets_by_path[rel_path] = (
+                cascade_reset_ids(plan, [rel_path]) if scoped is None else scoped
+            )
     all_ids = tuple(dict.fromkeys(item for ids in resets_by_path.values() for item in ids))
     by_id = plan.by_id()
     updates: dict[str, dict[str, str | None]] = {

@@ -947,7 +947,22 @@ def cmd_refit_integrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_refit_route(args: argparse.Namespace) -> int:
+    import json
+
+    from drydock.config import require_target_dir
+    from drydock.refit_routing import route_request
+
+    if args.refit_add or args.refit_integrate or args.ticket or args.request_id:
+        raise UsageError("route cannot combine with add, integrate, --ticket or --request-id")
+    result = route_request(require_target_dir(args.Target), args.refit_route)
+    print(json.dumps(result, sort_keys=True))
+    return 1 if result["status"] == "ambiguous" else 0
+
+
 def cmd_refit(args: argparse.Namespace) -> int:
+    if getattr(args, "refit_route", None) is not None:
+        return cmd_refit_route(args)
     if getattr(args, "refit_integrate", None):
         return cmd_refit_integrate(args)
     if getattr(args, "ticket", None):
@@ -4142,6 +4157,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_iter.add_argument(
+        "--route",
+        dest="refit_route",
+        metavar="<query>",
+        help="Read-only ownership routing; also drydock refit route <Target> <query>. JSON status matched/new_core: exit 0; ambiguous: exit 1.",
+    )
+    p_iter.add_argument(
         "--integrate", dest="refit_integrate", metavar="<Core>", help=argparse.SUPPRESS
     )
     p_iter.add_argument(
@@ -4335,6 +4356,8 @@ def _is_machine_readable_query(args: argparse.Namespace) -> bool:
     assignments meant for ``eval``.
     """
     command = getattr(args, "command", None)
+    if command == "refit" and getattr(args, "refit_route", None) is not None:
+        return True
     if command == "config":
         return getattr(args, "config_command", None) == "env"
     if command != "status":
@@ -4779,7 +4802,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
     if command == "refit":
         rc = cmd_refit(args)
-        if rc == 0:
+        if rc == 0 and getattr(args, "refit_route", None) is None:
             from drydock.config import record_activity
 
             record_activity("refit", args.Target, args.Target)
@@ -5613,6 +5636,8 @@ def _process_stop_gate(args: argparse.Namespace) -> bool | int:
     """
     global _owner_run
     _owner_run = None
+    if args.command == "refit" and getattr(args, "refit_route", None) is not None:
+        return True
     target_dir = _stop_target_dir(args)
     if target_dir is None:
         return True
@@ -5946,7 +5971,9 @@ def _invocation_uses_llm(args: argparse.Namespace) -> bool:
     it starts append to its transcript, so that transcript holds provider-bound work.
     """
     command = getattr(args, "command", None) or ""
-    if command == "refit" and getattr(args, "refit_integrate", None):
+    if command == "refit" and (
+        getattr(args, "refit_integrate", None) or getattr(args, "refit_route", None) is not None
+    ):
         return False
     if command in _LLM_COMMANDS:
         return True
@@ -6038,7 +6065,14 @@ def _is_score_summary(args: argparse.Namespace) -> bool:
 
 def _target_repository(args: argparse.Namespace) -> Path | None:
     """Resolve an existing Target workspace for invocation-level Git checkpoints."""
-    if getattr(args, "command", None) in _READ_ONLY_COMMANDS or _is_score_query(args):
+    if (
+        (
+            getattr(args, "command", None) == "refit"
+            and getattr(args, "refit_route", None) is not None
+        )
+        or getattr(args, "command", None) in _READ_ONLY_COMMANDS
+        or _is_score_query(args)
+    ):
         return None
     target = _log_target(args)
     if not target:
@@ -6062,7 +6096,9 @@ def _prepare_target_repository(args: argparse.Namespace) -> None:
 
 def _commit_target_repository(args: argparse.Namespace) -> None:
     """Checkpoint all Target workspace changes made by one command."""
-    if getattr(args, "command", None) == "refit" and getattr(args, "refit_integrate", None):
+    if getattr(args, "command", None) == "refit" and (
+        getattr(args, "refit_integrate", None) or getattr(args, "refit_route", None) is not None
+    ):
         # Integration's source journal commits its explicit inputs and evidence already.
         return
     target_dir = _target_repository(args)
@@ -6099,6 +6135,10 @@ def _normalize_refit_verbs(argv: list[str]) -> list[str]:
     ``refit`` keeps its compact ``drydock refit <Target>`` invocation, so the sub-verb normalizes
     before argparse the same way the UAT verbs do.
     """
+    if len(argv) >= 2 and argv[:2] == ["refit", "route"]:
+        if "--help" in argv or "-h" in argv:
+            return ["refit", "--help"]
+        return ["refit", *argv[2:3], "--route", *argv[3:]]
     if len(argv) >= 2 and argv[:2] == ["refit", "integrate"]:
         if "--help" in argv or "-h" in argv:
             return ["refit", "--help"]

@@ -1,0 +1,434 @@
+"""Stage 6 committed ownership, related intake and explicit contract propagation."""
+
+import json
+from uuid import uuid4
+
+import pytest
+from test_refit_records import GOOD_AC, git, make_target, sync, verified
+
+from drydock.build_plan import parse_build_plan
+from drydock.errors import SpecificationError
+from drydock.refit_routing import route_request
+from drydock.refit_ticket import intake_ticket
+from drydock.service_contracts import (
+    changed_service_contracts,
+    consumer_owed,
+    consumption_snapshot,
+    parse_service_contracts,
+)
+from drydock.specification_lineage import Registry
+
+
+def service(provides=None, consumes=None):
+    return (
+        "\n## Service Contracts\n```json\n"
+        + json.dumps({"schema_version": 1, "provides": provides or {}, "consumes": consumes or []})
+        + "\n```\n\n## Programmatic Acceptance\n"
+    )
+
+
+SIGNATURE = {"input": {"name": "str"}, "output": {"value": "str"}}
+
+
+def prepared(tmp_path):
+    target = make_target(tmp_path)
+    path = target / "blueprint/SCREEN-HOME.md"
+    path.write_text(
+        "# Home\n\n| Provides | GET /home/{id}, app home |\n| Description | Display home dashboard |\n"
+        + GOOD_AC
+    )
+    sync(target)
+    return target
+
+
+def test_committed_catalog_route_method_url_rename_and_unresolved(tmp_path):
+    target = prepared(tmp_path)
+    for query in [
+        "https://example.test:12/home/7?name=x",
+        "GET /home/4",
+        "app home",
+        "SCREEN-HOME",
+    ]:
+        result = route_request(target, query)
+        assert result["status"] == "matched", result
+        assert result["candidates"][0]["path"] == "blueprint/SCREEN-HOME.md"
+    assert route_request(target, "POST /home/4")["status"] == "new_core"
+    assert route_request(target, "unrepresented capability")["status"] == "new_core"
+    assert "plan a new Core" in route_request(target, "unrepresented capability")["next"]
+    assert route_request(target, "home dashboard")["status"] == "ambiguous"
+    # Uncommitted content and a tampered derived catalog cannot invent ownership.
+    (target / "refit/catalog.json").write_text("{}")
+    path = target / "blueprint/SCREEN-HOME.md"
+    path.write_text(path.read_text().replace("/home/", "/other/"))
+    assert route_request(target, "/other/4")["status"] == "new_core"
+    assert route_request(target, "/home/4")["status"] == "matched"
+    path.write_text(path.read_text().replace("/other/", "/home/"))
+    path.rename(target / "blueprint/RENAMED.md")
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(manifest.read_text().replace("SCREEN-HOME.md", "RENAMED.md"))
+    sync(target)
+    assert route_request(target, "/home/4")["candidates"][0]["path"] == "blueprint/RENAMED.md"
+    assert len(Registry.load(target).revisions) == 2
+
+
+def test_ambiguous_provider_and_measured_impact_are_not_arbitrary_ownership(tmp_path):
+    target = prepared(tmp_path)
+    database = target / "blueprint/DATABASE.md"
+    database.write_text("# Other\n\n| Provides | GET /home/{id} |\n" + GOOD_AC)
+    sync(target)
+    result = route_request(target, "/home/4")
+    assert result["status"] == "ambiguous" and len(result["candidates"]) == 2
+    registry = Registry.load(target)
+    core = registry.id_at_path("blueprint/SCREEN-HOME.md")
+    criterion = registry.latest(core)["criteria"][0]
+    directory = target / "refit/traces/example"
+    directory.mkdir(parents=True)
+    (directory / "measurement.json").write_text(
+        json.dumps({
+            "schema_version": 1,
+            "core_id": core,
+            **criterion,
+            "observations": [{"elements": [{"path": "app.py", "symbol": "home"}]}],
+        })
+    )
+    result = route_request(target, "app.py:home")
+    assert result["status"] == "ambiguous"
+    assert result["candidates"][0]["confidence"] == "POSSIBLE"
+    assert route_request(target, "missing.py")["status"] == "new_core"
+
+
+def test_related_request_produces_one_ticket_per_core_and_retry(tmp_path):
+    target = prepared(tmp_path)
+    request = str(uuid4())
+    owners = [route_request(target, name)["candidates"][0] for name in ["SCREEN-HOME", "DATABASE"]]
+    tickets = [
+        intake_ticket(
+            target,
+            row["path"].removeprefix("blueprint/"),
+            GOOD_AC,
+            request_id=request,
+            env=verified(),
+        )
+        for row in owners
+    ]
+    assert len({row.ticket_id for row in tickets}) == 2
+    assert {row.request_id for row in tickets} == {request}
+    for owner, ticket in zip(owners, tickets, strict=True):
+        retried = intake_ticket(
+            target,
+            owner["path"].removeprefix("blueprint/"),
+            GOOD_AC,
+            request_id=request,
+            env=verified(),
+        )
+        assert retried.ticket_id == ticket.ticket_id
+    plan = parse_build_plan(target / "MANIFEST.md")
+    assert plan.by_id()[tickets[0].story_id].depends == ("home",)
+    assert plan.by_id()[tickets[1].story_id].depends == ("store",)
+
+
+def service_target(tmp_path):
+    target = make_target(tmp_path)
+    provider = target / "blueprint/SERVICE.md"
+    (target / "blueprint/DATABASE.md").rename(provider)
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(manifest.read_text().replace("DATABASE.md", "SERVICE.md"))
+    provider.write_text("# Service\n" + service({"lookup": SIGNATURE}) + GOOD_AC)
+    sync(target)
+    registry = Registry.load(target)
+    provider_id = registry.id_at_path("blueprint/SERVICE.md")
+    use = {"provider": provider_id, "revision": 1, "interface": "lookup"}
+    consumer = target / "blueprint/SCREEN-HOME.md"
+    consumer.write_text("# Consumer\n" + service(consumes=[use]) + GOOD_AC)
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "implements: SCREEN-HOME.md",
+            "implements: SCREEN-HOME.md\ndepends: store\ncontext: SERVICE.md",
+        )
+    )
+    sync(target)
+    return target, provider, consumer, use
+
+
+def test_canonical_signature_and_strict_pins(tmp_path):
+    assert not changed_service_contracts(
+        {"lookup": SIGNATURE}, {"lookup": {"output": {"value": "str"}, "input": {"name": "str"}}}
+    )
+    assert changed_service_contracts({"lookup": SIGNATURE}, {}) == {"lookup"}
+    for text in [
+        service().replace('"schema_version": 1', '"schema_version": true'),
+        service().replace('"provides": {}', '"provides": [], "provides": {}'),
+        service(consumes=[{"provider": "x"}]),
+    ]:
+        with pytest.raises(SpecificationError):
+            parse_service_contracts(text)
+    target, provider, consumer, use = service_target(tmp_path)
+    consumer.write_text(consumer.read_text().replace('"revision": 1', '"revision": 999'))
+    sync(target)
+    provider.write_text(provider.read_text() + "\nPrivate edit\n")
+    sync(target)
+    with pytest.raises(SpecificationError, match="committed revision"):
+        from drydock.service_contracts import service_reset_ids
+
+        service_reset_ids(
+            parse_build_plan(target / "MANIFEST.md"), target / "blueprint", "SERVICE.md"
+        )
+
+
+def test_service_interface_propagation_private_changes_and_per_copy_consumption(tmp_path):
+    from drydock.service_contracts import service_reset_ids
+
+    target, provider, consumer, use = service_target(tmp_path)
+    registry = Registry.load(target)
+    consumer_id = registry.id_at_path("blueprint/SCREEN-HOME.md")
+    versions = {identity: rows[-1]["revision"] for identity, rows in registry.revisions.items()}
+    snapshot = {consumer_id: consumption_snapshot(target, registry, consumer_id, versions)}
+    provider.write_text(provider.read_text() + "\nPrivate implementation edit\n")
+    sync(target)
+    plan = parse_build_plan(target / "MANIFEST.md")
+    # DATABASE's special scoped adapter is separate; test represented services independent of names.
+    assert service_reset_ids(plan, target / "blueprint", "SERVICE.md") == ("store",)
+    registry = Registry.load(target)
+    assert not consumer_owed(target, registry, consumer_id, versions, snapshot)
+    provider.write_text(provider.read_text().replace('"value": "str"', '"value": "int"'))
+    sync(target)
+    assert service_reset_ids(plan, target / "blueprint", "SERVICE.md") == ("home", "store")
+    registry = Registry.load(target)
+    assert consumer_owed(target, registry, consumer_id, versions, snapshot)
+    current = {identity: rows[-1]["revision"] for identity, rows in registry.revisions.items()}
+    adopted = {consumer_id: consumption_snapshot(target, registry, consumer_id, current)}
+    assert not consumer_owed(target, registry, consumer_id, current, adopted)
+    assert consumer_owed(target, registry, consumer_id, current, snapshot)
+
+
+def test_cli_route_is_json_read_only_and_no_provider(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    root = tmp_path / "targets"
+    target = prepared(root)
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr("drydock.llm.run_prompt", lambda *a, **kw: pytest.fail("model"))
+    unselected = target / "blueprint/unselected.md"
+    unselected.write_text("Operator change")
+    before = git(target, "status", "--porcelain")
+    head = git(target, "rev-parse", "HEAD")
+    rc, out, err = run_cli("refit", "route", "Demo", "/home/3")
+    assert rc == 0, out + err
+    assert json.loads(out)["status"] == "matched"
+    assert git(target, "status", "--porcelain") == before
+    assert git(target, "rev-parse", "HEAD") == head
+    assert run_cli("refit", "route", "Demo", "new")[0] == 0
+    assert run_cli("refit", "route", "Demo", "home dashboard")[0] == 1
+    assert run_cli("refit", "route", "Demo")[0] == 2
+    assert run_cli("refit", "route", "Demo", "/home/3", "--ticket", "x")[0] == 2
+
+
+def test_explicit_reference_preserves_real_prerequisite_and_invalid_reference_is_atomic(tmp_path):
+    target = prepared(tmp_path)
+    request = str(uuid4())
+    first = intake_ticket(target, "DATABASE", GOOD_AC, request_id=request, env=verified())
+    text = f"# Consumer change\n\n| Depends On | {first.ticket_id} |\n\n" + GOOD_AC
+    second = intake_ticket(target, "SCREEN-HOME", text, request_id=request, env=verified())
+    plan = parse_build_plan(target / "MANIFEST.md")
+    assert set(plan.by_id()[second.story_id].depends) == {"home", first.story_id}
+    history = (target / "refit/requests.jsonl").read_bytes()
+    head = git(target, "rev-parse", "HEAD")
+    with pytest.raises(SpecificationError, match="no executable"):
+        intake_ticket(
+            target,
+            "SCREEN-HOME",
+            "# Missing\n| Depends On | missing.md |\n" + GOOD_AC,
+            env=verified(),
+        )
+    assert (target / "refit/requests.jsonl").read_bytes() == history
+    assert git(target, "rev-parse", "HEAD") == head
+
+
+def test_refit_schedules_only_changed_service_consumers(tmp_path):
+    from drydock.refit import refit_target
+
+    target, provider, consumer, use = service_target(tmp_path)
+    # Refit's ordinary applied-source drift path must call the represented service adapter.
+    from drydock.build_plan import AppliedSpecRecord, set_applied_specs
+    from drydock.refit_records import authored_sha256
+
+    def record():
+        set_applied_specs(
+            target / "MANIFEST.md",
+            {
+                "SERVICE.md": AppliedSpecRecord(
+                    path="SERVICE.md",
+                    sha256=authored_sha256(provider.read_bytes()),
+                    commit=git(target, "rev-parse", "HEAD").strip(),
+                    applied_by="store",
+                    applied_at="2026-11-02",
+                )
+            },
+        )
+
+    record()
+    provider.write_text(provider.read_text() + "\nPrivate implementation change\n")
+    result = refit_target(target, runner=lambda *a, **kw: pytest.fail("model"))
+    assert result.exit_code() == 0
+    plan = parse_build_plan(target / "MANIFEST.md")
+    assert plan.by_id()["store"].state == "pending"
+    assert plan.by_id()["home"].state == "closed/verified"
+    record()
+    provider.write_text(provider.read_text().replace('"value": "str"', '"value": "int"'))
+    assert refit_target(target, runner=lambda *a, **kw: pytest.fail("model")).exit_code() == 0
+    assert parse_build_plan(target / "MANIFEST.md").by_id()["home"].state == "pending"
+
+
+def exercise_connected_propagation(target, app, tmp_path):
+    """Extend the permanent color/conflict/integration scenario through service propagation."""
+    from test_refit_build import AC, color_runner
+
+    from drydock.build_run import build_target
+    from drydock.refit import refit_target
+    from drydock.refit_build import BuildPublication, passing_states
+
+    provider = target / "blueprint/SERVICE.md"
+    provider.write_text(
+        provider.read_text().replace(
+            "# Product\n",
+            "# Product\n\n| Provides | product value |\n" + service({"product value": SIGNATURE}),
+            1,
+        )
+    )
+    sync(target)
+    registry = Registry.load(target)
+    provider_id = registry.id_at_path("blueprint/SERVICE.md")
+    use = {
+        "provider": provider_id,
+        "revision": registry.latest(provider_id)["revision"],
+        "interface": "product value",
+    }
+    for name in ["CONSUMER", "UNRELATED"]:
+        body = service(consumes=[use]) if name == "CONSUMER" else ""
+        (target / f"blueprint/{name}.md").write_text(
+            "# "
+            + name
+            + "\n"
+            + body
+            + AC.replace("from product import value", "from product import stable as value")
+        )
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(
+        manifest.read_text().replace("blocks: 3", "blocks: 5")
+        + """
+## story 20: Consumer
+id: consumer
+summary: Consumer
+type: service
+phase: 2
+block: 4
+implements: CONSUMER.md
+depends: product
+state: pending
+
+## story 21: Unrelated
+id: unrelated
+summary: Unrelated
+type: service
+phase: 2
+block: 5
+implements: UNRELATED.md
+state: pending
+"""
+    )
+    sync(target)
+    assert route_request(target, "product value")["status"] == "matched"
+    assert (
+        build_target(
+            "Demo", target, build_dir=app, runner=color_runner("red"), repair_attempts=0
+        ).exit_code()
+        == 0
+    )
+    registry = Registry.load(target)
+    consumer_id = registry.id_at_path("blueprint/CONSUMER.md")
+    # Keep a second continuing copy at this exact passing state to demonstrate per-copy
+    # consumed signatures after the first copy has published a newer provider.
+    lagging = tmp_path / "contract-lagging"
+    git(tmp_path, "clone", "-q", str(app), str(lagging))
+    assert (
+        build_target(
+            "Demo", target, build_dir=lagging, runner=color_runner("red"), repair_attempts=0
+        ).exit_code()
+        == 0
+    )
+    old = next(row for row in passing_states(target) if row["workspace"] == str(lagging))
+    assert old["consumed_contracts"][consumer_id][0]["signature"] == SIGNATURE
+    provider.write_text(provider.read_text().replace('"value": "str"', '"value": "int"'))
+    assert refit_target(target, runner=lambda *a, **kw: pytest.fail("refit model")).exit_code() == 0
+    plan = parse_build_plan(manifest)
+    assert plan.by_id()["consumer"].state == "pending"
+    assert plan.by_id()["unrelated"].state == "closed/verified"
+    # Failed independent acceptance must retain old per-copy consumption and application.
+    before = next(row for row in passing_states(target) if row["workspace"] == str(app))
+    assert (
+        build_target(
+            "Demo", target, build_dir=app, runner=color_runner("wrong"), repair_attempts=0
+        ).exit_code()
+        == 1
+    )
+    assert next(row for row in passing_states(target) if row["workspace"] == str(app)) == before
+    assert (
+        build_target(
+            "Demo", target, build_dir=app, runner=color_runner("red"), repair_attempts=0
+        ).exit_code()
+        == 0
+    )
+    current = next(row for row in passing_states(target) if row["workspace"] == str(app))
+    assert current["consumed_contracts"][consumer_id][0]["signature"]["output"]["value"] == "int"
+    assert next(row for row in passing_states(target) if row["workspace"] == str(lagging)) == old
+    publication = BuildPublication(target, lagging)
+    publication.reconcile_manifest()
+    assert parse_build_plan(manifest).by_id()["consumer"].state == "pending"
+    assert parse_build_plan(manifest).by_id()["unrelated"].state == "closed/verified"
+    # No candidate was begun by the read/project operation; close its private environment.
+    publication.close()
+    assert (
+        build_target(
+            "Demo", target, build_dir=lagging, runner=color_runner("red"), repair_attempts=0
+        ).exit_code()
+        == 0
+    )
+    assert next(row for row in passing_states(target) if row["workspace"] == str(app)) == current
+    assert (
+        build_target(
+            "Demo", target, build_dir=app, runner=lambda *a, **kw: pytest.fail("replay")
+        ).exit_code()
+        == 0
+    )
+
+
+def test_service_removed_interface_propagates_and_opaque_edges_remain_conservative(tmp_path):
+    from drydock.service_contracts import service_reset_ids
+
+    target, provider, consumer, use = service_target(tmp_path)
+    provider.write_text(provider.read_text().replace(json.dumps({"lookup": SIGNATURE}), "{}"))
+    sync(target)
+    plan = parse_build_plan(target / "MANIFEST.md")
+    assert service_reset_ids(plan, target / "blueprint", "SERVICE.md") == ("home", "store")
+    # An unrepresented dependent cannot use absence of a signature as non-impact evidence.
+    consumer.write_text("# Opaque consumer\n" + GOOD_AC)
+    sync(target)
+    assert service_reset_ids(plan, target / "blueprint", "SERVICE.md") == ("home", "store")
+
+
+def test_blocked_route_never_admits_a_refit_owner_or_changes_blockers(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    target = prepared(tmp_path / "targets")
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    blocker = target / "BLOCKERS.md"
+    blocker.write_text("# Operator blocker, preserve exact bytes\n")
+    before = blocker.read_bytes()
+    monkeypatch.setattr("drydock.cli._admit_owner", lambda *a: pytest.fail("owner admission"))
+    monkeypatch.setattr("drydock.cli._stop_target_dir", lambda *a: pytest.fail("stop gate"))
+    rc, out, err = run_cli("refit", "route", "Demo", "/home/4")
+    assert rc == 0, out + err
+    assert json.loads(out)["status"] == "matched"
+    assert blocker.read_bytes() == before
+    assert not git(target, "ls-files", "--", "BLOCKERS.md")

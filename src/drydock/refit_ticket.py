@@ -150,6 +150,29 @@ def _render_ticket(
     return "\n".join(lines)
 
 
+def _reference_dependencies(target_dir: Path, text: str) -> tuple[str, ...]:
+    """Explicit ticket references add prerequisites; shared request identity adds none."""
+    from drydock.refit_routing import header_values
+    from drydock.specification_lineage import Registry
+
+    names = header_values(text, "Depends On")
+    if not names:
+        return ()
+    registry = Registry.load(target_dir)
+    manifest = DrydockManifest.load(target_dir / "MANIFEST.md", compatibility=True)
+    dependencies = []
+    for reference in names:
+        path = registry.paths.get(reference, reference)
+        filename = path.removeprefix("blueprint/")
+        owners = _story_ids_implementing(manifest, filename)
+        if not owners:
+            raise SpecificationError(
+                f"Refit reference has no executable Manifest story: {reference}"
+            )
+        dependencies.extend(node.block_id for node in owners)
+    return tuple(dict.fromkeys(dependencies))
+
+
 def _append_story(
     target_dir: Path, blueprint: str, filename: str, title: str, *, today: str | None = None
 ) -> tuple[str, tuple[str, ...]]:
@@ -174,7 +197,10 @@ def _append_story(
         and _story_ids_implementing(manifest, path.name)
     ]
     parents = _story_ids_implementing(manifest, earlier[-1].name) if earlier else owners
-    depends = tuple(node.block_id for node in parents)
+    references = _reference_dependencies(
+        target_dir, (blueprint_dir / filename).read_text(encoding="utf-8")
+    )
+    depends = tuple(dict.fromkeys([*(node.block_id for node in parents), *references]))
     template = owners[-1]
     stories = [node for node in manifest.blocks if node.block_type == "story"]
     phase = max([node.phase for node in parents] + [1])
@@ -236,6 +262,7 @@ def _prepare(target_dir: Path, blueprint: str, text: str) -> tuple[str, str, str
             f"No MANIFEST.md for {target_dir.name}; plan the Target before refitting it.\n"
             f"  Run: drydock plan {target_dir.name}"
         )
+    _reference_dependencies(target_dir, text)
     blueprint = _resolve_blueprint(blueprint_dir, blueprint)
     stem = blueprint[: -len(".md")]
     manifest = DrydockManifest.load(manifest_path, compatibility=True)

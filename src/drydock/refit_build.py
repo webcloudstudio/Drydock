@@ -123,6 +123,25 @@ def read_state(path: Path) -> dict:
             raise ValueError("invalid build state")
         if any(type(value) is not int or value < 1 for value in row["applied"].values()):
             raise ValueError("invalid applied revision")
+        consumed = row.get("consumed_contracts", {})
+        if not isinstance(consumed, dict):
+            raise ValueError("invalid consumed contracts")
+        for identity, uses in consumed.items():
+            if not isinstance(identity, str) or not isinstance(uses, list):
+                raise ValueError("invalid consumed Core")
+            for use in uses:
+                if (
+                    not isinstance(use, dict)
+                    or set(use) != {"provider", "revision", "interface", "signature"}
+                    or not isinstance(use["provider"], str)
+                    or not use["provider"]
+                    or type(use["revision"]) is not int
+                    or use["revision"] < 1
+                    or not isinstance(use["interface"], str)
+                    or not use["interface"]
+                    or (use["signature"] is not None and not isinstance(use["signature"], dict))
+                ):
+                    raise ValueError("invalid consumed signature")
         commit = row["last_passing_commit"]
         if commit is not None and (
             len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit)
@@ -364,6 +383,8 @@ class BuildPublication:
 
         satisfied = equivalent_versions(self.registry, self.state["applied"])
         updates = {}
+        from drydock.service_contracts import consumer_owed
+
         for block in plan.blocks:
             if block.block_type not in {"story", "spike"}:
                 continue
@@ -373,6 +394,17 @@ class BuildPublication:
             identities = [self.registry.id_at_path("blueprint/" + name) for name in names]
             owed = any(
                 identity and satisfied.get(identity) != self.registry.latest(identity)["revision"]
+                for identity in identities
+            )
+            owed = owed or any(
+                identity
+                and consumer_owed(
+                    self.target,
+                    self.registry,
+                    identity,
+                    satisfied,
+                    self.state.get("consumed_contracts", {}),
+                )
                 for identity in identities
             )
             if owed and block.state.startswith("closed/"):
@@ -510,6 +542,7 @@ class BuildPublication:
                     selected[identity] = self.registry.latest(identity)["revision"]
         if not selected:
             raise SpecificationError("Build step has no registered authored implementation owner")
+        self.executed_owners = {self.registry.latest(identity)["core_id"] for identity in selected}
         self.versions = governing_versions(
             self.registry, applied=self.state["applied"], selected=selected
         )
@@ -557,6 +590,7 @@ class BuildPublication:
         self.step_head = build_git.head(self.candidate)
         self.pin = {
             "versions": self.versions,
+            "executed_owners": sorted(self.executed_owners),
             "criteria": [vars(item) for item in self.criteria],
             "baseline": self.state,
             "manifest_sha256": sha256(self.baseline_manifest).hexdigest(),
@@ -972,8 +1006,17 @@ class BuildPublication:
                 "staged": str(staged),
                 "backup": str(directory / "before"),
             }
+        from drydock.service_contracts import consumption_snapshot
+
+        consumed = dict(self.state.get("consumed_contracts", {}))
+        for identity in self.executed_owners:
+            if self.registry.latest(identity)["role"] == "core":
+                consumed[identity] = consumption_snapshot(
+                    self.target, self.registry, identity, self.versions
+                )
         state = {
             **self.state,
+            "consumed_contracts": consumed,
             "applied": self.versions,
             "retired_criteria": sorted(
                 self.retired | {event["criterion_id"] for event in self.provisional}
@@ -984,6 +1027,7 @@ class BuildPublication:
                 "application_commit": build_git.head(self.candidate),
                 "versions": self.versions,
                 "supersessions": [event["event_id"] for event in self.provisional],
+                "consumed_contracts": consumed,
                 "governing": [
                     vars(item)
                     for item in self.criteria
@@ -1066,8 +1110,22 @@ class BuildPublication:
         if (
             row["post"] != row["measured_files"]
             or row["state"]["applied"] != row["governing"]["versions"]
+            or row["state"].get("consumed_contracts", {})
+            != row["state"].get("last_step", {}).get("consumed_contracts", {})
         ):
             raise SpecificationError("Publication state differs from its passing evidence")
+        if "executed_owners" in row["governing"]:
+            from drydock.service_contracts import consumption_snapshot
+
+            expected_consumption = dict(row["prior_state"].get("consumed_contracts", {}))
+            for identity in row["governing"]["executed_owners"]:
+                expected_consumption[identity] = consumption_snapshot(
+                    self.target, self.registry, identity, row["governing"]["versions"]
+                )
+            if row["state"].get("consumed_contracts") != expected_consumption:
+                raise SpecificationError(
+                    "Publication consumed contracts differ from pinned evidence"
+                )
         for name, digest in row["source_files"].items():
             path = self.target / name
             if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:

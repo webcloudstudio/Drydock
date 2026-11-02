@@ -26,6 +26,15 @@ failing block.
 
 ## Details
 
+### Current contract
+
+`2026-11-02` · `drydock refit route` is a read-only ownership query and bypasses the blocker
+owner gate, like an inspection operation. It never admits an owner rerun, consumes resolutions,
+clears blockers, initializes a Target repository or checkpoints files. Ordinary Refit mutations
+retain the existing gate. Proof: blocked routing CLI regression in `tests/test_refit_routing.py`.
+The approved methodology plan governs this additional inspection interface; the master
+specification remains unchanged. Existing fatal-stop, retry and owner contracts follow below.
+
 `2026-10-26` · Provider stop markers include Claude's identifier forms `usage_limit_reached` and
 `rate_limit_error` (rate limit) and `OAuth token has expired` (authentication), so a quota or
 expired-login result is a fatal provider stop rather than an ordinary failure (CsvStat

@@ -696,3 +696,16 @@ Verification:
   Ed retains the stage-5 live integration/no-replay/lagging-copy scenario on a disposable built
   Target outside `uat/` with a subscription provider. The master specification is unchanged;
   the approved engineering plan and current command memories govern this behavior addition.
+
+
+## Stage 6 implementation progress — 2026-11-02
+
+Ed authorized stage 6. Read-only committed ownership routing, derived catalog interfaces,
+related-request/reference intake, canonical represented service signatures and per-copy consumed
+contract publication are implemented in the working increment. The first 87-test Refit/Build/
+integration regression passes. The connected scenario now extends through routing and consumer
+propagation, with failed-state preservation and independent lagging-copy checks. Stage completion
+remains pending focused/wide regressions, native/lifecycle checks, installed-wheel proof and commits.
+Shipped `ddk-refit` 1.4.0 is updated; this session's installed `.agents` copy is read-only.
+`drydock init` remains the versioned skill upgrade owner. The generic skill validator rejects the
+repository-required `version` frontmatter field; package sync tests validate that lifecycle instead.

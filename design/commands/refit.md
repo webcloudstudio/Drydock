@@ -5,7 +5,7 @@
 | Version | 2026-11-01 V3 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py` |
+| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
 | Prompts | `refit_conflict_review.md`, `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
@@ -25,6 +25,37 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Stage 6 of the approved methodology plan adds read-only ownership routing
+through `refit_routing`: committed Core IDs/paths and exact declared provider interfaces resolve
+ownership; description/measurement matches remain candidates. Missing impact never proves
+non-impact. `drydock refit route <Target> <query>` emits JSON with matched/new_core (exit 0),
+ambiguous (exit 1), or malformed usage (exit 2). No-match returns a new-Core planning handoff
+without intake or planning execution. Routing bypasses model selection, Target initialization,
+activity recording and Git checkpoints; ordinary command transcripts remain supported. The derived
+catalog includes declared ownership and rebuilds from immutable committed sources.
+
+Related per-Core tickets share `--request-id`; exact retries do not duplicate work. Explicit
+`Depends On` headers resolve ticket UUIDs or Blueprint filenames to executable story prerequisites;
+unknown/unready references stop before creation. Shared request identity creates no dependency.
+The shipped `ddk-refit` 1.4.0 skill groups one ticket per resolved Core, preserves references,
+uses the shared request ID, and hands unmatched work to new-Core planning. Build alone owns
+execution and validated supersession; chronology does not retire criteria.
+
+Represented service providers declare canonical caller input/output field/type maps in one
+versioned `## Service Contracts` JSON block; consumers pin exact provider Core UUID/revision and
+interface. Field ordering is immaterial; changed names/types and removed interfaces are material.
+Malformed contracts/pins stop; unrepresented dependencies remain conservative. Refit resets the
+owner and only changed consumers plus their dependent closure. Private service edits leave
+represented callers closed. DATABASE retains `changed_operation_contracts` and its existing
+storage-only exclusions. Dependencies are retained, never synthesized from request identity.
+Each copy's passing publication journals executed consumers' exact provider signatures/revisions
+in `consumed_contracts` and `last_step`; provider-only publication cannot advance consumer
+consumption. Recovery rechecks these snapshots against pinned evidence. Clone identity remains
+independent; continuing lagging copies reproject owed consumers even after another copy passes.
+Proof: `tests/test_refit_routing.py` and the extended connected stage-5 integration scenario.
+See [the contract format](../../docs/refit_contracts.md). The approved engineering plan governs
+these additions; `docs/Drydock_Specification.md` is unchanged.
 
 `2026-11-01` · Stage 5 adds `drydock refit integrate <Target> <Core> --ticket <ID>`
 (repeat `--ticket` for explicit selection). `refit_integration` owns deterministic chronological
