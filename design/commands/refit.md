@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-31 V2 |
+| Version | 2026-11-01 V3 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py` |
@@ -10,7 +10,7 @@
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
 | Pending spec | 0 |
-| Pending impl | 2 |
+| Pending impl | 1 |
 
 ## Intent
 
@@ -313,6 +313,16 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-11-01` · *Closed 2026-11-01.* Stage 5 is implemented by `4acf743`, `f0bcbcc`,
+  `c0dfd3a` and `86ef6fa`. The 201-test combined Refit run and final 4,489-pass wide run prove
+  explicit integration, exact equivalence, current-copy no-replay, independent lagging catch-up,
+  permanent retirement, direct-edit/unbuilt work, readiness and transaction/CLI isolation.
+  Native/lifecycle and extracted-wheel proof are recorded in the methodology plan. Stage 6 remains.
+
+- `2026-11-01` · PostgreSQL resource isolation remains unverified: the final stage-5 wide run
+  skips two integrations because `DRYDOCK_TEST_POSTGRES_DSN` is unavailable. Close with an isolated
+  configured PostgreSQL service and passing Python/Go persistence integration regressions.
+
 - `2026-11-01` · *Closed 2026-11-01.* Stage 4 is implemented by `10bea9f` and
   `47e7069`. Filtered review, atomic passing supersession, permanent/adoption-scoped retirement,
   same-step order, unrelated failures, clone catch-up and publication recovery pass the focused
@@ -320,7 +330,7 @@ Future work carried from notes:
   completion evidence and remaining operator-only live verification are in the methodology plan.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion, stage-4 conflict and stage-5 integration/no-replay/lagging-copy live scenarios in `design/refit_methodology_plan.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.

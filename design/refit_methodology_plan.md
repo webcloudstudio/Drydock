@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-01 |
 | Implementation branch | `refit` |
-| Status | Stages 1–4 implemented and locally verified; stages 5–6 remain |
+| Status | Stages 1–5 implemented and locally verified; stage 6 remains |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -643,3 +643,56 @@ Stage 6 remains outside this authorization.
   regression passes and preserves the inbox file untracked. Final focused/wide/package checks
   restarted against this correction. The final wide run collects 4,491 tests; earlier partial
   runs are not completion evidence.
+
+
+- Frozen runtime is committed through `86ef6fa` (preceded by `4acf743`, `f0bcbcc`, `c0dfd3a`).
+  Final combined Refit regression: **201 passed**, 207.06 seconds. Final wheel/sdist builds
+  pass; an extracted-wheel smoke verifies integration/equivalence/history and both language
+  resources, and two installed-wheel chronology/CLI isolation regressions pass (9.79 seconds).
+  The 4,491-test wide completion run is still in progress; no stage completion is claimed yet.
+
+
+## Stage 5 completion evidence — 2026-11-01
+
+Stage 5 is implemented. Passing local runtime increments are `4acf743` (explicit integration,
+criterion transfer and lineage equivalence), `f0bcbcc` (readiness and passing-state preservation),
+`c0dfd3a` (concurrent source preservation) and `86ef6fa` (CLI checkpoint isolation), followed by
+this completion record. Stage 6 remains unimplemented and requires separate authorization.
+Historical progress entries above retain their original pending status; this section and the
+plan's current Status record the completed stage.
+
+| Contract | Permanent proof |
+|---|---|
+| Explicit same-Core selection, chronological append, no dependency-closure selection gate, unchanged dependency references, stable criterion UUIDs and exact retry | `tests/test_refit_integration.py` chronology/identity/history and selection cases |
+| New Core revision, logical deletion with date/reason, immutable original source/results and historical executable ticket proofs | Integration history/retry and unbuilt-history cases; strict invalid-parent refusal |
+| Pure integration closure avoids current-copy replay without fabricating applied state; an unbuilt selected ticket remains owed | Connected conflict/integration/no-replay/lagging scenario and unbuilt roll-in cases |
+| Combined direct edit records its own revision and cannot disappear through equivalence; later transferred criterion revisions preserve identity | Direct-edit and transferred-revision cases |
+| Request → governing execution → independent measurement → conflict review → passing publication → integration → no-replay and independent lagging catch-up | `test_connected_measurement_conflict_integration_no_replay_and_lagging_catchup` |
+| Measured radii/results survive transfer; blue remains permanently retired after green is replaced by a new red ticket and integrated again | Connected scenario above; exact ledger-byte/radius comparisons |
+| Six source/evidence interruption phases recover once; ordinary commit failure preserves coherent source, real passing application files and per-copy state | Crash, failed-source-commit and real-passing-build interruption cases |
+| Competing source edits and partial source staging survive failure; unrelated index/worktree changes survive recovery | Concurrent-source, ordinary-precommit, staged-work and partial-staging cases |
+| PROPOSED/unusable acceptance cannot be laundered through a Core; unbuilt READY_TO_BUILD tickets remain accepted | Proposed-ticket refusal and unbuilt roll-in cases |
+| CLI help/output and exits 0/1/2; no model call; no common checkpoint sweep of unselected inbox files | CLI malformed/help/output and real-configured checkpoint-isolation cases |
+| Python/Go execution, native language resources, build recovery, finite lifecycle and installed package behavior | Supplemental native/language/recovery/lifecycle run and extracted-wheel smoke/regressions below |
+
+Verification:
+
+- Final wide private-resource regression: **4,489 passed, 2 skipped**, 884.17 seconds:
+  `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
+  Test reach and exclusions were reviewed before execution. Earlier interrupted runs are not
+  completion evidence. This final run uses the frozen runtime through `86ef6fa`.
+- Final combined Refit/intake/records/tickets/governing/conflict/recovery regression:
+  **201 passed**, 207.06 seconds. This includes all stage-5 completion scenarios.
+- Supplemental native Python/Go, language bundles, build recovery, Memory File coverage and three
+  explicitly selected non-UAT finite lifecycle checks: **65 passed**, 98.05 seconds.
+- Repository lint, changed-file formatting and diff checks pass.
+- Wheel and sdist build successfully. Extracted-wheel execution from `/tmp` verifies integration,
+  exact equivalence, retained history, no applied-state fabrication, conflict-prompt resolution
+  and both language resources. Two installed-wheel chronology/history and real-configured CLI
+  isolation regressions pass (**2 passed**, 9.79 seconds), using the packaged modules.
+- The two skipped tests require `DRYDOCK_TEST_POSTGRES_DSN`; the service is unavailable. They are
+  not passes. No PostgreSQL resource-isolation or live-model-convergence claim is made.
+- No UAT invocation, published UAT inspection/mutation, live provider call or API-credit use.
+  Ed retains the stage-5 live integration/no-replay/lagging-copy scenario on a disposable built
+  Target outside `uat/` with a subscription provider. The master specification is unchanged;
+  the approved engineering plan and current command memories govern this behavior addition.
