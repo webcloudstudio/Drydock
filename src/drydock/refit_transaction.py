@@ -216,6 +216,10 @@ def _check_no_competing_change(target_dir: Path, operation: Operation) -> None:
 def _restore_owned_writes(target_dir: Path, operation: Operation) -> None:
     for rel_path, write in operation.writes.items():
         path = target_dir / rel_path
+        current = sha256_bytes(path.read_bytes()) if path.is_file() else None
+        if current not in {write["pre_sha256"], write["post_sha256"]}:
+            # A failed operation owns its planned bytes, never a competing writer's edit.
+            continue
         if write["pre"] is None:
             path.unlink(missing_ok=True)
         else:

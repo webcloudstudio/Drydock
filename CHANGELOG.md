@@ -518,6 +518,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-01: Refit source-transaction aborts restore only their planned file images. A competing
+  writer's bytes survive precommit failure instead of being overwritten by a stale pre-image.
+  Integration also refuses partially staged owned sources while preserving their index/worktree.
+
 - 2026-10-31: Refit and Plan honor `change_ticket_directory`, including absolute and outside
   paths. External ticket files remain unchanged while Refit versions immutable imported copies
   inside the Target. Prompts, Manifest references and change context use the resolved ticket

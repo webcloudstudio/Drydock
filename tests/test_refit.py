@@ -715,7 +715,7 @@ class TestDriftReconciliation:
 
         result = refit_target(target, runner=runner, env=VERIFIED)
         assert result.exit_code() == 1
-        assert "Selected-ticket integration is not available" in result.drift_errors[0]
+        assert "Selected-ticket integration requires explicit selection" in result.drift_errors[0]
         assert result.resets == []
         plan = parse_build_plan(target / "MANIFEST.md")
         assert plan.by_id()["foundation"].state == "closed/verified"

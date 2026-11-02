@@ -322,7 +322,7 @@ def test_direct_edit_with_active_ticket_stops_and_records_nothing(target):
     edited = path.read_bytes()
     result = refit_target(target, runner=lambda *a, **k: pytest.fail("no model"), env=verified())
     assert result.exit_code() == 1
-    assert "Selected-ticket integration is not available" in result.drift_errors[0]
+    assert "Selected-ticket integration requires explicit selection" in result.drift_errors[0]
     assert result.revisions == []
     assert path.read_bytes() == edited
     blueprint_id = read_managed(edited)["drydock_blueprint_id"]

@@ -432,3 +432,25 @@ def test_integration_interruption_preserves_real_passing_build_state(tmp_path, p
     assert passing_states(target) == before
     assert files(app) == software
     assert ticket.ticket_id not in before[0]["applied"]
+
+
+@pytest.mark.parametrize("phase", ["after_intent", "before_source_commit"])
+def test_ordinary_precommit_failure_preserves_competing_source_edit(tmp_path, phase):
+    from drydock.refit_transaction import RefitEnv
+
+    target, first, second = prepared(tmp_path)
+    path = target / "blueprint/SCREEN-HOME.md"
+    concurrent = path.read_bytes() + b"\nCompeting writer.\n"
+
+    def interfere(point):
+        if point == phase:
+            path.write_bytes(concurrent)
+            if phase == "before_source_commit":
+                raise SpecificationError("injected commit failure")
+
+    with pytest.raises(SpecificationError):
+        integrate_tickets(
+            target, "SCREEN-HOME", [first.ticket_id], env=RefitEnv(failpoint=interfere)
+        )
+    assert path.read_bytes() == concurrent
+    assert not Registry.load(target).integrated

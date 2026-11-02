@@ -628,3 +628,10 @@ Stage 6 remains outside this authorization.
   Wheel and sdist builds pass. Extracted-wheel execution from `/tmp` proves deterministic
   integration, exact equivalence, retained history, no applied-state fabrication, conflict-prompt
   resolution and both Python/Go language resources. The wide regression is still running.
+
+
+- Legacy Refit/intake/records/ticket regression: **109 passed**, 51.23 seconds. Two historical
+  assertions now expect the actionable integration-selection instruction. Five focused
+  precommit/staging tests pass, including ordinary failure after a competing source edit;
+  cleanup now preserves bytes outside its planned images. Final wide and connected focused
+  runs restarted against this frozen source; completion is still pending.
