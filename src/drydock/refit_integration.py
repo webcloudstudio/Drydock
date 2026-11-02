@@ -132,7 +132,6 @@ def integrate_tickets(target_dir: Path, core: str, tickets, *, env: RefitEnv | N
             registry,
             applied={core_id: prior["revision"]},
             selected={identity: registry.latest(identity)["revision"] for identity in selected},
-            require_ready=False,
         )
         retired = set(prior.get("retired_criteria", ())) | retired_criteria(
             published_supersessions(target_dir), versions

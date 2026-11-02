@@ -4112,7 +4112,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "Record Core revisions and conform tickets. Integration: drydock refit integrate "
             "<Target> <Core> --ticket <ID> [--ticket <ID> ...]. Select same-Core ticket IDs "
             "explicitly; append in request order, transfer active criteria, retain history "
-            "and logically delete selected tickets. Unbuilt work remains owed; applied "
+            "and logically delete selected READY_TO_BUILD tickets. Unbuilt work remains owed; applied "
             "build state is unchanged. Exit 0: integrated/unchanged; 1: validation or "
             "recovery failure; 2: malformed usage."
         ),

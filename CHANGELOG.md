@@ -11,7 +11,7 @@ command surface and Typed Specification contract are unstable and may change bet
 ### Added
 
 - 2026-11-01: `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`
-  rolls explicitly selected same-Core tickets into a new Core revision in request order. Active
+  rolls explicitly selected READY_TO_BUILD same-Core tickets into a new Core revision in request order. Active
   criterion identities, original revisions/results, measured radii and dependency references
   survive logical deletion. Exact lineage closure avoids replay for satisfied builds while
   lagging copies and unbuilt tickets retain owed work. Combined direct edits receive separate

@@ -80,7 +80,6 @@ def governing_versions(
     *,
     applied: Mapping[str, int],
     selected: Mapping[str, int],
-    require_ready: bool = True,
 ) -> dict[str, int]:
     """Retain applied work and adopt only explicitly selected revisions.
 
@@ -90,7 +89,7 @@ def governing_versions(
     versions = dict(applied)
     for identity, revision in selected.items():
         row = revision_at(registry, identity, revision)
-        if row["role"] == "ticket" and require_ready:
+        if row["role"] == "ticket":
             readiness = registry.readiness.get(identity, {})
             if readiness.get("revision") != revision or readiness.get("state") != READY_TO_BUILD:
                 raise SpecificationError(

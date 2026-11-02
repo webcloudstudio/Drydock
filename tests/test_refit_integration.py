@@ -395,3 +395,40 @@ def test_unrelated_staged_work_survives_integration_and_recovery(tmp_path, phase
     assert path.read_text() == "unstaged"
     assert git(target, "show", ":operator.txt") == "staged"
     assert first.ticket_id in Registry.load(target).integrated
+
+
+def test_proposed_ticket_cannot_launder_unusable_acceptance_through_core(tmp_path):
+    target = make_target(tmp_path)
+    sync(target)
+    ticket = intake_ticket(target, "SCREEN-HOME", "Unverified new behavior", env=verified())
+    head = git(target, "rev-parse", "HEAD")
+    with pytest.raises(SpecificationError, match="not READY_TO_BUILD"):
+        integrate_tickets(target, "SCREEN-HOME", [ticket.ticket_id])
+    assert git(target, "rev-parse", "HEAD") == head
+    assert not Registry.load(target).integrated
+
+
+@pytest.mark.parametrize("phase", ["before_source_commit", "after_source_commit", "after_records"])
+def test_integration_interruption_preserves_real_passing_build_state(tmp_path, phase):
+    from test_refit_build import AC, runner, setup
+
+    from drydock.build_run import build_target
+    from drydock.refit_build import files, passing_states
+
+    target, app = setup(tmp_path)
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    ticket = intake_ticket(target, "SERVICE", "Unbuilt request\n" + AC, env=verified())
+    before = passing_states(target)
+    software = files(app)
+    with pytest.raises(SimulatedCrash):
+        integrate_tickets(target, "SERVICE", [ticket.ticket_id], env=crash_at(phase))
+    assert passing_states(target) == before
+    assert files(app) == software
+    with target_lock(target):
+        recover_operations(target)
+    assert passing_states(target) == before
+    assert files(app) == software
+    assert ticket.ticket_id not in before[0]["applied"]

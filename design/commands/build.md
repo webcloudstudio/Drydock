@@ -36,7 +36,8 @@ acceptance is required for integration; legacy fenced acceptance is refused with
 instruction. Unknown, duplicate, mixed-Core or partially deleted selections fail without roll-in.
 An exact completed selection retries without another revision. Selection needs no dependency closure.
 
-Integration accepts unbuilt tickets and never writes per-copy passing/applied state. The governing
+Integration accepts unbuilt READY_TO_BUILD tickets; PROPOSED or stale-readiness tickets
+are refused so roll-in cannot bypass criterion usability. Integration never writes per-copy passing/applied state. The governing
 selector expands exact integration parents and loads transferred criteria from committed Core
 blobs; historical ticket proofs remain available to pinned builds. Build projects pure integration
 equivalence into owed work without publishing a fabricated pass. A combined direct edit records

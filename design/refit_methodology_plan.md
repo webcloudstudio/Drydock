@@ -613,3 +613,18 @@ Stage 6 remains outside this authorization.
   integration, governing selection, conflict review and source recovery. Four dedicated
   index/history checks also passed. Repository lint and diff checks pass. Wide regression,
   native/lifecycle checks and package verification are running; completion remains pending.
+
+
+- First passing stage-5 increment committed locally as `4acf743`. Supplemental native Python/Go,
+  language-resource, Memory File, build-recovery and three explicitly selected finite lifecycle
+  checks: **65 passed**, 98.05 seconds. A final readiness regression now refuses PROPOSED tickets
+  at integration; unbuilt READY_TO_BUILD tickets remain accepted. This preserves the existing
+  verification gate rather than laundering missing acceptance through a Core. Real passing-copy
+  interruption tests additionally check unchanged application files and per-copy state. Wide
+  regression, final focused checks and package verification remain in progress.
+
+
+- Final focused integration/governing/conflict/recovery run: **89 passed**, 191.34 seconds.
+  Wheel and sdist builds pass. Extracted-wheel execution from `/tmp` proves deterministic
+  integration, exact equivalence, retained history, no applied-state fabrication, conflict-prompt
+  resolution and both Python/Go language resources. The wide regression is still running.
