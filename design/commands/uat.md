@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V2 |
+| Version | 2026-11-02 V3 |
 | Description | Make a release decision trustworthy: build known fixtures unattended, end every run in a verdict about the product, and separate a defect in the product from a defect in Drydock's own checkers. |
 | Route | uat |
-| Modules | `uat.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
+| Modules | `uat.py`, `uat_original.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
 | Prompts | `uat_diagnostic.md` (via `/ddk-uat`) |
 | Tests | `tests/test_uat*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -29,6 +29,43 @@ Three properties define done (UAT gate model, 2026-08-14):
 - None.
 
 ## Details
+
+### Current contract
+
+`2026-11-02` · Ed owns live execution. Explicit UAT-tooling work permits authorized tooling
+and kit edits, never writes to original published runs. `drydock uat <Kit> --original-run <dir>`
+(`--original_run` alias) copies a run with passing execution/acceptance and a matching Target to
+the selected kit's `runs/<original-name>/`. It refuses an existing destination, multi-kit selection,
+resume/report/status/step combinations, external Git worktrees, unfinished Git checkpoints/Refit
+recovery journals, and links back into the source kit.
+The copied Target name is retained. Original receipt/evidence and model usage are archived;
+new command numbering, usage and actual start/finish times belong to the campaign. Provenance
+is written to `original_run.json` and the receipt environment. Active text paths/internal links
+are relocated; binary stores, Git objects and immutable Refit records retain their bytes. Build
+allocates a new identity for the copied application; copied applied state is never stamped as
+that copy's passing state. Execution enters the kit's Refit phases without init/import/plan.
+Kits with `requires_original_run: true` refuse explicit fresh invocation without that option;
+unselected fresh-build sweeps skip them. Resume
+uses the existing copied run and retains normal whole-stage replay semantics.
+
+`uat/FxRates_RefitTest/` contains the initial F00–F02 kit, with staged inputs under `inputs/`
+and independent checks under `tests/`, reusing FxRates' original frozen grader. F00 checks prepared
+Core bindings and the original 35 cases, explicitly invokes Build to reproject the copied closed
+Manifest, and verifies a genuine new-copy publication before F01 edits History
+and F02 intakes a validator ticket with a fixed request UUID. Product process/HTTP probes and
+state checks fail independently. This replaces the proposed `refit_tests/` laboratory for this kit.
+Live execution remains Ed's action. The independent kit repository is committed as `e315a2f`.
+Private proof: 76 bootstrap/CLI-parser/Memory File/verifier checks pass; the original grader
+passes 35/35 on a temporary app copy with loopback access, and both new feature probes reject
+that unchanged app. The initial sandbox attempt passed CLI checks but could not bind a socket;
+its result was environmental, not a product verdict. No UAT invocation or model call occurred.
+Full regression: `python -m pytest -n auto --tb=short` passes 4,893 tests with two existing
+PostgreSQL prerequisite skips (1,137.99 seconds). Additional focused checks cover final Git
+recovery-journal/parked-store refusal and explicit bootstrap Build counting. Repository Ruff,
+changed-file formatting, kit lint, acceptance-snippet compilation and diff checks pass.
+
+Specification difference: `--original-run` and `requires_original_run` are implemented and
+documented here/README; no master specification block was authorized for editing.
 
 `2026-11-02` · Ed authorized this tooling change. `refit_phases` in `uat.json` replaces `updates`;
 a nonempty `updates` is refused, and no run calls `import --update`. Steps are `copy`, `drydock`
@@ -278,6 +315,16 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
    superseded, or open?
 
 ## Actions
+
+- `2026-11-02` · Serial `tests/test_uat.py::test_build_blocker_retains_child_error_and_explains_the_stop`
+  fails its exact unwrapped-substring assertion in the terminal banner. Reproduced by loading
+  unchanged HEAD `uat.py` before pytest; the 382-test parallel command regression passes.
+  Close on a separate terminal-width-independent test/formatting correction. No test was weakened
+  during kit authoring.
+- `2026-11-02` · Ed runs FxRates_RefitTest from FxRates/runs/20261026.202600. Close on recorded
+  F00–F02 product/state outcomes. The timestamp identifies the original, not the campaign time.
+  F00 requires untouched prepared Core bytes, so replay after F01 stops safely rather than
+  overwriting an evolved baseline; phase-level recovery remains unsupported.
 
 - `2026-11-02` · `refit_phases` and retained run repositories have no live run. Closes on Ed's first
   published Refit kit run.

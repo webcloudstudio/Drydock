@@ -26,6 +26,15 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-02` · Ed selected a separate `uat/FxRates_RefitTest/` kit, using existing `inputs/`
+and `tests/` conventions rather than a `refit_tests/` laboratory. UAT's `--original-run` copies
+an explicitly selected passing FxRates run into that kit with its original directory name.
+The first authored sequence establishes an independent passing baseline, directly edits History
+for positive `limit=N`, then intakes a read-only CSV validator against Load with a fixed UUID.
+Original and new checks run independently at each checkpoint. Runtime Refit behavior is unchanged;
+see [uat](uat.md) for bootstrap, path relocation, provenance and replay limits. No live result exists.
+
+
 `2026-11-02` · Test plan review against the runner and the Refit patent application: sequential
 campaigns now run as published `drydock uat` runs through `refit_phases` (see
 [uat](uat.md)). The plan corrects C01/C02 (chained blocks publish per block) and adds F09, C02a,
@@ -406,8 +415,9 @@ Test plan omissions, each open until a case passes or Ed drops it:
 - `2026-11-02` · Claim 5 shared step: unreachable through `refit`, so C02a is private only. Closes on
   C02a passing.
 - `2026-11-02` · Blueprint filenames come from planning, so a copy's `to` path is not known until a
-  plan exists. A whole-file delta also discards planner enrichment. Closes when kit fixtures freeze
-  Core names, for example through story guidance, and F01 passes.
+  plan exists. A whole-file delta also discards planner enrichment. The initial FxRates kit now
+  freezes the selected run's History/Load Core bytes before applying a derived replacement; closes
+  on its live F01 pass.
 - `2026-11-02` · Branching cases (C03-C12, P, D variants) have no checkpoint in a run, because phases
   are linear. Run them as private tests or as separate kits. Closes on a per-case assignment.
 - `2026-11-02` · Interruption cases E07-E10 and E13 have no fault injection in a run. Closes on the

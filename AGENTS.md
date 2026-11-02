@@ -34,10 +34,13 @@ and `SHA256SUMS` attest to completed builds. Any write under it invalidates that
 
 - No LLM runs `drydock uat` in any form: no run, resume, `--run`, `--stage`, `--from-step`,
   `--report`, or diagnostic invocation. Ed alone runs UAT.
-- No LLM writes, stages, commits, deletes, or runs git commands under `uat/`, including clearing
-  lock files. Read-only inspection occurs only when Ed requests it.
-- No LLM changes UAT tooling, including UAT commands, runners, scripts, or diagnostic skills.
-  Ed owns those changes. Ordinary packaging and private unit/integration checks may proceed;
+- No LLM writes, stages, commits, deletes, or runs git commands on published runs under `uat/`,
+  including clearing lock files. Read-only inspection occurs only when Ed requests it.
+- UAT tooling and kit authoring require Ed's explicit instruction to work on UAT. Within that
+  task, assistants may change authorized commands, runners, scripts and kit definitions, and
+  commit the authorized kit. This does not authorize executing UAT or changing original published
+  runs. Never alter tests to accommodate product-code changes during a product task.
+  Ordinary packaging and private unit/integration checks may proceed;
   directory discovery alone is not a UAT invocation or authority to modify UAT evidence.
   Keep verification inputs and outputs outside published `uat/`.
 - `/ddk-uat` keeps one diagnosis memory per Target under `design/skills/ddk-uat/targets/`,

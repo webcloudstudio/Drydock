@@ -413,6 +413,25 @@ exit. Git checkpoint failures are silent and do not change the command's result.
 UAT run receipts report the models recorded for executed LLM calls; a requested `--model` is
 retained separately in `result.json`. A run that used multiple models lists each in first-use order.
 
+`drydock uat <Project> --original-run <run-directory>` copies a passing run into the selected
+kit's `runs/` under its original directory name and starts that kit's Refit phases. The Target
+name remains unchanged. The source is read-only; an existing destination is refused. Copied
+receipt/evidence are archived under `original/`; `original_run.json` records provenance, and the
+new receipt records actual execution times and new usage. Active paths are relocated. A kit
+with `requires_original_run: true` requires this option for its first invocation and is skipped
+by an unselected fresh-build sweep. It cannot combine
+with resume/report/status or step flags. For the authored FxRates F00–F02 kit:
+
+```bash
+drydock uat FxRates_RefitTest --uat-root "$PWD/uat" \
+  --original-run "$PWD/uat/FxRates/runs/20261026.202600"
+```
+
+The kit keeps changes under `inputs/` and independent checks under `tests/`. F00 verifies the
+original 35-check exam and establishes this copy's passing baseline; F01 adds history limits;
+F02 adds a read-only CSV validator and repeats the original and F01 checks. This kit has no
+live result yet. Ordinary resume replays the complete Refit stage, including F00's baseline guard.
+
 `$ddk-uat <Target>` investigates warnings and recovered errors as well as terminal failures,
 including in successful or running UAT runs. Its diagnosis reports operational success and clean
 execution separately, traces upstream warnings through later artifacts and failures, and keeps

@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Updated | 2026-11-02 |
-| Status | Planned; fixtures and live campaigns are not implemented or executed. Reviewed against the runner and the Refit patent application |
+| Status | Initial FxRates F00–F02 kit authored; live campaigns are not executed. Remaining campaigns are planned |
 | Candidate | `refit` branch; record the exact commit for each campaign |
 | Implementation basis | [Completed methodology plan](refit_methodology_plan_done.md) |
 | Contract basis | [Refit memory](commands/refit.md), [Build memory](commands/build.md), [consumed contracts](../docs/refit_contracts.md), `../patents/patent_refit.md` claims 1-10 |
@@ -12,7 +12,7 @@
 
 ## 1. Recommendation and scope
 
-Author fixtures in `refit_tests/`; Ed publishes each sequential kit to `uat/<Kit>/`. Use `FxRates_RefitTest` as the
+Author each kit directly under `uat/<Kit>/`, with changes in `inputs/` and checks in `tests/`. Ed runs it. Use `FxRates_RefitTest` as the
 primary sequential campaign, `LayersTesting_RefitTest` for database/report evolution, and
 `CsvStat_RefitTest` for Go behavior. Use the other authored projects for smaller independent
 checks. A phase updates the same Target and application copy; it does not rebuild a renamed
@@ -23,8 +23,9 @@ wrong applied revisions fails Refit validation. Correct bookkeeping with wrong o
 product validation. An expected refusal passes its negative test only when the refusal,
 resource preservation and unchanged passing state are all demonstrated.
 
-This document authorizes no execution. This task creates the plan only. It creates no kits,
-changes no UAT commands, runners, scripts or diagnostic skills, and makes no provider calls.
+The original planning pass authorized no execution and created no kits or tooling. Ed later
+authorized UAT tooling and direct kit authoring for the initial FxRates F00–F02 campaign;
+that preparation makes no provider calls and executes no published UAT run.
 Existing `uat/` material was inspected read-only for fixture selection; run histories were not
 used to infer that a baseline already passes. Published evidence and the master specification
 remain unchanged. Live runs use subscription-authenticated CLI providers, not API credits.
@@ -80,7 +81,11 @@ Preserve the original grader bytes and input hashes. Record provenance by file p
 
 ## 3. Laboratory layout and isolation
 
-Proposed paths; creating these is a subsequent fixture-preparation task:
+The initial kit is `uat/FxRates_RefitTest/`. The earlier proposed `refit_tests/` layout below is
+superseded for this kit by Ed's 2026-11-02 decision: use the existing `inputs/`, `tests/`,
+`sources/` and `runs/` organization directly under `uat/`. The first kit copies an explicitly
+selected passing run with `--original-run`; building a fresh baseline remains a separate lane.
+The broader campaign layout below remains historical preparation guidance:
 
 ```text
 refit_tests/
@@ -503,7 +508,8 @@ Results are engineering evidence, not a legal claim-coverage opinion.
 
 ## 15. Preparation backlog and handoff
 
-- [ ] Create the isolated laboratory layout and ignore only runtime outputs.
+- [x] Create the initial FxRates kit directly under `uat/FxRates_RefitTest/` using `inputs/` and
+  `tests/`; broader campaign preparation remains pending.
 - [ ] Freeze source provenance and exact baseline exams for the six selected projects, as valid
   kits that pass `discover_fixtures` validation in a private test.
 - [ ] Implement FxRates diagnostic baseline, bindings, H/V/palette probes, staged tickets and
@@ -517,6 +523,6 @@ Results are engineering evidence, not a legal claim-coverage opinion.
 - [ ] Record PostgreSQL service outcomes or an explicit unverified capability restriction.
 - [ ] Produce the release decision with unresolved defects, evidence and accepted limitations.
 
-No campaign is recorded as executed by this plan. The next implementation slice is fixture
-preparation for F00–F02 and their independent oracle, followed by Ed's first published run;
+No campaign is recorded as executed. FxRates F00–F02 inputs and independent checks are now
+authored in `uat/FxRates_RefitTest/`; Ed's first copied-baseline run is the next execution gate;
 do not start by implementing a general runner or preparing all six full builds at once.

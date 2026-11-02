@@ -645,6 +645,19 @@ def cmd_uat(args: argparse.Namespace) -> int:
     uat_root = args.uat_root.resolve() if args.uat_root is not None else workspace / "uat"
     verb = getattr(args, "uat_verb", None)
     report = verb == "report"
+    original_run = getattr(args, "original_run", None)
+    if original_run is not None and (
+        not args.Project
+        or verb is not None
+        or args.stage is not None
+        or args.from_step is not None
+        or args.to_step is not None
+        or args.run is not None
+        or args.steps
+    ):
+        raise UsageError(
+            "--original-run requires one kit and cannot combine with status, report, resume or step flags"
+        )
     # Step numbers and lifecycle recovery belong to one kit's recorded run, so selection is
     # settled before any kit is touched: a sweep has no unambiguous recovery point.
     if not report and not args.Project:
@@ -697,6 +710,7 @@ def cmd_uat(args: argparse.Namespace) -> int:
             start_stage=start_stage,
             run=args.run,
             to_step=args.to_step,
+            original_run=original_run,
         )
         if not args.quiet:
             print()
@@ -3670,6 +3684,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_llm_override_flags(p_uat)
     p_uat.add_argument("Project", nargs="?", default=None, metavar="<Project>")
+    p_uat.add_argument(
+        "--original-run",
+        "--original_run",
+        type=Path,
+        metavar="<directory>",
+        help="Copy a passing run into this kit with its original directory name, then run Refit phases.",
+    )
     p_uat.add_argument(
         "--uat-root",
         type=Path,

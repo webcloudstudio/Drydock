@@ -129,6 +129,7 @@ class UATFixture:
     metadata: Path | None = None
     #: Ordered changes applied to the built Target before the final test and scores.
     refit_phases: tuple[RefitPhase, ...] = ()
+    requires_original_run: bool = False
 
 
 Runner = Callable[[Sequence[str], Path, dict[str, str], Path, str], CommandResult]
@@ -460,6 +461,9 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         refit_phases = phases_from_config(
             config.get("refit_phases"), directory, where=str(config_path)
         )
+        requires_original_run = config.get("requires_original_run", False)
+        if type(requires_original_run) is not bool:
+            raise SpecificationError(f"requires_original_run must be a boolean: {config_path}")
         acceptance = contract_from_config(raw_acceptance, where=str(config_path))
         story_guidance = guidance_from_config(raw_acceptance, where=str(config_path))
         # The scoring entry point and the run's test command are the same command by construction;
@@ -529,6 +533,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 expected_verdict,
                 declared_metadata,
                 refit_phases,
+                requires_original_run,
             )
         )
     if not fixtures:
@@ -1511,7 +1516,10 @@ def run_fixture(
             if step.kind == "copy":
                 apply_copy(step, target_dir, evidence_dir / "refit_copies.jsonl", phase.id)
             elif step.kind == "drydock":
-                result = execute(expand(step.argv, values), label, required=False)
+                parts = expand(step.argv, values)
+                result = execute(parts, label, required=False)
+                if parts[:2] == ("build", fixture.target):
+                    lifecycle.build_passes += 1
                 if result.returncode != step.expect_exit:
                     raise DrydockError(
                         f"{fixture.name}: {label} exited {result.returncode}, "
@@ -1724,6 +1732,9 @@ def run_fixture(
     elapsed_ms = round((time.monotonic() - started) * 1000)
     environment = _environment(model, provider, effort)
     environment["plan_model"] = plan_model or ""
+    original = case_root / "original_run.json"
+    if original.is_file():
+        environment["original_run"] = json.loads(original.read_text(encoding="utf-8"))["source"]
     records, _ = read_records(workspace / "logs" / "llm.jsonl")
     environment["model"] = ", ".join(executed_models(records))
     environment["started_at"] = started_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -1964,6 +1975,7 @@ def run_uat(
     start_stage: str = "init",
     run: str | None = None,
     to_step: int | None = None,
+    original_run: Path | None = None,
 ) -> tuple[str, tuple[UATResult, ...]]:
     """Run the selected kits, each into its own ``<kit>/runs/<run-id>/`` directory.
 
@@ -1986,9 +1998,32 @@ def run_uat(
     # the same second.
     run_id = timestamp.strftime("%Y%m%d.%H%M%S")
     fixtures = discover_fixtures(uat_root, selected)
+    if selected is None and original_run is None:
+        fixtures = tuple(f for f in fixtures if not f.requires_original_run)
+        if not fixtures:
+            raise SpecificationError("No fresh-build kits found; select a kit with --original-run")
+    if original_run is not None and (
+        not selected or resuming or run is not None or to_step is not None
+    ):
+        raise SpecificationError(
+            "--original-run requires one kit and cannot combine with resume or step bounds"
+        )
+    if original_run is None and not resuming and any(f.requires_original_run for f in fixtures):
+        raise SpecificationError(
+            "This kit requires --original-run <directory>; select it explicitly"
+        )
     results: list[UATResult] = []
     for fixture in fixtures:
-        if resuming:
+        fixture_stage = start_stage
+        if original_run is not None:
+            from drydock.uat_original import copy_original_run
+
+            if on_event:
+                on_event(f"{fixture.name}: copying original run {original_run}")
+            case_root = copy_original_run(original_run, fixture.root, fixture.target)
+            run_id = case_root.name
+            fixture_stage = "refit"
+        elif resuming:
             case_root = resolve_run_dir(fixture, run)
             run_id = case_root.name
         else:
@@ -1999,7 +2034,7 @@ def run_uat(
                 fixture,
                 case_root,
                 run_id=case_root.name if resuming else run_id,
-                start_stage=start_stage,
+                start_stage=fixture_stage,
                 model=model,
                 provider=provider,
                 effort=effort,

@@ -10,6 +10,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: `drydock uat <Kit> --original-run <directory>` copies a passing baseline into a
+  separate kit under the original run name, relocates active paths and starts its Refit phases.
+  Original evidence is preserved; provenance, campaign times and model usage remain distinct.
+  Existing destinations and incompatible resume/step options are refused. `requires_original_run`
+  makes copied baselines mandatory. `FxRates_RefitTest` authors automated F00–F02 baseline,
+  history-limit and read-only validator checks using the original exam; live execution is pending.
+
 - 2026-11-02: `drydock uat` kits declare ordered `refit_phases` in `uat.json`, with `copy`,
   `drydock`, `build` and `oracle` steps, so a single published run can exercise direct Core edits,
   tickets, integration and independent checks. Copy retains Drydock identity and records hashes.
