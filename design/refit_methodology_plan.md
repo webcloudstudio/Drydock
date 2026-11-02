@@ -4,7 +4,7 @@
 |---|---|
 | Updated | 2026-11-02 |
 | Implementation branch | `refit` |
-| Status | Stages 1–5 complete; stage 6 runtime committed, final verification resumed |
+| Status | Stages 1–6 implemented and locally verified; no implementation stage remains |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -59,9 +59,10 @@ historical Memory File entries differ.
   rules and record measurement limitations separately. No additional attribution model is needed.
 - Grow one temporary-Target end-to-end scenario across stages rather than waiting until stage 6.
 
-Stage 1 is implemented in three local increments: records/identity, canonical intake/bootstrap
-and transaction recovery/preflight. Next implementation session begins stage 2. Continue through
-later stages only within the implementation scope authorized by Ed.
+All six stages are implemented and locally verified. Stage 6 completion evidence is at the end
+of this file. Historical progress entries retain their status at the time; they do not reopen
+completed stages or the superseded packaging stop. PostgreSQL service verification and live model
+convergence remain operator-owned checks, recorded in the command Memory Files.
 
 ## Purpose and scope
 
@@ -727,6 +728,9 @@ repository-required `version` frontmatter field; package sync tests validate tha
 
 ## Stage 6 stopped handoff — 2026-11-02
 
+Historical stop, superseded by Ed's clarification, the resumed work and completion evidence below.
+The statements in this section describe the state at that stop, not the current task status.
+
 **Stage 6 is not complete.** Runtime increments are committed locally as `27ded13`
 (ownership routing, related/reference intake, represented contracts and publication) and
 `62738cf` (DATABASE consumption, pre-model validation and constructor recovery). No push occurred.
@@ -797,3 +801,61 @@ The stopped handoff above is historical and its request for authorization is sup
 - Provider adapter regression after the deterministic test-process correction: **114 passed**,
   27.48 seconds. Repository lint and diff checks pass. The final wide rerun is in progress;
   runtime, package and Stage-6 focused evidence remain unchanged.
+
+
+## Stage 6 completion evidence — 2026-11-02
+
+**Stage 6 is implemented. All six stages are complete.** Local passing runtime increments are
+`27ded13` (routing, related/reference intake, represented service contracts and consumed-state
+publication) and `62738cf` (per-copy DATABASE consumption, pre-model reference validation and
+constructor recovery). `d02f739` bounds release packaging to its existing explicit input list and
+records Ed's clarified UAT protection. `871a1e4` removes the unrelated fake-provider stdin race
+from configuration/evidence tests without changing production execution. This completion-record
+commit closes the handoff. No push occurred.
+
+| Contract | Permanent proof |
+|---|---|
+| Committed Core/path/provider catalog, method/URL/CLI routing, rename identity and explicit unresolved ownership | `tests/test_refit_routing.py` catalog, ambiguity and CLI cases |
+| Measured impact remains a lower-bound ownership candidate; missing measurements cannot establish non-impact | Measured-impact and unknown-path cases |
+| One ticket per affected Core, shared request identity, idempotent retry and actual reference prerequisites without spurious request dependencies | Related-request and explicit-reference cases |
+| No matching Core returns a new-Core planning handoff without arbitrary intake or planning execution | Route/CLI no-match cases; shipped `ddk-refit` 1.4.0 |
+| Canonical input/output comparison, immutable consumed provider revisions, changed/removed interfaces, private-edit narrowing and conservative opaque dependencies | Signature, pin, drift and removed-interface cases |
+| DATABASE uses existing caller-facing operation fingerprints and compatibility policy; length/default/nullability edits do not rebuild callers | Per-copy DATABASE consumption case and `tests/test_database_operations.py` |
+| Per-copy consumed signatures publish only for executed consumers; failed steps retain prior state and lagging copies still owe changed callers | Extended connected color/conflict/integration scenario in `tests/test_refit_integration.py` |
+| Publication interruption recovers consumed signatures once across prepared/files/application/complete phases | Four permanent consumed-signature crash tests and existing Build recovery cases |
+| Request → governing verification → private candidate → independent measurement → conflict review → passing publication → integration → routing/propagation → current no-replay and lagging catch-up | Extended `test_connected_measurement_conflict_integration_no_replay_and_lagging_catchup`; includes permanent retirement and subsequent new-ticket work |
+| Release file discovery starts only at declared package inputs; resources survive source archive → wheel → extracted installed execution | `tests/test_packaging.py`, actual archive/wheel roundtrip and three extracted-wheel tests |
+| Existing Python/Go workflows and finite lifecycle termination | Native/language/recovery and selected non-UAT lifecycle checks |
+
+Verification:
+
+- Final wide private-resource regression: **4,505 passed, 2 skipped**, **856.44 seconds**:
+  `python -m pytest -n auto --ignore-glob='tests/test_uat*.py' --ignore=tests/test_lifecycle.py --ignore=tests/test_process_stop.py -k 'not uat'`.
+  This passing run uses frozen runtime through `62738cf`, bounded packaging through `d02f739`
+  and deterministic adapter test stubs through `871a1e4`. Earlier stopped/failed runs are not
+  completion evidence.
+- Combined Refit/routing/intake/records/tickets/governing/conflicts/measurement/recovery,
+  database-contract/operation, skill, Memory File and package regression: **377 passed**,
+  **473.68 seconds**. Includes every stage-6 connected completion scenario.
+- Native Python/Go, language bundles, existing Build recovery and three explicitly selected
+  finite lifecycle checks: **17 passed**, **84.19 seconds**.
+- Provider adapter regression after test-process correction: **114 passed**, **27.48 seconds**.
+- Two packaging checks pass, including actual builder traversal in a private project. Wheel and
+  source archive build successfully; a wheel rebuilt from the archive preserves runtime bytes,
+  both language resources and skill 1.4.0. Extracted-wheel routing CLI, per-copy DATABASE consumption
+  and prepared-publication recovery: **3 passed**, **4.97 seconds**, outside the source tree.
+- Repository lint, changed-file formatting and diff checks pass. Final completion-record Memory
+  File coverage checks: **48 passed**, **1.25 seconds**.
+- The two PostgreSQL integrations are skipped because `DRYDOCK_TEST_POSTGRES_DSN` is unavailable;
+  a selected `-rs` check confirms both reasons. They are not passes. Live provider convergence
+  remains Ed-owned on disposable built Targets outside published evidence; no live provider call
+  or API-credit use occurred.
+- UAT commands, runners, scripts, diagnostic skills and published evidence are unchanged. No UAT
+  invocation occurred. Ordinary package discovery was mistakenly treated as a stop in the prior
+  turn; Ed clarified the intended restriction and the instructions now preserve it across cleared
+  sessions. The corrected release builder uses only declared inputs. No repository move is needed.
+- The master specification is unchanged. The approved plan, current Memory Files, README,
+  `docs/refit_contracts.md`, shipped skill and changelog record the implemented capability.
+
+No Stage 6 implementation or required local verification remains. The existing PostgreSQL and
+live-model operator checks remain explicit limitations, consistent with stages 1–5.

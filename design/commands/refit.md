@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-01 V3 |
+| Version | 2026-11-02 V4 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -25,6 +25,14 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Stage 6 is complete under the approved methodology plan. Committed ownership
+routing, related/reference intake, canonical represented service signatures and per-copy service/
+DATABASE consumption pass the final 4,505-test wide regression (two PostgreSQL prerequisites
+unavailable), 377 focused tests and installed-package/native/lifecycle checks. The passing
+increments and contract-by-contract evidence are in the plan's Stage 6 completion record.
+The earlier packaging stop is closed; Ed's clarified UAT protection is persisted in AGENTS.md.
+No UAT tooling or published evidence was changed, and no UAT command was invoked.
 
 `2026-11-02` · Ed clarified that UAT tooling and published evidence must remain untouched;
 ordinary release packaging and private verification may continue. Source archives now use the
@@ -362,13 +370,13 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-11-02` · Stage 6 runtime is committed as `27ded13` and `62738cf`, but completion is
-  blocked by the default Hatch sdist traversal of ignored directories. Static installed-Hatch
-  inspection proves `include` invokes the root walker and `skip-excluded-dirs` defaults false;
-  `pyproject.toml` sets neither `only-include` nor pruning. The sdist and final focused/wide runs
-  were stopped under AGENTS.md's UAT-boundary rule. Close after Ed authorizes resumption, bounded
-  sdist selection is committed, and all final completion gates pass. Exact proof, proposed
-  `include` → `only-include` correction and commands are in the methodology plan's stopped handoff.
+- `2026-11-02` · *Closed 2026-11-02.* Stage 6 is implemented by `27ded13`, `62738cf`,
+  `d02f739` and the test-process correction `871a1e4`. The packaging stop was an overly broad
+  interpretation of Ed's UAT protection; his clarification is persisted in AGENTS.md. Explicit
+  release inputs now bound package discovery. Completion proof: 4,505-pass wide regression,
+  377-pass focused regression, 17 native/lifecycle checks, 114 adapter tests and source-archive/
+  installed-wheel verification. See the methodology plan's Stage 6 completion evidence. UAT
+  tooling/evidence and the master specification are unchanged. No stage implementation remains.
 
 - `2026-11-01` · *Closed 2026-11-01.* Stage 5 is implemented by `4acf743`, `f0bcbcc`,
   `c0dfd3a` and `86ef6fa`. The 201-test combined Refit run and final 4,489-pass wide run prove
@@ -387,7 +395,7 @@ Future work carried from notes:
   completion evidence and remaining operator-only live verification are in the methodology plan.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure, stage-3 failing-criterion, stage-4 conflict and stage-5 integration/no-replay/lagging-copy live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion, stage-4 conflict and stage-5 integration/no-replay/lagging-copy and stage-6 consumer-propagation live scenarios in `design/refit_methodology_plan.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.
