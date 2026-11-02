@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V5 |
+| Version | 2026-11-02 V6 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -25,6 +25,16 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-02` · [The release test plan](../RefitRelease_Test_Plan.md) defines an isolated
+`refit_tests/` laboratory, staged FxRates direct-edit/ticket/color changes, ledger schema/report
+experiments, Python/Go coverage, per-copy integration/propagation and adversarial recovery cases.
+Independent phase-owned product oracles and Refit-state invariants are separate gates. Original
+UAT kits remain read-only sources; no campaign, fixture driver, UAT tooling change or live provider
+call is implemented by this planning work. Ed owns live execution. Existing runtime contracts and
+open limitations remain authoritative; passing implementation regressions do not establish a
+release campaign result. Documentation validation passes 48 Memory File checks plus local
+link, fence, case-ID and diff checks.
 
 `2026-11-02` · Completeness review against baseline `25f7bba` finds all six methodology
 stage deliverables implemented, with runtime wiring and permanent tests mapped in
@@ -379,6 +389,12 @@ Future work carried from notes:
   required at execution time.
 
 ## Actions
+
+- `2026-11-02` · Prepare and execute [the Refit release campaign](../RefitRelease_Test_Plan.md).
+  Begin with isolated F00–F02 fixtures and independent expected outputs; then Ed runs the baseline
+  and staged live checks. Close with recorded product/state/recovery outcomes, a release decision,
+  and disposition of C12/E06/E07's ordering/deletion/lock caveats. This plan creates no fixtures
+  and does not close PostgreSQL or live-convergence verification.
 
 - `2026-11-02` · *Closed 2026-11-02.* Stage 6 is implemented by `27ded13`, `62738cf`,
   `d02f739` and the test-process correction `871a1e4`. The packaging stop was an overly broad

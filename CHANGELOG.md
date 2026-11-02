@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: Documentation: `design/RefitRelease_Test_Plan.md` defines isolated staged Refit
+  release campaigns using authored FxRates, ledger and Go fixtures. Direct Core edits, repeated
+  tickets, measured supersession, integration, lagging copies, schema/report changes and recovery
+  receive independent product/state gates; populated-store refusal is distinguished from fresh
+  schema delivery. Published UAT evidence remains unchanged; fixture preparation and live runs
+  are pending.
 - 2026-11-02: Documentation: Refit's six-stage completeness review maps implemented contracts
   to runtime owners and permanent tests, adds an implementation summary and archives the plan as
   `design/refit_methodology_plan_done.md`. PostgreSQL service verification, live provider
