@@ -33,7 +33,7 @@ or change acceptance, lineage, application or Manifest state. Existing syntax an
 remain unchanged. The approved methodology plan governs this addition; the master specification
 has not been edited. Proof: connected blue→green, lagging-copy, permanent-retirement and
 publication recovery cases in `tests/test_refit_build.py`, plus the wide regression gate recorded
-in `design/refit_methodology_plan.md`.
+in `design/refit_methodology_plan_done.md`.
 
 `2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build

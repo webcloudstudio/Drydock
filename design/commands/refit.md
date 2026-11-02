@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V4 |
+| Version | 2026-11-02 V5 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -25,6 +25,16 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Completeness review against baseline `25f7bba` finds all six methodology
+stage deliverables implemented, with runtime wiring and permanent tests mapped in
+[the completed plan](../refit_methodology_plan_done.md). The plan now carries a three-paragraph
+implementation summary and stage evidence index. Its `_done` suffix closes implementation,
+not PostgreSQL service verification or live provider convergence. Existing deleted-Core,
+late-readiness ordering and Target-lock caveats remain recorded below. No runtime or master
+specification behavior changes in this documentation closeout. Fresh verification: 244 focused
+Refit/Memory File checks pass; the post-edit Memory File check passes 48 tests. Rename/link
+validation and diff checks pass.
 
 `2026-11-02` · Stage 6 is complete under the approved methodology plan. Committed ownership
 routing, related/reference intake, canonical represented service signatures and per-copy service/
@@ -132,7 +142,7 @@ sweep respects this same eligibility, including during clone catch-up. Status/bu
 per-copy superseded counts and active Core radii. No new CLI options are introduced.
 Specification divergence: the approved methodology plan supplies these contracts; the master
 specification remains unchanged. Stage 4 is implemented: the 4,452-pass wide regression, focused completion checks and
-extracted-wheel proof are recorded in `design/refit_methodology_plan.md`.
+extracted-wheel proof are recorded in `design/refit_methodology_plan_done.md`.
 
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
@@ -195,7 +205,7 @@ prompts, artifact keys, story `implements:` and change context use the actual Bl
 reference. Refit owns imported copies and Git commits; it never stamps external originals.
 No backwards compatibility is required. The master specification remains unchanged.
 
-`2026-10-31` · Stage 1 of [the methodology plan](../refit_methodology_plan.md) is implemented.
+`2026-10-31` · Stage 1 of [the methodology plan](../refit_methodology_plan_done.md) is implemented.
 Stages 2–6 are not: per-build passing state, measurement, conflict review, integration and routing
 do not exist, and Build still advances `applied_specs` under its existing rule.
 
@@ -395,7 +405,7 @@ Future work carried from notes:
   completion evidence and remaining operator-only live verification are in the methodology plan.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure, stage-3 failing-criterion, stage-4 conflict and stage-5 integration/no-replay/lagging-copy and stage-6 consumer-propagation live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion, stage-4 conflict and stage-5 integration/no-replay/lagging-copy and stage-6 consumer-propagation live scenarios in `design/refit_methodology_plan_done.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.
@@ -406,21 +416,20 @@ Future work carried from notes:
   focused run and package execution evidence are recorded in the methodology plan.
 
 - `2026-10-31` · *Closed 2026-10-31.* Model-conformed rows on a computed Manifest failed parsing because `type` and `block` are scheduler fields the prompt never asked for. `_patch_computed_manifest` now assigns them from the owning story, ignores model schedule fields and `ac` blocks, then reruns the pending-only scheduler. Fake-runner proof only.
-- `2026-10-31` · Stage 1 limits to close in stage 2 or 5: a Core file deleted after registration
+- `2026-10-31` · Stage 1 limits originally assigned to stages 2/5 remain open at closeout:
+  a Core file deleted after registration
   records no retirement event, only the existing missing-spec drift. A PROPOSED ticket promoted
   after a later sibling keeps its later-recorded story order. `refit_target` holds the lock during
   model calls, so a concurrent intake waits up to 60 seconds and then fails.
-- `2026-10-31` · Plan refresh completed in [the methodology plan](../refit_methodology_plan.md):
-  current patent source reconciled, stale language/lifecycle assumptions removed, stage 1
-  contracts specified, and conflict prerequisites/publication semantics made explicit. Implement
-  its stages in order. Stages 1–3 are implemented; per-copy passing state is distinct from `applied_specs`. Stage 4 must retain prior-pass,
-  later-current-pass and changed-element overlap gates, with supersession scoped to builds
-  governed by the replacing requirement. Stage 5 must preserve immutable revisions for lagging builds.
+- `2026-10-31` · *Closed 2026-11-02.* Plan refresh and subsequent six-stage implementation
+  are complete through `25f7bba`; completeness review maps each deliverable to runtime owners and
+  permanent proof in [the completed plan](../refit_methodology_plan_done.md). Per-copy passing
+  state, filtered adoption-scoped retirement and immutable lagging-build revisions are implemented.
 
-- `2026-10-17`: Review and implement the six slices in
-  [the methodology plan](../refit_methodology_plan.md); finalize component interfaces, adapter
-  conformance, state transitions and schema/recovery contracts. This is planned work, not current
-  command behavior.
+- `2026-10-17` · *Closed 2026-11-02.* The six methodology slices, component interfaces,
+  adapter conformance and state/schema recovery contracts are implemented through `25f7bba`.
+  See [the completed plan](../refit_methodology_plan_done.md). Operator checks remain separate
+  open actions; the rename does not close them.
 
 - `2026-10-31` · Closed historical optimizer failure: `tests/test_manifest_edit.py::test_computed_manifest_normalization_uses_shared_build_block_optimizer` passed in the post-merge 115-test run. The methodology plan's remaining-design list still carries the obsolete warning.
 

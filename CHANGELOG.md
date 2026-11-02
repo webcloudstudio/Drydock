@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: Documentation: Refit's six-stage completeness review maps implemented contracts
+  to runtime owners and permanent tests, adds an implementation summary and archives the plan as
+  `design/refit_methodology_plan_done.md`. PostgreSQL service verification, live provider
+  convergence and previously recorded implementation caveats remain explicit follow-ups.
 - 2026-11-02: `drydock refit route <Target> <query>` resolves committed Core ownership using
   declared interfaces and conservative measured-impact candidates, returning JSON and an explicit
   new-Core planning handoff for unmatched requests. Related tickets share persistent request IDs;
@@ -267,7 +271,7 @@ command surface and Typed Specification contract are unstable and may change bet
   selection exists. Tickets no longer assert that a later ticket retires earlier requirements.
   `drydock plan` and `drydock build` register or refuse version inputs before any model runs.
 
-- 2026-10-31: Documentation: `design/refit_methodology_plan.md` defines six implementation
+- 2026-10-31: Documentation: `design/refit_methodology_plan_done.md` defines six implementation
   stages for the Refit rewrite against the merged Python/Go baseline and current methodology
   source. Stage 1 specifies persistent identities, revision records, canonical ticket intake,
   direct-edit versioning, CLI outcomes and transaction recovery. Later stages define per-build

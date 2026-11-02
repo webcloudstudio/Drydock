@@ -4,14 +4,66 @@
 |---|---|
 | Updated | 2026-11-02 |
 | Implementation branch | `refit` |
-| Status | Stages 1–6 implemented and locally verified; no implementation stage remains |
+| Status | DONE — stages 1–6 implemented; completeness reviewed 2026-11-02; operator checks remain |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
 
 This is an engineering implementation plan, not a patent or legal analysis. The source was
 reconciled against its current sections 2–8. The engineering contracts below resolve details
-that source leaves unspecified; they describe intended changes, not existing behavior.
+that source leaves unspecified; they record the approved implementation requirements. The
+completion review and dated stage evidence distinguish delivered behavior from residual limits.
+
+## Completion review — 2026-11-02
+
+The six stages deliver a versioned maintenance workflow around authored Core Specifications and
+per-Core tickets. Persistent Blueprint, request and criterion identities survive renames and
+integration; immutable committed revisions, chronological request records and recoverable source
+transactions retain history. Canonical intake verifies ticket readiness before scheduling work.
+Direct Core edits create new versions rather than synthetic tickets, and explicit integration
+transfers selected ticket requirements into their Core without losing identities or dependencies.
+
+Build selects exact governing revisions for each independent application copy and executes them
+in a private candidate workspace. Append-only criterion evidence and independent Python
+measurements record existing behavior, execution results and exercised application elements.
+Only a passing, journaled publication advances the copy's baseline and applied revisions.
+Conflict review receives pairs filtered by prior pass, later current pass, chronology and changed
+measured overlap; validated retirement becomes effective with successful publication and remains
+permanent within the adopting lineage. Integration equivalence prevents current-copy replay while
+preserving historical requirements and owed work for lagging copies.
+
+Ownership routing and represented service contracts complete the workflow: exact committed
+providers resolve requests, ambiguous impact remains a candidate, and unmatched work receives a
+new-Core planning handoff. Related tickets share request identity while explicit references retain
+real dependencies. Canonical input/output comparison and per-copy consumed revisions schedule
+changed consumers; DATABASE retains its existing operation fingerprints and storage-only policy.
+Review of runtime wiring, permanent tests and recorded stage evidence finds no missing stage
+deliverable. Local implementation is complete; live provider convergence and PostgreSQL service
+verification remain open operator checks, not established results.
+
+| Stage | Implementation owners | Permanent proof |
+|---|---|---|
+| 1 — Versioned inputs and unified tickets | `refit_records.py`, `specification_lineage.py`, `refit_transaction.py`, `refit_ticket.py`, `refit.py` | `test_refit_records.py`, `test_refit_intake.py`, `test_refit_recovery.py` |
+| 2 — Governing criteria and passing state | `criterion_history.py`, `refit_governing.py`, `refit_build.py`, `build_run.py` | `test_refit_governing.py`, `test_refit_build.py` |
+| 3 — Measured impact | `refit_measurement.py`, acceptance adapters and packaged Python producer | `test_refit_measurement.py`, connected Build scenarios |
+| 4 — Conflict resolution | `refit_conflicts.py`, `refit_conflict_review` prompt and Build publication | `test_refit_conflicts.py`, conflict/publication cases in `test_refit_build.py` |
+| 5 — Integration and equivalence | `refit_integration.py`, lineage closure in `refit_governing.py` | `test_refit_integration.py`, including connected current/lagging-copy scenario |
+| 6 — Routing and propagation | `refit_routing.py`, `service_contracts.py`, CLI and shipped `ddk-refit` 1.4.0 | `test_refit_routing.py`, extended connected integration/propagation scenario |
+
+Review baseline: `25f7bba`. The recorded final wide regression is **4,505 passed, 2 skipped**;
+package roundtrip, installed-wheel, native Python/Go and finite-lifecycle evidence appears in the
+stage completion sections below. Fresh closeout verification: **244 passed** in 180.95 seconds
+across the nine stage-specific `tests/test_refit_*.py` modules and `tests/test_design_coverage.py`;
+the post-edit Memory File check separately passes **48 tests** in 2.38 seconds. Rename/link
+validation and `git diff --check` pass. The wide suite was not repeated; these results do not
+establish live service/model behavior.
+
+Residual boundaries remain explicit: Go/native/service measurement can be unavailable, unknown
+coverage never proves non-impact, and unsafe external resource recovery stops incomplete.
+Earlier Refit Memory File caveats concerning deleted-Core retirement, late readiness story order
+and lock duration remain recorded for follow-up; this review does not claim those were fixed.
+The master specification remains unchanged. Historical stage instructions and progress below
+are retained as evidence; they are superseded by this completion review for current status.
 
 ## Execution instructions for a fresh session
 

@@ -46,7 +46,7 @@ sweep respects this same eligibility, including during clone catch-up. Status/bu
 per-copy superseded counts and active Core radii. No new CLI options are introduced.
 Specification divergence: the approved methodology plan supplies these contracts; the master
 specification remains unchanged. Stage 4 is implemented: the 4,452-pass wide regression, focused completion checks and
-extracted-wheel proof are recorded in `design/refit_methodology_plan.md`.
+extracted-wheel proof are recorded in `design/refit_methodology_plan_done.md`.
 
 `2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
 before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
@@ -379,13 +379,13 @@ file-exists stubs), and rejects a plan where no story carries it. Deferred becau
 ## Actions
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
-  failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
+  failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan_done.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
   outcomes proving passing-state preservation and independent measurement. Local fake-runner
   and native-process tests establish implementation behavior, not model convergence.
 
 - `2026-11-01` · *Closed 2026-11-01.* Stage 2–3 build integration, independent
-  measurement and publication are complete; proof is in `design/refit_methodology_plan.md`.
+  measurement and publication are complete; proof is in `design/refit_methodology_plan_done.md`.
 
 
 - `2026-10-24` · CommonMark `20261024.233753`: bounded literal-abspath resolution and
