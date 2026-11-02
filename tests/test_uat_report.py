@@ -622,7 +622,7 @@ def test_kit_index_is_a_project_page_over_the_documents_and_bundles_on_disk(
     kit = tmp_path / "CommonMark"
     (kit / "sources").mkdir(parents=True)
     (kit / "inputs").mkdir()
-    (kit / "updates").mkdir()
+    (kit / "deltas").mkdir()
     (kit / "uat.json").write_text("{}\n", encoding="utf-8")
     (kit / "README.md").write_text("# CommonMark\n", encoding="utf-8")
     (kit / "inputs" / "SEA_TRIALS.md").write_text("# Sea Trials\n", encoding="utf-8")
@@ -630,7 +630,7 @@ def test_kit_index_is_a_project_page_over_the_documents_and_bundles_on_disk(
     (kit / "NOTES.txt").write_text("loose file\n", encoding="utf-8")
     (kit / ".nojekyll").write_text("", encoding="utf-8")
     (kit / "sources" / "spec.md").write_text("# spec\n", encoding="utf-8")
-    (kit / "updates" / "spec.md").write_text("# revised spec\n", encoding="utf-8")
+    (kit / "deltas" / "spec.md").write_text("# revised spec\n", encoding="utf-8")
     _case(kit, run_id="20260103T000000.000000Z")
 
     index = build_kit_index(kit)
@@ -643,7 +643,7 @@ def test_kit_index_is_a_project_page_over_the_documents_and_bundles_on_disk(
         "view/inputs/TECHNOLOGY_STACK.md.html",
         "view/NOTES.txt.html",
         "view/sources/spec.md.html",
-        "view/updates/spec.md.html",
+        "view/deltas/spec.md.html",
     ):
         assert f'href="{link}"' in page
     # A kit page never links a document the kit does not ship, and publishing markers are

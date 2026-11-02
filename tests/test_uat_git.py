@@ -32,7 +32,7 @@ def test_ensure_initializes_only_the_direct_kit_repository(tmp_path):
     assert (kit / ".git").is_dir()
 
 
-def test_checkpoint_replaces_nested_run_repository_with_tracked_files(tmp_path, monkeypatch):
+def test_checkpoint_tracks_run_files_and_keeps_the_run_repository(tmp_path, monkeypatch):
     _identity(monkeypatch)
     kit = tmp_path / "ReadingList"
     target = kit / "runs" / "run-1" / "workspace" / "targets" / "ReadingList"
@@ -49,13 +49,56 @@ def test_checkpoint_replaces_nested_run_repository_with_tracked_files(tmp_path, 
     commit = checkpoint_kit_repository(kit)
 
     assert commit
-    assert not (target / ".git").exists()
+    assert _git(target, "log", "--format=%s") == "target checkpoint"
+    assert not list(kit.rglob(".git-run-parked"))
     assert _git(kit, "status", "--short") == ""
     modes = [line.split()[0] for line in _git(kit, "ls-files", "--stage").splitlines()]
     assert "160000" not in modes
     assert (
         _git(kit, "show", "HEAD:runs/run-1/workspace/targets/ReadingList/METADATA.md") == "# Target"
     )
+
+
+def test_later_checkpoint_records_new_run_files_and_later_run_commits(tmp_path, monkeypatch):
+    _identity(monkeypatch)
+    kit = tmp_path / "Kit"
+    run = kit / "runs" / "run-1" / "build" / "App"
+    run.mkdir(parents=True)
+    (run / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(run, "init", "-q")
+    _git(run, "add", "--all")
+    _git(run, "commit", "-q", "-m", "one")
+    checkpoint_kit_repository(kit)
+
+    (run / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(run, "add", "--all")
+    _git(run, "commit", "-q", "-m", "two")
+    assert checkpoint_kit_repository(kit)
+
+    assert _git(kit, "show", "HEAD:runs/run-1/build/App/b.txt") == "b"
+    assert _git(run, "rev-list", "--count", "HEAD") == "2"
+    assert _git(kit, "status", "--short") == ""
+    tracked = _git(kit, "ls-files")
+    assert ".git-run-parked" not in tracked
+
+
+def test_checkpoint_restores_a_store_left_parked_by_an_interrupted_checkpoint(
+    tmp_path, monkeypatch
+):
+    _identity(monkeypatch)
+    kit = tmp_path / "Kit"
+    run = kit / "runs" / "run-1"
+    run.mkdir(parents=True)
+    (run / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(run, "init", "-q")
+    _git(run, "add", "--all")
+    _git(run, "commit", "-q", "-m", "one")
+    (run / ".git").rename(run / ".git-run-parked")
+
+    checkpoint_kit_repository(kit)
+
+    assert _git(run, "log", "--format=%s") == "one"
+    assert ".git-run-parked" not in _git(kit, "ls-files")
 
 
 def test_checkpoint_commits_every_later_write(tmp_path, monkeypatch):
@@ -87,3 +130,22 @@ def test_checkpoint_sweep_continues_after_a_locked_kit(tmp_path, monkeypatch):
     checkpoint_kit_repositories((locked, healthy))
 
     assert _git(healthy, "show", "HEAD:index.html") == "report"
+
+
+def test_kit_report_digests_ignore_retained_run_repositories(tmp_path, monkeypatch):
+    from drydock.uat_report import build_kit_index
+
+    _identity(monkeypatch)
+    kit = tmp_path / "Kit"
+    run = kit / "runs" / "run-1"
+    run.mkdir(parents=True)
+    (kit / "uat.json").write_text("{}\n", encoding="utf-8")
+    (run / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(run, "init", "-q")
+    _git(run, "add", "--all")
+    _git(run, "commit", "-q", "-m", "one")
+
+    build_kit_index(kit)
+
+    sums = kit / "SHA256SUMS"
+    assert not sums.exists() or "/.git/" not in sums.read_text(encoding="utf-8")

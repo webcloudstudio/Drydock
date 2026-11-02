@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from drydock.errors import SpecificationError
 
 _TIMEOUT = 60
+PARKED_STORE = ".git-run-parked"
 
 
 def _run(kit_root: Path, *args: str) -> tuple[int, str]:
@@ -42,21 +44,40 @@ def ensure_kit_repository(kit_root: Path) -> bool:
     return True
 
 
-def remove_run_repositories(kit_root: Path) -> tuple[Path, ...]:
-    """Remove Git control stores below generated ``runs/`` before the kit is staged."""
-    runs_root = kit_root / "runs"
-    if not runs_root.is_dir():
-        return ()
-    removed: list[Path] = []
-    for git_path in sorted(runs_root.rglob(".git"), key=lambda path: len(path.parts), reverse=True):
-        if git_path.is_symlink() or git_path.is_file():
-            git_path.unlink()
-        elif git_path.is_dir():
-            shutil.rmtree(git_path)
-        else:
-            continue
-        removed.append(git_path)
-    return tuple(removed)
+def _run_stores(kit_root: Path, name: str) -> list[Path]:
+    """Find control stores named ``name`` below ``runs/`` without descending into any store."""
+    found: list[Path] = []
+    for directory, subdirectories, files in os.walk(kit_root / "runs"):
+        if name in subdirectories or name in files:
+            found.append(Path(directory) / name)
+        subdirectories[:] = [item for item in subdirectories if item not in {".git", PARKED_STORE}]
+    return found
+
+
+def _restore_run_stores(kit_root: Path) -> None:
+    for parked in _run_stores(kit_root, PARKED_STORE):
+        parked.rename(parked.with_name(".git"))
+
+
+@contextmanager
+def _parked_run_stores(kit_root: Path) -> Iterator[None]:
+    """Hide run repositories from the kit's Git while staging, then put them back untouched.
+
+    Git records a directory holding ``.git`` as an opaque gitlink, so the kit commit would not
+    contain the run's files. Renaming keeps each run's history and lets the kit hash its files.
+    """
+    _restore_run_stores(kit_root)  # An interrupted checkpoint left these parked.
+    exclude = kit_root / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+    if f"{PARKED_STORE}/" not in existing.splitlines():
+        exclude.write_text(f"{existing}{PARKED_STORE}/\n{PARKED_STORE}\n", encoding="utf-8")
+    for store in _run_stores(kit_root, ".git"):
+        store.rename(store.with_name(PARKED_STORE))
+    try:
+        yield
+    finally:
+        _restore_run_stores(kit_root)
 
 
 def _remove_run_gitlinks(kit_root: Path) -> None:
@@ -79,11 +100,11 @@ def _remove_run_gitlinks(kit_root: Path) -> None:
 
 
 def checkpoint_kit_repository(kit_root: Path, message: str = "Complete drydock uat") -> str | None:
-    """Flatten generated repositories, stage the whole kit, and commit pending changes."""
+    """Stage the whole kit with each run's files, keep run repositories, and commit."""
     ensure_kit_repository(kit_root)
-    remove_run_repositories(kit_root)
     _remove_run_gitlinks(kit_root)
-    code, output = _run(kit_root, "add", "--all")
+    with _parked_run_stores(kit_root):
+        code, output = _run(kit_root, "add", "--all")
     if code != 0:
         raise SpecificationError(f"Cannot stage UAT kit {kit_root}: {output or 'git failed'}")
     code, output = _run(kit_root, "diff", "--cached", "--quiet")

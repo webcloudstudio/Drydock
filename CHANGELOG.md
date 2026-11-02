@@ -10,6 +10,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: `drydock uat` kits declare ordered `refit_phases` in `uat.json`, with `copy`,
+  `drydock`, `build` and `oracle` steps, so a single published run can exercise direct Core edits,
+  tickets, integration and independent checks. Copy retains Drydock identity and records hashes.
 - 2026-11-02: Documentation: `design/RefitRelease_Test_Plan.md` defines isolated staged Refit
   release campaigns using authored FxRates, ledger and Go fixtures. Direct Core edits, repeated
   tickets, measured supersession, integration, lagging copies, schema/report changes and recovery
@@ -268,6 +271,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-02: The `drydock uat` kit checkpoint keeps each run's Git repositories instead of deleting
+  them. Kit commits still contain the run's files. Nonempty `updates` is now refused in favor of
+  `refit_phases`, and runs no longer call `import --update`.
 - 2026-10-31: `drydock refit` schedules only verified tickets. A ticket reaches READY_TO_BUILD only
   when its criteria parse, can fail, carry no terminal status and verify against the empty-tree
   baseline. Otherwise it stays PROPOSED with no Manifest story, and `refit add` exits 0 and reports

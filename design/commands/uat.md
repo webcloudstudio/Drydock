@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-11-02 V2 |
 | Description | Make a release decision trustworthy: build known fixtures unattended, end every run in a verdict about the product, and separate a defect in the product from a defect in Drydock's own checkers. |
 | Route | uat |
-| Modules | `uat.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
+| Modules | `uat.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
 | Prompts | `uat_diagnostic.md` (via `/ddk-uat`) |
 | Tests | `tests/test_uat*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -29,6 +29,15 @@ Three properties define done (UAT gate model, 2026-08-14):
 - None.
 
 ## Details
+
+`2026-11-02` · Ed authorized this tooling change. `refit_phases` in `uat.json` replaces `updates`;
+a nonempty `updates` is refused, and no run calls `import --update`. Steps are `copy`, `drydock`
+(with `expect_exit`), `build` and `oracle`, validated at discovery (`uat_phases.py`). Copy retains
+identity fields and logs hashes to `evidence/refit_copies.jsonl`. A failed oracle fails acceptance,
+ends later phases and still scores. An unexpected exit fails the run. The kit checkpoint no longer
+deletes run repositories: it renames each to `.git-run-parked` while staging, then restores it,
+so kit commits hold run files and run history survives. An interrupted checkpoint is restored
+next time. Proof: `tests/test_uat_phases.py`, `tests/test_uat_git.py`, fake runners only.
 
 `2026-10-25` · New receipts retain assertion `passed`, `failed`, and `unverified` counts
 and replace inferred `product_defects`/`harness_defects` with
@@ -270,6 +279,8 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-11-02` · `refit_phases` and retained run repositories have no live run. Closes on Ed's first
+  published Refit kit run.
 - `2026-10-24` · FxRates `20261025.014047` stops before a build-agent call because
   `blueprint/DATABASE.md:118` declares `Rate` without `rate`, unlike the earlier three-field
   `Rate` outputs. Shared output-row validation now rejects this at admission and verification;

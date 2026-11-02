@@ -1077,7 +1077,8 @@ _KIT_DOCUMENTS: tuple[tuple[str, str], ...] = (
 _KIT_BUNDLES: tuple[tuple[str, str], ...] = (
     ("inputs", "Optional lifecycle decisions seeded after init and before analysis"),
     ("sources", "Specification and artifact bundle imported before the initial lifecycle"),
-    ("updates", "Replacement sources that drive each incremental rebuild"),
+    ("deltas", "Files that refit phases copy over the built Target"),
+    ("oracles", "Independent checks run by refit phases"),
 )
 
 

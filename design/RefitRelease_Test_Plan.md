@@ -12,7 +12,7 @@
 
 ## 1. Recommendation and scope
 
-Create a separate `refit_tests/` laboratory outside `uat/`. Use `FxRates_RefitTest` as the
+Author fixtures in `refit_tests/`; Ed publishes each sequential kit to `uat/<Kit>/`. Use `FxRates_RefitTest` as the
 primary sequential campaign, `LayersTesting_RefitTest` for database/report evolution, and
 `CsvStat_RefitTest` for Go behavior. Use the other authored projects for smaller independent
 checks. A phase updates the same Target and application copy; it does not rebuild a renamed
@@ -31,33 +31,33 @@ remain unchanged. Live runs use subscription-authenticated CLI providers, not AP
 
 ### 1.1 Relationship to `drydock uat`
 
-The sequential campaign cannot execute as one `drydock uat` run today:
+Sequential campaigns run as one published `drydock uat` run through `refit_phases` in `uat.json`.
+Each phase is an ordered step list, executed after the initial build and before the final test
+and scores:
 
-- The only Refit lane is `updates`: replace a source file, `import --update`, `refit`, build
-  (`uat.py:1587-1593`). It cannot issue a direct Core edit, `refit add`, `refit integrate`,
-  `build --build-dir` or a phase oracle. Source edits do not reach Blueprints; that is a replan.
-- Every run checkpoint deletes each `.git` below `runs/` (`cli.py:714`, `uat_git.py:84`). That
-  removes Target history and the Git-local per-copy identity, so a finished run cannot seed a phase.
-- Only `score` and `acceptance.full` feed the verdict. Delta probes and Refit state have no path
-  into `result.json`.
+```json
+"refit_phases": [{"id": "F01", "steps": [
+  {"copy": "deltas/01/HISTORY.md", "to": "blueprint/HISTORY.md"},
+  {"drydock": ["refit", "{target}"]},
+  {"build": true},
+  {"oracle": ["sh", "{kit}/oracles/f01.sh"]}
+]}]
+```
 
-Therefore use two lanes and never label one as the other:
+- **copy** overwrites a Target file with a kit file and retains its Drydock identity fields, so the
+  overwrite is a Core revision. A missing destination stops the run unless `create: true`. Hashes
+  go to `evidence/refit_copies.jsonl`. There is no import step.
+- **drydock** runs any non-UAT command. `expect_exit` declares an expected refusal.
+- **build** runs the normal build loop and status snapshots.
+- **oracle** runs from the application root with `UAT_TARGET`, `UAT_KIT`, `UAT_WORKSPACE`,
+  `UAT_TARGET_DIR`, `UAT_APP` and `UAT_RUN`. Nonzero fails acceptance, ends later phases, and
+  scoring still runs.
 
-| Lane | Command | Proves | Result label |
-|---|---|---|---|
-| Qualification | `drydock uat --uat-root <campaign>/uat-root <Kit>` | The prepared kit is buildable and its unchanged exam passes under the real runner | UAT receipt |
-| Campaign | Section 12 commands from a separately built baseline | Refit behavior across phases | Refit campaign result |
+`{target}`, `{kit}`, `{workspace}`, `{target_dir}`, `{app}` and `{run}` expand in arguments.
+`deltas/` and `oracles/` are not `sources`: the planner must never see later phases.
 
-Each `*_RefitTest` kit must be a valid kit: `uat.json` with `target`, nonempty `sources`,
-required `acceptance.full`, frozen `sea_trials`, `technology_stack`, `compass`, `metadata`,
-`expect.verdict` PASSED and `updates: []`. Source basenames must not collide after flattening.
-`deltas/`, `oracles/` and `phases.json` are not sources: the planner must never see later phases.
-
-Stage the kit under the campaign before running: the runner makes each kit its own Git repository
-and commits it (`uat_git.py`), which must not nest inside this source tree. A failed
-qualification or a `not clean` `/ddk-uat` diagnosis blocks the campaign. Ed runs this lane.
-
-A true end-to-end `drydock uat` receipt requires the runner extension in section 14, which Ed owns.
+Run repositories survive: each checkpoint hides them while staging, so the kit commit holds the
+run's files, then restores them. Published kits live at `uat/<Kit>/` and Ed alone runs them.
 
 ## 2. Project selection
 
@@ -88,30 +88,21 @@ refit_tests/
   fixtures/
     FxRates_RefitTest/
       baseline/                 copied authored inputs and original immutable exam
-      deltas/01-history-limit/   request, targeted Blueprint patch, expected preimage
+      deltas/01-history-limit/   replacement Core Blueprint file
       deltas/02-validator/       authored ticket text and explicit Core binding
       deltas/03-yellow/          subsequent blue/green directories follow this form
       oracles/                  independent probes and frozen expected outputs
-      phases.json               ordered operations, prerequisites and expected outcomes
+      uat.json                  kit contract, including refit_phases
     LayersTesting_RefitTest/
     CsvStat_RefitTest/
     Quakes_RefitTest/             secondary fixtures follow the same contract
     DrydockStats_RefitTest/
     DupFind_RefitTest/
-  runs/                         ignored runtime output; never published as original UAT
-    <campaign-id>/
-      provenance.json
-      workspace/targets/<Target>/
-      applications/<Target>/
-      copies/<copy-name>/        additional built repositories for per-copy tests
-      stores/                   isolated synthetic stores and owner-managed snapshots
-      checkpoints/<phase>/
-      evidence/<phase>/
-      release-result.json
 ```
 
-Fixture definitions belong in source control; runtime outputs do not. Add the runtime ignore
-rule during preparation. Use resolved absolute `DRYDOCK_WORKSPACE` and
+A published run records under `uat/<Kit>/runs/<run-id>/`.
+
+Fixture definitions belong in source control; runtime outputs do not. Use resolved absolute `DRYDOCK_WORKSPACE` and
 `DRYDOCK_BUILD_DIRECTORY` values pointing inside that campaign. Check Target metadata, configured
 ticket inboxes, DB URLs, staging paths and scoring paths for references outside the laboratory.
 Use a campaign-local model configuration file; do not rewrite Ed's global configuration.
@@ -130,20 +121,15 @@ holds probe stores and owner-managed snapshots, not a shared mutable canonical d
 grader runs receive their own scratch stores; populated-store preservation probes never call a
 destructive initializer or share the grader's resettable database.
 
-Do not change the UAT runner under this plan. Initially use an operator runbook and independent
-probes around existing commands. Keep `phases.json` declarative, so the same file can drive either
-a private campaign driver or the section 14 extension without rewriting a case.
+Sequential cases are `refit_phases`. Branching and fault-injection cases stay private tests
+(see the Refit memory Actions).
 
 ## 4. Fixture preparation and baseline gate
 
 1. Freeze candidate commit, prompt/resource hashes, provider/model, language, fixture hashes,
    environment, build/repair budgets and the planned phase sequence before execution.
-2. Copy only declared baseline inputs and pass the section 1.1 qualification run. Then build a
-   fresh private Target in the runner's order, with `DRYDOCK_UAT=1` and the frozen
-   `DRYDOCK_MODEL`, `LLM_PROVIDER` and `DRYDOCK_MODEL_CONFIG`: init; seed the kit's metadata, stack,
-   Sea Trials, Compass and acceptance contract; import; analyze; plan; `plan verify` with at most
-   one `plan repair`; build until no work remains. The qualification tree is not this baseline.
-   Do not assume `LATEST_RUN` names a suitable build. Reusing an operator-selected known build is
+2. Copy only declared baseline inputs. The runner builds the baseline: init, seed, import,
+   analyze, plan, verify, build. Do not assume `LATEST_RUN` names a suitable build. Reusing an operator-selected known build is
    a separate bootstrap experiment.
 3. For FxRates, include a small diagnostic page in the authored baseline requirements:
    `GET /refit-status`, with default and `view=compact` forms, HTML response and fixed text
@@ -175,9 +161,9 @@ answers; expected Core/ticket/criterion changes; permitted resource changes; evi
 bounded retries and stop condition. Allocate request UUIDs per campaign and retain them on retry.
 Ticket UUIDs are outputs bound to symbolic labels such as `Y`, `B` and `G`, not hardcoded IDs.
 
-Direct-edit deltas patch only the intended authored Blueprint region after checking its expected
-preimage. Preserve stamped identity and unrelated changes. Do not copy an entire later Blueprint
-over the current file: that can erase IDs, integrated criteria or a concurrent edit. Source edits
+Direct-edit deltas are whole-file copies of the Core Blueprint; the copy step retains stamped
+identity. Authored content comes entirely from the delta, so a delta after F06 must contain
+integrated criteria. Source edits
 and generated Blueprint edits are different experiments; the main direct-edit lane changes the
 Core Blueprint. It does not overwrite imported `blueprint/sources/` or require a replan.
 
@@ -471,7 +457,7 @@ not combine silently. Archive the lab evidence separately from original UAT benc
 1. **Prepare:** implement fixture manifests, deltas, independent product/state probes and frozen
    expected answers. Review all copy/path/store boundaries. Run existing focused deterministic
    tests and new private oracle checks without a provider. Gate: fixtures are executable.
-2. **Baseline:** Ed passes section 1.1 qualification for each kit, then proves F00, ledger Python/SQLite and CsvStat originals before applying changes.
+2. **Baseline:** prove F00, ledger Python/SQLite and CsvStat originals before applying changes.
 3. **Sequential happy path:** execute F01–F09 with passing checkpoints and live conflict review.
 4. **Database/contracts:** execute D01–D08, P01–P08 and the Go/SQLite parity slice.
 5. **Adversarial:** execute C01–C15, M01–M07 and E01–E13 using their assigned deterministic/live lanes.
@@ -483,7 +469,7 @@ not combine silently. Archive the lab evidence separately from original UAT benc
 8. **Close:** classify defects, preserve minimal reproductions, fix owners with tests, and rerun
    affected cases plus regressions. Publish a case-by-case release assessment in the lab.
 
-Release requires a passing qualification receipt for each required kit, all required active
+Release requires a published run for each required kit, all required active
 product exams and Refit invariants to pass, demonstrated
 yellow→blue→green retirement with no resurrection, current-copy no-replay and lagging catch-up,
 truthful schema-change refusal, populated-store preservation, bounded recovery, Python/Go
@@ -515,17 +501,11 @@ Do not reinterpret those open actions as passes because the methodology implemen
 Plan-level patent support also needs §3 existing-behavior (C14) and §2.3 request splitting (P08).
 Results are engineering evidence, not a legal claim-coverage opinion.
 
-**Runner decision (Ed owns).** A full `drydock uat` receipt needs: a `refit_phases` entry in
-`uat.json` naming `phases.json`; phase operations run in the existing `refit` stage; phase oracle
-results entering `acceptance_status`; and the checkpoint deferred until phases finish. Without
-it, section 1.1 stands: UAT receipts cover baselines only.
-
 ## 15. Preparation backlog and handoff
 
 - [ ] Create the isolated laboratory layout and ignore only runtime outputs.
 - [ ] Freeze source provenance and exact baseline exams for the six selected projects, as valid
   kits that pass `discover_fixtures` validation in a private test.
-- [ ] Ed runs section 1.1 qualification and decides the section 14 runner extension.
 - [ ] Implement FxRates diagnostic baseline, bindings, H/V/palette probes, staged tickets and
   Core-edit patch, plus F08 quiet-validator ticket and Q1–Q5.
 - [ ] Implement ledger cost-centre fixtures/probes and classify supported D03 recovery before run.
@@ -538,6 +518,5 @@ it, section 1.1 stands: UAT receipts cover baselines only.
 - [ ] Produce the release decision with unresolved defects, evidence and accepted limitations.
 
 No campaign is recorded as executed by this plan. The next implementation slice is fixture
-preparation for F00–F02 and their independent oracle, followed by qualification and the first
-operator baseline run;
+preparation for F00–F02 and their independent oracle, followed by Ed's first published run;
 do not start by implementing a general runner or preparing all six full builds at once.

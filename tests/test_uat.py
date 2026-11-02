@@ -30,17 +30,17 @@ def _fixture(root: Path, name: str = "ReadingList", *, updated: bool = True) -> 
     fixture.mkdir(parents=True)
     (fixture / "sources").mkdir()
     (fixture / "sources" / "reading-list.md").write_text("# Initial\n", encoding="utf-8")
-    updates: list[str] = []
+    phases: list[dict] = []
     if updated:
-        update = fixture / "updates" / "reading-list.md"
-        update.parent.mkdir()
-        update.write_text("# Updated\n", encoding="utf-8")
-        updates.append("updates/reading-list.md")
+        phases.append({
+            "id": "P1",
+            "steps": [{"drydock": ["refit", "{target}"]}, {"build": True}],
+        })
     (fixture / "uat.json").write_text(
         json.dumps({
             "target": name,
             "sources": ["sources/reading-list.md"],
-            "updates": updates,
+            "refit_phases": phases,
             "test_command": ["sh", "bin/test.sh"],
             "acceptance": {"full": ["sh", "sources/full_test.sh"]},
         }),
@@ -56,13 +56,13 @@ def _declare(fixture: Path, **fields: str) -> None:
     path.write_text(json.dumps(config), encoding="utf-8")
 
 
-def test_discover_fixture_uses_explicit_sources_and_updates(tmp_path: Path) -> None:
+def test_discover_fixture_uses_explicit_sources_and_phases(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path)
 
     found = discover_fixtures(tmp_path)[0]
 
     assert found.sources == ((fixture / "sources" / "reading-list.md").resolve(),)
-    assert found.updates == ((fixture / "updates" / "reading-list.md").resolve(),)
+    assert [phase.id for phase in found.refit_phases] == ["P1"]
     assert found.test_command == ("sh", "bin/test.sh")
 
 
@@ -462,7 +462,7 @@ def test_discover_fixture_rejects_flattened_source_collision(tmp_path: Path) -> 
         discover_fixtures(tmp_path)
 
 
-def test_discover_fixture_rejects_update_for_unknown_basename(tmp_path: Path) -> None:
+def test_discover_fixture_rejects_the_retired_updates_lane(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path, updated=False)
     update = fixture / "other.md"
     update.write_text("# other\n", encoding="utf-8")
@@ -475,7 +475,7 @@ def test_discover_fixture_rejects_update_for_unknown_basename(tmp_path: Path) ->
         encoding="utf-8",
     )
 
-    with pytest.raises(SpecificationError, match="replace an imported basename"):
+    with pytest.raises(SpecificationError, match="replaced by refit_phases"):
         discover_fixtures(tmp_path)
 
 
@@ -524,17 +524,16 @@ def test_run_uat_builds_initial_and_updated_sources_and_gates_on_the_release_ver
     assert result.acceptance_status == "FAIL"
     assert result.build_passes == 2
     assert result.score_exit_codes == {"acceptance": 0, "build-report": 0, "release": 1}
-    assert ("import", "ReadingList", "--update") in calls
+    assert ("import", "ReadingList", "--update") not in calls
     assert ("refit", "ReadingList") in calls
     assert ("build", "status", "ReadingList") in calls
     assert ("status", "ReadingList") in calls
     assert ("status",) in calls
     case_root = fixtures_root / "ReadingList" / "runs" / run_id
-    assert (case_root / "sources" / "reading-list.md").read_text() == "# Updated\n"
     evidence = json.loads((case_root / "evidence" / "manifest.json").read_text(encoding="utf-8"))
     labels = [command["label"] for command in evidence["commands"]]
-    assert any(label.endswith("after-refit-1-build-status") for label in labels)
-    assert any(label.endswith("after-refit-1-build-workspace-status") for label in labels)
+    assert any(label.endswith("after-refit-P1-2-build-status") for label in labels)
+    assert any(label.endswith("after-refit-P1-2-workspace-status") for label in labels)
     assert (case_root / "result.json").is_file()
     readme = (case_root / "README.md").read_text(encoding="utf-8")
     assert "| Release score passed | FAIL |" in readme
@@ -1814,8 +1813,7 @@ def test_a_stopped_build_skips_refit_and_scoring_alike(tmp_path: Path) -> None:
     )
 
     assert results[0].status == "failed"
-    assert not any("import-update" in label for label in seen)
-    assert not any("refit-update" in label for label in seen)
+    assert not any("refit-P1" in label for label in seen)
     assert not any("score-" in label for label in seen)
 
 
@@ -1835,8 +1833,7 @@ def test_a_clean_build_still_runs_its_refit_stage(tmp_path: Path) -> None:
     )
 
     assert results[0].status == "passed"
-    assert any("import-update" in label for label in seen)
-    assert any("refit-update" in label for label in seen)
+    assert any("refit-P1" in label for label in seen)
 
 
 # --- Frozen fixture Sea Trials ------------------------------------------------
@@ -1861,7 +1858,7 @@ def test_a_fixture_contract_is_seeded_into_the_target(tmp_path):
     workspace = tmp_path / "workspace"
 
     written = seed_sea_trials(
-        UATFixture("Demo", "Demo", fixture_root, (), (), (), None, contract), workspace
+        UATFixture("Demo", "Demo", fixture_root, (), (), None, contract), workspace
     )
 
     assert written == workspace / "targets" / "Demo" / "SEA_TRIALS.md"
@@ -1871,7 +1868,7 @@ def test_a_fixture_contract_is_seeded_into_the_target(tmp_path):
 def test_a_fixture_without_a_contract_seeds_nothing(tmp_path):
     from drydock.uat import UATFixture, seed_sea_trials
 
-    assert seed_sea_trials(UATFixture("Demo", "Demo", tmp_path, (), (), ()), tmp_path) is None
+    assert seed_sea_trials(UATFixture("Demo", "Demo", tmp_path, (), ()), tmp_path) is None
 
 
 def test_an_unparseable_fixture_contract_is_refused_at_discovery(tmp_path):
@@ -1914,9 +1911,8 @@ def test_every_recorded_label_maps_to_the_stage_that_produced_it() -> None:
     # ``init`` is a prefix of ``initial-``; the build stage must win.
     assert stage_for_label("10-initial-ready") == "build"
     assert stage_for_label("12-after-initial-build-target-status") == "build"
-    assert stage_for_label("20-import-update-1") == "refit"
-    assert stage_for_label("21-refit-update-1") == "refit"
-    assert stage_for_label("22-after-refit-1-build-status") == "refit"
+    assert stage_for_label("21-refit-P1-1-drydock") == "refit"
+    assert stage_for_label("22-after-refit-P1-2-build-status") == "refit"
     assert stage_for_label("15-test") == "test"
     assert stage_for_label("16-score-acceptance") == "score"
 

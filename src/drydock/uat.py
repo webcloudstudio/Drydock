@@ -49,6 +49,7 @@ from drydock.llm_usage import executed_models, normalize_tokens, read_records
 from drydock.metadata import METADATA_NAME, parse_metadata
 from drydock.story_guidance import StoryGuidance, guidance_from_config, write_guidance
 from drydock.uat_console import StepSink
+from drydock.uat_phases import RefitPhase, apply_copy, expand, phases_from_config
 from drydock.uat_report import build_case_kit, local_run_window, write_kit_index
 
 LATEST_RUN_FILENAME = "LATEST_RUN"
@@ -94,7 +95,6 @@ class UATFixture:
     target: str
     root: Path
     sources: tuple[Path, ...]
-    updates: tuple[Path, ...]
     test_command: tuple[str, ...]
     #: Optional ``TECHNOLOGY_STACK.md`` seeded into the Target after ``init``. A fixture
     #: that declares its stack removes the language choice from the model; one that does
@@ -127,6 +127,8 @@ class UATFixture:
     #: that declares them here keeps its own project identity for the whole run instead of taking
     #: whatever the model proposed. Lifecycle fields must be left blank; the run owns them.
     metadata: Path | None = None
+    #: Ordered changes applied to the built Target before the final test and scores.
+    refit_phases: tuple[RefitPhase, ...] = ()
 
 
 Runner = Callable[[Sequence[str], Path, dict[str, str], Path, str], CommandResult]
@@ -436,7 +438,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             raise SpecificationError(f"UAT fixture configuration must be an object: {config_path}")
         target = str(config.get("target") or directory.name).strip()
         raw_sources = config.get("sources")
-        raw_updates = config.get("updates", [])
         raw_test_command = config.get("test_command")
         raw_acceptance = config.get("acceptance")
         raw_sea_trials = config.get("sea_trials")
@@ -452,10 +453,13 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             raise SpecificationError(
                 f"UAT fixture sources must be a nonempty list of paths: {config_path}"
             )
-        if not isinstance(raw_updates, list) or not all(
-            isinstance(item, str) and item.strip() for item in raw_updates
-        ):
-            raise SpecificationError(f"UAT fixture updates must be a list of paths: {config_path}")
+        if config.get("updates"):
+            raise SpecificationError(
+                f"UAT fixture updates are replaced by refit_phases: {config_path}"
+            )
+        refit_phases = phases_from_config(
+            config.get("refit_phases"), directory, where=str(config_path)
+        )
         acceptance = contract_from_config(raw_acceptance, where=str(config_path))
         story_guidance = guidance_from_config(raw_acceptance, where=str(config_path))
         # The scoring entry point and the run's test command are the same command by construction;
@@ -488,7 +492,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             return resolve_paths([value], field)[0]
 
         sources = resolve_paths(raw_sources, "source")
-        updates = resolve_paths(raw_updates, "update")
         declared_sea_trials = resolve_optional_path(raw_sea_trials, "sea_trials")
         declared_stack = resolve_optional_path(raw_stack, "technology_stack")
         declared_compass = _fixture_compass(resolve_optional_path(raw_compass, "compass"))
@@ -499,12 +502,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         if len(source_names) != len(set(source_names)):
             raise SpecificationError(
                 f"UAT fixture sources collide after import flattening: {config_path}"
-            )
-        unknown_updates = sorted({update.name for update in updates} - set(source_names))
-        if unknown_updates:
-            raise SpecificationError(
-                "UAT fixture updates must replace an imported basename: "
-                + ", ".join(unknown_updates)
             )
         if not target:
             raise SpecificationError(f"UAT fixture target is empty: {directory}")
@@ -523,7 +520,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 target,
                 directory,
                 sources,
-                updates,
                 tuple(raw_test_command),
                 _fixture_stack(declared_stack),
                 _fixture_sea_trials(declared_sea_trials),
@@ -532,6 +528,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 story_guidance,
                 expected_verdict,
                 declared_metadata,
+                refit_phases,
             )
         )
     if not fixtures:
@@ -1158,7 +1155,6 @@ _PREFIX_LABEL_STAGES: tuple[tuple[str, str], ...] = (
     ("plan-repair", "verify"),
     ("initial-", "build"),
     ("after-initial-", "build"),
-    ("import-update-", "refit"),
     ("refit-", "refit"),
     ("after-refit-", "refit"),
     ("score-", "score"),
@@ -1495,6 +1491,52 @@ def run_fixture(
         # fails here fails the run.
         test_failures.append(f"{fixture.name}: test exited {result.returncode}")
 
+    def run_refit_phase(phase: RefitPhase) -> bool:
+        """Run one declared phase; False ends the sequence, whose later phases depend on it."""
+        nonlocal sequence
+        target_dir = workspace / "targets" / fixture.target
+        app_dir = build_root / fixture.target
+        values = {
+            "target": fixture.target,
+            "kit": str(fixture.root.resolve()),
+            "workspace": str(workspace.resolve()),
+            "target_dir": str(target_dir.resolve()),
+            "app": str(app_dir.resolve()),
+            "run": str(case_root.resolve()),
+        }
+        for number, step in enumerate(phase.steps, start=1):
+            label = f"refit-{phase.id}-{number}-{step.kind}"
+            if on_event:
+                on_event(f"{fixture.name}: {label}")
+            if step.kind == "copy":
+                apply_copy(step, target_dir, evidence_dir / "refit_copies.jsonl", phase.id)
+            elif step.kind == "drydock":
+                result = execute(expand(step.argv, values), label, required=False)
+                if result.returncode != step.expect_exit:
+                    raise DrydockError(
+                        f"{fixture.name}: {label} exited {result.returncode}, "
+                        f"expected {step.expect_exit}"
+                    )
+            elif step.kind == "build":
+                build_until_no_work_remains(f"refit-{phase.id}-{number}")
+                capture_status(f"after-refit-{phase.id}-{number}")
+                if degraded:
+                    return False
+            else:
+                sequence += 1
+                result = runner(
+                    expand(step.argv, values),
+                    app_dir,
+                    {**env, **{f"UAT_{k.upper()}": v for k, v in values.items()}},
+                    command_logs,
+                    f"{sequence:02d}-{label}",
+                )
+                commands.append(result)
+                if result.returncode != 0:
+                    test_failures.append(f"{fixture.name}: {label} exited {result.returncode}")
+                    return False
+        return True
+
     def capture_status(stage: str) -> None:
         """Preserve all supported status views without turning a snapshot into a gate."""
         execute(("build", "status", fixture.target), f"{stage}-build-status", required=False)
@@ -1584,13 +1626,9 @@ def run_fixture(
         # and `refit` steps are required steps — a failure there would raise and rewrite the run
         # as ``failed``, destroying the degraded verdict this stage exists to preserve.
         if start <= stage_index("refit") and not degraded:
-            for index, update in enumerate(fixture.updates, start=1):
-                shutil.copyfile(update, source_root / update.name)
-                execute(("import", fixture.target, "--update"), f"import-update-{index}")
-                execute(("refit", fixture.target), f"refit-update-{index}")
-                capture_status(f"after-refit-{index}")
-                build_until_no_work_remains(f"refit-{index}")
-                capture_status(f"after-refit-{index}-build")
+            for phase in fixture.refit_phases:
+                if not run_refit_phase(phase):
+                    break
 
         # Every stage below observes the finished application. The stop condition is read once,
         # here, rather than tested again inside each of them: a halt is a property of the run,

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V7 |
+| Version | 2026-11-02 V8 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -26,12 +26,10 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
-`2026-11-02` · Test plan review against `uat.py`, `uat_git.py` and the Refit patent application: the
-campaign cannot be one `drydock uat` run. `updates` is source-only, and each checkpoint deletes
-`.git` below `runs/`, which removes Target history and per-copy identity. The plan now separates a
-real UAT qualification lane from the Refit campaign, corrects C01/C02 (chained blocks publish per
-block), and adds F09, C02a, C13-C15, M01-M07 and a claim map. No search found implementation of
-claims 6 (model summary) or 10 (confidence refinement). No tooling changed.
+`2026-11-02` · Test plan review against the runner and the Refit patent application: sequential
+campaigns now run as published `drydock uat` runs through `refit_phases` (see
+[uat](uat.md)). The plan corrects C01/C02 (chained blocks publish per block) and adds F09, C02a,
+C13-C15, M01-M07 and a claim map.
 
 `2026-11-02` · [The release test plan](../RefitRelease_Test_Plan.md) defines an isolated
 `refit_tests/` laboratory, staged FxRates direct-edit/ticket/color changes, ledger schema/report
@@ -384,8 +382,6 @@ the authoritative external source" is withdrawn.
 
 ## Questions
 
-- `2026-11-02` · Add `refit_phases` to `drydock uat` so the campaign yields a full receipt? See
-  [the plan](../RefitRelease_Test_Plan.md) section 14. Ed owns UAT tooling. Closes on his decision.
 - Deferred: two branches or developers each allocate the same `<Blueprint>_refit_<NNN>`.
   Git reports an add/add conflict; renumbering changes the parent and the story id. Who renumbers
   (a deterministic refit pass, or the developer) is undecided.
@@ -398,6 +394,31 @@ Future work carried from notes:
   required at execution time.
 
 ## Actions
+
+Test plan omissions, each open until a case passes or Ed drops it:
+
+- `2026-11-02` · Claim 6, model summary of a new Core version: no implementation found by search.
+  Closes on implementation with a case, or on dropping the claim from testing.
+- `2026-11-02` · Claim 10, confidence refined over time: no implementation found by search. Closes
+  the same way.
+- `2026-11-02` · Claim 3 created/updated/deleted labels: not found in the Refit build or measurement
+  modules. M01 and M03 decide. Closes on those cases.
+- `2026-11-02` · Claim 5 shared step: unreachable through `refit`, so C02a is private only. Closes on
+  C02a passing.
+- `2026-11-02` · Blueprint filenames come from planning, so a copy's `to` path is not known until a
+  plan exists. A whole-file delta also discards planner enrichment. Closes when kit fixtures freeze
+  Core names, for example through story guidance, and F01 passes.
+- `2026-11-02` · Branching cases (C03-C12, P, D variants) have no checkpoint in a run, because phases
+  are linear. Run them as private tests or as separate kits. Closes on a per-case assignment.
+- `2026-11-02` · Interruption cases E07-E10 and E13 have no fault injection in a run. Closes on the
+  private failpoint tests in the plan's section 11.
+- `2026-11-02` · `drydock uat resume --from refit` replays every phase from the first, and repeats
+  copies. `refit add` steps need a fixed `--request-id` to stay idempotent. Closes on phase-level
+  resume or on Ed accepting replay.
+- `2026-11-02` · Clone copy C needs a `git clone`, which `drydock` steps cannot do. An oracle step can.
+  Closes on F07's fixture.
+- `2026-11-02` · Phase results appear only as command records and `refit_copies.jsonl`; receipts have
+  no per-phase table. Closes on a report section or Ed accepting that.
 
 - `2026-11-02` · Prepare and execute [the Refit release campaign](../RefitRelease_Test_Plan.md).
   Begin with isolated F00–F02 fixtures and independent expected outputs; then Ed runs the baseline

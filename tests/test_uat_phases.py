@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from drydock.errors import SpecificationError
+from drydock.refit_records import authored_bytes, read_managed
+from drydock.uat import CommandResult, run_uat
+from drydock.uat_phases import PhaseStep, apply_copy, phases_from_config
+
+
+def _kit(root: Path, phases: list[dict]) -> Path:
+    kit = root / "kits" / "Demo"
+    (kit / "sources").mkdir(parents=True)
+    (kit / "deltas").mkdir()
+    (kit / "sources" / "spec.md").write_text("# spec\n", encoding="utf-8")
+    (kit / "deltas" / "CORE.md").write_text("---\ntitle: new\n---\nnew body\n", encoding="utf-8")
+    (kit / "uat.json").write_text(
+        json.dumps({
+            "target": "Demo",
+            "sources": ["sources/spec.md"],
+            "acceptance": {"full": ["sh", "full.sh"]},
+            "refit_phases": phases,
+        }),
+        encoding="utf-8",
+    )
+    return kit
+
+
+def _run(tmp_path: Path, kit: Path, *, failing: tuple[str, ...] = ()):
+    seen: list[tuple[str, tuple[str, ...], dict]] = []
+
+    def runner(argv, cwd, env, output_dir, label):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if "plan-verify" in label or label.endswith("-init"):
+            blueprint = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / "Demo" / "blueprint"
+            blueprint.mkdir(parents=True, exist_ok=True)
+            (blueprint / "CORE.md").write_text(
+                "---\ndrydock_blueprint_id: abc\ntitle: old\n---\nold\n", encoding="utf-8"
+            )
+        seen.append((label, tuple(argv), dict(env)))
+        stdout = output_dir / f"{label}.out"
+        stderr = output_dir / f"{label}.err"
+        stdout.write_text("", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        code = next((c for name, c in _failures(failing) if name in label), 0)
+        if tuple(argv[3:])[:1] == ("status",) and "--ready" in argv:
+            code = 0 if sum("ready" in item[0] for item in seen) <= 1 else 1
+        return CommandResult(
+            label=label,
+            argv=tuple(argv),
+            cwd=str(cwd),
+            returncode=code,
+            elapsed_ms=1,
+            stdout_path=str(stdout),
+            stderr_path=str(stderr),
+        )
+
+    _, results = run_uat(
+        tmp_path,
+        selected="Demo",
+        uat_root=kit.parent,
+        model="m",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 8, 10, tzinfo=UTC),
+    )
+    return results[0], seen
+
+
+def _failures(failing):
+    return [(name, 1) for name in failing]
+
+
+def test_copy_retains_identity_and_records_hashes(tmp_path):
+    source = tmp_path / "CORE.md"
+    source.write_text("---\ntitle: new\n---\nnew\n", encoding="utf-8")
+    target = tmp_path / "t"
+    (target / "blueprint").mkdir(parents=True)
+    destination = target / "blueprint" / "CORE.md"
+    destination.write_text(
+        "---\ndrydock_blueprint_id: abc\ntitle: old\n---\nold\n", encoding="utf-8"
+    )
+    evidence = tmp_path / "e" / "copies.jsonl"
+
+    apply_copy(PhaseStep("copy", source=source, to="blueprint/CORE.md"), target, evidence, "F1")
+
+    data = destination.read_bytes()
+    assert read_managed(data)["drydock_blueprint_id"] == "abc"
+    assert authored_bytes(data) == source.read_bytes()
+    assert json.loads(evidence.read_text())["phase"] == "F1"
+
+
+def test_copy_refuses_a_missing_destination_unless_declared_new(tmp_path):
+    source = tmp_path / "x.md"
+    source.write_text("x\n", encoding="utf-8")
+    evidence = tmp_path / "e.jsonl"
+    with pytest.raises(SpecificationError, match="does not exist"):
+        apply_copy(PhaseStep("copy", source=source, to="blueprint/x.md"), tmp_path, evidence, "F")
+    apply_copy(
+        PhaseStep("copy", source=source, to="blueprint/x.md", create=True), tmp_path, evidence, "F"
+    )
+    assert (tmp_path / "blueprint" / "x.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        "nope",
+        [{"id": "A", "steps": []}],
+        [{"id": "A", "steps": [{"build": True}]}, {"id": "A", "steps": [{"build": True}]}],
+        [{"id": "A", "steps": [{"build": True, "oracle": ["x"]}]}],
+        [{"id": "A", "steps": [{"drydock": ["uat", "Demo"]}]}],
+        [{"id": "A", "steps": [{"copy": "missing.md", "to": "blueprint/x.md"}]}],
+        [{"id": "A", "steps": [{"copy": "ok.md", "to": "../x.md"}]}],
+        [{"id": "A", "steps": [{"copy": "ok.md", "to": ".git/config"}]}],
+    ],
+)
+def test_invalid_phases_are_rejected_before_the_run(tmp_path, phases):
+    (tmp_path / "ok.md").write_text("x\n", encoding="utf-8")
+    with pytest.raises(SpecificationError):
+        phases_from_config(phases, tmp_path, where="uat.json")
+
+
+def test_phase_steps_run_in_order_and_expand_arguments(tmp_path):
+    kit = _kit(
+        tmp_path,
+        [
+            {
+                "id": "F01",
+                "steps": [
+                    {"copy": "deltas/CORE.md", "to": "blueprint/CORE.md"},
+                    {"drydock": ["refit", "{target}"]},
+                    {"build": True},
+                    {"oracle": ["sh", "{kit}/oracles/f01.sh"]},
+                ],
+            }
+        ],
+    )
+
+    result, seen = _run(tmp_path, kit)
+
+    labels = [label for label, _, _ in seen]
+    refit = next(i for i, name in enumerate(labels) if "refit-F01-2-drydock" in name)
+    oracle = next(i for i, name in enumerate(labels) if "refit-F01-4-oracle" in name)
+    final = next(i for i, name in enumerate(labels) if name.endswith("-test"))
+    assert refit < oracle < final
+    assert seen[oracle][1] == ("sh", f"{kit.resolve()}/oracles/f01.sh")
+    assert seen[oracle][2]["UAT_TARGET"] == "Demo"
+    assert (
+        "drydock_blueprint_id"
+        in next(Path(result.output_dir).rglob("blueprint/CORE.md")).read_text()
+    )
+
+
+def test_failed_oracle_fails_the_run_stops_phases_and_still_scores(tmp_path):
+    step = {"oracle": ["sh", "o.sh"]}
+    kit = _kit(tmp_path, [{"id": "A", "steps": [step]}, {"id": "B", "steps": [step]}])
+
+    result, seen = _run(tmp_path, kit, failing=("refit-A-1-oracle",))
+
+    labels = [label for label, _, _ in seen]
+    assert result.status == "failed"
+    assert not any("refit-B" in label for label in labels)
+    assert any("score-release" in label for label in labels)
+
+
+def test_expected_refusal_passes_and_unexpected_exit_stops(tmp_path):
+    refuse = {"drydock": ["refit", "{target}"], "expect_exit": 1}
+    kit = _kit(tmp_path, [{"id": "A", "steps": [refuse]}])
+    result, seen = _run(tmp_path, kit)
+    assert result.status == "failed"
+    assert "expected 1" in result.error
+    assert not any("score-" in label for label, _, _ in seen)
