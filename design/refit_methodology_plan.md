@@ -779,3 +779,21 @@ cleared sessions. The same approved release-input list now uses `only-include`; 
 regression proves actual source-archive traversal never starts at the repository root or visits
 unrelated operator data. This resolves the packaging blocker. Fresh final completion runs follow.
 The stopped handoff above is historical and its request for authorization is superseded.
+
+
+- Resumed gates: **377 focused tests passed** (473.68 seconds); **17 native/language/recovery/
+  finite-lifecycle checks passed** (84.19 seconds). Wheel and source archive build successfully;
+  rebuilding a wheel from the archive preserves runtime bytes, language resources and skill 1.4.0.
+  Three extracted-wheel tests pass (4.97 seconds), including routing CLI, DATABASE consumption and
+  publication recovery. Lint, changed-file formatting and diff checks pass.
+- The first resumed wide run completed with **4,504 passed, 2 skipped, 1 failed** (957.71 seconds).
+  `tests/test_llm.py::test_requested_effort_overrides_the_model_row` used `true` as a fake provider;
+  it could exit before the parent closed stdin, producing a timing-dependent BrokenPipeError.
+  No production LLM behavior changed. The seven configuration/evidence test stubs now use a local
+  Python process that reads the complete prompt before exiting. These are private test processes,
+  not provider calls. The affected adapter regression and final wide rerun establish completion.
+  Both PostgreSQL skips are independently confirmed as missing `DRYDOCK_TEST_POSTGRES_DSN`.
+
+- Provider adapter regression after the deterministic test-process correction: **114 passed**,
+  27.48 seconds. Repository lint and diff checks pass. The final wide rerun is in progress;
+  runtime, package and Stage-6 focused evidence remain unchanged.

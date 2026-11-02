@@ -19,6 +19,10 @@ from drydock.errors import LlmConfigurationError, LlmError
 from drydock.llm import LlmResult, LlmStats, failure_detail, run_prompt
 from drydock.prompt_assembly import PromptAssembly, lines_part, part
 
+# Configuration/evidence tests need a no-output provider that accepts the entire prompt.
+# `true` can exit before stdin closes, introducing an unrelated scheduling-dependent failure.
+_DRAIN_PROMPT_COMMAND = (sys.executable, "-c", "import sys; sys.stdin.read()")
+
 
 @pytest.fixture(autouse=True)
 def isolated_provider_home(tmp_path, monkeypatch):
@@ -1501,7 +1505,7 @@ def test_claude_session_is_queryable_in_execution_evidence(tmp_path, monkeypatch
     """The record and operator log distinguish a session start from a resume."""
     from drydock import llm as llm_module
 
-    monkeypatch.setattr(llm_module, "_command", lambda *_args, **_kwargs: ("true",))
+    monkeypatch.setattr(llm_module, "_command", lambda *_args, **_kwargs: _DRAIN_PROMPT_COMMAND)
 
     result = llm_module.run_prompt(
         "continue",
@@ -1525,7 +1529,7 @@ def _run_effort(tmp_path, monkeypatch, llm: str, model: str, effort: str | None 
 
     def fake_command(*_args, **kwargs):
         seen.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     monkeypatch.delenv("DRYDOCK_EFFORT", raising=False)
@@ -1555,7 +1559,9 @@ def test_requested_effort_overrides_the_model_row(tmp_path, monkeypatch):
     from drydock import llm as llm_module
 
     seen: dict = {}
-    monkeypatch.setattr(llm_module, "_command", lambda *_a, **kw: seen.update(kw) or ("true",))
+    monkeypatch.setattr(
+        llm_module, "_command", lambda *_a, **kw: seen.update(kw) or _DRAIN_PROMPT_COMMAND
+    )
     llm_module.run_prompt("x", tmp_path, llm="claude", model="opus", announce=False)
     assert seen["effort"] == "medium"
 
@@ -1620,7 +1626,7 @@ def test_effort_falls_back_to_the_configured_level(monkeypatch, tmp_path):
 
     def fake_command(*args, **kwargs):
         captured.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     llm_module.run_prompt(
@@ -1637,7 +1643,7 @@ def test_an_explicit_effort_beats_the_configured_level(monkeypatch, tmp_path):
 
     def fake_command(*args, **kwargs):
         captured.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     llm_module.run_prompt(
@@ -1658,7 +1664,7 @@ def test_full_cli_and_sub_command_are_recorded_in_execution_record(monkeypatch, 
     from drydock.llm_usage import read_records
 
     def fake_command(*args, **kwargs):
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
 
@@ -1703,7 +1709,7 @@ def test_new_record_fields_are_optional(monkeypatch, tmp_path):
     from drydock.llm_usage import read_records
 
     def fake_command(*args, **kwargs):
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
 
