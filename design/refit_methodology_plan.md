@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Updated | 2026-11-01 |
+| Updated | 2026-11-02 |
 | Implementation branch | `refit` |
-| Status | Stages 1–5 implemented and locally verified; stage 6 remains |
+| Status | Stages 1–5 complete; stage 6 runtime committed, completion blocked by sdist traversal |
 | Baseline | Merge `0eebb23`, followed by language-delivery audit and completed-plan rename |
 | Source | `../patents/patent_refit.md` |
 | Source SHA-256 | `820230ea16e4578534c4354787569636ad9a1f4bcb487f2207111ee5b4e6f6d7` |
@@ -723,3 +723,47 @@ repository-required `version` frontmatter field; package sync tests validate tha
   `tests/test_refit_routing.py` and `tests/test_refit_build.py`. DATABASE per-copy fingerprints,
   storage-only exclusions and four consumed-signature publication phases pass. Lint, changed-file
   formatting and diff checks pass. Final focused and wide regressions remain pending.
+
+
+## Stage 6 stopped handoff — 2026-11-02
+
+**Stage 6 is not complete.** Runtime increments are committed locally as `27ded13`
+(ownership routing, related/reference intake, represented contracts and publication) and
+`62738cf` (DATABASE consumption, pre-model validation and constructor recovery). No push occurred.
+The runtime is frozen through `62738cf`; no outstanding code edits remain.
+
+Passing evidence:
+
+- Initial connected routing/skill scenario: **22 passed**, 203.99 seconds.
+- Routing/skill/Memory File/blocker-query checks: **71 passed**, 35.29 seconds.
+- Corrected routing/Build consumption and recovery: **43 passed**, 132.74 seconds; covers all
+  four publication phases and DATABASE per-copy/storage-only behavior.
+- Native Python/Go, language resources, existing build recovery and three selected finite
+  lifecycle tests: **17 passed**, 115.14 seconds, before the final consumption correction.
+- Final wheel builds. Exact byte comparison matches `service_contracts.py`, `refit_build.py`,
+  `refit_routing.py` and `cli.py` to frozen source. Extracted-wheel execution outside the source
+  tree provisions skill 1.4.0, resolves Python/Go resources and passes **3 tests**, 5.25 seconds:
+  routing CLI isolation, per-copy DATABASE consumption and prepared-phase publication recovery.
+- Repository lint, changed-file formatting and diff checks pass.
+
+**Stop reason:** `python -m hatchling build -t sdist` uses the project-wide walker because
+`pyproject.toml` declares `include`, not `only-include`. Static inspection of installed Hatch
+confirms `recurse_selected_project_files` falls back to `recurse_project_files`; its
+`directory_is_excluded` applies ignore patterns to directories only with `skip_excluded_dirs`,
+whose default is false. No project override is set. Consequently `.gitignore`'s `uat/` entry does
+not prevent directory traversal. The running sdist command was interrupted immediately after this
+was established; no published UAT evidence was inspected to diagnose it. AGENTS.md requires
+reporting and stopping a command that reaches `uat/`. No UAT CLI or provider was invoked.
+
+The fresh wide run and combined focused run were interrupted at this
+stop. Their partial dots/skips are not passing completion evidence. Earlier interrupted runs
+likewise do not establish completion. The sdist gate has no pass.
+
+Resume only on Ed's instruction. Proposed concrete correction: replace the sdist `include` key
+at `pyproject.toml`'s existing explicit list with `only-include`, retaining exactly the same paths.
+This bounds traversal to authored package inputs rather than the repository root. Review this
+configuration and its safe test reach before running packaging again. Then rerun the full combined
+Refit/contract regression, reviewed wide regression, native/lifecycle checks, wheel/sdist builds,
+installed-wheel checks, lint/format/diff gates; record completion and commit. Keep master
+specification unchanged and published UAT entirely outside the traversal. PostgreSQL service
+verification and live provider convergence remain operator-owned, as in earlier stages.

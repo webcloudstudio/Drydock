@@ -354,6 +354,14 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-11-02` · Stage 6 runtime is committed as `27ded13` and `62738cf`, but completion is
+  blocked by the default Hatch sdist traversal of ignored directories. Static installed-Hatch
+  inspection proves `include` invokes the root walker and `skip-excluded-dirs` defaults false;
+  `pyproject.toml` sets neither `only-include` nor pruning. The sdist and final focused/wide runs
+  were stopped under AGENTS.md's UAT-boundary rule. Close after Ed authorizes resumption, bounded
+  sdist selection is committed, and all final completion gates pass. Exact proof, proposed
+  `include` → `only-include` correction and commands are in the methodology plan's stopped handoff.
+
 - `2026-11-01` · *Closed 2026-11-01.* Stage 5 is implemented by `4acf743`, `f0bcbcc`,
   `c0dfd3a` and `86ef6fa`. The 201-test combined Refit run and final 4,489-pass wide run prove
   explicit integration, exact equivalence, current-copy no-replay, independent lagging catch-up,

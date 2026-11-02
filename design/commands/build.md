@@ -543,6 +543,14 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Actions
 
+- `2026-11-02` · Stage 6 runtime is committed as `27ded13` and `62738cf`, but completion is
+  blocked by the default Hatch sdist traversal of ignored directories. Static installed-Hatch
+  inspection proves `include` invokes the root walker and `skip-excluded-dirs` defaults false;
+  `pyproject.toml` sets neither `only-include` nor pruning. The sdist and final focused/wide runs
+  were stopped under AGENTS.md's UAT-boundary rule. Close after Ed authorizes resumption, bounded
+  sdist selection is committed, and all final completion gates pass. Exact proof, proposed
+  `include` → `only-include` correction and commands are in the methodology plan's stopped handoff.
+
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
   failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan.md`, on a
   disposable built Target outside `uat/` with a subscription provider. Close with recorded live
