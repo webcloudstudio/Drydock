@@ -629,6 +629,15 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
+- `2026-11-03` · Step criteria scope (Ed): a Build step runs ONLY the criteria of the Blueprints it
+  implements, never prior steps' criteria. Today `BuildPublication.begin` (`refit_build.py:556`,
+  `select_governing(applied=..., selected=...)`) loads every applied criterion and
+  `build_run.py` adds a regression sweep (`regression_checks`, ~line 3009/3998); `finish()`
+  reruns all checks again. FxRates: 64–65 criteria per pass for stories owning 1–2. Plan in Actions.
+- `2026-11-03` · Candidate cleanup (Ed; reverses the FX-009 "candidate cleanup dropped"): at Build
+  completion (success, failure or abandon), delete every `.git/drydock-candidates/<op>/` except one
+  holding an in-flight publication journal. FxRates: 5 dirs, 11,540 files, 177 MB.
+
 - None.
 
 ## Questions
@@ -636,6 +645,14 @@ an unchanged rebuild against the same immutable criterion.
 - None.
 
 ## Actions
+
+- `2026-11-03` · Plan, step scope: (1) `begin` selects criteria from `selected` owners only;
+  (2) drop the per-step regression sweep; (3) `finish()` checks the last step's criteria only;
+  (4) tests: two-step fixture where step 2 runs only its own criteria, and a red step-1 criterion
+  is not rerun in step 2. Open: whether any full-project pass remains (see Questions).
+- `2026-11-03` · Plan, cleanup: `build_target` epilogue calls `BuildPublication.cleanup()` in a
+  `finally`; removes candidate dirs and `snapshot-*` except a live journal; prints
+  `cleanup: removed N candidates`. Test: completed build leaves no candidate dirs; journaled one kept.
 
 - `2026-11-02` · Snapshot/restore and idempotent init are unverified live. Close on a built
   Target whose failed-step retry log shows `state: store restored from <step>.db` and on the
