@@ -304,6 +304,33 @@ refreshed its index stat cache; no content, ref or object changed.
 Ed directed (2026-11-03) that Git checkpoint failures never stop Build and locks are
 cleared. Fix: see Actions commit. Outcome: unverified.
 
+### Run 20261103.033142 resume — FX-007 recurred via acceptance child, 2026-11-03
+
+Resumed Build (framework 661d5b0) closed block-11 `verify-tests` (64/64 checks PASS, 32m56s),
+then publication refused: `Build changed the provisioned database data/app.db during this step`.
+Exit 1 at initial-build-1. Execution ERROR, acceptance NOT_RUN. Not clean. FX-008 sidecar refusal
+did not recur (sidecars still present, baseline accepted): FX-008 repair (1) reached its stage.
+
+**FX-010 — acceptance children write the provisioned store; Drydock; open. Recurrence of FX-007 by a second path.**
+- Evidence: published `build/FxRates/data/app.db` `rates`=0; new candidate
+  `.git/drydock-candidates/9a84531e…/application/data/app.db` holds `(1,'1999-05-03','ZZO','1.2300')`,
+  mtime 2026-11-03 15:00:43Z, before the only agent call (15:11:44Z, execution 23b5d160). Same row
+  as FX-007, from `tests/test_config.py:67` `committed_session()`. Read with immutable URIs.
+- Cause (proved path, writer timing highly probable): 6c0c414 gave `disposable_store` only to gates
+  (`acceptance_contract.py:272`). Acceptance criteria run with `{**os.environ}`
+  (`acceptance.py:2717`), so AC `suite-runs-green` (FEATURE-TestSuite.md) launches `sh bin/test.sh`
+  against the real `data/app.db`; the grandchild's `committed_session` autocommits (the
+  `DRYDOCK_ACCEPTANCE_TRANSACTION` transaction does not span a launched process). Gates were
+  fingerprint-checked and PASS, which rules them out.
+- Repair (proposed): `acceptance.run_*` wraps the acceptance run in `acceptance_contract.disposable_store`
+  (one copy per acceptance run, not per AC — keeps drydock-ac-rollback-per-ac), sets the child
+  `DATABASE_URL` to the copy, and fails the run with the gate's message when the original store
+  fingerprint changes. Regression: fixture AC launching a script that commits via
+  `committed_session`; original store digest unchanged, publication succeeds. Neighbor: in-process
+  `db_session` AC still sees prepopulated rows and is rolled back.
+- Rerun boundary: compatible; affected-stage resume of block-11 after discarding the candidate.
+- Outcome: open.
+
 ## Decisions
 
 - None.
@@ -313,6 +340,8 @@ cleared. Fix: see Actions commit. Outcome: unverified.
 - None.
 
 ## Actions
+
+- `2026-11-03` · FX-010: apply `disposable_store` to acceptance runs (`acceptance.py:2717`); closes on clean block-11 publication.
 
 - `2026-11-03` · FX-006: evidence checkpoints non-fatal, git failure cause named, lock
   retries bounded at 3 (target_git.py). Unverified; close on a resumed Build passing block-11.
