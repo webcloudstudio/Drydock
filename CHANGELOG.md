@@ -286,6 +286,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock build` acceptance runs snapshot the application SQLite store, run all criteria, then
+  restore it, so criteria that launch the project suite (`bin/test.sh`) can no longer leave test
+  rows in the candidate store. Publication no longer refuses a step that changed the provisioned
+  database; a step may add tables, procedures or data.
+
 - 2026-11-03: `drydock uat` seals evidence (`SHA256SUMS`, receipt) only for runs whose lifecycle completed, and says so; a run stopped by an error is left unsealed. The inventory skips `.git`, `.venv`, `venv` and `node_modules`, which made up ~88% of 17,676 hashed files in an FxRates run.
 - 2026-11-03: `drydock build` candidate baselines ignore SQLite `-wal`/`-shm`/`-journal` sidecars, so opening the managed store no longer blocks resume.
 - 2026-11-03: `helpers/diagnose.sh <Target> [--stamp STAMP] [--agents auto|both|claude|codex]

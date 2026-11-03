@@ -953,39 +953,6 @@ class BuildPublication:
             for name in set(self.initial) | set(post)
             if self.initial.get(name) != post.get(name)
         )
-        for name in changed:
-            for root in (self.application, self.candidate):
-                path = root / name
-                if path.is_file() and path.read_bytes().startswith(b"SQLite format 3\0"):
-                    from drydock.database_apply import (
-                        DEFAULT_DSN,
-                        PROVENANCE_FILENAME,
-                        apply_schema,
-                    )
-
-                    dsn = (
-                        os.environ.get("DATABASE_URL")
-                        or os.environ.get("DATABASE_PATH")
-                        or DEFAULT_DSN
-                    )
-                    raw = Path(dsn.split("://", 1)[-1])
-                    provisioned = (
-                        not raw.is_absolute()
-                        and raw.as_posix() == name
-                        and name not in self.initial
-                        and (self.candidate / PROVENANCE_FILENAME).is_file()
-                    )
-                    if provisioned:
-                        verified = apply_schema(self.candidate, verify_only=True)
-                        if verified is not None and verified.applied:
-                            continue
-                    raise SpecificationError(
-                        f"Build changed the provisioned database {name} during this step; "
-                        "publication refuses changes to it because only the DATABASE step owns it. "
-                        "Cause is usually a test or command that wrote to it directly: tests must "
-                        "use db_session() (rolled back) or a tmp_path store. Discard the candidate "
-                        "and rerun the step after correcting the writer."
-                    )
         environment_sync = locked_python_environment(self.candidate)
         for name, pre in self.initial_resources.items():
             if environment_digest(self.application / name) != pre:

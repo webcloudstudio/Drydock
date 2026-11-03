@@ -189,7 +189,8 @@ def test_new_attempt_refuses_to_erase_concurrent_operator_manifest(tmp_path):
     assert "Operator content" in manifest.read_text()
 
 
-def test_candidate_store_mutation_never_reaches_existing_application_data(tmp_path):
+def test_step_store_change_publishes(tmp_path):
+    """A step may change the database (new table, data); publication carries it forward."""
     import sqlite3
 
     target, app = setup(tmp_path)
@@ -197,18 +198,16 @@ def test_candidate_store_mutation_never_reaches_existing_application_data(tmp_pa
     store = app / "app.db"
     with sqlite3.connect(store) as connection:
         connection.execute("CREATE TABLE original(value TEXT)")
-        connection.execute("INSERT INTO original VALUES ('preserve')")
-    baseline = store.read_bytes()
 
     def mutate(prompt, working_directory, **kwargs):
         with sqlite3.connect(working_directory / "app.db") as connection:
-            connection.execute("DELETE FROM original")
+            connection.execute("CREATE TABLE feature(value TEXT)")
         return runner()(prompt, working_directory, **kwargs)
 
-    with pytest.raises(SpecificationError, match="changed the provisioned database"):
-        build_target("Demo", target, build_dir=app, runner=mutate, repair_attempts=0)
-    assert store.read_bytes() == baseline
-    assert passing_states(target)[0]["last_passing_commit"] is None
+    build_target("Demo", target, build_dir=app, runner=mutate, repair_attempts=0)
+    with sqlite3.connect(store) as connection:
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
+    assert "feature" in tables
 
 
 def test_required_zero_case_result_cannot_publish_a_baseline(tmp_path, monkeypatch):

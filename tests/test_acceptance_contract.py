@@ -434,3 +434,34 @@ def test_gate_writing_the_provisioned_store_directly_fails_with_its_cause(tmp_pa
     result = run_gate("unit", (sys.executable, "-c", script), build_dir=tmp_path)
     assert result.outcome == "FAIL"
     assert "changed the provisioned store data/app.db" in result.detail
+
+
+def test_store_snapshot_rolls_back_acceptance_writes(tmp_path, monkeypatch):
+    import sqlite3
+
+    from drydock.acceptance_contract import store_snapshot
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    store = tmp_path / "data" / "app.db"
+    store.parent.mkdir()
+    with sqlite3.connect(store) as connection:
+        connection.execute("CREATE TABLE rates(code TEXT)")
+        connection.execute("INSERT INTO rates VALUES ('USD')")
+    before = store.read_bytes()
+    with store_snapshot(tmp_path):
+        with sqlite3.connect(store) as connection:
+            assert connection.execute("SELECT code FROM rates").fetchall() == [("USD",)]
+            connection.execute("INSERT INTO rates VALUES ('ZZO')")
+    assert store.read_bytes() == before
+    assert not (tmp_path / "data" / "app.db-journal").exists()
+
+
+def test_store_snapshot_without_store_is_a_no_op(tmp_path, monkeypatch):
+    from drydock.acceptance_contract import store_snapshot
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    with store_snapshot(tmp_path):
+        pass
+    assert not (tmp_path / "data").exists()

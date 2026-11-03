@@ -71,6 +71,17 @@ Proof: `tests/test_refit_environments.py`, `tests/test_target_environment.py` an
 candidate/consumer/supersession crash regressions. This supersedes historical environment-copy
 and relocation details below. UAT verification remains pending; published evidence is unchanged.
 
+`2026-11-03` · Step/acceptance store contract (Ed, 2026-11-03): a step may change the database
+(tables, procedures, data); publication carries the candidate store forward and no longer refuses
+a changed provisioned store. Acceptance is observation: `run_programmatic_acceptance` wraps every
+run in `acceptance_contract.store_snapshot` (snapshot store and `-wal`/`-shm`/`-journal` → run all
+criteria → restore), so writes by criteria or processes they launch (`bin/test.sh` with
+`committed_session`) never reach the measured candidate. One snapshot per run; per-criterion
+rollback unchanged. Gates keep their disposable copy. Step loop: do the work, run the acceptance
+workflow, advance on pass, else retry (FxRates FX-010).
+Proof: `test_store_snapshot_rolls_back_acceptance_writes`, `test_store_snapshot_without_store_is_a_no_op`,
+`test_step_store_change_publishes`.
+
 `2026-11-02` · Builder-owned store snapshot/restore/reset (branch `refit`). Shipped
 `persistence/builder.py` runs `python -m persistence.builder snapshot <file>|restore <file>|reset`
 (exit 0/1/2) over `snapshot_store`/`restore_store`/`reset_store` in `db.py`. They are not

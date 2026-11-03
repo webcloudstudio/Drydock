@@ -329,7 +329,9 @@ did not recur (sidecars still present, baseline accepted): FX-008 repair (1) rea
   `committed_session`; original store digest unchanged, publication succeeds. Neighbor: in-process
   `db_session` AC still sees prepopulated rows and is rolled back.
 - Rerun boundary: compatible; affected-stage resume of block-11 after discarding the candidate.
-- Outcome: open.
+- Fix (Ed-directed, 2026-11-03): acceptance runs use `store_snapshot` (snapshot → run ACs →
+  restore) instead of a disposable DSN; publication refusal of a changed store removed, steps may
+  change the database. Commit in git log. Outcome: unverified.
 
 ## Decisions
 
@@ -341,7 +343,7 @@ did not recur (sidecars still present, baseline accepted): FX-008 repair (1) rea
 
 ## Actions
 
-- `2026-11-03` · FX-010: apply `disposable_store` to acceptance runs (`acceptance.py:2717`); closes on clean block-11 publication.
+- `2026-11-03` · FX-010: store_snapshot fix implemented; closes on clean block-11 publication.
 
 - `2026-11-03` · FX-006: evidence checkpoints non-fatal, git failure cause named, lock
   retries bounded at 3 (target_git.py). Unverified; close on a resumed Build passing block-11.

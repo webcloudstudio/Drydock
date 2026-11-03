@@ -297,6 +297,51 @@ def _store_fingerprint(store: Path) -> tuple[str | None, ...]:
     )
 
 
+def _application_store(build_dir: Path) -> Path | None:
+    configured = os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_PATH") or "data/app.db"
+    if configured.startswith(("postgres://", "postgresql://")):
+        return None
+    raw = Path(configured.split("://", 1)[-1])
+    store = raw if raw.is_absolute() else build_dir / raw
+    if not store.is_file():
+        return None
+    try:
+        store.resolve().relative_to(build_dir.resolve())
+    except ValueError:
+        return None
+    return store
+
+
+@contextmanager
+def store_snapshot(build_dir: Path):
+    """Snapshot the application-owned SQLite store, run the block, then roll the store back.
+
+    Acceptance is observation: whatever criteria or the processes they launch write to the store
+    (for example ``bin/test.sh`` running project tests that use ``committed_session``) is
+    discarded, so the store after acceptance is exactly the store the step produced.
+    """
+    store = _application_store(build_dir)
+    if store is None:
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="drydock-store-snapshot-") as scratch:
+        saved = {}
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            source = Path(f"{store}{suffix}")
+            if source.is_file():
+                saved[suffix] = Path(scratch) / f"store{suffix or '-main'}"
+                shutil.copy2(source, saved[suffix])
+        try:
+            yield
+        finally:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                live = Path(f"{store}{suffix}")
+                if suffix in saved:
+                    shutil.copy2(saved[suffix], live)
+                elif live.is_file():
+                    live.unlink()
+
+
 @contextmanager
 def disposable_store(build_dir: Path):
     """Point a gate child at a throwaway copy of the provisioned SQLite store.
