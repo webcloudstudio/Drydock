@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V2 |
+| Version | 2026-11-03 V3 |
 | Description | Reviewable design for building and evolving Spec Kit specifications directly through Drydock. |
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
 | Status | Revised implementation plan and builder positioning; native support is not implemented or proved. |
-| Pending spec | 5 approved decision sections; master specification unchanged |
-| Pending impl | 5 unimplemented decision sections |
+| Pending spec | 8 approved decision sections; master specification unchanged |
+| Pending impl | 8 unimplemented decision sections |
 
 ## Intent
 
@@ -58,6 +58,72 @@ Evidence inspected during this discussion:
 - `design/commands/build.md` and `design/commands/refit.md`: govern existing execution,
   acceptance authority, revisions, evidence and passing publication. Reuse their owners.
 
+### Operator workflow (clean boundary)
+
+Ed's direction (2026-11-03): Spec Kit is integrated, not imported. The user keeps writing
+specifications with Spec Kit or any authoring tool. Drydock builds them. The Spec Kit tree is the
+source of truth and stays in place. `analyze`, `import` and the native `plan` are not part of
+this path.
+
+```text
+drydock init <Target>                              # unchanged
+drydock speckit <Target> <speckit-root> [--feature <dir>]... [--code <app-dir>]
+drydock build <Target>                             # unchanged command; pretest skips done stories
+drydock score / status / report <Target>           # unchanged
+# user edits specs with Spec Kit
+drydock refit <Target>                             # the only re-entry point
+```
+
+`drydock speckit` performs the integration in one pass:
+
+1. **Configure.** Record the Spec Kit root, the selected feature directories (default: all
+   feature directories with a `spec.md`) and the optional existing application directory in
+   Target configuration. Validate the layout. Copy nothing into `blueprint/`. The Spec Kit tree
+   is the Blueprint.
+2. **Pin.** Record a content digest for every admitted file. Build compares the live tree with
+   the pinned digests and refuses on drift, directing the user to `drydock refit`.
+3. **Ask.** Turn every `[NEEDS CLARIFICATION]` marker into a Drydock Question with a citation.
+   They are the same concept. Required open Questions block build readiness for the affected
+   stories. Answers go back into the user's Spec Kit sources, then to `refit`.
+4. **Plan.** Derive the Manifest using whatever the feature provides:
+   - `spec.md` + `plan.md` + `tasks.md`: tasks and prerequisites feed the Manifest graph.
+   - `spec.md` + `plan.md`: Drydock derives the tasks from the user stories.
+   - `spec.md` only: Drydock derives one node per user story. Technical context comes from the
+     constitution, the existing code (when `--code` is given) and Target configuration. Missing
+     language or database decisions become Questions, not guesses.
+   - The constitution (`.specify/memory/constitution.md`) maps to governing constraints in the
+     build prompt context. It does not become a product requirement.
+5. **Accept.** Keep each Spec Kit Given/When/Then scenario as a criterion, and add Drydock
+   criteria for boundaries, errors, dependencies and integration. Every Manifest node gets
+   runnable acceptance. Every source obligation gets a disposition.
+6. **Report.** Write the Manifest, the adapter index, the acceptance artifacts and a coverage
+   report (obligations → nodes → criteria, plus open Questions). Never write to the Spec Kit tree.
+
+**Existing code.** An existing implementation is simply the initial build tree. Example: 20
+specifications, an existing application, no `plan.md`. `drydock speckit` produces a 20-story
+graph with acceptance. Build pretests each story. Stories that are already done close without an
+LLM pass, and only the rest get built.
+
+### Pre-satisfied stories close without a build pass
+
+Ed's direction (2026-11-03): if a story's acceptance criteria all pass at pretest, the story is
+done. It needs no LLM pass and no builder call. This is new behavior in Build, and it applies to
+native Targets as well as Spec Kit Targets.
+
+The existing baseline classification already separates the cases
+(`design/topics/acceptance_criteria.md`, 2026-10-12 entries):
+
+- `VALID existing-behavior` (red on the empty tree, green on the current tree) shows real
+  pre-existing behavior. A story whose criteria are all in this state closes as `PRESATISFIED`.
+- `PREBUILD_PASSES empty-tree` and `ALWAYS_PASSES` prove nothing, because they pass without the
+  product. Such criteria do not count, so a story containing them is built normally.
+- A story with no criteria, or with any red criterion, is built normally.
+
+A `PRESATISFIED` node records its pretest receipt in `BUILD_LINEAGE.jsonl`, `SOUNDINGS.md` and the
+Manifest. It is a dependency provider like any completed node. Regression sweeps still run its
+criteria after later builds. A later code-digest change invalidates the status under the existing
+digest rule.
+
 ### Value and market intent
 
 The intended audience is Spec Kit users who have invested in specifications and technical plans
@@ -90,6 +156,25 @@ usage/cost where available, including failures and run counts. A single successf
 supports a capability claim, not a general reliability or cost advantage. No live comparison or
 metered execution is authorized by this plan.
 
+### Benefits list (input to the marketing post)
+
+Each item is marked by what exists today. Only `proved` items may be stated as facts in a post.
+`planned` items wait for the slice that proves them.
+
+| Benefit | State |
+|---|---|
+| Keep your Spec Kit specifications as the source of truth; nothing is rewritten or duplicated | planned (slice 1) |
+| Build from `spec.md` alone; a `plan.md` or `tasks.md` is used when present | planned (slice 1–2) |
+| `[NEEDS CLARIFICATION]` becomes a tracked Question that blocks only the affected stories | planned (slice 1) |
+| Every story gets runnable acceptance: your scenarios plus boundary, error and integration checks | planned (slice 1); additive AC generation exists for native Blueprints |
+| Point it at an existing application: stories that already pass close without an LLM call | planned (pre-satisfied slice) |
+| Dependency-ordered build graph with parallel groups and cycle/provider checks | proved for native Blueprints (`plan_graph.py`) |
+| Bounded repair, resumable execution and recoverable publication | proved for native Blueprints |
+| Evolve by editing specs: `drydock refit` rebuilds affected work with regression sweeps | planned (slice 4); Refit exists for native Blueprints |
+| Measured completion: per-criterion ledger, scorecard, usage and cost | proved for native Blueprints |
+| Any provider: subscription CLI agents (Claude Code, Codex, Gemini) selected by configuration | proved |
+| Generated application documentation | proved for native Blueprints |
+
 ### Recommended adapter contracts
 
 These defaults incorporate the 2026-11-03 review at Ed's request. They guide implementation;
@@ -99,8 +184,10 @@ they do not claim current behavior or authorize master specification edits.
    layout; retain upstream extensions. Select feature directories explicitly and include their
    required governing/supporting artifacts. Never infer active scope from directory numbering.
    Reject mixed native/Spec Kit ownership in the first release with an actionable diagnostic.
-   External originals remain user-owned. Import preserves paths and bytes in immutable,
-   content-addressed Target snapshots, including `.specify/`; Build reads a pinned snapshot.
+   External originals remain user-owned and stay in place. `drydock speckit` integrates them
+   by reference and pins content digests; it does not copy them into `blueprint/`. Build reads
+   the live tree and refuses when it differs from the pinned digests. A content-addressed copy
+   may be kept under evidence for reproducibility. It is never an authored input.
    Templates, scripts, hooks and agent instructions are not executable product requirements.
 2. **Identity and graph.** Assign stable internal feature, source-task and execution-task IDs.
    Upstream paths/labels are provenance, not global identity. One feature can own many execution
@@ -138,10 +225,10 @@ they do not claim current behavior or authorize master specification edits.
    bindings; Build detects changed inputs and refuses silent refresh. Unchanged retries reuse
    existing proposals/tickets. Match renumbered tasks only through unambiguous recorded identity
    evidence; ambiguous matching stops intake. Deletion does not authorize product removal.
-7. **Initial scope.** Start with explicitly selected planned features (`spec.md` plus `plan.md`),
-   optional `tasks.md`, one pinned upstream template commit, Python CLI applications and no
-   database or existing application code. The next slice adds Python/SQLite using existing owners.
-   Spec-only input, mixed formats, other stacks and existing applications receive explicit
+7. **Initial scope.** Start with selected features with `spec.md` (with or without `plan.md`),
+   optional `tasks.md`, one pinned upstream template commit and Python CLI applications without a
+   database. An existing application is accepted as the initial build tree. The next slice adds
+   Python/SQLite using existing owners. Mixed formats and other stacks receive explicit
    unsupported outcomes until separately proved. Never write upstream task checkboxes; imported
    completion claims do not satisfy acceptance. Choose the actual upstream commit during fixture
    preparation and publish its hash with the compatibility matrix.
@@ -269,10 +356,36 @@ mapping and integrated-ticket behavior require implementation proof.
 Repeated unchanged intake must not duplicate work or erase evidence. Explicit intake and pinned-input checks govern
 refresh and concurrent edits as specified in the recommended contracts.
 
+### 6. `drydock speckit` is the integration entry point; Refit is the only re-entry
+`2026-11-03` · `spec:approved` · `impl:unimplemented`
+
+The workflow is `init` → `speckit` → `build` → `refit`, as described under Operator workflow.
+`drydock speckit` configures the Spec Kit tree as the Blueprint, pins it, converts
+`[NEEDS CLARIFICATION]` into Questions, derives the Manifest and adds acceptance. It replaces
+`import`, `analyze` and `plan` for Spec Kit Targets. `drydock refit` is the only way to take in
+later Spec Kit edits. `spec.md` alone is enough to plan.
+
+### 7. Stories that pass at pretest close without a build pass
+`2026-11-03` · `spec:approved` · `impl:unimplemented`
+
+A story whose criteria are all `VALID existing-behavior` at pretest closes as `PRESATISFIED`
+with no LLM call. Criteria that pass on the empty tree or are vacuous never count. This is a
+Build change for all Targets. It lets Drydock run against existing applications whose Manifest
+state is unknown.
+
+### 8. `[NEEDS CLARIFICATION]` is a Drydock Question
+`2026-11-03` · `spec:approved` · `impl:unimplemented`
+
+Each marker becomes a Question with its source citation and blocks only the stories that cite it.
+The answer is written by the user into the Spec Kit sources and taken in by `refit`.
+
 ## Questions
 
-- None. Recommended defaults above allow implementation planning without additional product
-  decisions. Unsupported scope is explicit; expansion requires its own design and proof.
+- `2026-11-03` · Should `PRESATISFIED` (Decision 7) require the story's criteria to have been
+  written from the specification *before* the existing code was shown to the model? If the AC
+  author reads the code, a criterion can be shaped to what the code already does, and the story
+  closes without meeting the spec. Recommendation: yes. `drydock speckit` writes criteria from
+  sources only, and the existing code is used only for stack detection. Closes on Ed's call.
 
 ## Actions
 
@@ -284,6 +397,13 @@ refresh and concurrent edits as specified in the recommended contracts.
   Closure: compatibility matrix and reproducible source hashes outside published `uat/`.
 - `2026-11-03` · Review affected master specification blocks before implementation documentation
   changes. Closure: individual block approvals and authorized edits, or explicit deferral.
+- `2026-11-03` · Fix the Spec Kit prompt/importer path mismatch: `prompts/plan_create_speckit.md`
+  expects original paths, but `import_speckit.py` flattens `.specify/`. It goes away when
+  `drydock speckit` replaces import (slice 1); fix it now if the import path stays in use.
+  Closure: the prompt cites the paths the adapter actually provides, with a test.
+- `2026-11-03` · Write the marketing post for Spec Kit users from the Benefits list. Draft under
+  `docs/posts/`, stating only `proved` items as facts and naming planned items as roadmap.
+  Closure: Ed approves the draft. Revise it as slices prove more benefits.
 - `2026-11-03` · Prove the builder value proposition after implementation. Closure: an Ed-owned
   live demonstration and evidence for any comparative claim under the Value and market intent
   protocol. Native support and superiority remain unproved.
@@ -296,7 +416,11 @@ Each slice includes command memories, README, changelog and applicable offline v
 No slice advertises support outside its demonstrated scope. Existing command syntax is reused;
 any new selection or revision flags require CLI contracts and help/exit-code tests.
 
-1. **First complete build.** Pin the upstream baseline and implement admission, immutable capture,
+0. **Pre-satisfied stories (Build, all Targets).** Implement Decision 7 on the existing baseline
+   classification. Exit gate: a story with all `existing-behavior` criteria closes with zero
+   agent calls; empty-tree or vacuous passes still build; regression sweeps include the node.
+1. **First complete build.** Add `drydock speckit` (configure, pin, Questions, plan, accept,
+   report) and implement admission, digest pinning,
    adapter identity/schema, graph integration, obligation coverage, acceptance bindings and original
    context injection together for one planned Python CLI feature without a database. Exercise
    two execution tasks sharing that feature. Deliver import → Plan → Build → score/status through
