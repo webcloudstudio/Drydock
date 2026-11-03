@@ -351,6 +351,97 @@ complete, post-build work running. FX-010 publication refusal did not recur.
   `BUILD_LINEAGE.jsonl` 2.5 MB and `refit/criteria.jsonl` 1.3 MB rewritten per commit, with 6,402
   loose objects and no pack, on 9p `/mnt/c`. No hooks. Pathspec commit re-stats the worktree.
 
+### Run 20261103.185750 — foundation verification dead end, 2026-11-03
+
+Receipt: failed / execution ERROR / acceptance NOT_RUN; initial-build-1 exit 1 at
+foundation-python (block-1), zero built; not clean. Framework receipt revision
+`f9ed7ad28ed9c47b5b5df24f50f136a88fa9086f`; Claude sonnet Plan / haiku Build and
+inline diagnosis. Source revision unknown independently; preserved source authority is
+`uat/FxRates/runs/20261103.185750/sources/INSTRUCTIONS.md`. Canonical Target spelling
+and this memory's evidence-root identity were checked against actual directory entries.
+All evidence paths below are relative to that run. No UAT was executed or evidence changed.
+
+**FX-012 — foundation provisioning skips required criterion verification; Drydock; open.**
+- Source/AC audit: the source selects Python/FastAPI/SQLite and offline tests. ARCHITECTURE
+  criteria project-manifest, project-imports and project-environment measure foundation-owned
+  dependency inputs, imports and `.venv` creation. No source contradiction is established for
+  those three assertions. Build owns provisioning; application files and evidence are not an
+  operator workaround. Governing contracts: [Build](../../../commands/build.md) and
+  [acceptance](../../../topics/acceptance_criteria.md).
+- Direct cause: `build_run.py:3112-3201` substitutes `baseline unavailable` observations for
+  **all** checks when any authorized requirement is missing, and skips the empty baseline.
+  `acceptance_status.classify_baseline` returns None for those observations. Consequently
+  `BuildPublication.verification` appends no verification records. After the agent provisions
+  the environment, all three post-build executions PASS, but `BuildPublication.passes`
+  requires an exact-revision/environment VALID verification for every required criterion.
+  Build never closes the deferred verification gap and fails after successful execution.
+- Evidence: `workspace/targets/FxRates/evidence/block-1.md`, sections Pre-build observation,
+  Post-build acceptance and Failure; `evidence/commands/10-initial-build-1.stdout.log`;
+  `workspace/targets/FxRates/refit/criteria.jsonl` contains three execution PASS events for
+  `28b711f0-fa21-55e2-9574-1d316d722525`, `e84b803d-cace-5943-a6ad-c250d72267ed`,
+  `73ca979e-9698-5370-8470-eef016c2e3b4`, and zero verification events for them.
+  Publication therefore preserves the prior application; cleanup removes the private candidate.
+- Deterministic direct replay (2026-11-03): parse the preserved ARCHITECTURE proofs, bind their
+  persistent IDs from execution events, classify synthetic observations with the exact recorded
+  baseline-unavailable error: all three return None. Call current `BuildPublication.passes`
+  on an uninitialized in-memory instance carrying those three pinned revisions, the recorded
+  environment and preserved ledger, with all three PASS observations and no gates: False.
+  This calls no constructor, runner, subprocess, Git operation or evidence writer. Initial local
+  replay used local AC labels instead of persistent IDs; corrected binding produced the results above.
+- Recommendation 1 (proposed): correct `build_run.py` baseline orchestration, with
+  `acceptance_status.py` / `target_environment.py` adapters as needed. Before product mutation,
+  execute usable checks independently rather than suppressing the block wholesale. Distinguish
+  missing foundation-owned deliverables (including dependencies/environment the step creates)
+  from an unavailable verification runner. Use the authorized active interpreter for a fresh
+  Python foundation; classify demonstrated missing deliverables as product-missing. If tooling
+  truly prevents verification, preserve/replay the pre-step image with authorized verification
+  tooling before publication, excluding candidate product imports. Persist exact-revision VALID
+  verification only from actual observations; retain empty-tree/vacuity checks and terminal
+  UNFIXABLE protection. Never synthesize RED from an unavailable result or force an already
+  satisfied valid requirement to fail. Do not weaken `passes` to accept missing verification.
+- Regression/passing neighbor: private fresh Python foundation with initially absent authorized
+  packages and `.venv`, fake agent/provisioner creates locked inputs and environment, real
+  observation adapter records valid missing-product proofs and three PASS executions; publication
+  succeeds. A mixed block must still observe checks whose tools exist. Missing actual runner,
+  vacuous proof, UNFIXABLE revision, or failed governed gate must still prevent publication.
+- Fix: none. Outcome: open. Compatible correction can resume this run's failed Build stage after
+  narrow regressions pass; no governed input changed. Candidate cleanup means work may repeat.
+  A source/AC change instead requires fresh planning; frozen inputs do not refresh on resume.
+
+**FX-013 — incomplete governing-set error produces unsafe recovery advice; Drydock reporting; open.**
+- `build_run.py:4361` emits only the generic governing-set failure. The text-only inline
+  diagnosis receives block evidence but no exact verification rejection, then recommends
+  manually recording pre-build RED after implementation, changing httpx2 conditionally, and
+  retrying. That cannot establish historical execution provenance or repair FX-012. This is a
+  consequence/reporting defect, not evidence of failed product code or provider transport.
+- Evidence: `evidence/prompts/20261103.192440.259Z_fxrates_diagnose_claude.prompt.md`, matching
+  output/raw/stderr and workspace `.llm.log`; `evidence/commands/10-initial-build-1.stderr.log`.
+  The assembled prompt contains only job, generic failure/recovery and block evidence, despite
+  `prompts/diagnose.md` describing code/Target state as supplied. Build and diagnose both return
+  provider rc=0. httpx2 is explicitly authorized in the block and current
+  `acceptance_requirements.py` recognizes it; the preserved agent transcript demonstrates
+  TestClient import and an HTTP round-trip with it. No package substitution is justified.
+- Recommendation 2 (proposed): expose per-criterion missing/invalid verification and gate reasons
+  from `refit_build.py` to `build_run.py` failure detail; route this deterministic condition to
+  framework recovery rather than speculative model instructions. In `diagnose.py` / `prompts/diagnose.md`,
+  prohibit retrospective evidence fabrication and unsupported dependency substitutions. Preserve
+  actual execution/verification records, require tool-backed verification through the owning path.
+- Regression/neighbor: three PASS executions with missing VALID records must name those three
+  IDs and missing verification; mocked inline diagnosis must not prescribe manual RED edits.
+  A genuine failing criterion/gate must identify its own failure rather than missing baseline.
+  Same affected-stage boundary as FX-012. Fix: none. Outcome: open.
+
+Additional observations: all 14 preserved LLM rows report success with rc=0 and no truncation.
+Plan warns once for missing executable=sh on VERIFICATION verify-grader-and-suite (FX-003),
+plus four advisory GET /health coverage messages; SQLite construction/connectivity succeeds.
+None causes FX-012. The build transcript records recovery from a Bash launcher invoked as `sh`
+(COMPASS.md:37 requires `sh bin/test.sh`) and inherited parent pytest options; the candidate
+adds a POSIX launcher and local pytest configuration and subsequently passes eight tests.
+These recovered authoring errors are additional cleanliness observations; no broader framework
+repair is proved by them. The post-failure build-status exit 1 is the standing block gate, not
+an independent build failure. `index.html` is absent; no claim about rendered report links is made.
+Earlier FX-005 through FX-011 fixes are not reverified because this run stops at foundation.
+
 ## Decisions
 
 - None.
@@ -360,6 +451,10 @@ complete, post-build work running. FX-010 publication refusal did not recur.
 - None.
 
 ## Actions
+
+- `2026-11-03` · FX-012 / FX-013: proposed foundation verification and deterministic recovery
+  corrections for run 20261103.185750; implement the two recommendations above, pass their private
+  regressions and valid neighbors, then Ed verifies affected-stage Build. No repair implemented.
 
 - `2026-11-03` · FX-010: store_snapshot fix implemented; closes on clean block-11 publication.
 
