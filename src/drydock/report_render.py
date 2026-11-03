@@ -30,6 +30,9 @@ from drydock.markdown_render import render_markdown
 # make a checked-in receipt noisy. They are removed before the kit is inventoried.
 PRUNED_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 
+#: Never inventoried or hashed: Git internals (including build candidates) and environments.
+UNSEALED_DIRECTORIES = frozenset({".git", ".venv", "venv", "node_modules"})
+
 
 _INDEX_NAME = "index.html"
 
@@ -116,6 +119,9 @@ def _iter_files(
     skipped = {path.resolve() for path in skip}
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
+            continue
+        # Repository internals and environments are reproducible tooling, never evidence.
+        if any(part in UNSEALED_DIRECTORIES for part in path.relative_to(root).parts[:-1]):
             continue
         # A kit accounts for a dot entry by naming it withheld, so it inventories one; a
         # receipt simply has no use for a repository's own bookkeeping and drops it.

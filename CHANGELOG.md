@@ -286,6 +286,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-03: `drydock uat` seals evidence (`SHA256SUMS`, receipt) only for runs whose lifecycle completed, and says so; a run stopped by an error is left unsealed. The inventory skips `.git`, `.venv`, `venv` and `node_modules`, which made up ~88% of 17,676 hashed files in an FxRates run.
+- 2026-11-03: `drydock build` candidate baselines ignore SQLite `-wal`/`-shm`/`-journal` sidecars, so opening the managed store no longer blocks resume.
 - 2026-11-03: `helpers/diagnose.sh <Target> [--stamp STAMP] [--agents auto|both|claude|codex]
   [--max-rounds N]` diagnoses a user's failed Drydock command outside the repository. It resolves
   the workspace, Target, and build directories through `drydock config env`, selects the latest

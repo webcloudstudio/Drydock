@@ -27,6 +27,10 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ## Details
 
+- Candidate baseline (2026-11-03): `refit_build.files()` excludes SQLite sidecars (`*.db-wal`, `*.db-shm`,
+  `*.db-journal`, `.sqlite` equivalents); the managed-store fingerprint owns store integrity, so
+  opening the store no longer fails resume with `Application files differ from passing baseline`.
+
 ### Current contract
 
 `2026-11-02` · Python environments are disposable, path-specific tool state. Build copies only

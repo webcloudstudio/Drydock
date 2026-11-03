@@ -32,6 +32,11 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+- Sealing (2026-11-03): `build_case_kit` (inventory, `SHA256SUMS`, README, receipt) runs only when
+  `execution_status != "ERROR"`, announced as `Sealing evidence: …`. A stopped run prints
+  `Run stopped before completion: evidence not sealed` and keeps only `result.json` and raw streams.
+  The inventory never descends `.git`, `.venv`, `venv` or `node_modules` (`report_render.UNSEALED_DIRECTORIES`).
+
 `2026-11-02` · Ed owns live execution. Explicit UAT-tooling work permits authorized tooling
 and kit edits, never writes to original published runs. `drydock uat <Kit> --original-run <dir>`
 (`--original_run` alias) copies a run with passing execution/acceptance and a matching Target to

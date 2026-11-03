@@ -410,3 +410,7 @@ Resumed Build (framework 6c0c414) exited 1 in 0.5s at `frontier: verification`:
 - Repair (proposed): delete abandoned candidate directories when a candidate is discarded;
   exclude `.git/drydock-candidates/` and environments from SHA256SUMS; print a sealing progress
   line. Outcome: open.
+
+- 2026-11-03 fix: FX-008 repairs (1) and (2) implemented (sidecar exclusion, immutable-open rule in
+  `uat_diagnostic.md` V13). FX-009: sealing restricted to completed runs and `.git`/`.venv`/`venv`
+  excluded; candidate cleanup dropped by Ed. Outcome: unverified for both.

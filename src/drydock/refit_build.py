@@ -39,6 +39,16 @@ _EXCLUDED = {
 }
 
 
+_SQLITE_SIDECARS = (
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite-journal",
+)
+
+
 def files(root: Path) -> dict[str, str]:
     result = {}
     for directory, dirs, names in os.walk(root):
@@ -50,6 +60,10 @@ def files(root: Path) -> dict[str, str]:
                     f"Candidate publication requires an owned regular file: {path}"
                 )
             if path.suffix in {".pyc", ".pyo"}:
+                continue
+            # SQLite sidecars appear on any open of a WAL store; the managed-store fingerprint,
+            # not the application file set, owns store integrity.
+            if name.endswith(_SQLITE_SIDECARS):
                 continue
             result[path.relative_to(root).as_posix()] = sha256(path.read_bytes()).hexdigest()
     return result

@@ -1,7 +1,7 @@
 ---
 name: uat_diagnostic
 description: Investigate warnings, errors, recovered defects, and downstream failures in a running or completed Drydock UAT run, including a successful run.
-version: 20261028 V12
+version: 20261103 V13
 intent: Assess operational success and clean execution separately, trace upstream warnings and errors through later artifacts and failures, and recommend the earliest corrective work supported by preserved evidence.
 command: operator diagnostic prompt
 output: A compact review handoff explaining the failure, verified causes, concrete repair recommendations, or implemented repair results.
@@ -77,7 +77,9 @@ memory file during authorized repair.
    updated kit sources, the injected diff, the existing Manifest story graph, and the Blueprints.
    Establish whether the update was already implemented, whether a real delta was available, and
    whether the output contract represents a valid no-op/already-satisfied result.
-8. Use Git history only to identify a regression or changed contract. Do not infer causation from a
+8. Inspect any SQLite file under `uat/` only through `sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)`.
+   A plain or read-only open of a WAL store creates `-wal`/`-shm` files and mutates evidence.
+9. Use Git history only to identify a regression or changed contract. Do not infer causation from a
    commit subject; verify it against the run evidence and current code.
 
 ## Clean Execution and Upstream Warnings

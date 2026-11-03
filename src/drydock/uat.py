@@ -1769,7 +1769,16 @@ def run_fixture(
     record_latest_run(fixture, case_root.name)
     # build_case_kit writes README.md and index.html from result.json, so `drydock uat report`
     # reproduces byte-identical reports for a run it did not execute.
-    build_case_kit(case_root)
+    # Sealing (inventory, SHA256SUMS, receipt) attests a completed lifecycle, whatever its
+    # verdict. A run stopped by an error keeps result.json and unhashed evidence streams only.
+    if execution_status != "ERROR":
+        print(f"Sealing evidence: hashing run files into {case_root / 'SHA256SUMS'}", flush=True)
+        build_case_kit(case_root)
+    else:
+        print(
+            "Run stopped before completion: evidence not sealed (no SHA256SUMS or receipt).",
+            flush=True,
+        )
     # The kit landing page indexes the runs, so a completed run must appear on it without
     # requiring a separate `drydock uat report`.
     write_kit_index(case_root.parent.parent)
