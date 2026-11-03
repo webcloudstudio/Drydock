@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 
 import pytest
 from test_refit_build import runner, setup
@@ -11,6 +13,7 @@ from drydock import build_git
 from drydock.acceptance import ProgrammaticAcceptance, run_programmatic_acceptance
 from drydock.build_run import build_target
 from drydock.errors import SpecificationError
+from drydock.paths import get_language_dir
 from drydock.refit_measurement import (
     MEASUREMENT_CONTEXT,
     element_deltas,
@@ -268,3 +271,54 @@ state: pending
     assert traces and all(row["confidence"] == "POSSIBLE" for row in traces)
     assert all(len(row["scope_blueprints"]) == 2 for row in traces)
     assert len({row["criterion_id"] for row in traces}) == 2
+
+
+def test_tracer_does_not_touch_the_disk_for_each_call_inside_the_root(tmp_path):
+    """FxRates_RefitTest: per-call resolution of the Target's .venv took import past its budget."""
+    root = tmp_path / "application"
+    (root / ".venv").mkdir(parents=True)
+    (root / ".venv/dependency.py").write_text("def work():\n    return 1\n")
+    (root / "product.py").write_text("def feature():\n    return 2\n")
+    bootstrap = tmp_path / "bootstrap"
+    bootstrap.mkdir()
+    shutil.copyfile(
+        get_language_dir("python") / "acceptance/measurement.py",
+        bootstrap / "_drydock_measurement.py",
+    )
+    raw = tmp_path / "raw"
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import pathlib, sys\n"
+        "real = pathlib.Path.resolve\n"
+        "calls = []\n"
+        "def counted(self, *a, **k):\n"
+        "    calls.append(str(self))\n"
+        "    return real(self, *a, **k)\n"
+        "pathlib.Path.resolve = counted\n"
+        "from _drydock_measurement import start\n"
+        "start()\n"
+        f"sys.path[:0] = [{str(root)!r}, {str(root / '.venv')!r}]\n"
+        "import dependency, product\n"
+        "for _ in range(5000):\n"
+        "    dependency.work()\n"
+        "    product.feature()\n"
+        "print(len(calls))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(bootstrap),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "DRYDOCK_MEASUREMENT_DIRECTORY": str(raw),
+            "DRYDOCK_MEASUREMENT_ROOT": str(root),
+        },
+    )
+    assert int(result.stdout.strip()) < 10
+    row = json.loads(next(raw.glob("*.jsonl")).read_text().splitlines()[0])
+    paths = {item["path"] for item in row["elements"]}
+    assert "product.py" in paths
+    assert not any(".venv" in path for path in paths)

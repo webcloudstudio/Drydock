@@ -26,6 +26,10 @@ Manifest story and Build applies stories in dependency order. Refit never builds
 
 ### Current contract
 
+`2026-11-02` · The Python measurement producer runs on every call in a check, so it decides each
+file once and never touches the disk per call. Proof: `tests/test_refit_measurement.py`; run
+evidence in [FxRates_RefitTest](../skills/ddk-uat/targets/FxRates_RefitTest.md).
+
 `2026-11-02` · Ed selected a separate `uat/FxRates_RefitTest/` kit, using existing `inputs/`
 and `tests/` conventions rather than a `refit_tests/` laboratory. UAT's `--original-run` copies
 an explicitly selected passing FxRates run into that kit with its original directory name.

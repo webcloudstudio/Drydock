@@ -26,19 +26,31 @@ def start():
     active = True
     process = str(os.getpid())
 
+    excluded = {".git", ".venv", "venv", "__pycache__", ".drydock-tests"}
+    resolved = {}
+
     def relative(filename):
+        # The tracer runs on every Python call, and resolving a path stats each component. Decide
+        # each file once, and reject the environment inside the root without touching the disk.
+        try:
+            return resolved[filename]
+        except KeyError:
+            result = resolved[filename] = locate(filename)
+            return result
+
+    def locate(filename):
         if filename.startswith("<"):
             return None
-        if os.path.isabs(filename) and not filename.startswith(root_prefix):
-            return None
+        if os.path.isabs(filename):
+            if not filename.startswith(root_prefix):
+                return None
+            if excluded.intersection(filename[len(root_prefix) :].split(os.sep)):
+                return None
         try:
             path = Path(filename).resolve().relative_to(root)
         except (ValueError, OSError):
             return None
-        if any(
-            part in {".git", ".venv", "venv", "__pycache__", ".drydock-tests"}
-            for part in path.parts
-        ):
+        if excluded.intersection(path.parts):
             return None
         return path.as_posix()
 

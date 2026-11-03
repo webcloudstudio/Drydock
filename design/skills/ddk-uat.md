@@ -60,6 +60,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 - [jq](ddk-uat/targets/jq.md) — scoped corpus probe declaration failure.
 
 - [FxRates](ddk-uat/targets/FxRates.md) — grader provisioning, init source fidelity and managed-state alert.
+- [FxRates_RefitTest](ddk-uat/targets/FxRates_RefitTest.md) — Refit release kit; tracer overhead at F00.
 
 - [CommonMark](ddk-uat/targets/CommonMark.md) — Stage 1 artifact-envelope diagnosis.
 - [LayersTesting](ddk-uat/targets/LayersTesting.md) — database-failure criteria versus the acceptance store lifecycle.

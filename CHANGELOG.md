@@ -555,6 +555,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- Refit acceptance measurement no longer resolves a path on every Python call. A Target `.venv`
+  inside the measured application made a FastAPI import exceed the 120-second check budget on slow
+  filesystems, failing `drydock build` with a false resource-exhaustion stop.
 - 2026-11-02: Source-release packaging starts only from the existing explicit release-input
   list. Building the source archive no longer searches unrelated repository directories before
   filtering files; the packaged resource set remains unchanged.
