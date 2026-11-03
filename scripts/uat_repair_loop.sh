@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
 # Alternate a UAT run with a headless Claude repair session until the kit passes.
 #
-# Usage: scripts/uat_repair_loop.sh [<Target>] [<model>] [<max-iterations>]
-#   defaults: LayersTesting gpt-5.6-luna 5
+# Usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>
+#   e.g. scripts/uat_repair_loop.sh resume FxRates --llm-provider claude --model haiku --run 20261103.033142
+#   Arguments after --max-iterations (default 5) pass to drydock uat verbatim on every iteration.
 #
 # Stops when the UAT exits 0, when the run declared a BLOCKERS.md halt, when an iteration's repair
 # session commits nothing, or after <max-iterations> runs. Each iteration's console output is kept
 # under logs/uat_loop/<stamp>/.
 set -uo pipefail
 
-target="${1:-LayersTesting}"
-model="${2:-gpt-5.6-luna}"
-max_iterations="${3:-5}"
+max_iterations=5
+if [ "${1:-}" = "--max-iterations" ]; then
+    max_iterations="$2"
+    shift 2
+fi
+uat_args=("$@")
+target=""
+for arg in "${uat_args[@]}"; do
+    case "$arg" in
+        -*|status|resume|report) ;;
+        *) target="$arg"; break ;;
+    esac
+done
+if [ -z "$target" ]; then
+    echo "usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>" >&2
+    exit 2
+fi
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 log_dir="$repo/logs/uat_loop/$(date +%Y%m%d.%H%M%S)"
@@ -26,8 +41,8 @@ attribution lines. Do not run drydock uat and do not write under uat/. If the di
 no Drydock defect to fix, commit nothing and say so."
 
 for iteration in $(seq 1 "$max_iterations"); do
-    echo "=== iteration $iteration/$max_iterations: drydock uat $target --model $model ==="
-    drydock uat "$target" --model "$model" 2>&1 | tee "$log_dir/$iteration-uat.log"
+    echo "=== iteration $iteration/$max_iterations: drydock uat ${uat_args[*]} ==="
+    drydock uat "${uat_args[@]}" 2>&1 | tee "$log_dir/$iteration-uat.log"
     uat_exit="${PIPESTATUS[0]}"
     echo "=== iteration $iteration: drydock uat exited $uat_exit ==="
     if [ "$uat_exit" -eq 0 ]; then
@@ -57,7 +72,7 @@ for iteration in $(seq 1 "$max_iterations"); do
         echo
         echo "No repair session was started. The halt is part of that run's sealed evidence;"
         echo "do not delete it. Fix the cause, then start a new loop, which begins a fresh run:"
-        echo "  scripts/uat_repair_loop.sh $target $model $max_iterations"
+        echo "  scripts/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
         grep -m1 "^- Failure: " "$log_dir/$iteration-uat.log"
         exit 1
     fi
