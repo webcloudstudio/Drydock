@@ -286,6 +286,18 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-03: `helpers/diagnose.sh <Target> [--stamp STAMP] [--agents auto|both|claude|codex]
+  [--max-rounds N]` diagnoses a user's failed Drydock command outside the repository. It resolves
+  the workspace, Target, and build directories through `drydock config env`, selects the latest
+  failed non-UAT command (records matched by `target` or by `argv`) or the named stamp, runs with
+  whichever of the `codex` and `claude` CLIs is installed (cross-review only when both run), grants
+  Claude read access to the build directory, and fails when an agent returns empty output. Causes
+  are classified as PRODUCT, BLUEPRINT, ENVIRONMENT, or DRYDOCK. The report is written to
+  `targets/<Target>/diagnosis/<stamp>/DIAGNOSIS.md`.
+- 2026-11-03: `scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>` passes
+  its arguments to `drydock uat` verbatim each iteration, so `resume <Target> ... --run <id>` and
+  provider or model overrides loop unchanged. The default Target and model are removed.
+
 - 2026-11-03: Target Git evidence checkpoints in `drydock build` and Refit no longer stop the
   command; a failure prints a warning naming the cause (timeout, launch error or git output)
   and the next checkpoint commits outstanding paths. Lock files Git reports are cleared with up
@@ -1500,6 +1512,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Removed
 
+- 2026-11-03: `helpers/diagnose-uat.sh` and the `--uat-run` mode of `helpers/diagnose.sh` are
+  removed. They wrote into published `uat/` runs. `/ddk-uat` diagnoses UAT runs.
 - 2026-10-25: `drydock_build_loop.sh` and its `DRYDOCK_RUNNER_MAX_BUILDS` bound are removed.
   `drydock_runner.sh` is deprecated: it forwards `<target> <model>` to `drydock run builder` and
   refuses an import-script argument. Its fixed model list and its haiku-to-sonnet analyze and plan
