@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/stack/postgres.md sha256=48c3b5a9bfafde48f13e5cda59d85fd8e01aea6546d32a7b8e93e977cbe685e5 on 2026-10-24 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/stack/postgres.md sha256=5f6680d2e3ddbdc64e7af464e81d255488a9b407a1795c60029670d526a5f25d on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 ## Foundation Contract
 
@@ -117,29 +117,34 @@ its rows. Never reset the database or delete unrelated records.
 
 # PostgreSQL — Contract Surface
 
-### config_key
-`postgresql://` DSN selects PostgreSQL as the runtime production database engine.
-
-Constraints: The DSN comes from the environment through the typed `Config` class; credentials must not be stored in the repository.
+## Connection and access
 
 ### config_key
-Python projects using PostgreSQL production access must declare the `psycopg[binary]` dependency.
 
-### Rule: supported-access-layer
-Python callers use only `db.<table>.<verb>(...)`; Go callers use generated typed declarations and fixtures. Other languages declaring `DATABASE.md` fail before planning.
+The production database is selected from a PostgreSQL DSN.
 
-Constraints: Do not hand-write cursors, connection pools, SQL strings, or PostgreSQL imports outside the generated `persistence/` package.
+| Key | Required value |
+|---|---|
+| DSN | `postgresql://...`, supplied through the typed `Config` class from the environment |
 
-### Rule: schema-integrity
-PostgreSQL enforces declared column types, `VARCHAR(n)` length limits, and foreign-key table creation order.
+Constraints: Add `psycopg[binary]` to project dependencies for production PostgreSQL access. Credentials must not be stored in the repository.
 
-Constraints: Generate tables in dependency order and reject foreign-key cycles.
+### db.<table>.<verb>(...)
 
-### Rule: schema-lifecycle
-The schema is built once during the DATABASE build step and is not migrated within a release.
+Callers access generated persistence operations through the table and verb interface.
 
-### Rule: parameter-binding
-SQL values use bound parameters.
+Constraints: Do not write hand-coded cursors, connection pools, SQL strings, or access layers. PostgreSQL access is supported for Python and Go Targets; other languages declaring `DATABASE.md` fail before planning.
 
-### Rule: startup-schema
-Application startup does not create or alter database schema.
+## Schema and validation
+
+### Rule: schema-generation
+
+The persistence schema is generated from `DATABASE.md`, and PostgreSQL is the production schema authority.
+
+Constraints: Explicit initialization may apply an idempotent creation script but never migrates existing tables. Ordinary startup must not create or alter schema.
+
+### Rule: postgres-validation
+
+PostgreSQL enforces declared column lengths, declared types, and foreign-key creation order.
+
+Constraints: Values exceeding `VARCHAR(n)` are rejected; columns accept only their declared types; referenced tables must be created before citing tables; foreign-key cycles are refused.
