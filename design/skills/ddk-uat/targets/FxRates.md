@@ -338,3 +338,36 @@ cleared. Fix: see Actions commit. Outcome: unverified.
   temporary logical-state-versus-file-state reproduction before recommending any gate change.
 - FX-003's undeclared-sh advisory is retained as a low-value planning note. It did not cause the
   terminal failure and is not part of this repair queue.
+
+### Run 20261103.033142 resume — managed-store publication gate, 2026-11-03
+
+Resumed Build (framework 30964cd) closed block-11 `verify-tests` (all checks PASS, 30m59s), then
+publication raised `Managed store requires its resource owner before publication: data/app.db`
+(`src/drydock/refit_build.py:969`). Exit 1 at initial-build-1 after 33m11s. Not clean.
+FX-006 checkpoint failure did not recur (fix 30964cd reached its stage).
+
+**FX-007 — Drydock `committed_session` commits project-test rows into the provisioned store; Drydock; open.**
+- Evidence: published `build/FxRates/data/app.db` holds `rates`=0 rows; candidate
+  `.git/drydock-candidates/094bbd78…/application/data/app.db` holds `(1,'1999-05-03','ZZO','1.2300')`.
+  Writer: generated `tests/test_config.py::test_open_store_reads_back_a_committed_rate`, which
+  uses `persistence.testing.committed_session()` with no DSN isolation. The governed AC
+  `store-config-open-roundtrip` (FEATURE-StoreConfig.md) correctly uses `db_session()`; the
+  project test diverges from it.
+- Cause (proved): `Rigging/languages/python/templates/testing.py.tmpl` `committed_session`
+  autocommits to the configured store, default `data/app.db`, under plain pytest. The candidate
+  project suite therefore mutates the provisioned store; the publication gate (correctly) refuses
+  any change to an existing managed SQLite file. Contract conflict is in Drydock: a generated
+  fixture documented for project tests violates the publication invariant.
+- Reporting defect: message names neither the writer, the change, nor the remedy, and fires at
+  publication after the 31-minute step instead of when the suite mutated the store.
+- Repair (proposed): (1) the harness that runs the project test suite for a candidate measurement
+  points `DATABASE_URL` at a disposable copy of the provisioned store, so `committed_session`
+  keeps its semantics and `data/app.db` is never written (AC per-criterion rollback unchanged;
+  see drydock-ac-rollback-per-ac). (2) Fingerprint managed stores before/after the suite run and
+  fail that measurement with: `Project tests changed the provisioned store data/app.db; tests must
+  use db_session() or a tmp_path store (writer unknown)` — repairable in-step, not at publication.
+  Regression: fixture project test calling `committed_session` then publication succeeds and
+  `data/app.db` digest unchanged; neighbor `test_candidate_store_mutation_never_reaches_existing_application_data`
+  still raises.
+- Rerun boundary: compatible repair; affected-stage resume of block-11 after discarding the
+  candidate. Outcome: open.
