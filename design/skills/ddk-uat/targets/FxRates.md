@@ -465,7 +465,7 @@ records the discrepancy. Ruff lint, changed-file formatting and diff checks pass
 formatting still flags unrelated `build_plan.py`, `test_database_emit.py` and
 `test_shipped_database.py`. Wheel and sdist builds pass; an extracted-wheel subprocess resolves
 prompt V2 and executes an isolated dependency baseline as VALID without creating Target `.venv`.
-The implementation commit is recorded in the follow-up entry below.
+Fix: `d32b643` — Verify fresh foundation baselines before build publication.
 Outcome for both findings: unverified until Ed supplies clean affected-stage UAT evidence.
 No UAT command was executed and no published evidence was changed. Compatible failed-Build
 resume remains the rerun boundary; original criterion assertions and governed inputs are unchanged.
