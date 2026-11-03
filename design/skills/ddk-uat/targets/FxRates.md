@@ -333,6 +333,24 @@ did not recur (sidecars still present, baseline accepted): FX-008 repair (1) rea
   restore) instead of a disposable DSN; publication refusal of a changed store removed, steps may
   change the database. Commit in git log. Outcome: unverified.
 
+### Run 20261103.033142 resume — performance observations, 2026-11-03 (in progress)
+
+Build closed block-11 (43m45s; agent call 7m19s) and block-12 (35m31s; agent call 27s); build
+complete, post-build work running. FX-010 publication refusal did not recur.
+
+**FX-011 — step overhead dominates; Drydock; open, undetermined in part.**
+- Each step runs the full project set (64–65 ACs), not only the story's 2 (TestSuite) or 1
+  (VERIFICATION), as regression. Each AC is a fresh candidate-`.venv` Python process on `/mnt/c`
+  (~4.5 s each, ~5 min a pass, trace dirs 11:39–11:43, 11:58–12:03, 12:16–12:20). Block-11 ran two passes.
+- Unexplained ~13–15 min gaps with no trace writes: 11:43→11:58 and 12:20:47
+  (`persistence-verification.json`)→12:33:32 (`evidence/block-12.md`). Likely gates
+  (`bin/test.sh`, grader) plus env sync and Git, unproved; discriminating check: per-phase
+  timestamps in build stdout or a py-spy dump during the gap.
+- Target Git checkpoint timeouts (30 s, `target_git._commit_scoped`, `commit -- <paths>`): the
+  Target repo tracks `refit/` (177 MB, 1,344 trace dirs, ~6.7k files, one new dir per AC run),
+  `BUILD_LINEAGE.jsonl` 2.5 MB and `refit/criteria.jsonl` 1.3 MB rewritten per commit, with 6,402
+  loose objects and no pack, on 9p `/mnt/c`. No hooks. Pathspec commit re-stats the worktree.
+
 ## Decisions
 
 - None.
