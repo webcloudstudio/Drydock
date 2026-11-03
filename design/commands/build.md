@@ -638,7 +638,6 @@ an unchanged rebuild against the same immutable criterion.
   completion (success, failure or abandon), delete every `.git/drydock-candidates/<op>/` except one
   holding an in-flight publication journal. FxRates: 5 dirs, 11,540 files, 177 MB.
 
-- None.
 
 ## Questions
 
