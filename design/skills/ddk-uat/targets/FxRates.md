@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V5 |
+| Version | 2026-11-03 V6 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -350,6 +350,8 @@ complete, post-build work running. FX-010 publication refusal did not recur.
   Target repo tracks `refit/` (177 MB, 1,344 trace dirs, ~6.7k files, one new dir per AC run),
   `BUILD_LINEAGE.jsonl` 2.5 MB and `refit/criteria.jsonl` 1.3 MB rewritten per commit, with 6,402
   loose objects and no pack, on 9p `/mnt/c`. No hooks. Pathspec commit re-stats the worktree.
+- Fix (Ed-directed, 2026-11-03): step-only criteria, candidate cleanup at build end, `refit/traces/`
+  ignored in Target Git. Commit in git log. Gaps not separately explained. Outcome: unverified.
 
 ### Run 20261103.185750 — foundation verification dead end, 2026-11-03
 
@@ -470,6 +472,44 @@ Outcome for both findings: unverified until Ed supplies clean affected-stage UAT
 No UAT command was executed and no published evidence was changed. Compatible failed-Build
 resume remains the rerun boundary; original criterion assertions and governed inputs are unchanged.
 
+### Run 20261103.185750 resume — candidate builder wrote the published tree, 2026-11-03
+
+Resumed Build (framework `f822dc2`, claude haiku build) exited 1 in 26s at initial-build-1,
+frontier load-validate / serve-http: `Application files differ from passing baseline; preserve
+operator changes` (`src/drydock/refit_build.py:285`). Not clean. FX-012 stage passed (blocks 1-6
+committed, last passing `092652a`), so FX-012/013 have partial supporting evidence only.
+
+**FX-014 — candidate build prompt authorizes the published application directory; Drydock; open.**
+- Evidence: baseline `workspace/targets/FxRates/refit/builds/b384c504….json` vs
+  `files(build/FxRates)` differ only by untracked `tests/test_load_validate.py` and
+  `tests/test_serve.py` (mtime 16:01 -0500). Writer proved: block-7 call
+  `workspace/logs/20261103.205926.481Z_fxrates_build_claude.raw.jsonl` wrote all source files
+  under `.git/drydock-candidates/4e70eb77…/application/` but Wrote/Edited those two tests at
+  `build/FxRates/tests/`. Its prompt names the candidate as BUILD_DIRECTORY/WORKING_DIRECTORY
+  (lines 24-25) yet the COMPASS guardrail (line 98) says `Authorized build directory:
+  …/build/FxRates`.
+- Cause (proved): `compass_guardrail.guardrail_text` renders `build_dir_for(target)` into
+  COMPASS.md at import/analyze; Build injects that static block unchanged during candidate
+  builds, so the agent is told the published tree is writable. No enforcement detects a write
+  outside the candidate until the next BuildPublication construction refuses it.
+- Consequence: the block-7 candidate lacked its two test files (effect on block-7 verdict
+  undetermined: no terminal event after `step_completed`; why the original run ended before the
+  22:10Z resume is undetermined). Resume is bricked until the two files are removed.
+- Reporting defect: refusal names no paths and no remedy.
+- Repair (proposed): (1) Build renders the guardrail per step with `build_dir=` the active
+  candidate (replace the managed COMPASS block in the assembled prompt; published tree listed as
+  protected). Regression: candidate step prompt contains the candidate path as the only authorized
+  build directory and not `build/<Target>`; neighbor: non-candidate guardrail text unchanged.
+  (2) After each agent call, compare `files(application)` with `self.initial`; on change fail the
+  step naming the paths (`Build agent wrote the published application: tests/test_serve.py; work
+  belongs in the candidate`). (3) Baseline refusal at `refit_build.py:285` lists added/changed/
+  removed paths. Regression: published file created mid-step → step fails naming it; neighbor
+  candidate-only writes publish.
+- Rerun boundary: Ed removes the two untracked files from `build/FxRates/tests/` to resume, or
+  fresh run after (1). Compass is frozen in the run, so (1) must apply at prompt assembly, not
+  only at analyze, for a resume to benefit.
+- Outcome: open.
+
 ## Decisions
 
 - None.
@@ -479,6 +519,9 @@ resume remains the rerun boundary; original criterion assertions and governed in
 - None.
 
 ## Actions
+
+- `2026-11-03` · FX-014: candidate prompt authorizes published tree; repairs proposed
+  (run 20261103.185750, block-7). Close on clean resumed block-7 after repair.
 
 - `2026-11-03` · FX-012 / FX-013: implemented and locally verified for run 20261103.185750;
   UAT outcome remains unverified. Close only after Ed verifies clean affected-stage Build on
