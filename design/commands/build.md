@@ -629,6 +629,10 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
+- `2026-11-03` · Traces never enter Target Git (Ed): `refit/traces/` is ignored by the Target
+  `.gitignore` and untracked from existing Targets' index (`git rm -r --cached`); traces stay on
+  disk for measurement. Cause of FxRates checkpoint timeouts (6.7k files, 6,402 loose objects).
+
 - `2026-11-03` · Step criteria scope (Ed): a Build step runs ONLY the criteria of the Blueprints it
   implements, never prior steps' criteria. Today `BuildPublication.begin` (`refit_build.py:556`,
   `select_governing(applied=..., selected=...)`) loads every applied criterion and
