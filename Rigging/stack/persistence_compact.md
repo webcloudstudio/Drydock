@@ -97,7 +97,7 @@ Constraints: Both engines are present in every build. DATABASE generates idempot
 
 Signature: `persistence.initialize_database(dsn: str) -> Database`
 
-Creates missing tables/indexes using generated schema.sql, resolved independently of cwd. Returns an open store; caller closes it. Repeated calls preserve existing records and table definitions. No reset or migration. Works inside acceptance rollback; ordinary raw DDL remains forbidden there. Missing scripts and execution failures propagate.
+Creates missing tables/indexes using generated schema.sql, resolved independently of cwd. Returns an open store; caller closes it. Never deletes data: matching tables untouched, missing tables created, differing columns raise an error naming the difference. No reset or migration. Init stories never empty the store; tests isolate with rollback, never a second init. Snapshot/restore/reset live in `persistence/builder.py`, harness-only. Works inside acceptance rollback; ordinary raw DDL remains forbidden there. Missing scripts and execution failures propagate.
 
 ## Configuration
 

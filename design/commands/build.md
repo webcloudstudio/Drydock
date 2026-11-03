@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V3 |
+| Version | 2026-11-02 V4 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
-| Modules | `build.py`, `build_run.py`, `build_state.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
+| Modules | `build.py`, `build_run.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
 | Prompts | `build.md` |
 | Tests | `tests/test_build*.py`, `tests/test_acceptance*.py`, `tests/test_lineage*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md), [foundations](../topics/foundations.md) |
@@ -28,6 +28,24 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Builder-owned store snapshot/restore/reset (branch `refit`). Shipped
+`persistence/builder.py` runs `python -m persistence.builder snapshot <file>|restore <file>|reset`
+(exit 0/1/2) over `snapshot_store`/`restore_store`/`reset_store` in `db.py`. They are not
+Blueprint operations or package exports, and refuse inside the acceptance transaction. SQLite
+uses the backup API (uncheckpointed `-wal` round trip tested); other engines refuse as
+unsupported. `reset` drops every table and reapplies `schema.sql`. `build_snapshots.py` snapshots
+after a step lands, immediately before its acceptance (also for generated-only steps), to
+`targets/<T>/snapshots/<step>.db` (gitignored), keeping the newest `KEEP_SNAPSHOTS = 5`. Before
+every repair attempt it restores the newest snapshot. A failed snapshot warns; a failed restore
+raises before the agent call, writes `ERRORS.md` as a managed-state fault and exits 1. No
+snapshot is taken without Drydock provenance, without `builder.py` (Go), or for a PostgreSQL
+DSN. Proof: `tests/test_build_snapshots.py`, builder tests in `tests/test_database_emit.py`.
+
+`2026-11-02` · `persistence.initialize_database` is idempotent and never deletes data: matching
+tables are untouched, missing tables created, and a declared table whose existing columns differ
+raises `PersistenceError` naming both column lists before any DDL. `Rigging/stack/persistence*.md`
+states init stories never empty the store and tests isolate by rollback, never a second init.
 
 `2026-11-02` · A time or memory kill stops the repair loop as `reason=resource-limit`, because
 product, harness and host overruns look identical. Other terminal check failures stop as
@@ -558,33 +576,17 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
-- `2026-11-02` · Builder-owned store snapshot, restore and reset (approved, not implemented; branch
-  `refit`). Every generated Python persistence package carries them in
-  `Rigging/languages/python/persistence/db.py`, whether or not a Blueprint declares them. They are
-  not Blueprint operations, so `db.<table>.<op>` cannot reach them. Only the harness calls them,
-  through `python -m persistence.builder snapshot <file>|restore <file>|reset`. `reset` empties data
-  and reapplies `schema.sql`. SQLite uses the backup API, because a bare `cp` of `.db` misses an
-  uncheckpointed `-wal`. PostgreSQL refuses as unsupported until needed. Build snapshots after each
-  step lands and before its acceptance, to `targets/<T>/snapshots/<step>.db`, keeps the last N, and
-  restores the last good snapshot before a retry. Per-check rollback is unchanged. Proof: generated
-  package tests per command, refusal from application operations, WAL round trip, and a build test
-  whose failed-step retry starts from the restored store. Governed by the 2026-11-02 Guardrail
-  above. `design/topics/acceptance_criteria.md:361` "no fresh stores or resets" governs
-  criterion lifecycles only and is unchanged: criteria still use owned records and rollback.
-- `2026-11-02` · `init` is one-time idempotent setup and never deletes data. Tables matching
-  `schema.sql`: succeed and touch nothing. Missing tables: create them. Differing tables: stop with
-  an error naming the difference. Test isolation uses snapshot/restore or rollback, never a second
-  `init`. Applies to the generated `persistence.initialize_database` and to Planning guidance for
-  init stories. Proof: generated-package tests for populated-matching (data preserved), empty and
-  differing stores. FxRates `FEATURE-Init.md` (empties the store) is stale against the kit source
-  and is resolved by the FxRates rebuild. Origin: RT-004 in
-  `design/skills/ddk-uat/targets/FxRates_RefitTest.md`.
+- None.
 
 ## Questions
 
--
+- None.
 
 ## Actions
+
+- `2026-11-02` · Snapshot/restore and idempotent init are unverified live. Close on a built
+  Target whose failed-step retry log shows `state: store restored from <step>.db` and on the
+  FxRates rebuild replacing the stale `FEATURE-Init.md` that empties the store (RT-004).
 
 - `2026-11-02` · *Closed 2026-11-02.* Stage 6 is implemented by `27ded13`, `62738cf`,
   `d02f739` and the test-process correction `871a1e4`. The packaging stop was an overly broad

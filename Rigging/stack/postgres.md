@@ -59,6 +59,7 @@ edits, or replaces any file listed below.
 |---|---|---|
 | Library | `persistence/db.py` | shipped `Rigging/languages/python/persistence/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
 | Engines | `persistence/sqlite.py`, `persistence/postgres.py` | shipped, copied unchanged; the DSN selects one at runtime |
+| Builder | `persistence/builder.py` | shipped; store snapshot, restore and reset for Drydock's build harness only, never called by the application |
 | Declaration | `persistence/schema.py` | generated from `DATABASE.md`: `SCHEMA` (tables, operations, row dataclasses) and `open_database(dsn)`; contains no SQL |
 | Interface | `persistence/__init__.py` | generated; exports `Database`, `PersistenceError`, `UnknownOperation`, `SCHEMA`, `open_database`, `initialize_database` |
 | Verification | `schema-verification.json` | generated runtime catalog and count probes |

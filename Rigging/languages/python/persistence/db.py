@@ -141,6 +141,16 @@ class Driver:
     def close(self) -> None:  # pragma: no cover - engine specific
         raise NotImplementedError
 
+    def existing_columns(self, cursor: Any, table: str) -> tuple[str, ...] | None:
+        """Column names of ``table`` in the store, in order; ``None`` when it does not exist."""
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = "
+            f"{self.placeholder(0)} AND table_schema = current_schema() ORDER BY ordinal_position",
+            [table],
+        )
+        names = tuple(row[0] for row in cursor.fetchall())
+        return names or None
+
     def placeholder(self, index: int) -> str:
         """Render parameter ``index`` (0-based) in this engine's spelling."""
         return "?" if self.paramstyle == "qmark" else "%s"
@@ -410,6 +420,21 @@ class Database:
         with self._harness.lock if self._harness is not None else nullcontext():
             cursor = self._open("initialization")
             try:
+                # Idempotent: matching tables are untouched, missing ones are created, and a
+                # table whose columns differ from the declaration stops without changing data.
+                differences = []
+                for table in self._schema.tables:
+                    existing = self._driver.existing_columns(cursor, table.name)
+                    if existing is not None and tuple(existing) != table.columns:
+                        differences.append(
+                            f"{table.name}: store has ({', '.join(existing)}), "
+                            f"schema.sql declares ({', '.join(table.columns)})"
+                        )
+                if differences:
+                    raise PersistenceError(
+                        "store differs from schema.sql; initialization changed nothing: "
+                        + "; ".join(differences)
+                    )
                 for statement in prepared:
                     cursor.execute(statement)
             finally:
@@ -575,6 +600,94 @@ class Database:
         return operation.row(**{
             name: value for name, value in zip(columns, row, strict=False) if name in accepted
         })
+
+
+def _builder_sqlite_path(dsn: str, action: str) -> str:
+    """The SQLite file a builder operation acts on; refuses the harness and other engines."""
+    if _harness is not None:
+        raise PersistenceError(f"{action} is forbidden inside the acceptance transaction")
+    driver = open_driver(dsn)
+    path = getattr(driver, "path", None)
+    if path is None:
+        raise PersistenceError(f"{action} is unsupported for this database")
+    if path == ":memory:":
+        raise PersistenceError(f"{action} requires a file store")
+    return path
+
+
+def snapshot_store(dsn: str, destination: str) -> None:
+    """Builder operation: copy the whole store to ``destination``. Never an application call.
+
+    Uses the SQLite backup API, which includes committed pages still in the ``-wal`` file that a
+    file copy of the ``.db`` alone would miss.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    path = _builder_sqlite_path(dsn, "snapshot")
+    if not Path(path).is_file():
+        raise PersistenceError(f"snapshot: store {path} does not exist")
+    target = Path(destination)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    partial.unlink(missing_ok=True)
+    source = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        copy = sqlite3.connect(partial)
+        try:
+            source.backup(copy)
+        finally:
+            copy.close()
+    finally:
+        source.close()
+    partial.replace(target)
+
+
+def restore_store(dsn: str, source: str) -> None:
+    """Builder operation: replace the store's whole contents with snapshot ``source``."""
+    import sqlite3
+    from pathlib import Path
+
+    path = _builder_sqlite_path(dsn, "restore")
+    if not Path(source).is_file():
+        raise PersistenceError(f"restore: snapshot {source} does not exist")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    snapshot = sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        store = sqlite3.connect(path)
+        try:
+            snapshot.backup(store)
+        finally:
+            store.close()
+    finally:
+        snapshot.close()
+
+
+def reset_store(dsn: str, schema: Schema, sql: str) -> None:
+    """Builder operation: drop every table, then reapply ``schema.sql``. Empties all data."""
+    import sqlite3
+
+    path = _builder_sqlite_path(dsn, "reset")
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        connection.execute("PRAGMA foreign_keys=OFF")
+        names = [
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        connection.execute("BEGIN")
+        for name in names:
+            connection.execute(f"DROP TABLE {Driver.quote(name)}")
+        connection.execute("COMMIT")
+    finally:
+        connection.close()
+    database = Database(dsn, schema)
+    try:
+        database._initialize_schema(sql)
+    finally:
+        database.close()
 
 
 def statements(sql: str) -> list[str]:

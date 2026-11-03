@@ -10,6 +10,14 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-02: `drydock build` snapshots the Target store after each step lands, before its
+  acceptance, to `targets/<Target>/snapshots/<step>.db` (newest five kept), and restores the newest
+  snapshot before every repair attempt, so a retry starts from the landed store. Generated Python
+  persistence ships `persistence/builder.py` (`python -m persistence.builder snapshot <file>|
+  restore <file>|reset`), harness-only builder operations unreachable from Blueprint operations and
+  refused inside the acceptance transaction. SQLite uses the backup API; PostgreSQL is unsupported.
+  A failed restore stops the build with a managed-state error.
+
 - 2026-11-02: `drydock uat <Kit> --original-run <directory>` copies a passing baseline into a
   separate kit under the original run name, relocates active paths and starts its Refit phases.
   Original evidence is preserved; provenance, campaign times and model usage remain distinct.
@@ -277,6 +285,10 @@ command surface and Typed Specification contract are unstable and may change bet
   Manifest `draft`/`unbuildable` and exits `1`.
 
 ### Changed
+
+- 2026-11-02: `persistence.initialize_database` refuses a store whose declared tables differ
+  from `schema.sql`, naming the difference and changing nothing; matching tables are untouched and
+  missing ones created. Persistence guidance forbids init stories that empty the store.
 
 - 2026-11-02: The `drydock uat` kit checkpoint keeps each run's Git repositories instead of deleting
   them. Kit commits still contain the run's files. Nonempty `updates` is now refused in favor of

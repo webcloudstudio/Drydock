@@ -27,7 +27,7 @@ from drydock.errors import SpecificationError
 from drydock.paths import get_database_dir, get_language_dir
 
 #: Copied verbatim into the build. ``schema.py`` is generated beside them.
-SHIPPED_MODULES = ("db.py", "sqlite.py", "postgres.py")
+SHIPPED_MODULES = ("db.py", "sqlite.py", "postgres.py", "builder.py")
 PACKAGE = "persistence"
 
 _HEADER = (get_language_dir("python") / "templates" / "schema_header.py.tmpl").read_text(

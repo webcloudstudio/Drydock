@@ -199,7 +199,7 @@ def test_the_adapter_directory_resolves_beside_the_rest_of_rigging():
     directory = get_database_dir()
 
     assert directory == get_rigging_root() / "languages" / "python" / "persistence"
-    assert {path.name for path in directory.glob("*.py")} == {"db.py", "sqlite.py", "postgres.py"}
+    assert {path.name for path in directory.glob("*.py")} == {"builder.py", "db.py", "sqlite.py", "postgres.py"}
 
 
 def test_a_semicolon_inside_a_literal_does_not_split_the_statement():

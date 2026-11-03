@@ -110,6 +110,7 @@ from drydock.build_plan import (
     set_applied_specs,
     stale_applied_specs,
 )
+from drydock.build_snapshots import restore_last_good, take_snapshot
 from drydock.build_state import AgentStore, database_owner, persistence_recovery
 from drydock.config import (
     DEFAULT_REPAIR_ATTEMPTS,
@@ -959,6 +960,18 @@ _SNAPSHOT_IGNORE_DIRS = frozenset({
     "node_modules",
 })
 _SNAPSHOT_IGNORE_SUFFIXES = (".pyc", ".pyo")
+
+
+def _snapshot_store(
+    build_dir: Path, target_dir: Path, step_id: str, on_text: TextCallback | None
+) -> None:
+    """Snapshot the store the step landed on, before its acceptance runs."""
+    taken = take_snapshot(build_dir, target_dir, step_id)
+    if taken.ok and taken.path is not None:
+        _emit(on_text, f"state: store snapshot {taken.path.name}")
+    elif taken.detail:
+        # No snapshot means a retry restores the previous one; acceptance still decides.
+        _emit(on_text, f"warning: {taken.detail}")
 
 
 def _is_ignored_snapshot_path(rel: Path) -> bool:
@@ -3295,6 +3308,7 @@ def _build_target(
         # call here could only report that it wrote nothing (ReadingList 20261022.231143).
         generated_only = bool(persistence_written) and _generated_only(unit)
         if generated_only:
+            _snapshot_store(resolved_build_dir, target_dir, unit.block_id, on_text)
             acceptance = _run_valid_criteria(
                 checks,
                 excluded,
@@ -3459,6 +3473,14 @@ def _build_target(
             execution_started_at = lineage_now()
             agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
+                if attempt > 0:
+                    # A retry starts from the store the step last landed on, not from whatever
+                    # the failed pass or its acceptance left behind.
+                    restored = restore_last_good(resolved_build_dir, target_dir)
+                    if restored.detail:
+                        raise RuntimeError(restored.detail)
+                    if restored.ok:
+                        _emit(on_text, f"state: store restored from {restored.path.name}")
                 runner_kwargs: dict[str, object] = {
                     "llm": llm_provider,
                     "model": attempt_model,
@@ -3740,6 +3762,8 @@ def _build_target(
                             failure_detail = unavailable_requirement_detail(
                                 checks, unavailable_after_provision, resolved_build_dir
                             )
+                        if status != "failed":
+                            _snapshot_store(resolved_build_dir, target_dir, unit.block_id, on_text)
                         tree_before_acceptance = (
                             _snapshot_files(resolved_build_dir) if status != "failed" else {}
                         )
