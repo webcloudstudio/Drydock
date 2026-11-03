@@ -42,6 +42,7 @@ from drydock.acceptance import (
     assertion_summary,
     case_tally,
     failure_detail,
+    is_resource_limit_failure,
     is_terminal_check_failure,
     observe_programmatic_acceptance,
     programmatic_acceptance_for_step,
@@ -4191,8 +4192,18 @@ def _build_target(
             stop_on_kit_fault = status == "failed" and all_terminal
             stop_reason = None
             if stop_on_kit_fault:
-                stop_reason = "every failing criterion is a kit fault, not a product defect"
-                _emit(on_text, "  STOP  reason=kit-fault  criteria=" + ",".join(terminal_ids))
+                # A killed check is not known to be the kit's fault. The product, the harness and
+                # the host all overrun a limit identically, so do not name one of them.
+                if all(is_resource_limit_failure(check.error) for check in unmet_checks):
+                    stop_reason = (
+                        "every failing criterion hit a time or memory limit; the cause is not "
+                        "established (product, harness or host)"
+                    )
+                    stop_label = "resource-limit"
+                else:
+                    stop_reason = "every failing criterion is a kit fault, not a product defect"
+                    stop_label = "kit-fault"
+                _emit(on_text, f"  STOP  reason={stop_label}  criteria=" + ",".join(terminal_ids))
             elif stop_on_stall:
                 # A single-pass stop keeps the original wording: naming a count of 1 would read
                 # as though a run of passes was measured when only one was.

@@ -2475,6 +2475,11 @@ def cmd_build(args: argparse.Namespace) -> int:
             )
             print()
             state_label = f"  state={step.state}" if kind == "story" else ""
+            # A failed block closes all its stories, and this line is printed for whichever came
+            # first, which need not be the one that failed. The failure block names that story.
+            container = step.container_block_id
+            if step.status == "failed" and kind == "story" and container not in (None, unit_id):
+                kind, unit_id = "block", container
             print(f"  {outcome}  {kind}={unit_id}{state_label}{reference}{elapsed}")
         if _build_unit_ids.get(step.block_id, step.block_id) != step.block_id:
             print(f"    story={step.block_id}  state={step.state}")
@@ -5301,15 +5306,22 @@ def _render_build_failures(
                 if _is_assertion_miss(check):
                     lines.extend(_assertion_miss_lines(check))
                     continue
+                # A check the harness killed never reached an assertion or raised anything, so
+                # its classified error is the result, not a capture that went missing.
+                stopped = check.return_code is None and bool(check.error)
                 lines += [
                     f"      Acceptance: {check.check_id}",
                     f"      Intent: {check.intent or check.check_id}",
                     f"      Source: {check.source}",
-                    f"      Code: {_failure_assertion(check)}",
+                    *(() if stopped else (f"      Code: {_failure_assertion(check)}",)),
                     "    Result",
                     "      Process exit code: "
-                    f"{check.return_code if check.return_code is not None else '(not reported)'}",
-                    f"      Error: {_failure_exception(check)}",
+                    + (
+                        "(stopped by the harness)"
+                        if stopped
+                        else f"{check.return_code if check.return_code is not None else '(not reported)'}"
+                    ),
+                    f"      Error: {check.error if stopped else _failure_exception(check)}",
                 ]
                 if check.stderr.strip():
                     lines.append("      Stderr:")

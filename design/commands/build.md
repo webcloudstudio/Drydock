@@ -26,6 +26,10 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-02` · A time or memory kill stops the repair loop as `reason=resource-limit`, because
+product, harness and host overruns look identical. Other terminal check failures stop as
+`kit-fault`.
+
 `2026-11-02` · Stage 6 is complete under the approved methodology plan. Committed ownership
 routing, related/reference intake, canonical represented service signatures and per-copy service/
 DATABASE consumption pass the final 4,505-test wide regression (two PostgreSQL prerequisites

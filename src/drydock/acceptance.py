@@ -138,6 +138,11 @@ def is_terminal_check_failure(error: str | None) -> bool:
     return bool(error) and error.startswith(TERMINAL_FAILURE_PREFIXES)
 
 
+def is_resource_limit_failure(error: str | None) -> bool:
+    """True when a check was killed at a time or memory limit, whatever caused the overrun."""
+    return bool(error) and error.startswith((MEMORY_FAILURE_PREFIX, TIMEOUT_FAILURE_PREFIX))
+
+
 #: Enough of a runner's summary to show its tally without pasting a whole suite log. A check
 #: prints its own account of what it observed before asserting, and that account is the reason
 #: the assertion failed; a bounded tail carries it without turning a report into a log dump.
@@ -490,7 +495,8 @@ def _timeout_failure_text(check: ProgrammaticAcceptance) -> str:
     return (
         f"{budget}: the built code did not terminate within its budget and was stopped by the "
         f"harness. Look first for a non-terminating loop or unbounded work in the code under "
-        f"test. This is not a missed expectation."
+        f"test, but harness overhead and host load produce the same kill, so the cause is not "
+        f"established. This is not a missed expectation."
     )
 
 

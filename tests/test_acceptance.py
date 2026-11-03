@@ -2046,3 +2046,13 @@ def test_probe_abspath_preserves_exact_corpus_filter_and_product_path(tmp_path, 
     ]
     assert kwargs["cwd"] == tmp_path
     assert kwargs["shell"] is False
+
+
+def test_only_time_and_memory_kills_count_as_resource_limits():
+    """A kill does not establish whose fault it is. A malformed snippet is still the kit's."""
+    assert acceptance.is_resource_limit_failure(f"{TIMEOUT_FAILURE_PREFIX} after 120s: stopped")
+    assert acceptance.is_resource_limit_failure(f"{acceptance.MEMORY_FAILURE_PREFIX}: killed")
+    assert not acceptance.is_resource_limit_failure(f"{acceptance.MALFORMED_FAILURE_PREFIX}: bad")
+    assert not acceptance.is_resource_limit_failure(None)
+    error = acceptance._timeout_failure_text(_criterion("pass\n"))
+    assert "the cause is not established" in error

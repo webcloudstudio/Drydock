@@ -4608,3 +4608,35 @@ def test_failure_exception_names_a_class_not_ending_in_error():
     )
     assert _failure_exception(SimpleNamespace(stderr="ValueError: bad\n")) == "ValueError: bad"
     assert _failure_exception(SimpleNamespace(stderr="")) == "(exception not captured)"
+
+
+def test_a_killed_check_reports_the_harness_stop_not_a_missing_capture():
+    """FxRates_RefitTest printed `(assertion not captured)` over a 120s harness timeout."""
+    from types import SimpleNamespace
+
+    killed = SimpleNamespace(
+        check_id="app-factory",
+        source="FEATURE-AppServer.md",
+        intent="The factory constructs the application.",
+        passed=False,
+        return_code=None,
+        stdout="",
+        stderr="",
+        error="timed out after 120s: stopped by the harness.",
+    )
+    step = BuildStepResult(
+        block_id="app_server",
+        name="App server",
+        block_type="story",
+        status="failed",
+        state="closed/failed",
+        story_points=1,
+        error="programmatic acceptance failed (resource exhaustion): app-factory",
+        owned_acceptance=(killed,),
+    )
+
+    rendered = _render_build_failures("FxRates", [step], hint="continue", story_recovery=())
+
+    assert "not captured" not in rendered
+    assert "Process exit code: (stopped by the harness)" in rendered
+    assert "Error: timed out after 120s" in rendered

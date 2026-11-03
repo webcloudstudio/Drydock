@@ -56,20 +56,21 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
   block-2 `existing_behavior` FAIL and `baseline-red` for 926e352e were recorded under the defect
   (`refit/traces`, `evidence/acceptance-status.json`). If the resume misreads them, closure needs a
   fresh run from the original.
-- `2026-11-02` · RT-002, not repaired: a timeout is labelled `reason=kit-fault` and stops after one
-  call while its text blames a loop in built code and the failure says `resource exhaustion`
-  (`acceptance.py:125`, `build_run.py:4191`). This run shows a third cause, the harness. Closes when
-  the timeout report names what was actually established.
-- `2026-11-02` · RT-003, not repaired: the failure names the wrong story (`FAILED story=database`,
-  failing story app_server) and prints `Code: (assertion not captured)` and `Error: (exception not
-  captured)` although the evidence holds the timeout (`evidence/block-2.md`). Closes when the
-  summary renders a timeout verdict and the failing story.
+- `2026-11-02` · RT-002, fixed locally, unverified: a time or memory kill now stops as
+  `reason=resource-limit` and states the cause is not established. Other terminal failures stay
+  `kit-fault`. The stop itself is unchanged, so a killed check still gets no repair pass.
+- `2026-11-02` · RT-003, fixed locally, unverified: a failed multi-story block prints `block=<id>`
+  and a harness-killed check prints its classified error, with no `not captured` placeholders.
+- `2026-11-02` · RT-004, open: `DATABASE.md` declares five operations and no Blueprint or
+  `MANIFEST.md` declares a delete, but the published build's `persistence/schema.py` has
+  `FEATURE-RATE-006` `rates.delete`, used by `services/rates.py:53,57` for `init`. The F00 rebuild
+  regenerates persistence from `DATABASE.md` and removes it (`failed-*.diff`), which broke
+  `tests/test_api.py`. The origin of 006 is undetermined. Closes when a rerun shows how FEATURE-Init
+  passes `init-clears-store`, or the Blueprint declares the operation.
 
 ## Working Notes
 
 - `refit` reported nothing to do, then `build --override` rebuilt from block-1 as the kit README
-  intends. During replay, block-2 regenerated persistence without the later-story `rates.delete`, so
-  the agent's full suite was red (29 passed, 1 failed, 11 errors). Consequence of story-order replay
-  and not a stop cause. Recheck after block-2 passes.
+  intends. See RT-004 for the red suite during that rebuild.
 - The candidate venv holds no `.pyc` files (0 of 930 modules), so each check recompiles. Cost not
   measured and not implicated once RT-001 is removed.

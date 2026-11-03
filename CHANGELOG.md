@@ -555,6 +555,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock build` no longer calls a timed-out or out-of-memory check a kit fault. It stops with
+  `reason=resource-limit` and says the cause is not established. A killed check reports the harness
+  stop instead of `(assertion not captured)`, and a failed multi-story block is named as `block=<id>`
+  rather than by its first story.
 - Refit acceptance measurement no longer resolves a path on every Python call. A Target `.venv`
   inside the measured application made a FastAPI import exceed the 120-second check budget on slow
   filesystems, failing `drydock build` with a false resource-exhaustion stop.
