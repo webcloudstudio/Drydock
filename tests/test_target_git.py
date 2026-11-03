@@ -235,3 +235,56 @@ def test_tracked_sources_without_a_repository_is_empty(tmp_path):
     plain.mkdir()
 
     assert tracked_sources(plain) == ()
+
+
+def test_git_timeout_is_named_in_the_failure_output(tmp_path, monkeypatch):
+    import subprocess
+
+    from drydock import target_git
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="git", timeout=30)
+
+    monkeypatch.setattr(target_git.subprocess, "run", timeout)
+    code, out = target_git._invoke(tmp_path, "commit", "-q", timeout=30)
+    assert code == 1
+    assert out == "git commit timed out after 30s"
+
+
+def test_evidence_checkpoint_failure_warns_and_continues(tmp_path, monkeypatch, capsys):
+    from drydock import target_git
+
+    target = _repo(tmp_path)
+    _write(target, "MANIFEST.md", "m\n")
+    real_run = target_git._run
+
+    def failing_run(target_dir, *args, timeout=30):
+        if args and args[0] == "commit":
+            return 1, "git commit timed out after 30s"
+        return real_run(target_dir, *args, timeout=timeout)
+
+    monkeypatch.setattr(target_git, "_run", failing_run)
+    assert target_git.commit_evidence_paths(target, ["MANIFEST.md"], "Checkpoint") is None
+    out = capsys.readouterr().out
+    assert "Target Git checkpoint skipped; build continues" in out
+    assert "timed out after 30s" in out
+
+
+def test_repeated_lock_collisions_are_cleared_until_git_succeeds(tmp_path, monkeypatch):
+    from drydock import target_git
+
+    target = _repo(tmp_path)
+    lock = target / ".git" / "index.lock"
+    calls = []
+
+    def invoke(target_dir, *args, timeout):
+        calls.append(args)
+        if len(calls) <= 2:
+            lock.write_text("", encoding="utf-8")
+            return 128, f"fatal: Unable to create '{lock}': File exists."
+        return 0, "ok"
+
+    monkeypatch.setattr(target_git, "_invoke", invoke)
+    assert target_git._run(target, "status") == (0, "ok")
+    assert len(calls) == 3
+    assert not lock.exists()

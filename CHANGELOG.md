@@ -286,6 +286,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-03: Target Git evidence checkpoints in `drydock build` and Refit no longer stop the
+  command; a failure prints a warning naming the cause (timeout, launch error or git output)
+  and the next checkpoint commits outstanding paths. Lock files Git reports are cleared with up
+  to three retries; Targets are no longer assumed single-writer. Source-provenance commits
+  still fail closed.
+
 - 2026-11-02: `persistence.initialize_database` refuses a store whose declared tables differ
   from `schema.sql`, naming the difference and changing nothing; matching tables are untouched and
   missing ones created. Persistence guidance forbids init stories that empty the store.

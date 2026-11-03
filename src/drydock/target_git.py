@@ -24,6 +24,7 @@ from pathlib import Path
 from drydock.errors import SpecificationError
 
 _TIMEOUT = 30
+_LOCK_RETRIES = 3
 
 _LOCK_PATTERN = re.compile(r"Unable to create '([^']+\.lock)'")
 
@@ -44,11 +45,9 @@ def is_repo(target_dir: Path) -> bool:
 def _clear_lock(target_dir: Path, output: str) -> bool:
     """Delete the lock file a failed git invocation named, and report whether one was removed.
 
-    A Target repository is written only by Drydock, one command at a time, and never by an
-    interactive editor. A lock left behind therefore means a previous command was killed before it
-    could unlink one — which on a Windows-mounted workspace is common enough that the lock would
-    otherwise brick every later command against that Target until it was removed by hand. There is
-    no live writer to protect, so the lock is cleared and the invocation retried once.
+    Several Drydock processes may write one Target concurrently, and a killed process can leave a
+    lock behind on a Windows-mounted workspace. Git holds a lock only for the duration of one
+    short invocation, so a lock that blocks this invocation is removed and the invocation retried.
     """
     match = _LOCK_PATTERN.search(output)
     if not match:
@@ -66,7 +65,9 @@ def _clear_lock(target_dir: Path, output: str) -> bool:
 
 def _run(target_dir: Path, *args: str, timeout: int = _TIMEOUT) -> tuple[int, str]:
     code, output = _invoke(target_dir, *args, timeout=timeout)
-    if code != 0 and _clear_lock(target_dir, output):
+    for _ in range(_LOCK_RETRIES):
+        if code == 0 or not _clear_lock(target_dir, output):
+            break
         code, output = _invoke(target_dir, *args, timeout=timeout)
     return code, output
 
@@ -83,8 +84,10 @@ def _invoke(target_dir: Path, *args: str, timeout: int) -> tuple[int, str]:
             check=False,
             timeout=timeout,
         )
-    except (OSError, subprocess.SubprocessError):
-        return 1, ""
+    except subprocess.TimeoutExpired:
+        return 1, f"git {args[0] if args else ''} timed out after {timeout}s"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, f"git {args[0] if args else ''} could not run: {exc}"
     output = completed.stdout if completed.stdout.strip() else completed.stderr
     return completed.returncode, output
 
@@ -250,13 +253,23 @@ def commit_source_paths(target_dir: Path, paths: Sequence[str], message: str) ->
 
 
 def commit_evidence_paths(target_dir: Path, paths: Sequence[str], message: str) -> str | None:
-    """Commit Refit-owned evidence paths that exist or are tracked; failures raise."""
+    """Checkpoint Refit-owned evidence paths that exist or are tracked.
+
+    A checkpoint is history, not state: the files are already written. A Git failure is reported
+    as a warning and the command continues; the next checkpoint commits the outstanding paths.
+    """
     present = [
         path
         for path in paths
         if (target_dir / path).exists() or _run(target_dir, "ls-files", "--", path)[1].strip()
     ]
-    return _commit_scoped(target_dir, present, message) if present else None
+    if not present:
+        return None
+    try:
+        return _commit_scoped(target_dir, present, message)
+    except SpecificationError as exc:
+        print(f"warning: Target Git checkpoint skipped; build continues: {exc}")
+        return None
 
 
 def file_versions(target_dir: Path, rel_path: str) -> tuple[SourceVersion, ...]:

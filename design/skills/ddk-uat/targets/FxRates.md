@@ -301,7 +301,8 @@ timeout. Rerun boundary: resume Build.
 
 Diagnosis note: an unguarded read-only `git status` on the published Target repo may have
 refreshed its index stat cache; no content, ref or object changed.
-Fix: none. Outcome: open.
+Ed directed (2026-11-03) that Git checkpoint failures never stop Build and locks are
+cleared. Fix: see Actions commit. Outcome: unverified.
 
 ## Decisions
 
@@ -313,8 +314,8 @@ Fix: none. Outcome: open.
 
 ## Actions
 
-- `2026-11-03` · FX-006: preserve timeout/OSError text in target_git._invoke with a
-  fake-runner regression; close on clean resumed Build checkpoint evidence.
+- `2026-11-03` · FX-006: evidence checkpoints non-fatal, git failure cause named, lock
+  retries bounded at 3 (target_git.py). Unverified; close on a resumed Build passing block-11.
 
 - `2026-11-02` · FX-005: locked-input environment reconstruction in `3e9b132` is implemented
   and locally verified; UAT outcome remains unverified. Ed can resume Build for run 20261103.033142.

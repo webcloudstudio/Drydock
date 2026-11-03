@@ -38,6 +38,13 @@ An environment without both dependency files is refused; a new foundation withou
 or lock can proceed. Go/non-Python builds without Python dependency inputs do not invoke uv.
 The adapter pins the owned `.venv`, ignoring parent activation and environment-location overrides.
 
+Target Git evidence checkpoints (`target_git.commit_evidence_paths`, used by Build publication,
+Refit transactions and Refit checkpoints) are non-fatal: a failure prints `warning: Target Git
+checkpoint skipped; build continues: <cause>` and the next checkpoint commits outstanding paths.
+Source-provenance commits (`commit_source_paths`) still raise. Git timeouts and launch errors
+are named in the diagnostic. Lock files named by Git are removed and the call retried up to
+three times; Targets are not assumed single-writer (Ed, 2026-11-03).
+
 Passing publication writes application files, synchronizes the application environment at its
 actual path, then advances Git/Manifest/passing state. Journal schema 2 adds an `environment`
 phase; sync failure retains the journal at `files` and leaves passing state unadvanced. Recovery
