@@ -376,3 +376,37 @@ FX-006 checkpoint failure did not recur (fix 30964cd reached its stage).
 - Residual: an agent running pytest itself inside the candidate (outside a gate) can still write
   the store; publication then refuses with the clearer message. Writer of the FX-007 row (gate vs
   agent shell) is undetermined.
+
+### Run 20261103.033142 resume — baseline file refusal and post-run stall, 2026-11-03
+
+Resumed Build (framework 6c0c414) exited 1 in 0.5s at `frontier: verification`:
+`Application files differ from passing baseline; preserve operator changes`
+(`src/drydock/refit_build.py:273`). Not clean. FX-007 fix not reached (unverified).
+
+**FX-008 — SQLite sidecars of the managed store break the passing baseline; Drydock + diagnosis; open.**
+- Evidence: baseline `workspace/targets/FxRates/refit/builds/274bbd96….json` `files` vs
+  `files(build/FxRates)` differ only by added `data/app.db-shm` (32768 B) and `data/app.db-wal`
+  (0 B), both created 2026-11-03 08:23:59 -0500, after the prior resume ended and 3 minutes
+  before the FX-007 diagnosis commit bd687fb (08:26:54). `app.db` mtime unchanged (11-02 22:52).
+- Cause: highly probable that the FX-007 diagnosis opened the published `data/app.db` with a
+  non-immutable SQLite connection to count rows; a WAL-mode database leaves `-shm`/`-wal`
+  behind for read-only opens. No running holder (`fuser` empty). This mutated published
+  evidence: a diagnosis-procedure defect. Independently, `refit_build.files()` hashes managed-store
+  sidecars as application files, so any benign open of the store bricks resume.
+- Repair (proposed): (1) `refit_build.files()`/baseline excludes SQLite sidecars
+  (`-wal`, `-shm`, `-journal`) of declared managed stores; the managed-store fingerprint (logical
+  content) remains the authority for store integrity. Regression: baseline recorded, create empty
+  `app.db-wal`/`app.db-shm`, candidate construction succeeds; neighbor: edited `app/x.py` still
+  raises. (2) `prompts/uat_diagnostic.md`: any SQLite inspection under `uat/` uses
+  `file:…?mode=ro&immutable=1` URIs only.
+- Rerun boundary: Ed removes the two sidecars or reruns after (1); affected-stage resume.
+- Outcome: open.
+
+**FX-009 — post-run sealing appears hung; Drydock; open.**
+- Evidence: result.json 08:40:58, SHA256SUMS 08:52:35 (17,676 entries: 7,770 `.venv`, 7,735
+  under abandoned `.git/drydock-candidates/`), index.html not rewritten, kit repo has no commit
+  after db81daf and 31 uncommitted paths. Hashing then report/commit over ~18k files on /mnt/c
+  is silent for >12 min.
+- Repair (proposed): delete abandoned candidate directories when a candidate is discarded;
+  exclude `.git/drydock-candidates/` and environments from SHA256SUMS; print a sealing progress
+  line. Outcome: open.
