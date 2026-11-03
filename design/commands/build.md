@@ -555,7 +555,22 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
--
+- `2026-11-02` · Builder-owned store snapshot, restore and reset (approved, not implemented; branch
+  `refit`). Every generated Python persistence package carries them in
+  `Rigging/languages/python/persistence/db.py`, whether or not a Blueprint declares them. They are
+  not Blueprint operations, so `db.<table>.<op>` cannot reach them. Only the harness calls them,
+  through `python -m persistence.builder snapshot <file>|restore <file>|reset`. `reset` empties data
+  and reapplies `schema.sql`. SQLite uses the backup API, because a bare `cp` of `.db` misses an
+  uncheckpointed `-wal`. PostgreSQL refuses as unsupported until needed. Build snapshots after each
+  step lands and before its acceptance, to `targets/<T>/snapshots/<step>.db`, keeps the last N, and
+  restores the last good snapshot before a retry. Per-check rollback is unchanged. Proof: generated
+  package tests per command, refusal from application operations, WAL round trip, and a build test
+  whose failed-step retry starts from the restored store. Pending: Ed's wording replacing
+  `design/topics/acceptance_criteria.md:361` "no fresh stores or resets".
+- `2026-11-02` · `init` is one-time idempotent setup: it creates missing tables and never deletes
+  data. Ed is deciding whether a store that already holds data is a no-op or an error. FxRates
+  `FEATURE-Init.md` (empties the store) is stale against the kit source and is resolved by the
+  FxRates rebuild. Origin: RT-004 in `design/skills/ddk-uat/targets/FxRates_RefitTest.md`.
 
 ## Questions
 
