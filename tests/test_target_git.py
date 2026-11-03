@@ -288,3 +288,24 @@ def test_repeated_lock_collisions_are_cleared_until_git_succeeds(tmp_path, monke
     assert target_git._run(target, "status") == (0, "ok")
     assert len(calls) == 3
     assert not lock.exists()
+
+
+def test_traces_never_enter_target_git(tmp_path):
+    import subprocess
+
+    from drydock.target_git import commit_target, setup_target
+
+    setup_target(tmp_path)
+    for key, value in (("user.email", "t@example.com"), ("user.name", "T")):
+        subprocess.run(["git", "config", key, value], cwd=tmp_path, check=True)
+    assert "refit/traces/" in (tmp_path / ".gitignore").read_text().splitlines()
+    trace = tmp_path / "refit" / "traces" / "run" / "measurement.json"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("{}")
+    (tmp_path / "refit" / "criteria.jsonl").write_text("{}\n")
+    commit_target(tmp_path, "checkpoint", quiet=True)
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert "refit/criteria.jsonl" in tracked
+    assert not any(path.startswith("refit/traces/") for path in tracked)

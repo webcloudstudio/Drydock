@@ -295,6 +295,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock build` steps run only the acceptance criteria of the Blueprints they implement
+  (each Core with its Refit tickets); earlier steps' criteria are no longer re-run on every call.
+  Build candidates (`.git/drydock-candidates/`) are deleted when the build ends, except one an
+  unfinished publication needs for recovery, and each step's snapshot is dropped when the next
+  begins. Target repositories ignore `refit/traces/`, so per-run measurement traces stay on disk
+  and Target Git checkpoints no longer slow down as traces accumulate.
+
 - `drydock build` acceptance runs snapshot the application SQLite store, run all criteria, then
   restore it, so criteria that launch the project suite (`bin/test.sh`) can no longer leave test
   rows in the candidate store. Publication no longer refuses a step that changed the provisioned
@@ -600,6 +607,12 @@ command surface and Typed Specification contract are unstable and may change bet
   since non-build calls run with tools disabled, and state a no-stray-text rule instead.
 
 ### Fixed
+
+- 2026-11-03: `drydock build` candidate steps now authorize only the private candidate. The
+  Compass Build Write Guardrail is re-rendered at prompt assembly with the active build
+  directory and lists the published application as protected; previously a frozen Compass told
+  the agent the published tree was writable, and a stray write bricked resume. Publication and
+  the passing-baseline refusal now name each added, changed or removed path.
 
 - 2026-11-03: `drydock build` verifies fresh Python foundations even when authorized
   dependencies are not provisioned yet. Usable pre-build criteria execute independently under

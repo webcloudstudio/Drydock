@@ -210,6 +210,17 @@ def projection(target: Path) -> list[str]:
     return lines
 
 
+def _describe_changes(before: dict, after: dict, limit: int = 10) -> str:
+    """Name added, changed and removed paths between two file-digest maps."""
+    rows = [
+        f"{'added' if name not in before else 'removed' if name not in after else 'changed'} {name}"
+        for name in sorted(set(before) | set(after))
+        if before.get(name) != after.get(name)
+    ]
+    more = f" (+{len(rows) - limit} more)" if len(rows) > limit else ""
+    return ", ".join(rows[:limit]) + more
+
+
 class BuildPublication:
     def __init__(self, target: Path, application: Path, *, failpoint=None):
         self.target = target.resolve()
@@ -284,7 +295,9 @@ class BuildPublication:
             )
         if self.state.get("files") is not None and self.initial != self.state["files"]:
             raise SpecificationError(
-                "Application files differ from passing baseline; preserve operator changes"
+                "Application files differ from passing baseline: "
+                + _describe_changes(self.state["files"], self.initial)
+                + "; preserve or remove these operator changes, then rerun"
             )
         if not self.state_path.exists():
             write_json_atomic(self.state_path, self.state)
@@ -561,6 +574,13 @@ class BuildPublication:
             supersessions=supersessions,
             retired=self.retired,
         )
+        # A step runs only the criteria of the Blueprint families it implements (each Core with
+        # its tickets); other Blueprints proved theirs in earlier steps (Ed, 2026-11-03).
+        self.criteria = tuple(
+            item
+            for item in self.criteria
+            if self.registry.latest(item.blueprint_id)["core_id"] in self.executed_owners
+        )
         loaded = load_governing(self.target, self.registry, self.criteria)
         self.checks = tuple(
             replace(loaded[item.criterion_id], check_id=item.criterion_id) for item in self.criteria
@@ -575,6 +595,8 @@ class BuildPublication:
         self.baseline_manifest = (self.target / "MANIFEST.md").read_bytes()
         self.step_files = files(self.candidate)
         self.step_directories = directories(self.candidate)
+        if getattr(self, "snapshot", None) is not None:
+            shutil.rmtree(self.snapshot, ignore_errors=True)  # the prior step is settled
         self.snapshot = self.directory / f"snapshot-{uuid4().hex}"
         for name in self.step_files:
             dest = self.snapshot / name
@@ -950,9 +972,15 @@ class BuildPublication:
             path = self.target / name
             if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
                 raise SpecificationError(f"Pinned Blueprint changed during execution: {name}")
+        current = files(self.application)
+        if current != self.initial:
+            raise SpecificationError(
+                "Published application changed concurrently during the build: "
+                + _describe_changes(self.initial, current)
+                + f"; build work belongs in the candidate {self.candidate}; candidate preserved"
+            )
         if (
-            files(self.application) != self.initial
-            or directories(self.application) != self.initial_directories
+            directories(self.application) != self.initial_directories
             or build_git.head(self.application) != self.initial_head
         ):
             raise SpecificationError("Application changed concurrently; candidate preserved")
@@ -1235,9 +1263,28 @@ class BuildPublication:
         from drydock.refit_measurement import MEASUREMENT_CONTEXT
 
         MEASUREMENT_CONTEXT.set(None)
-        if self.baseline_manifest is not None and not self.journal_path.exists():
-            # Evidence and explicit failed/incomplete Manifest states remain visible. Application
-            # publication never started, so the operator's previous software is already intact.
-            write_json_atomic(
-                self.directory / "outcome.json", {"phase": "unpublished", "build_id": self.build_id}
-            )
+        self.cleanup()
+
+    def cleanup(self) -> int:
+        """Delete every candidate except one a publication journal or active record still names.
+
+        A candidate is a working copy for one Build run. Once its steps published or were
+        discarded nothing reads it again; only crash recovery of an in-flight publication does.
+        """
+        keep = set()
+        for marker in (self.journal_path, self.active_path):
+            if not marker.exists():
+                continue
+            try:
+                keep.add(Path(json.loads(marker.read_text())["candidate"]).resolve().parent)
+            except (OSError, ValueError, KeyError, TypeError):
+                return 0  # an unreadable recovery record is recovery's to judge; remove nothing
+        root = _git_path(self.application, "drydock-candidates")
+        removed = 0
+        for path in sorted(root.iterdir()) if root.is_dir() else ():
+            if path.is_dir() and path.resolve() not in keep:
+                shutil.rmtree(path, ignore_errors=True)
+                removed += 1
+        if removed:
+            print(f"cleanup: removed {removed} candidate{'s' if removed != 1 else ''}")
+        return removed

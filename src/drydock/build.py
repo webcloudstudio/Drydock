@@ -785,6 +785,18 @@ def render_build_prompt(
     ).rendered_text
 
 
+def _step_file_text(step_file: StepFile, *, target: str, build_dir: Path) -> str:
+    """Read one stacked file; Compass's write guardrail names the active build directory."""
+    source = step_file.source
+    assert source is not None
+    content = source.read_text(encoding="utf-8")
+    if step_file.role == "compass":
+        from drydock.compass_guardrail import rebind_guardrail
+
+        content = rebind_guardrail(content, target, source.parent, build_dir=build_dir)
+    return content
+
+
 def render_build_prompt_assembly(
     body: str,
     assembly: StepAssembly,
@@ -860,7 +872,7 @@ def render_build_prompt_assembly(
             source = step_file.source
             assert source is not None
             try:
-                content = source.read_text(encoding="utf-8")
+                content = _step_file_text(step_file, target=target, build_dir=build_dir)
             except OSError:
                 continue
             header = prompt_header_for_file(step_file.name)
@@ -1148,7 +1160,7 @@ def render_build_group_prompt_assembly(
             source = step_file.source
             assert source is not None
             try:
-                content = source.read_text(encoding="utf-8")
+                content = _step_file_text(step_file, target=target, build_dir=build_dir)
             except OSError:
                 continue
             header = prompt_header_for_file(step_file.name)

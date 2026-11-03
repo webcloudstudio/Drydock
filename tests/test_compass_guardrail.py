@@ -39,3 +39,26 @@ def test_validate_rejects_stale_build_path(tmp_path):
 
     with pytest.raises(SpecificationError, match="missing or stale"):
         validate_guardrail(compass, "Marina", target_dir, build_dir=tmp_path / "new")
+
+
+def test_rebind_guardrail_authorizes_only_the_candidate(tmp_path, monkeypatch):
+    from drydock.compass_guardrail import rebind_guardrail
+
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(tmp_path / "builds"))
+    target_dir = tmp_path / "targets" / "Marina"
+    published = (tmp_path / "builds" / "Marina").resolve()
+    candidate = published / ".git/drydock-candidates/x/application"
+    compass = apply_guardrail("# Compass\n\nBody.", "Marina", target_dir)
+    assert f"Authorized build directory: `{published}`" in compass
+
+    rebound = rebind_guardrail(compass, "Marina", target_dir, build_dir=candidate)
+
+    assert rebound.startswith("# Compass\n\nBody.")
+    assert f"Authorized build directory: `{candidate.resolve()}`" in rebound
+    assert f"Authorized build directory: `{published}`" not in rebound
+    assert f"`{published}/` (published application" in rebound
+    # Published builds keep the analyze-time text exactly.
+    assert rebind_guardrail(compass, "Marina", target_dir, build_dir=published) == compass
+    assert rebind_guardrail("# No guardrail\n", "Marina", target_dir, build_dir=candidate) == (
+        "# No guardrail\n"
+    )

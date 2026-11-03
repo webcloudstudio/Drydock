@@ -508,7 +508,8 @@ committed, last passing `092652a`), so FX-012/013 have partial supporting eviden
 - Rerun boundary: Ed removes the two untracked files from `build/FxRates/tests/` to resume, or
   fresh run after (1). Compass is frozen in the run, so (1) must apply at prompt assembly, not
   only at analyze, for a resume to benefit.
-- Outcome: open.
+- Fix (authorized 2026-11-03): repairs (1)-(3) implemented; (2) detects at publication of
+  the same step rather than per agent call. Commit in git log. Outcome: unverified.
 
 ## Decisions
 
@@ -520,8 +521,8 @@ committed, last passing `092652a`), so FX-012/013 have partial supporting eviden
 
 ## Actions
 
-- `2026-11-03` · FX-014: candidate prompt authorizes published tree; repairs proposed
-  (run 20261103.185750, block-7). Close on clean resumed block-7 after repair.
+- `2026-11-03` · FX-014: candidate prompt authorizes published tree; repairs implemented
+  (run 20261103.185750, block-7); unverified. Close on clean resumed block-7 after repair.
 
 - `2026-11-03` · FX-012 / FX-013: implemented and locally verified for run 20261103.185750;
   UAT outcome remains unverified. Close only after Ed verifies clean affected-stage Build on

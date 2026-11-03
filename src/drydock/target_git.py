@@ -92,6 +92,18 @@ def _invoke(target_dir: Path, *args: str, timeout: int) -> tuple[int, str]:
     return completed.returncode, output
 
 
+IGNORED_PATHS = ("refit/traces/",)
+
+
+def ensure_ignored(target_dir: Path) -> None:
+    """Keep per-run measurement traces out of Target Git; they are disk-only working data."""
+    ignore = target_dir / ".gitignore"
+    lines = ignore.read_text(encoding="utf-8").splitlines() if ignore.is_file() else []
+    missing = [path for path in IGNORED_PATHS if path not in lines]
+    if missing:
+        ignore.write_text("\n".join([*lines, *missing]) + "\n", encoding="utf-8")
+
+
 def setup_target(target_dir: Path) -> bool:
     """Quietly initialize ``target_dir`` as a Git repository when needed."""
     if is_repo(target_dir):
@@ -101,6 +113,7 @@ def setup_target(target_dir: Path) -> bool:
         raise SpecificationError(
             f"Cannot setup Target project workspace Git store: {out.strip() or 'git failed'}"
         )
+    ensure_ignored(target_dir)
     print("Target - setup project workspace git store")
     return True
 

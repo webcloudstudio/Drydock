@@ -610,3 +610,123 @@ def test_failed_publication_commit_cannot_expose_retirement(tmp_path, monkeypatc
     resumed = BuildPublication(target, app)
     assert len(published_supersessions(target)) == 1
     assert resumed.state["retired_criteria"]
+
+
+def _candidates(app):
+    root = app / ".git" / "drydock-candidates"
+    return sorted(root.iterdir()) if root.is_dir() else []
+
+
+def test_build_leaves_no_candidates_after_publish_or_failure(tmp_path):
+    target, app = setup(tmp_path)
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    assert _candidates(app) == []
+    intake_ticket(target, "SERVICE", "Keep value\n" + AC, env=verified())
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(2), repair_attempts=0).exit_code()
+        == 1
+    )
+    assert _candidates(app) == []
+
+
+def test_cleanup_keeps_candidate_named_by_publication_journal(tmp_path):
+    import json
+
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    orphan = app / ".git" / "drydock-candidates" / "orphan"
+    orphan.mkdir()
+    publication.journal_path.write_text(json.dumps({"candidate": str(publication.candidate)}))
+    assert publication.cleanup() == 1
+    assert _candidates(app) == [publication.directory]
+    publication.journal_path.unlink()
+    assert publication.cleanup() == 1
+    assert _candidates(app) == []
+
+
+TWO_STEPS = """# MANIFEST: Demo
+state: approved
+blocks: 2
+
+## story 1: First
+id: first
+summary: First
+type: service
+phase: 1
+block: 1
+implements: SERVICE.md
+state: pending
+
+## story 2: Second
+id: second
+summary: Second
+type: service
+phase: 1
+block: 2
+implements: OTHER.md
+state: pending
+"""
+OTHER_AC = (
+    "=== AC other ===\nIntent: Other value\nfrom other import other\nassert other() == 2\n"
+    "=== END AC other ===\n"
+)
+
+
+def test_each_step_runs_only_its_own_criteria(tmp_path, monkeypatch):
+    import drydock.acceptance as acceptance
+
+    target, app = _setup(tmp_path, manifest=TWO_STEPS)
+    (target / "blueprint/SERVICE.md").write_text("# Product\n" + AC)
+    (target / "blueprint/OTHER.md").write_text("# Other\n" + OTHER_AC)
+    git(target, "init", "-q")
+    git(target, "config", "user.email", "t@example.com")
+    git(target, "config", "user.name", "T")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "init")
+    sync(target, verified())
+    runs = []
+    real = acceptance._run_programmatic_acceptance
+
+    def record(checks, **kwargs):
+        runs.append({check.source for check in checks})
+        return real(checks, **kwargs)
+
+    monkeypatch.setattr(acceptance, "_run_programmatic_acceptance", record)
+
+    def run(prompt, working_directory, **kwargs):
+        (working_directory / "product.py").write_text("def value():\n    return 1\n")
+        (working_directory / "other.py").write_text("def other():\n    return 2\n")
+        return FakeResult(text="RESULT: SUCCESS\nSUMMARY: built")
+
+    result = build_target("Demo", target, build_dir=app, runner=run, repair_attempts=0)
+    assert result.exit_code() == 0
+    mixed = [sources for sources in runs if len({s.split("#")[0] for s in sources}) > 1]
+    assert runs and not mixed
+
+
+def test_published_application_write_names_paths_and_candidate(tmp_path):
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    (app / "tests").mkdir(exist_ok=True)
+    (app / "tests/test_serve.py").write_text("misplaced agent write")
+    publication.measured_files = files(publication.candidate)
+    with pytest.raises(SpecificationError, match=r"added tests/test_serve\.py.*candidate"):
+        publication.publish()
+    assert (app / "tests/test_serve.py").exists()
+
+
+def test_baseline_refusal_names_differing_paths(tmp_path):
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    publication.state["files"] = files(app)
+    from drydock.refit_build import write_json_atomic
+
+    write_json_atomic(publication.state_path, publication.state)
+    publication.abandon()
+    (app / "stray.py").write_text("x")
+    with pytest.raises(SpecificationError, match=r"added stray\.py; preserve or remove"):
+        BuildPublication(target, app)

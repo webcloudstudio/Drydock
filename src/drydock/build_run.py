@@ -3002,15 +3002,9 @@ def _build_target(
             for shortfall in env_shortfalls:
                 _emit(on_text, f"ac-env: {shortfall.check_id} {shortfall.reason} — UNVERIFIED")
         unresolved_env_checks = {shortfall.check_id for shortfall in env_shortfalls}
-        # Criteria this unit does not grade itself. Re-run after the block builds; never
-        # injected into the prompt unless one of them goes red, because telling a model about
-        # criteria it is not being asked to satisfy spends context on work it must not do.
-        unit_check_ids = {check.check_id for check in checks}
-        regression_checks = tuple(
-            check
-            for check_id, check in proven_checks.items()
-            if check_id not in unit_check_ids and (_refit is None or check_id not in _refit.retired)
-        )
+        # A step runs only its own criteria; earlier steps' criteria are not re-run
+        # (Ed, 2026-11-03). The sweep machinery below stays inert with an empty set.
+        regression_checks: tuple[ProgrammaticAcceptance, ...] = ()
         # Criteria owned by the stories being built now. Only these may be recorded as
         # baseline-green: a criterion carried in from an earlier block is green because that
         # block proved it, which is the opposite of the claim ``prepassed`` makes.

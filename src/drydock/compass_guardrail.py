@@ -13,9 +13,19 @@ HEADING = "## Build Write Guardrail"
 
 
 def guardrail_text(target: str, target_dir: Path, *, build_dir: Path | None = None) -> str:
-    """Render the managed guardrail with fully resolved active paths."""
+    """Render the managed guardrail with fully resolved active paths.
+
+    When ``build_dir`` is a private candidate rather than the published application, the
+    published application is listed as protected: Build publishes it, agents never write it.
+    """
     resolved_target = target_dir.expanduser().resolve()
-    resolved_build = (build_dir or build_dir_for(target)).expanduser().resolve()
+    published = build_dir_for(target).expanduser().resolve()
+    resolved_build = (build_dir or published).expanduser().resolve()
+    published_line = (
+        [f"  - `{published}/` (published application; Build publishes it from this candidate)"]
+        if resolved_build != published
+        else []
+    )
     lines = [
         START_MARKER,
         HEADING,
@@ -31,6 +41,7 @@ def guardrail_text(target: str, target_dir: Path, *, build_dir: Path | None = No
         f"  - `{resolved_target / 'COMPASS.md'}`",
         f"  - `{resolved_target / 'QuarterDeck'}/`",
         f"  - `{resolved_target / 'evidence'}/`",
+        *published_line,
         END_MARKER,
     ]
     return "\n".join(lines)
@@ -59,6 +70,21 @@ def apply_guardrail(
         body = (body[:start].rstrip() + "\n\n" + body[end:].lstrip()).rstrip()
     managed = guardrail_text(target, target_dir, build_dir=build_dir)
     return f"{body}\n\n{managed}\n" if body else managed + "\n"
+
+
+def rebind_guardrail(content: str, target: str, target_dir: Path, *, build_dir: Path) -> str:
+    """Re-render an existing managed section in place for the active build directory.
+
+    Compass is frozen at analyze time with the published application path; a candidate step
+    must authorize only its candidate. Content without the managed markers is unchanged.
+    """
+    start = content.find(START_MARKER)
+    end = content.find(END_MARKER)
+    if start < 0 or end < start:
+        return content
+    end += len(END_MARKER)
+    managed = guardrail_text(target, target_dir, build_dir=build_dir)
+    return content[:start] + managed + content[end:]
 
 
 def strip_guardrail(content: str) -> str:

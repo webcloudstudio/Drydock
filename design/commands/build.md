@@ -33,6 +33,15 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-03` · Candidate write authority (FxRates FX-014): Build re-renders Compass's managed
+Build Write Guardrail at prompt assembly (`build._step_file_text` → `compass_guardrail.rebind_guardrail`)
+so the authorized build directory is the active `build_dir`; when that is a candidate the
+published application is listed as protected. Published-path builds keep the analyze-time text
+byte-for-byte. Publication refuses a published-tree change during the step naming each
+added/changed/removed path and the candidate; the passing-baseline refusal names the differing
+paths. No per-agent-call check exists; detection is at publication of the same step.
+Proof: `tests/test_build.py`, `tests/test_compass_guardrail.py`, `tests/test_refit_build.py`.
+
 `2026-11-03` · Foundation verification (FxRates FX-012/FX-013): Build observes each usable
 pre-step criterion even when authorized prerequisites await provisioning. Missing authorized
 Python packages are dependency deliverables at this boundary; baseline error attribution treats
@@ -84,6 +93,22 @@ Proof: `tests/test_acceptance_contract.py` disposable-store regressions and
 Proof: `tests/test_refit_environments.py`, `tests/test_target_environment.py` and existing
 candidate/consumer/supersession crash regressions. This supersedes historical environment-copy
 and relocation details below. UAT verification remains pending; published evidence is unchanged.
+
+`2026-11-03` · Step scope, candidate cleanup, traces (Ed, 2026-11-03).
+- A step runs only the criteria of the Blueprint families it implements: `BuildPublication.begin`
+  keeps governing criteria whose `core_id` is in `executed_owners` (the Core plus its tickets, so
+  Refit supersession still sees the Core it retires). Other Blueprints are not re-run; the
+  `build_run` per-step regression sweep set is empty; `finish()` rechecks the last step's set.
+- Candidates are deleted in `abandon()` (always runs in `build_target`'s `finally`) via
+  `cleanup()`: every `.git/drydock-candidates/<op>/` except one named by
+  `drydock-publication.json` or the active record; an unreadable record removes nothing. Prints
+  `cleanup: removed N candidate(s)`. Each step's `snapshot-*` is removed when the next step
+  begins. `outcome.json` (no reader) is no longer written.
+- `target_git.setup_target` writes `refit/traces/` into the Target `.gitignore`; traces stay on
+  disk, never committed. Existing Targets are rebuilt from init (no migration).
+Proof: `test_each_step_runs_only_its_own_criteria` (fails without the filter),
+`test_build_leaves_no_candidates_after_publish_or_failure`,
+`test_cleanup_keeps_candidate_named_by_publication_journal`, `test_traces_never_enter_target_git`.
 
 `2026-11-03` · Step/acceptance store contract (Ed, 2026-11-03): a step may change the database
 (tables, procedures, data); publication carries the candidate store forward and no longer refuses
@@ -643,21 +668,7 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
-- `2026-11-03` · Traces never enter Target Git (Ed): `refit/traces/` is ignored by the Target
-  `.gitignore` and untracked from existing Targets' index (`git rm -r --cached`); traces stay on
-  disk for measurement. Cause of FxRates checkpoint timeouts (6.7k files, 6,402 loose objects).
-
-- `2026-11-03` · Step criteria scope (Ed): a Build step runs ONLY the criteria of the Blueprints it
-  implements, never prior steps' criteria. Today `BuildPublication.begin` (`refit_build.py:556`,
-  `select_governing(applied=..., selected=...)`) loads every applied criterion and
-  `build_run.py` adds a regression sweep (`regression_checks`, ~line 3009/3998); `finish()`
-  reruns all checks again. FxRates: 64–65 criteria per pass for stories owning 1–2. Plan in Actions.
-- `2026-11-03` · Candidate cleanup (Ed; reverses the FX-009 "candidate cleanup dropped"): keep
-  the candidate mechanism, clean aggressively. Delete `.git/drydock-candidates/<op>/` as soon as its
-  step publishes (journal `complete`) or is discarded; keep only one an unfinished journal names.
-  At most one candidate exists. FxRates: 5 dirs, 11,540 files, 177 MB. No reader of `pin.json` or
-  `outcome.json` exists.
-
+- None.
 
 ## Questions
 
@@ -672,14 +683,6 @@ an unchanged rebuild against the same immutable criterion.
   an in-memory import hook (no checkout changes), with the same assertion failures. The captured
   `build_run.py` already sets `regression_checks = ()`. Close in the owning step-only change by
   reconciling its regression tests with the approved scope; no tests were weakened in this repair.
-
-- `2026-11-03` · Plan, step scope: (1) `begin` selects criteria from `selected` owners only;
-  (2) drop the per-step regression sweep; (3) `finish()` checks the last step's criteria only;
-  (4) tests: two-step fixture where step 2 runs only its own criteria, and a red step-1 criterion
-  is not rerun in step 2. Open: whether any full-project pass remains (see Questions).
-- `2026-11-03` · Plan, cleanup: delete the candidate after `publish()` completes and in
-  `abandon()`/discard; a `build_target` `finally` sweeps orphans not named by an unfinished
-  journal. Test: after each published step no prior candidate remains; journaled one kept.
 
 - `2026-11-02` · Snapshot/restore and idempotent init are unverified live. Close on a built
   Target whose failed-step retry log shows `state: store restored from <step>.db` and on the
