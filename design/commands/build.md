@@ -20,7 +20,10 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ## Guardrails
 
-- None.
+- `2026-11-02` · The application never creates, drops, resets, snapshots or restores its store.
+  These are builder operations. Only Drydock's build harness invokes them, through the generated
+  builder entry points, never through Blueprint operations. Breaking it lets generated product code
+  destroy or rewind data that Build and acceptance evidence depend on.
 
 ## Details
 
@@ -565,12 +568,17 @@ an unchanged rebuild against the same immutable criterion.
   step lands and before its acceptance, to `targets/<T>/snapshots/<step>.db`, keeps the last N, and
   restores the last good snapshot before a retry. Per-check rollback is unchanged. Proof: generated
   package tests per command, refusal from application operations, WAL round trip, and a build test
-  whose failed-step retry starts from the restored store. Pending: Ed's wording replacing
-  `design/topics/acceptance_criteria.md:361` "no fresh stores or resets".
-- `2026-11-02` · `init` is one-time idempotent setup: it creates missing tables and never deletes
-  data. Ed is deciding whether a store that already holds data is a no-op or an error. FxRates
-  `FEATURE-Init.md` (empties the store) is stale against the kit source and is resolved by the
-  FxRates rebuild. Origin: RT-004 in `design/skills/ddk-uat/targets/FxRates_RefitTest.md`.
+  whose failed-step retry starts from the restored store. Governed by the 2026-11-02 Guardrail
+  above. `design/topics/acceptance_criteria.md:361` "no fresh stores or resets" governs
+  criterion lifecycles only and is unchanged: criteria still use owned records and rollback.
+- `2026-11-02` · `init` is one-time idempotent setup and never deletes data. Tables matching
+  `schema.sql`: succeed and touch nothing. Missing tables: create them. Differing tables: stop with
+  an error naming the difference. Test isolation uses snapshot/restore or rollback, never a second
+  `init`. Applies to the generated `persistence.initialize_database` and to Planning guidance for
+  init stories. Proof: generated-package tests for populated-matching (data preserved), empty and
+  differing stores. FxRates `FEATURE-Init.md` (empties the store) is stale against the kit source
+  and is resolved by the FxRates rebuild. Origin: RT-004 in
+  `design/skills/ddk-uat/targets/FxRates_RefitTest.md`.
 
 ## Questions
 
