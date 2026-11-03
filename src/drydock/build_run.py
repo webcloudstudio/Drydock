@@ -3733,11 +3733,21 @@ def _build_target(
                         )
                     else:
                         provisioning_result = "not required"
+                        if _refit is not None:
+                            from drydock.target_environment import synchronize_python_environment
+
+                            try:
+                                synchronize_python_environment(resolved_build_dir)
+                            except SpecificationError as exc:
+                                state, status = "closed/failed", "failed"
+                                error = "acceptance environment provisioning failed"
+                                failure_detail = str(exc)
                         missing_after_build = [
                             requirement
                             for check in checks
                             for requirement in check.requirements
-                            if not requirement_available(requirement, resolved_build_dir)
+                            if status != "failed"
+                            and not requirement_available(requirement, resolved_build_dir)
                         ]
                         if any(item.kind == "python-package" for item in missing_after_build):
                             provisioned = provision_uv_environment(resolved_build_dir)

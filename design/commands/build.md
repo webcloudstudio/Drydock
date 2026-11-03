@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V4 |
+| Version | 2026-11-02 V5 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
 | Modules | `build.py`, `build_run.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
@@ -28,6 +28,27 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 ## Details
 
 ### Current contract
+
+`2026-11-02` · Python environments are disposable, path-specific tool state. Build copies only
+application files into its private candidate, reproduces `.venv` with `uv sync --locked` from
+`pyproject.toml` and `uv.lock`, and synchronizes again before post-agent acceptance. No environment
+is copied, relocated, backed up or included in per-step snapshots. Failed attempts restore
+candidate files, discard candidate environments and synchronize the restored dependency inputs.
+An environment without both dependency files is refused; a new foundation without an environment
+or lock can proceed. Go/non-Python builds without Python dependency inputs do not invoke uv.
+The adapter pins the owned `.venv`, ignoring parent activation and environment-location overrides.
+
+Passing publication writes application files, synchronizes the application environment at its
+actual path, then advances Git/Manifest/passing state. Journal schema 2 adds an `environment`
+phase; sync failure retains the journal at `files` and leaves passing state unadvanced. Recovery
+retries against the pinned inputs, checking environment fingerprints before writes. A caught sync
+failure records its partial environment image for retry. An abrupt kill inside uv with an
+unrecorded changed image is refused as a possible concurrent edit; reconcile rather than overwrite.
+Old schema-1 in-flight journals are refused; existing passing states remain readable. The failed
+FxRates run 20261103.033142 has no publication journal and can resume Build after repair.
+Proof: `tests/test_refit_environments.py`, `tests/test_target_environment.py` and existing
+candidate/consumer/supersession crash regressions. This supersedes historical environment-copy
+and relocation details below. UAT verification remains pending; published evidence is unchanged.
 
 `2026-11-02` · Builder-owned store snapshot/restore/reset (branch `refit`). Shipped
 `persistence/builder.py` runs `python -m persistence.builder snapshot <file>|restore <file>|reset`

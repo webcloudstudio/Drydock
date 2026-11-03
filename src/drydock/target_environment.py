@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from drydock.errors import SpecificationError
 
 
 @dataclass(frozen=True)
@@ -70,9 +73,12 @@ def provision_uv_environment(build_dir: Path) -> TargetEnvironment:
     uv = shutil.which("uv")
     if uv is None:
         return TargetEnvironment(None, "uv executable is unavailable", "not provisioned")
+    environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(build_dir.resolve() / ".venv")}
+    environment.pop("VIRTUAL_ENV", None)
     completed = subprocess.run(
         [uv, "sync", "--locked"],
         cwd=build_dir,
+        env=environment,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -92,3 +98,33 @@ def provision_uv_environment(build_dir: Path) -> TargetEnvironment:
         resolved.detail,
         "uv sync --locked succeeded",
     )
+
+
+def locked_python_environment(build_dir: Path, *, required: bool = False) -> bool:
+    """Require reproducible dependency inputs when a private Python environment is used."""
+    for name in (".venv", "venv"):
+        if (build_dir / name).is_symlink():
+            raise SpecificationError(f"Dependency environment must be application-owned: {name}")
+    required = required or any((build_dir / name).exists() for name in (".venv", "venv"))
+    locked = (build_dir / "uv.lock").is_file()
+    if not locked and not required:
+        return False  # A new foundation or non-Python Target has no environment yet.
+    if not locked or not (build_dir / "pyproject.toml").is_file():
+        raise SpecificationError(
+            "Dependency environment requires pyproject.toml and uv.lock; "
+            "record dependencies before building"
+        )
+    return True
+
+
+def synchronize_python_environment(build_dir: Path, *, required: bool = False) -> bool:
+    """Rebuild disposable tool state at its own path from the validated lockfile."""
+    if not locked_python_environment(build_dir, required=required):
+        return False
+    try:
+        result = provision_uv_environment(build_dir)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SpecificationError(f"Dependency environment synchronization failed: {exc}") from exc
+    if result.interpreter != _venv_python(build_dir) or not _venv_python(build_dir).is_file():
+        raise SpecificationError(f"Dependency environment synchronization failed: {result.detail}")
+    return True

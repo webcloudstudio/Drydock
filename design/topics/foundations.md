@@ -28,6 +28,11 @@ was given.
 
 ### Current contract
 
+`2026-11-02` · Build reconstructs private Python environments from `pyproject.toml` and `uv.lock`
+through `uv sync --locked`; it never copies or relocates `.venv`. Application synchronization is
+journaled before passing state advances. See [Build's environment recovery contract](../commands/build.md).
+This supersedes the environment-relocation statement in the historical Stage-3 entry below.
+
 `2026-11-01` · Language Foundation Contracts now describe the actual measurement adapters:
 Python structural application/child traces, Go native limitation envelopes, and explicit unknown
 service/native dimensions. Full/compact guidance and source hashes agree. Versioned Build uses

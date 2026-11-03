@@ -26,6 +26,12 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-11-02` · Versioned Build synchronizes candidate Python dependencies from the locked inputs
+before post-agent acceptance. Failed attempts recreate their environment from restored inputs;
+environment copying is removed. Application environment synchronization completes before passing
+state advances. See [Build's environment recovery contract](../commands/build.md); existing
+criterion assertions, verification history and resource ownership remain authoritative.
+
 `2026-11-01` · Stage 4 conflict review runs inside the existing Build attempt and repair budget.
 `refit_conflicts` filters exact prior-pass/current-fail revisions, matching execution/fixture
 conditions, a later passing requirement in the same Core's durable ordinal order, and measured

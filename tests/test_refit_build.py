@@ -238,19 +238,6 @@ def test_resource_environment_maps_owned_paths_and_restores_parent(tmp_path, mon
             pytest.fail("external resource was admitted")
 
 
-def test_standard_python_environment_relocation_keeps_source_private(tmp_path):
-    from drydock.refit_build import relocate_environment
-
-    root = tmp_path / "environment"
-    (root / "bin").mkdir(parents=True)
-    (root / "lib").mkdir()
-    (root / "bin/tool").write_text('#!/original/.venv/bin/python\nprint("ok")\n')
-    (root / "lib/project.pth").write_text("/original/src\n")
-    relocate_environment(root, "/original", "/candidate")
-    assert (root / "lib/project.pth").read_text() == "/candidate/src\n"
-    assert (root / "bin/tool").read_text().startswith("#!/candidate/.venv/bin/python")
-
-
 def test_legacy_unfixable_remains_terminal_before_any_model(tmp_path):
     from drydock.acceptance import parse_programmatic_acceptance_text
     from drydock.acceptance_status import (

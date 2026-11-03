@@ -24,6 +24,7 @@ from drydock.errors import SpecificationError
 from drydock.refit_governing import governing_versions, load_governing, select_governing
 from drydock.refit_records import read_records, write_json_atomic
 from drydock.specification_lineage import Registry
+from drydock.target_environment import locked_python_environment, synchronize_python_environment
 
 # Dependency/tool state is prepared by its language owner, never published as product output.
 _EXCLUDED = {
@@ -83,27 +84,6 @@ def environment_digest(root):
                 digest.update(path.read_bytes())
             digest.update(b"\0")
     return digest.hexdigest()
-
-
-def relocate_environment(root, old_root, new_root):
-    """Relocate standard Python venv launchers and editable-install mappings only."""
-    paths = [*(root / "bin").glob("*"), *root.rglob("*.pth"), *root.rglob("__editable__*.py")]
-    for path in paths:
-        if path.is_symlink() or not path.is_file():
-            continue
-        data = path.read_bytes()
-        if path.parent == root / "bin":
-            if path.name.lower().startswith(("activate", "deactivate")):
-                path.write_bytes(data.replace(str(old_root).encode(), str(new_root).encode()))
-                continue
-            if not data.startswith(b"#!"):
-                continue
-            first, separator, rest = data.partition(b"\n")
-            path.write_bytes(
-                first.replace(str(old_root).encode(), str(new_root).encode()) + separator + rest
-            )
-        else:
-            path.write_bytes(data.replace(str(old_root).encode(), str(new_root).encode()))
 
 
 def _git_path(root: Path, name: str) -> Path:
@@ -304,11 +284,11 @@ class BuildPublication:
             dest = self.candidate / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.application / name, dest)
-        # Dependency changes belong to the private language environment, including failed attempts.
-        for name in (".venv", "venv"):
-            if (self.application / name).is_dir():
-                shutil.copytree(self.application / name, self.candidate / name, symlinks=True)
-                relocate_environment(self.candidate / name, self.application, self.candidate)
+        # Environments are disposable and path-specific; reproduce them from owned inputs.
+        synchronize_python_environment(
+            self.candidate,
+            required=any(value is not None for value in self.initial_resources.values()),
+        )
         if (self.application / ".git").is_dir():
             shutil.copytree(
                 self.application / ".git",
@@ -586,14 +566,6 @@ class BuildPublication:
             dest = self.snapshot / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.candidate / name, dest)
-        for name in (".venv", "venv"):
-            if (self.candidate / name).exists():
-                shutil.copytree(
-                    self.candidate / name,
-                    self.snapshot / name,
-                    symlinks=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".cache"),
-                )
         self.step_head = build_git.head(self.candidate)
         self.pin = {
             "versions": self.versions,
@@ -938,10 +910,11 @@ class BuildPublication:
             (self.candidate / name).mkdir(parents=True, exist_ok=True)
         for name in (".venv", "venv"):
             path = self.candidate / name
-            if path.exists():
+            if path.is_symlink():
+                path.unlink()
+            elif path.exists():
                 shutil.rmtree(path)
-            if (self.snapshot / name).exists():
-                shutil.copytree(self.snapshot / name, path, symlinks=True)
+        synchronize_python_environment(self.candidate)
 
     def publish(self):
         if build_git.git(self.application, "diff", "--cached", "--name-only").strip():
@@ -995,24 +968,12 @@ class BuildPublication:
                     raise SpecificationError(
                         f"Managed store requires its resource owner before publication: {name}"
                     )
-        resources = {}
+        environment_sync = locked_python_environment(self.candidate)
         for name, pre in self.initial_resources.items():
-            current = environment_digest(self.application / name)
-            if current != pre:
+            if environment_digest(self.application / name) != pre:
                 raise SpecificationError(
                     f"Application dependency environment changed concurrently: {name}"
                 )
-            directory = self.directory / "resources" / name
-            staged = directory / "after"
-            if (self.candidate / name).exists():
-                shutil.copytree(self.candidate / name, staged, symlinks=True)
-                relocate_environment(staged, self.candidate, self.application)
-            resources[name] = {
-                "pre": pre,
-                "post": environment_digest(staged),
-                "staged": str(staged),
-                "backup": str(directory / "before"),
-            }
         consumed = {**self.state.get("consumed_contracts", {}), **self.step_consumption}
         state = {
             **self.state,
@@ -1038,7 +999,7 @@ class BuildPublication:
             "publication_operation": self.operation_id,
             "files": post,
             "directories": sorted(directories(self.candidate)),
-            "resources": {name: resource["post"] for name, resource in resources.items()},
+            "resources": self.initial_resources,
         }
         ledger = self.target / "refit/criteria.jsonl"
         before = ledger.read_bytes() if ledger.exists() else b""
@@ -1050,13 +1011,14 @@ class BuildPublication:
             (json.dumps(event, sort_keys=True) + "\n").encode() for event in self.provisional
         )
         journal = {
-            "schema_version": 1,
+            "schema_version": 2,
             "phase": "prepared",
             "criteria_before": base64.b64encode(before).decode(),
             "criteria_after": base64.b64encode(after).decode(),
             "state": state,
             "prior_state": self.state,
-            "resources": resources,
+            "resources": self.initial_resources,
+            "environment_sync": environment_sync,
             "candidate": str(self.candidate),
             "initial": self.initial,
             "initial_directories": sorted(self.initial_directories),
@@ -1091,9 +1053,10 @@ class BuildPublication:
                 "Publication recovery refused concurrent staged application work"
             )
         row = json.loads(self.journal_path.read_text())
-        if row.get("schema_version") != 1 or row.get("phase") not in {
+        if row.get("schema_version") != 2 or row.get("phase") not in {
             "prepared",
             "files",
+            "environment",
             "application",
             "complete",
         }:
@@ -1161,6 +1124,11 @@ class BuildPublication:
             row["state"]["last_passing_commit"],
         }:
             raise SpecificationError("Publication recovery refused concurrent application HEAD")
+        for name, digest in row["resources"].items():
+            if environment_digest(self.application / name) != digest:
+                raise SpecificationError(
+                    f"Publication dependency environment changed concurrently: {name}"
+                )
         if row["phase"] == "prepared":
             if build_git.head(self.target) != row["target_head"]:
                 raise SpecificationError("Publication recovery refused concurrent Target HEAD")
@@ -1182,39 +1150,27 @@ class BuildPublication:
                 path = self.application / name
                 if path.exists():
                     path.rmdir()
-            for name, resource in row["resources"].items():
-                destination = self.application / name
-                current_digest = environment_digest(destination)
-                if current_digest == resource["post"]:
-                    continue
-                backup = Path(resource["backup"])
-                staged = Path(resource["staged"])
-                if current_digest != resource["pre"] and not (
-                    current_digest is None and environment_digest(backup) == resource["pre"]
-                ):
-                    raise SpecificationError(
-                        f"Publication dependency environment changed concurrently: {name}"
-                    )
-                if destination.exists():
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    if backup.exists():
-                        raise SpecificationError(
-                            f"Publication dependency backup already exists: {name}"
-                        )
-                    destination.rename(backup)
-                if resource["post"] is not None:
-                    if environment_digest(staged) != resource["post"]:
-                        raise SpecificationError(f"Publication dependency staging changed: {name}")
-                    staged.rename(destination)
             row["phase"] = "files"
             write_json_atomic(self.journal_path, row)
             self.failpoint("files")
         if row["phase"] == "files" and build_git.head(self.target) != row["target_head"]:
             raise SpecificationError("Publication recovery refused concurrent Target HEAD")
-        for name, resource in row["resources"].items():
-            if environment_digest(self.application / name) != resource["post"]:
-                raise SpecificationError(f"Publication dependency image changed: {name}")
         if row["phase"] == "files":
+            # The journal remains pending until uv completes. A failed sync may have changed
+            # disposable tool state: record that image so recovery detects later operator edits.
+            try:
+                if row["environment_sync"]:
+                    synchronize_python_environment(self.application, required=True)
+            finally:
+                row["resources"] = {
+                    name: environment_digest(self.application / name) for name in row["resources"]
+                }
+                write_json_atomic(self.journal_path, row)
+            row["state"]["resources"] = row["resources"]
+            row["phase"] = "environment"
+            write_json_atomic(self.journal_path, row)
+            self.failpoint("environment")
+        if row["phase"] == "environment":
             commit = row["state"]["last_passing_commit"]
             build_git.git(self.application, "fetch", "--no-tags", str(candidate), commit)
             build_git.git(self.application, "reset", "--mixed", commit)

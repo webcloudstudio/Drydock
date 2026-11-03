@@ -599,6 +599,15 @@ stores; detected canonical-store changes stop the block and retain a private rec
 Recovery never automatically overwrites possible concurrent state. Per-test fixture isolation,
 PostgreSQL and other external resources remain separate obligations documented in that plan.
 
+Python build environments are reconstructed at their own paths with `uv sync --locked` from
+`pyproject.toml` and `uv.lock`; `.venv` is never copied or relocated. Build synchronizes the
+candidate before acceptance and restores failed attempts by rebuilding its environment from
+restored inputs. When a block passes, application files and environment synchronization complete
+before passing state advances. A synchronization failure retains a pending recovery journal;
+retrying Build resumes it. Concurrent environment edits are refused. An abrupt kill inside uv
+can require reconciliation of an unrecorded environment change; in-flight legacy publication
+journals are refused rather than migrated. No CLI syntax changes.
+
 Versioned Refit builds use private candidates and revision-pinned acceptance. Each application
 copy has independent `refit/builds/<build-id>.json` passing state; clones start unapplied.
 A failed or incomplete governing set cannot advance its baseline. Publication recovery checks

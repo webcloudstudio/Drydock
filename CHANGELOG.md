@@ -567,6 +567,14 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-02: `drydock build` reconstructs candidate and application Python environments from
+  `pyproject.toml` and `uv.lock` using `uv sync --locked`, removing environment copying,
+  path rewriting and per-block environment snapshots. This eliminates repeated-publication
+  `.venv/after` collisions. Failed attempts rebuild from restored inputs. Journal schema 2
+  records environment synchronization before passing state advances; failed syncs remain
+  recoverable, and concurrent environment changes stop without overwrite. Existing passing
+  states remain readable; in-flight legacy publication journals are refused.
+
 - `drydock build` no longer calls a timed-out or out-of-memory check a kit fault. It stops with
   `reason=resource-limit` and says the cause is not established. A killed check reports the harness
   stop instead of `(assertion not captured)`, and a failed multi-story block is named as `block=<id>`
