@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-03: Documentation: `design/topics/speckit.md` records the proposed native Spec Kit
+  Blueprint integration, retaining original specifications and a sole executable Manifest,
+  preserving supplied acceptance while adding task-level completeness checks, and defining
+  database adaptation and ongoing Refit reconciliation. Includes review questions, implementation
+  increments and required proof; native compatibility remains unimplemented and unverified.
+
 - 2026-11-02: `drydock build` snapshots the Target store after each step lands, before its
   acceptance, to `targets/<Target>/snapshots/<step>.db` (newest five kept), and restores the newest
   snapshot before every repair attempt, so a retry starts from the landed store. Generated Python

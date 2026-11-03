@@ -242,6 +242,7 @@ row here or breaks the format.
 | *Foundations* | `design/topics/foundations.md` | `rigging_contract.py`, `technology_stack.py` |
 | *Process stops* | `design/topics/process_stops.md` | `blockers.py`, `llm.py` (`fatal_stop`), `cli.py` (stop gate) |
 | *Language-agnostic Targets* | `design/topics/language_agnostic.md` | `technology_stack.py`, `Rigging/languages/` |
+| *Native Spec Kit Blueprints* | `design/topics/speckit.md` | Native Spec Kit inputs, Manifest tasks, additive acceptance, database adaptation and Refit reconciliation (proposed) |
 | *Planner step validation* | `design/topics/planner_step_validation.md` | `planning_session.py` |
 | *Reddit posts* | `design/topics/reddit_posts.md` | `docs/posts/20261029.specdrivendevelopment.md`, provider-specific Reddit drafts |
 | *Stabilization* | `design/topics/stabilization.md` | Reusable contracts, state inventory, frozen regression cases and staged release validation |
