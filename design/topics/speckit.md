@@ -57,6 +57,41 @@ Evidence inspected during this discussion:
 - `design/commands/build.md` and `design/commands/refit.md`: govern existing execution,
   acceptance authority, revisions, evidence and passing publication. Reuse their owners.
 
+### Review findings — 2026-11-03
+
+Static review supports the direction but does not establish implementation readiness. Approved
+decisions remain unchanged. Findings below are recommendations, not newly approved contracts.
+
+- **P1 — Feature/task ownership must be resolved first.** Decision 1 permits multiple Manifest
+  tasks per original specification. `plan_graph.py:220–250` requires exactly one specification
+  per story and one owning story per specification. Define feature identity separately from
+  execution ownership, including foundation and cross-feature integration tasks. Prove two
+  tasks for one original feature and an integration task spanning two features without duplicate
+  authored specifications or weakened dependency checks.
+- **P1 — Acceptance bindings are an execution interface, not just a storage choice.**
+  `acceptance.py:2580–2622` loads criteria from each story's `implements` files and deduplicates by
+  source/check ID. Define task-to-criterion selection and feature-wide obligations before planning
+  emits executable work. Prove two tasks sharing a feature receive only their assigned checks,
+  all source obligations remain covered, and score/regression sweeps use the same bindings.
+- **P1 — Increments 2–5 are dependent layers, not independently buildable slices.** Increment 2
+  promises buildable work before acceptance binding and Build integration exist. Deliver one
+  narrow admitted feature through Plan, acceptance, Build and status first; extend to database
+  support and Refit afterward. Choose the admitted input/stack scope before implementation.
+- **P2 — Define obligation coverage and conflict handling.** The plan preserves scenarios but
+  lacks an explicit disposition for requirements or outcomes that cannot be automated. Task-level
+  runnable checks alone do not prove all supplied obligations are represented. Recommend a
+  source-obligation coverage map with automated, explicit review, unresolved and unsupported
+  dispositions; unresolved required obligations must prevent a completeness claim. Define how
+  contradictory spec, plan, tasks and governing constraints stop admission for resolution.
+- **P2 — Reconciliation needs a baseline state transition contract.** Distinguish captured,
+  proposed and accepted source revisions and define when each advances. Prove failed planning,
+  failed candidate execution, interrupted publication and repeated intake retain the last accepted
+  revision and evidence. A content hash alone does not decide semantic identity after renumbering.
+
+This review inspected local contracts and implementation only; it did not refresh upstream facts,
+execute tests or establish compatibility. Existing Questions already capture the user decisions
+needed to settle source ownership, selection, support scope and reconciliation triggers.
+
 ### Upstream facts and compatibility boundary
 
 Official sources inspected on 2026-11-03, from upstream `main`, not a pinned compatibility release:
@@ -199,6 +234,12 @@ concurrent edit handling remain open.
   Closes with a defined intake boundary and behavior for edits during Build.
 
 ## Actions
+
+- `2026-11-03` · Resolve the review findings in Details before implementation: feature/task
+  ownership, acceptance selection, a complete first vertical slice, obligation coverage and
+  reconciliation baseline transitions. Evidence: `plan_graph.py:220–250`,
+  `acceptance.py:2580–2622` and proposed increments 2–5. Closure: explicit adapter contracts and
+  discriminating cases; recommendations require no change to the five approved decisions.
 
 - `2026-11-03` · Review this document and resolve Questions before finalizing implementation
   interfaces. Evidence: this session's five approved decision sections. Closure: reviewed
