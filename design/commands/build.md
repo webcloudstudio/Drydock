@@ -634,9 +634,11 @@ an unchanged rebuild against the same immutable criterion.
   `select_governing(applied=..., selected=...)`) loads every applied criterion and
   `build_run.py` adds a regression sweep (`regression_checks`, ~line 3009/3998); `finish()`
   reruns all checks again. FxRates: 64–65 criteria per pass for stories owning 1–2. Plan in Actions.
-- `2026-11-03` · Candidate cleanup (Ed; reverses the FX-009 "candidate cleanup dropped"): at Build
-  completion (success, failure or abandon), delete every `.git/drydock-candidates/<op>/` except one
-  holding an in-flight publication journal. FxRates: 5 dirs, 11,540 files, 177 MB.
+- `2026-11-03` · Candidate cleanup (Ed; reverses the FX-009 "candidate cleanup dropped"): keep
+  the candidate mechanism, clean aggressively. Delete `.git/drydock-candidates/<op>/` as soon as its
+  step publishes (journal `complete`) or is discarded; keep only one an unfinished journal names.
+  At most one candidate exists. FxRates: 5 dirs, 11,540 files, 177 MB. No reader of `pin.json` or
+  `outcome.json` exists.
 
 
 ## Questions
@@ -649,9 +651,9 @@ an unchanged rebuild against the same immutable criterion.
   (2) drop the per-step regression sweep; (3) `finish()` checks the last step's criteria only;
   (4) tests: two-step fixture where step 2 runs only its own criteria, and a red step-1 criterion
   is not rerun in step 2. Open: whether any full-project pass remains (see Questions).
-- `2026-11-03` · Plan, cleanup: `build_target` epilogue calls `BuildPublication.cleanup()` in a
-  `finally`; removes candidate dirs and `snapshot-*` except a live journal; prints
-  `cleanup: removed N candidates`. Test: completed build leaves no candidate dirs; journaled one kept.
+- `2026-11-03` · Plan, cleanup: delete the candidate after `publish()` completes and in
+  `abandon()`/discard; a `build_target` `finally` sweeps orphans not named by an unfinished
+  journal. Test: after each published step no prior candidate remains; journaled one kept.
 
 - `2026-11-02` · Snapshot/restore and idempotent init are unverified live. Close on a built
   Target whose failed-step retry log shows `state: store restored from <step>.db` and on the
