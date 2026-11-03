@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V4 |
+| Version | 2026-11-03 V5 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -274,6 +274,35 @@ Build/Refit regressions passed. Repository lint, changed-file formatting, diff c
 extracted-wheel offline environment/prompt checks passed. Full suite: 4,933 passed, 2 skipped
 in 1,194.14 seconds. All 48 memory-structure checks passed after the diagnosis update.
 
+### Run 20261103.033142 resume — Git evidence checkpoint, 2026-11-03
+
+Resumed Build (framework 2efcd60, claude haiku/sonnet) ran 2h7m, 305 assertions passed, then
+initial-build-1 exited 1 after block-11 call 1 reported 64/64:
+`Cannot isolate a path-scoped Refit commit; operator work was preserved: git failed`.
+Execution ERROR, acceptance NOT_RUN. Not clean. FX-005 publication collision did not recur.
+
+**FX-006 — Git checkpoint failure diagnostics discarded; Drydock; open.**
+`target_git._invoke` (src/drydock/target_git.py:68-84) maps `subprocess.TimeoutExpired` and
+`OSError` to `(1, "")`; `_commit_scoped` then substitutes `git failed`. Real git non-zero exits
+print to stderr, so empty output indicates the exception path; timeout versus OSError is
+undetermined. Caller: refit_transaction.py:339-343 evidence commit after phase COMPLETE.
+Target repo state: refit/criteria.jsonl and operation c39448b5 staged (add succeeded, commit
+did not); refit/ is 88 MB with 3,113 trace files on /mnt/c. A 30 s `commit -- <paths>` timeout
+on that tree is the leading, unproved hypothesis. No lock file exists; lock-clearing is not
+implicated, so the prior session's lock-retry recommendation is not supported.
+Recovery: `_commit_unrecorded_evidence` (refit_transaction.py:396) recommits COMPLETE operations
+lacking a committed record, so resume should recover this checkpoint.
+
+Repair recommendation (proposed): `_invoke` returns a diagnostic naming the exception
+(`timed out after Ns: git commit ...` / OSError text); callers keep their messages. Regression:
+fake `subprocess.run` raising TimeoutExpired yields an error containing `timed out`; neighbor:
+real non-zero git keeps stderr. Timeout sizing for commit only after that diagnostic shows a
+timeout. Rerun boundary: resume Build.
+
+Diagnosis note: an unguarded read-only `git status` on the published Target repo may have
+refreshed its index stat cache; no content, ref or object changed.
+Fix: none. Outcome: open.
+
 ## Decisions
 
 - None.
@@ -283,6 +312,9 @@ in 1,194.14 seconds. All 48 memory-structure checks passed after the diagnosis u
 - None.
 
 ## Actions
+
+- `2026-11-03` · FX-006: preserve timeout/OSError text in target_git._invoke with a
+  fake-runner regression; close on clean resumed Build checkpoint evidence.
 
 - `2026-11-02` · FX-005: locked-input environment reconstruction in `3e9b132` is implemented
   and locally verified; UAT outcome remains unverified. Ed can resume Build for run 20261103.033142.
