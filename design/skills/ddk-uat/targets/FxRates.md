@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-27 V3 |
+| Version | 2026-11-02 V4 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -202,6 +202,78 @@ The provided grading harness is intentionally deferred until the application is 
 Exact setup guidance alone cannot enforce filesystem isolation. The available evidence does
 not prove that schema generation or provisioning was skipped.
 
+### Run 20261103.033142 — environment publication repair, 2026-11-02
+
+Receipt: failed / execution ERROR / observed ERROR; initial-build-1 exit 1; framework
+f881ef8589d1e39b28037b370c8b1a2e9f7751bd; Claude haiku Build / sonnet Plan.
+Source revision is not independently established; preserved inputs are under this run's
+sources/ and workspace/targets/FxRates/blueprint/sources/. Evidence paths below are relative
+to /mnt/c/Users/barlo/projects/drydock/uat/FxRates/runs/20261103.033142. Not clean.
+No UAT command was run and no published evidence was modified during diagnosis or repair.
+
+**FX-005 — Drydock dependency-environment publication collision; implemented, locally verified;
+UAT outcome unverified.** Build runs against one private application candidate for successive
+blocks. publish() staged a full copy of .venv at a fixed resources/.venv/after path.
+recover() skipped replacing an already identical application environment, leaving that staging
+directory. The next block's copytree refused the existing directory before writing a new
+publication journal. This is framework resource handling, not failed FxRates behavior or a
+provider error. Owning code: src/drydock/refit_build.py BuildPublication construction,
+begin, restore_attempt, publish and recover; src/drydock/target_environment.py;
+src/drydock/build_run.py pre-acceptance synchronization.
+
+Direct evidence: evidence/commands/10-initial-build-1.stdout.log records foundation 4/4,
+block-2 13/13 and store-config 17/17 passing, followed by DONE and step_completed.
+The matching stderr names FileExistsError on
+build/FxRates/.git/drydock-candidates/f259ff43-a12f-4adc-a8c5-831ecb05fb60/resources/.venv/after.
+The preserved staging directory exists; before does not. Candidate outcome.json says unpublished.
+refit/builds/274bbd96-d929-4a68-9225-5d29893b3ab8.json under the Target workspace still identifies
+block-2 application commit 7d8a07bd5db75634800fc2183941ef7c06ec1dd3 as the passing baseline.
+MANIFEST has five closed/implemented stories, including store-config, and sixteen pending.
+The console emitted DONE before publication; it does not establish that store-config reached
+the application. Acceptance and scoring were never reached. The build provider returned rc=0.
+
+Deterministic reproduction: a disposable private Target and candidate with an unchanged
+environment produces publication 1 OK (no after), publication 2 OK (after retained),
+publication 3 FileExistsError at resources/.venv/after. The initial new regression fails on the
+old implementation because an application-only environment file appears in the candidate.
+The original run is never used as an execution fixture.
+
+Ed explicitly authorized the recommended environment redesign with "please implement".
+The repair eliminates all .venv copying, relocation, per-block snapshots and before/after
+resource staging. Candidate environments are reconstructed at their own paths from
+pyproject.toml and uv.lock with uv sync --locked, including before post-agent acceptance.
+Failed attempts restore candidate files, discard private environments and sync restored inputs.
+Publication synchronizes the application environment at its actual path before advancing
+Git, Manifest and passing state. Journal schema 2 adds environment completion; failed syncs
+retain the files-phase journal and record their partial environment image for retry.
+Concurrent operator changes remain refused and preserved. Abrupt termination inside uv can
+leave an unrecorded image requiring reconciliation rather than an automatic overwrite.
+Existing passing states remain readable; in-flight schema-1 journals are refused.
+The governing contract is [Build](../../../commands/build.md); foundations/acceptance memory,
+README and changelog document the change. No product assertions or source requirements changed.
+
+Other run diagnostics: three undeclared-sh warnings recur in ARCHITECTURE.md arch-test-script,
+FEATURE-TestSuite.md suite-runs-green and VERIFICATION.md grader-passes (FX-003 advisory).
+Four route-coverage warnings are advisory and do not prove absent indirect coverage.
+The DATABASE construction/connectivity message is successful verification.
+sqlite_compact.md was stale and Build used sqlite.md; that fallback does not cause the fixed-path
+collision. Those warnings are retained as observations, not invented prerequisites to this repair.
+The pre-existing operator edits to persistence/postgres/sqlite compact files were preserved.
+
+Resume boundary: no governed inputs or plan changed, and the failure left no publication journal.
+After the repair, Ed may resume the failed Build stage:
+drydock uat resume FxRates --run 20261103.033142.
+Build recovers the interrupted candidate Manifest and repeats uncommitted store-config work;
+earlier passing state is retained. Frozen inputs do not refresh on resume.
+Close FX-005 only after clean affected-stage UAT evidence on or after the repair.
+
+Fix: `3e9b132` — Rebuild Python environments from locked dependency inputs.
+Outcome: unverified by UAT.
+Verification: 13 environment-publication tests, 30 environment/prerequisite tests and 243
+Build/Refit regressions passed. Repository lint, changed-file formatting, diff checks and the
+extracted-wheel offline environment/prompt checks passed. Full suite: 4,933 passed, 2 skipped
+in 1,194.14 seconds. All 48 memory-structure checks passed after the diagnosis update.
+
 ## Decisions
 
 - None.
@@ -211,6 +283,10 @@ not prove that schema generation or provisioning was skipped.
 - None.
 
 ## Actions
+
+- `2026-11-02` · FX-005: locked-input environment reconstruction in `3e9b132` is implemented
+  and locally verified; UAT outcome remains unverified. Ed can resume Build for run 20261103.033142.
+  Close only on clean affected-stage evidence after the implementation commit.
 
 - `2026-10-27` · FX-002 / FX-004: local fixes require clean affected-stage evidence in a new
   Ed-run UAT; the exact cause of the historical physical fingerprint change remains unknown.
