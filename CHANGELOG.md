@@ -14,7 +14,10 @@ command surface and Typed Specification contract are unstable and may change bet
   Blueprint integration, retaining original specifications and a sole executable Manifest,
   preserving supplied acceptance while adding task-level completeness checks, and defining
   database adaptation and ongoing Refit reconciliation. Includes review questions, implementation
-  increments and required proof; native compatibility remains unimplemented and unverified.
+  increments and required proof. The revised plan defines adapter ownership, task acceptance
+  bindings, immutable source revisions and complete delivery slices, plus the value proposition
+  and evidence required to market Drydock as a better builder for Spec Kit users. Native
+  compatibility remains unimplemented and unverified.
 
 - 2026-11-02: `drydock build` snapshots the Target store after each step lands, before its
   acceptance, to `targets/<Target>/snapshots/<step>.db` (newest five kept), and restores the newest

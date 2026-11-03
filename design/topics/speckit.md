@@ -2,20 +2,21 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V1 |
+| Version | 2026-11-03 V2 |
 | Description | Reviewable design for building and evolving Spec Kit specifications directly through Drydock. |
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
-| Status | Discussion closed; proposed implementation sequence awaits review; native support is not implemented or proved. |
+| Status | Revised implementation plan and builder positioning; native support is not implemented or proved. |
 | Pending spec | 5 approved decision sections; master specification unchanged |
 | Pending impl | 5 unimplemented decision sections |
 
 ## Intent
 
-Proposed intent for review: build and evolve software directly from Spec Kit specifications,
-preserving their authored contracts and adding Drydock's task-level acceptance, completeness
-assessment, dependency management, execution, recovery and evidence. The Manifest is the sole
-executable task list. A later implementation plan derives from the decisions and unresolved
-questions below; this document does not claim implementation or compatibility certification.
+Build and evolve software directly from Spec Kit specifications while preserving their authored
+contracts. Position Drydock as the builder Spec Kit users choose for measured completion,
+dependency-aware execution, recoverable delivery and controlled evolution. Users retain their
+specification workflow and gain Drydock's execution and evidence workflow. The Manifest remains
+the sole executable task list. Success requires demonstrated product outcomes and low adoption
+friction within a declared compatibility scope.
 
 ## Guardrails
 
@@ -57,40 +58,100 @@ Evidence inspected during this discussion:
 - `design/commands/build.md` and `design/commands/refit.md`: govern existing execution,
   acceptance authority, revisions, evidence and passing publication. Reuse their owners.
 
-### Review findings — 2026-11-03
+### Value and market intent
 
-Static review supports the direction but does not establish implementation readiness. Approved
-decisions remain unchanged. Findings below are recommendations, not newly approved contracts.
+The intended audience is Spec Kit users who have invested in specifications and technical plans
+and want a dependable path from those artifacts to working, maintainable software. The product
+positioning is **a better builder for your Spec Kit specifications**. This is a development and
+marketing objective; superiority is not established by the current implementation.
 
-- **P1 — Feature/task ownership must be resolved first.** Decision 1 permits multiple Manifest
-  tasks per original specification. `plan_graph.py:220–250` requires exactly one specification
-  per story and one owning story per specification. Define feature identity separately from
-  execution ownership, including foundation and cross-feature integration tasks. Prove two
-  tasks for one original feature and an integration task spanning two features without duplicate
-  authored specifications or weakened dependency checks.
-- **P1 — Acceptance bindings are an execution interface, not just a storage choice.**
-  `acceptance.py:2580–2622` loads criteria from each story's `implements` files and deduplicates by
-  source/check ID. Define task-to-criterion selection and feature-wide obligations before planning
-  emits executable work. Prove two tasks sharing a feature receive only their assigned checks,
-  all source obligations remain covered, and score/regression sweeps use the same bindings.
-- **P1 — Increments 2–5 are dependent layers, not independently buildable slices.** Increment 2
-  promises buildable work before acceptance binding and Build integration exist. Deliver one
-  narrow admitted feature through Plan, acceptance, Build and status first; extend to database
-  support and Refit afterward. Choose the admitted input/stack scope before implementation.
-- **P2 — Define obligation coverage and conflict handling.** The plan preserves scenarios but
-  lacks an explicit disposition for requirements or outcomes that cannot be automated. Task-level
-  runnable checks alone do not prove all supplied obligations are represented. Recommend a
-  source-obligation coverage map with automated, explicit review, unresolved and unsupported
-  dispositions; unresolved required obligations must prevent a completeness claim. Define how
-  contradictory spec, plan, tasks and governing constraints stop admission for resolution.
-- **P2 — Reconciliation needs a baseline state transition contract.** Distinguish captured,
-  proposed and accepted source revisions and define when each advances. Prove failed planning,
-  failed candidate execution, interrupted publication and repeated intake retain the last accepted
-  revision and evidence. A content hash alone does not decide semantic identity after renumbering.
+Candidate message after proof: **Keep your Spec Kit specifications. Build, verify and evolve the
+application with Drydock.** Demonstrate the existing project entering Drydock without rewriting
+its feature specifications, reaching measured completion, recovering from interruption, and
+implementing a later specification change with regression evidence.
 
-This review inspected local contracts and implementation only; it did not refresh upstream facts,
-execute tests or establish compatibility. Existing Questions already capture the user decisions
-needed to settle source ownership, selection, support scope and reconciliation triggers.
+| User value | Planned capability | Evidence needed to market it |
+|---|---|---|
+| Preserve the investment in specifications | Original documents remain authoritative; no duplicate authored features | Trace original requirements through a delivered application |
+| Know what is complete | Supplied scenarios plus additional acceptance, explicit uncovered obligations | Independent outcome checks and inspectable coverage/results |
+| Reduce execution supervision | Dependency ordering, bounded repair and resumable execution | Record interventions and successful recovery on representative builds |
+| Change the application with confidence | Revision-aware Refit, affected-work scheduling and regression checks | Deliver a source change while preserving unrelated passing behavior |
+| Understand failures | Source/task/criterion provenance and retained execution evidence | Diagnose a deliberately failing requirement from the recorded evidence |
+
+The adoption demonstration should use a recognizable Spec Kit project, ordinary Drydock commands,
+and a short path from import to observable application behavior. Publish the supported input
+maturity, stacks, upstream baseline and limitations beside the demonstration. Do not require users
+to learn internal Core or acceptance schemas to start a supported build.
+
+Compare delivery outcomes, not feature counts. For any comparative claim, use the same source
+revision, explicit workflow/provider/model versions, equivalent resource budgets and an independent
+acceptance oracle. Report completion, regressions, operator interventions, elapsed time and actual
+usage/cost where available, including failures and run counts. A single successful demonstration
+supports a capability claim, not a general reliability or cost advantage. No live comparison or
+metered execution is authorized by this plan.
+
+### Recommended adapter contracts
+
+These defaults incorporate the 2026-11-03 review at Ed's request. They guide implementation;
+they do not claim current behavior or authorize master specification edits.
+
+1. **Admission and ownership.** Identify Spec Kit through explicit format metadata and validated
+   layout; retain upstream extensions. Select feature directories explicitly and include their
+   required governing/supporting artifacts. Never infer active scope from directory numbering.
+   Reject mixed native/Spec Kit ownership in the first release with an actionable diagnostic.
+   External originals remain user-owned. Import preserves paths and bytes in immutable,
+   content-addressed Target snapshots, including `.specify/`; Build reads a pinned snapshot.
+   Templates, scripts, hooks and agent instructions are not executable product requirements.
+2. **Identity and graph.** Assign stable internal feature, source-task and execution-task IDs.
+   Upstream paths/labels are provenance, not global identity. One feature can own many execution
+   tasks. Each task has one execution owner and explicit references to relevant feature obligations;
+   foundation and integration work receive their own execution identities with cross-feature
+   references. Replace graph file-cardinality assumptions with task-ownership checks, retaining
+   cycle, provider/consumer and phase validation. Do not manufacture duplicate authored features
+   to satisfy the existing graph (`plan_graph.py:220–250`).
+3. **Derived representation.** Store a versioned machine-owned adapter index containing snapshot
+   digest, feature/artifact identities, source locations/digests, obligation IDs, upstream task
+   mappings, execution bindings and provenance. Use structured JSON for the index and acceptance
+   metadata with existing executable proof formats. These are derived contracts, not another
+   authored specification or executable task list. The Manifest alone stores execution state.
+   Exact paths/schema are implementation deliverables validated before first persistence.
+4. **Acceptance and coverage.** Use one shared resolver for task-to-criterion bindings in Plan,
+   Build, score, status and regression sweeps; replace direct `implements`-file discovery for
+   adapted inputs (`acceptance.py:2580–2622`). Criterion IDs survive task regrouping; revisions
+   change with proof or intent. Record source obligations separately from their executable
+   realizations and additional checks. Every task has runnable acceptance; every source obligation
+   has an automated, explicit-review, unresolved or unsupported disposition. Required unresolved
+   or unsupported obligations block build readiness. Required review obligations block a complete
+   delivery claim until recorded evidence satisfies them; automatic checks never imply review.
+   Generated checks may refine measurement but may not invent product requirements.
+5. **Conflicts and supplemental facts.** Contradictory source requirements, plans, tasks or
+   governing constraints stop affected work with citations. No silent artifact precedence resolves
+   a semantic conflict. Durable missing product decisions return to authored sources; implementation
+   sequencing belongs in Manifest instructions; proof details belong in acceptance artifacts.
+   A refreshed source snapshot is required after user resolution.
+6. **Revision lifecycle.** Capture immutable inputs, validate a proposed plan, execute its candidate,
+   then advance accepted source bindings only with existing passing publication. Track accepted
+   revisions per published Core/work binding; a Target-wide accepted snapshot advances only when
+   all required affected work has published. Failed planning/build leaves prior accepted bindings
+   and evidence intact. Publication journals couple source, criterion and product revisions and
+   recover interrupted promotion idempotently. Explicit Refit intake compares against accepted
+   bindings; Build detects changed inputs and refuses silent refresh. Unchanged retries reuse
+   existing proposals/tickets. Match renumbered tasks only through unambiguous recorded identity
+   evidence; ambiguous matching stops intake. Deletion does not authorize product removal.
+7. **Initial scope.** Start with explicitly selected planned features (`spec.md` plus `plan.md`),
+   optional `tasks.md`, one pinned upstream template commit, Python CLI applications and no
+   database or existing application code. The next slice adds Python/SQLite using existing owners.
+   Spec-only input, mixed formats, other stacks and existing applications receive explicit
+   unsupported outcomes until separately proved. Never write upstream task checkboxes; imported
+   completion claims do not satisfy acceptance. Choose the actual upstream commit during fixture
+   preparation and publish its hash with the compatibility matrix.
+
+### Review disposition
+
+The revised contracts address ownership, acceptance selection, obligation coverage and baseline
+transitions at design level. The delivery sequence below replaces the former dependent layers
+with complete capability increments. Runtime proof remains outstanding; local inspection alone
+establishes neither compatibility nor model convergence.
 
 ### Upstream facts and compatibility boundary
 
@@ -136,9 +197,8 @@ Build receives relevant original documents directly. An adapter supplies the str
 relationships and bindings that Drydock currently obtains from its typed documents. Direct
 injection does not remove the need for admission checks and structured execution contracts.
 
-Supported file formats, source location and metadata storage remain design choices. Ed raised
-changing native Blueprint extensions if necessary; the assistant recommended layout/format
-identification instead. That recommendation has not been ratified.
+The revised recommended adapter contracts select layout/format identification, preserved-layout
+snapshots and machine-owned metadata; upstream file extensions remain unchanged.
 
 ### 2. Manifest owns task execution and dependencies
 `2026-11-03` · `spec:approved` · `impl:unimplemented`
@@ -152,8 +212,8 @@ the Manifest. Drydock structures execution through its own dependency graph and 
 Mappings must explain how upstream work was represented when split or grouped. A source task
 does not require one model call, and a feature does not require one task.
 
-Missing build information must be tracked against the affected Manifest work. The boundary between
-executable supplemental instructions and durable supplemental requirements remains to be decided.
+Missing build information must be tracked against the affected Manifest work. The recommended adapter contracts distinguish
+execution instructions from durable source requirements.
 Neither missing information nor an imported completion claim establishes measured completion.
 
 ### 3. Preserve supplied acceptance and add Drydock completeness
@@ -172,8 +232,8 @@ because they occupy different records. Generated criteria provide measurement an
 existing independent-verification authority remains governed by Build.
 
 Insufficient intent must be surfaced for resolution, not replaced by invented product behavior.
-Acceptance storage, stable identity, revisioning and readiness enforcement require implementation
-design. Companion acceptance artifacts are a proposal, not a selected file format.
+The recommended adapter contracts define storage, identity, binding and readiness boundaries;
+concrete versioned schemas and resolver interfaces remain implementation deliverables.
 
 ### 4. Database integration is a first-class adapter responsibility
 `2026-11-03` · `spec:approved` · `impl:unimplemented`
@@ -186,8 +246,8 @@ The adapter must identify declared language and storage choices, entities, field
 constraints and represented operations; preserve authored constraints; and expose absent decisions
 needed for execution. Reuse existing stack and database owners wherever their contracts apply.
 
-The concrete normalized representation, supported engines/languages and handling of existing
-schemas remain unresolved. Database lifecycle, managed-store ownership and publication retain
+The initial database slice targets Python/SQLite and excludes existing application schemas.
+The normalized representation must satisfy existing database-owner interfaces. Database lifecycle, managed-store ownership and publication retain
 their existing contracts unless Ed explicitly approves a change.
 
 ### 5. Refit reconciles changes across the Spec Kit tree
@@ -204,97 +264,64 @@ need interpretation against current intent and delivered behavior; disappearance
 authorization to delete product behavior.
 
 Reuse existing Core/revision, criterion history, dependency impact, candidate and publication
-owners. Exact source-to-Core mapping and effects on integrated tickets need design and proof.
-Repeated unchanged intake must not duplicate work or erase evidence. Refresh/scan timing and
-concurrent edit handling remain open.
+owners. The recommended revision lifecycle requires per-binding accepted revisions; source-to-Core
+mapping and integrated-ticket behavior require implementation proof.
+Repeated unchanged intake must not duplicate work or erase evidence. Explicit intake and pinned-input checks govern
+refresh and concurrent edits as specified in the recommended contracts.
 
 ## Questions
 
-- `2026-11-03` · Format identity: Ed raised extension separation; the assistant proposed layout
-  plus explicit format metadata. Decide how native and Spec Kit Blueprints are identified,
-  including mixed trees. Closes with one admitted-format contract and corresponding cases.
-- `2026-11-03` · Source location: use original external files, a preserved-layout Target snapshot,
-  or an in-Target authoring tree? Decide edit/refresh ownership and how a build pins stable input
-  bytes. Closes with a source revision and concurrency contract.
-- `2026-11-03` · Supplemental information: which missing facts belong in Manifest instructions,
-  acceptance companions or authored source changes? Closes with ownership rules that prevent
-  a second competing requirements document.
-- `2026-11-03` · Feature scope: import selected features, all active features or an explicit
-  project manifest? Decide how prior feature history and superseded requirements are recognized.
-  Closes with deterministic selection and ambiguous-history behavior.
-- `2026-11-03` · Task synchronization: does Drydock ever update upstream task checkboxes, and
-  how are regenerated/renumbered upstream tasks matched? Current agreement establishes only
-  Manifest execution authority. Closes with a stable mapping and write-ownership contract.
-- `2026-11-03` · Acceptance storage: select the companion representation and how it attaches to
-  existing criterion identity, execution and evidence. Closes with a schema and lifecycle contract.
-- `2026-11-03` · Support scope: select initial Spec Kit baseline, input maturity (spec only,
-  planned, tasked), stack/database combinations and treatment of existing application code.
-  Closes with a published compatibility matrix; no language or engine is presumed supported.
-- `2026-11-03` · Reconciliation trigger: explicit Refit scan, automatic change detection or both?
-  Closes with a defined intake boundary and behavior for edits during Build.
+- None. Recommended defaults above allow implementation planning without additional product
+  decisions. Unsupported scope is explicit; expansion requires its own design and proof.
 
 ## Actions
 
-- `2026-11-03` · Resolve the review findings in Details before implementation: feature/task
-  ownership, acceptance selection, a complete first vertical slice, obligation coverage and
-  reconciliation baseline transitions. Evidence: `plan_graph.py:220–250`,
-  `acceptance.py:2580–2622` and proposed increments 2–5. Closure: explicit adapter contracts and
-  discriminating cases; recommendations require no change to the five approved decisions.
-
-- `2026-11-03` · Review this document and resolve Questions before finalizing implementation
-  interfaces. Evidence: this session's five approved decision sections. Closure: reviewed
-  contracts with remaining uncertainties explicitly scoped.
-- `2026-11-03` · Implement and prove native Spec Kit support through the proposed increments
-  below. Existing import/prompt tests establish mechanics only. Closure: matching offline checks,
-  documented compatibility and Ed-owned live acceptance evidence for advertised claims.
-- `2026-11-03` · Review affected master specification blocks separately after contracts settle.
-  Closure: Ed's individual block approvals and authorized edits, or an explicit decision to defer.
+- `2026-11-03` · Implement the recommended adapter contracts and delivery slices below.
+  Evidence: the current graph ownership and acceptance-loading constraints cited in Details.
+  Closure: versioned schemas, matching offline tests, operator documentation and measured
+  acceptance for each advertised capability.
+- `2026-11-03` · Pin an upstream template commit and prepare representative private fixtures.
+  Closure: compatibility matrix and reproducible source hashes outside published `uat/`.
+- `2026-11-03` · Review affected master specification blocks before implementation documentation
+  changes. Closure: individual block approvals and authorized edits, or explicit deferral.
+- `2026-11-03` · Prove the builder value proposition after implementation. Closure: an Ed-owned
+  live demonstration and evidence for any comparative claim under the Value and market intent
+  protocol. Native support and superiority remain unproved.
 
 ## Working Notes
 
-### Proposed implementation sequence for review
+### Implementation sequence
 
-This sequence is the requested planning proposal. It is not a record of implemented behavior or
-approval of every implementation detail. Each increment should deliver a coherent vertical slice.
+Each slice includes command memories, README, changelog and applicable offline verification.
+No slice advertises support outside its demonstrated scope. Existing command syntax is reused;
+any new selection or revision flags require CLI contracts and help/exit-code tests.
 
-1. **Define input admission and stable source identity.** Resolve the input matrix, format
-   identification, feature selection, path preservation and revision boundary. Audit current
-   `.specify/` flattening, feature-path metadata, nested contract files and refresh behavior.
-   Recognize artifact roles before treating content as product requirements; templates, agent
-   commands and hooks are not automatically product specifications or executable instructions.
-   Deliverable: one adapter contract with explicit malformed/ambiguous/unsupported outcomes.
-2. **Plan directly into our graph and Manifest.** Replace translation-to-duplicate-features with
-   native source bindings. Feed declared and derived work into existing graph validation and
-   deterministic grouping. Keep explicit source task/requirement references and surface conflicts.
-   Cover initial planning, resume, replan and overwrite; remove the special legacy Manifest
-   carrier only when the new path proves its replacement behavior.
-   Deliverable: an admitted original-file feature becomes buildable Manifest work without a
-   separately maintained `FEATURE-*.md` copy.
-3. **Generate and bind additive acceptance.** Realize upstream scenarios and generate missing
-   task/completeness checks, including foundation and integration work. Preserve provenance and
-   source expectations; refuse unmeasurable readiness. Reuse criterion identity/revision and
-   harness execution rather than introducing a second verdict system.
-   Deliverable: every admitted execution task has measurable completion obligations and no
-   supplied acceptance obligation silently disappears.
-4. **Connect stack and database contracts.** Translate represented model/interface facts into
-   the existing stack/persistence boundary without making a duplicate authored specification.
-   Surface missing schema/operation decisions and unsupported combinations before expensive
-   execution. Exercise provisioning, acceptance isolation and passing publication where applicable.
-   Deliverable: supported database cases build and measure through existing resource owners.
-5. **Execute original inputs through Build.** Assemble each task's original source context plus
-   Manifest instructions, acceptance bindings and relevant governed guidance. Audit typed-header,
-   filename, compact-file and `implements` assumptions across Build, status and scoring. Preserve
-   candidate isolation, bounded repair, independent verification and resumable publication.
-   Deliverable: offline fake-runner integration demonstrates the complete admitted-input path.
-6. **Reconcile ongoing changes through Refit.** Compare accepted revisions by artifact role;
-   project changed intent/work/constraints into the current Core and Manifest lifecycle. Preserve
-   unrelated completed work and evidence; stop unresolved conflicts. Handle additions, deletions,
-   task renumbering and same-input retries under the selected identity policy.
-   Deliverable: an initial build can be changed through Spec Kit files and rebuilt through Refit.
-7. **Publish evidence and the operator workflow.** Update command memories, README, changelog
-   and authorized specification blocks truthfully. Document supported baselines and limitations.
-   Prepare a representative acceptance proposal for Ed; live execution and UAT changes require
-   their existing explicit authorization. Advertise only the scope actually demonstrated.
+1. **First complete build.** Pin the upstream baseline and implement admission, immutable capture,
+   adapter identity/schema, graph integration, obligation coverage, acceptance bindings and original
+   context injection together for one planned Python CLI feature without a database. Exercise
+   two execution tasks sharing that feature. Deliver import → Plan → Build → score/status through
+   existing commands, including bounded failure and resume, without duplicate feature documents.
+   Exit gate: temporary-directory integration with fake agents and real acceptance execution;
+   original bytes trace to task/proof/results; native Drydock regression tests still pass.
+2. **Multiple features and supplied tasks.** Add optional upstream tasks, explicit prerequisites,
+   split/group mappings, local-ID collisions, foundation work and cross-feature integration.
+   Cover Plan continuation, replan and overwrite against pinned revisions. Remove the old Spec Kit
+   Manifest carrier when replacement behavior passes. Exit gate: multiple features with shared
+   prerequisites, separate task criteria, complete obligation coverage and graph failure cases.
+3. **Database delivery.** Normalize represented Python/SQLite models and operations into existing
+   stack/database contracts. Keep authored constraints and reject absent schema decisions before
+   execution. Exit gate: actual provisioning, constraints, acceptance isolation and passing
+   publication through existing resource owners. Broader engines/languages remain unsupported.
+4. **Source-driven evolution.** Implement explicit Refit intake, accepted-binding comparisons,
+   changed-work/dependency impact, criterion history and recoverable publication. Cover spec,
+   plan, task, contract and governing-constraint changes; preserve unrelated passing state.
+   Exit gate: a built fixture changes through its source tree and rebuilds; unchanged retries,
+   renumbering ambiguity, withdrawal, failure and interrupted publication preserve valid evidence.
+5. **Marketable demonstration.** Prepare the adoption walkthrough and compatibility matrix from
+   the completed slices. Propose representative live builds and a source-change/recovery demo
+   for Ed to execute. Publish only proved capability claims; stronger comparative positioning
+   requires the comparison protocol above. This plan authorizes neither UAT execution nor edits
+   to published evidence.
 
 ### Verification cases that discriminate correctness
 
