@@ -5,7 +5,7 @@
 | Version | 2026-11-02 V5 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
-| Modules | `build.py`, `build_run.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
+| Modules | `build.py`, `build_run.py`, `build_baseline.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
 | Prompts | `build.md` |
 | Tests | `tests/test_build*.py`, `tests/test_acceptance*.py`, `tests/test_lineage*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md), [foundations](../topics/foundations.md) |
@@ -32,6 +32,20 @@ spends a bounded repair budget on model signal and hands the verdict to independ
   opening the store no longer fails resume with `Application files differ from passing baseline`.
 
 ### Current contract
+
+`2026-11-03` · Foundation verification (FxRates FX-012/FX-013): Build observes each usable
+pre-step criterion even when authorized prerequisites await provisioning. Missing authorized
+Python packages are dependency deliverables at this boundary; baseline error attribution treats
+their missing imports as product-missing, while Blueprint declarations and post-build enforcement
+remain intact. Before a Target owns `.venv`, a temporary stdlib-only interpreter outside the
+application executes these baselines without inherited Drydock packages. It neither creates the
+Target environment nor installs dependencies. Current-tree and empty-tree observations use the
+same bootstrap interpreter; unavailable external executables skip only their dependent checks.
+Unusable runners never supply VALID verification. Empty-tree/vacuity and UNFIXABLE protection
+remain enforced. Publication failures list each absent/nonpassing execution, missing/invalid
+pinned verification and failed gate. Deterministic recovery names framework/tooling ownership,
+preserves evidence and skips inline model diagnosis. No CLI syntax or source/AC assertion changes.
+Proof: `tests/test_foundation_verification.py`; UAT outcome remains unverified.
 
 `2026-11-02` · Python environments are disposable, path-specific tool state. Build copies only
 application files into its private candidate, reproduces `.venv` with `uv sync --locked` from
@@ -650,6 +664,14 @@ an unchanged rebuild against the same immutable criterion.
 - None.
 
 ## Actions
+
+- `2026-11-03` · Existing step-only behavior leaves five prior-sweep tests incompatible:
+  `tests/test_build_recovery_scenario.py:88` and `tests/test_build_run.py:1645,1673,1727,1756`.
+  The full FX-012/FX-013 verification run reports 4,958 passed, 2 skipped and these five failures.
+  All five reproduce with the source modules captured before the foundation repair loaded through
+  an in-memory import hook (no checkout changes), with the same assertion failures. The captured
+  `build_run.py` already sets `regression_checks = ()`. Close in the owning step-only change by
+  reconciling its regression tests with the approved scope; no tests were weakened in this repair.
 
 - `2026-11-03` · Plan, step scope: (1) `begin` selects criteria from `selected` owners only;
   (2) drop the per-step regression sweep; (3) `finish()` checks the last step's criteria only;

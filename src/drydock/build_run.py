@@ -3125,29 +3125,24 @@ def _build_target(
                 + ", ".join(f"{r.kind}={r.name}" for _, r, _ in authorized_missing),
             )
         runtime_schema = None
-        pre_acceptance = (
-            tuple(
-                AcceptanceObservation(
-                    check_id=check.check_id,
-                    source=check.source,
-                    intent=check.intent,
-                    intent_lines=check.intent_lines,
-                    passed=False,
-                    return_code=None,
-                    stdout="",
-                    stderr="",
-                    error="baseline unavailable: authorized Target tooling is not provisioned",
-                )
-                for check in checks
-            )
-            if authorized_missing
-            else observe_programmatic_acceptance(
+        from drydock.build_baseline import observe_build_baselines
+
+        pre_acceptance, empty_by_id = (
+            observe_build_baselines(
                 checks,
+                missing=authorized_missing,
                 build_dir=resolved_build_dir,
                 target_dir=target_dir,
                 blueprint_dir=blueprint_dir,
-                strict_target=True,
+                staged=staged_assets,
+                needs_verification=(
+                    _refit.needs_verification if _refit is not None else lambda check: True
+                ),
+                observer=observe_programmatic_acceptance,
+                empty_observer=observe_empty_baseline,
             )
+            if not dry_run
+            else ((), {})
         )
         if _refit is not None:
             _refit.observe(pre_acceptance, lineage.run_id)
@@ -3175,23 +3170,6 @@ def _build_target(
         check_by_id = {check.check_id: check for check in checks}
         # The same criteria in an empty directory separate "passes with nothing" from "measures
         # what an earlier block delivered", which the current tree alone cannot.
-        empty_by_id = (
-            {
-                observation.check_id: observation
-                for observation in observe_empty_baseline(
-                    tuple(
-                        check
-                        for check in checks
-                        if _refit is None or _refit.needs_verification(check)
-                    ),
-                    target_dir=target_dir,
-                    blueprint_dir=blueprint_dir,
-                    staged=staged_assets,
-                )
-            }
-            if checks and not authorized_missing and not dry_run
-            else {}
-        )
         baseline_statuses = {
             observation.check_id: status
             for observation in pre_acceptance
@@ -4365,6 +4343,7 @@ def _build_target(
         if not refit_passing and status not in {"failed", "blocked"}:
             status, state = "failed", "closed/failed"
             error = "Refit governing set incomplete: every required criterion and governed gate must pass"
+            failure_detail = "\n".join(_refit.passing_defects(acceptance, gate_results))
         # What this block proved joins the set every later block is swept against. Only green
         # criteria owned by the stories just built: a red one was never proven, and a criterion
         # carried in from an earlier block is already in the set.
@@ -4488,12 +4467,23 @@ def _build_target(
             }
             if persistence_failure:
                 step_recovery = persistence_recovery(target, database_owner(plan), failure_detail)
+            refit_failure = (error or "").startswith("Refit governing set incomplete")
+            if refit_failure:
+                step_recovery = (
+                    "Resolve the named verification, execution or gate failures through Drydock. "
+                    "Missing verification requires an actual baseline observation by Build; "
+                    "preserve evidence and correct the framework/tooling before retrying. "
+                    "Do not edit evidence or substitute dependencies to manufacture a pass. "
+                    f"Then run: {rebuild_cmd}"
+                )
             write_error_record(
                 target_dir,
                 command="build",
                 phase=(
                     "managed state verification"
                     if persistence_failure
+                    else "governing verification"
+                    if refit_failure
                     else "build step"
                     if failure_state == "Failed"
                     else "LLM execution"

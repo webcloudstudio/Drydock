@@ -569,6 +569,13 @@ repeated init, and preservation; the fixture itself still creates no schema.
 
 ### Acceptance authoring checks
 
+Build records real pre-build observations before a fresh Python foundation provisions its
+dependencies. A temporary stdlib-only interpreter keeps Drydock's installed packages out of that
+baseline and leaves the Target's `.venv` for the build to create. An unavailable tool excludes
+only its dependent checks. Publication still requires valid verification and passing executions;
+failures identify missing verification, failed executions and governed gates. Recovery never
+requires editing evidence to claim a historical RED result.
+
 Story acceptance uses interfaces available in the same build block or earlier. `drydock plan verify`
 rejects statically resolved CLI invocations whose declared `provides: <executable> <subcommand>`
 provider builds later (`acceptance-order`). Local forwarding helpers and literal command loops are

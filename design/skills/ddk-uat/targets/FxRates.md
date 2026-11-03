@@ -361,7 +361,7 @@ inline diagnosis. Source revision unknown independently; preserved source author
 and this memory's evidence-root identity were checked against actual directory entries.
 All evidence paths below are relative to that run. No UAT was executed or evidence changed.
 
-**FX-012 — foundation provisioning skips required criterion verification; Drydock; open.**
+**FX-012 — foundation provisioning skips required criterion verification; Drydock; unverified.**
 - Source/AC audit: the source selects Python/FastAPI/SQLite and offline tests. ARCHITECTURE
   criteria project-manifest, project-imports and project-environment measure foundation-owned
   dependency inputs, imports and `.venv` creation. No source contradiction is established for
@@ -404,11 +404,11 @@ All evidence paths below are relative to that run. No UAT was executed or eviden
   observation adapter records valid missing-product proofs and three PASS executions; publication
   succeeds. A mixed block must still observe checks whose tools exist. Missing actual runner,
   vacuous proof, UNFIXABLE revision, or failed governed gate must still prevent publication.
-- Fix: none. Outcome: open. Compatible correction can resume this run's failed Build stage after
+- Fix: authorized implementation below. Outcome: unverified. Compatible correction can resume this run's failed Build stage after
   narrow regressions pass; no governed input changed. Candidate cleanup means work may repeat.
   A source/AC change instead requires fresh planning; frozen inputs do not refresh on resume.
 
-**FX-013 — incomplete governing-set error produces unsafe recovery advice; Drydock reporting; open.**
+**FX-013 — incomplete governing-set error produces unsafe recovery advice; Drydock reporting; unverified.**
 - `build_run.py:4361` emits only the generic governing-set failure. The text-only inline
   diagnosis receives block evidence but no exact verification rejection, then recommends
   manually recording pre-build RED after implementation, changing httpx2 conditionally, and
@@ -429,7 +429,7 @@ All evidence paths below are relative to that run. No UAT was executed or eviden
 - Regression/neighbor: three PASS executions with missing VALID records must name those three
   IDs and missing verification; mocked inline diagnosis must not prescribe manual RED edits.
   A genuine failing criterion/gate must identify its own failure rather than missing baseline.
-  Same affected-stage boundary as FX-012. Fix: none. Outcome: open.
+  Same affected-stage boundary as FX-012. Fix: authorized implementation below. Outcome: unverified.
 
 Additional observations: all 14 preserved LLM rows report success with rc=0 and no truncation.
 Plan warns once for missing executable=sh on VERIFICATION verify-grader-and-suite (FX-003),
@@ -442,6 +442,34 @@ repair is proved by them. The post-failure build-status exit 1 is the standing b
 an independent build failure. `index.html` is absent; no claim about rendered report links is made.
 Earlier FX-005 through FX-011 fixes are not reverified because this run stops at foundation.
 
+### FX-012 / FX-013 authorized implementation — 2026-11-03
+
+Ed authorized both proposed repairs with “implement”. `build_baseline.py` now executes actual
+pre-step and empty-tree observations despite pending authorized packages; fresh Targets use a
+stdlib-only temporary verification interpreter, outside the application. Missing build-owned
+package imports are product-missing during baseline attribution only; original declarations and
+post-build provisioning checks remain enforced. Missing external tools affect only their checks.
+`refit_build.passing_defects` identifies every missing/nonpassing execution, invalid/missing
+verification and failing gate without weakening publication. `build_run.py` persists the details
+with governing-verification phase and framework recovery; `diagnose.py` bypasses speculative
+inline calls for this deterministic category. Inline prompt V2 also forbids retrospective evidence
+edits and unsupported dependency substitutions; this wording is guidance, not output validation.
+
+Initial private regressions reproduced publication failure and absent failure detail before
+implementation. Verification: 171 focused acceptance/diagnosis/prompt/memory checks pass, followed by the
+additional deterministic-recovery regression (1 passed). The full suite reports 4,958 passed,
+2 skipped and 5 failures, all reproduced against the saved pre-repair source: existing step-only
+behavior contradicts prior-sweep expectations (`test_build_recovery_scenario.py:88` and
+`test_build_run.py:1645,1673,1727,1756`). These tests are unchanged; the owning Build memory
+records the discrepancy. Ruff lint, changed-file formatting and diff checks pass. Repository-wide
+formatting still flags unrelated `build_plan.py`, `test_database_emit.py` and
+`test_shipped_database.py`. Wheel and sdist builds pass; an extracted-wheel subprocess resolves
+prompt V2 and executes an isolated dependency baseline as VALID without creating Target `.venv`.
+The implementation commit is recorded in the follow-up entry below.
+Outcome for both findings: unverified until Ed supplies clean affected-stage UAT evidence.
+No UAT command was executed and no published evidence was changed. Compatible failed-Build
+resume remains the rerun boundary; original criterion assertions and governed inputs are unchanged.
+
 ## Decisions
 
 - None.
@@ -452,9 +480,9 @@ Earlier FX-005 through FX-011 fixes are not reverified because this run stops at
 
 ## Actions
 
-- `2026-11-03` · FX-012 / FX-013: proposed foundation verification and deterministic recovery
-  corrections for run 20261103.185750; implement the two recommendations above, pass their private
-  regressions and valid neighbors, then Ed verifies affected-stage Build. No repair implemented.
+- `2026-11-03` · FX-012 / FX-013: implemented and locally verified for run 20261103.185750;
+  UAT outcome remains unverified. Close only after Ed verifies clean affected-stage Build on
+  or after the repair commit. Existing unrelated sweep-test failures remain in Build memory.
 
 - `2026-11-03` · FX-010: store_snapshot fix implemented; closes on clean block-11 publication.
 

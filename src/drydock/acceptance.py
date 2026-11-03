@@ -34,7 +34,7 @@ from drydock.child_sandbox import child_limits, kill_process_group
 from drydock.config import get_sandbox_mem_limit_mb
 from drydock.paths import get_language_dir
 from drydock.proof_integrity import analyze_proof
-from drydock.target_environment import resolve_target_environment
+from drydock.target_environment import TargetEnvironment, resolve_target_environment
 
 SECTION_RE = re.compile(r"^## (?P<name>[^\n]+)\n", re.MULTILINE)
 PYTHON_FENCE_RE = re.compile(r"```python\s*\n(?P<code>.*?)\n```", re.DOTALL)
@@ -2684,6 +2684,7 @@ def _run_programmatic_acceptance(
     target_dir: Path,
     blueprint_dir: Path,
     strict_target: bool = False,
+    environment: TargetEnvironment | None = None,
     on_item: Callable[[ProgrammaticAcceptance, int, int, bool], None] | None = None,
 ) -> tuple[AcceptanceRunResult, ...]:
     """Execute Python acceptance snippets from the build directory.
@@ -2693,7 +2694,7 @@ def _run_programmatic_acceptance(
     pass or fail is not worth the line.
     """
     results: list[AcceptanceRunResult] = []
-    environment = resolve_target_environment(build_dir)
+    environment = environment or resolve_target_environment(build_dir)
     if environment.interpreter is None:
         # No interpreter means not one assertion ran. That is a fault in the kit, so every
         # check is UNVERIFIED rather than a fleet of product failures.
@@ -2905,6 +2906,7 @@ def observe_programmatic_acceptance(
     target_dir: Path,
     blueprint_dir: Path,
     strict_target: bool = False,
+    environment: TargetEnvironment | None = None,
     on_item: Callable[[ProgrammaticAcceptance, int, int, bool], None] | None = None,
 ) -> tuple[AcceptanceObservation, ...]:
     """Execute checks and annotate whether a passing proof is integrity-valid or vacuous."""
@@ -2916,6 +2918,7 @@ def observe_programmatic_acceptance(
         target_dir=target_dir,
         blueprint_dir=blueprint_dir,
         strict_target=strict_target,
+        **({"environment": environment} if environment is not None else {}),
         on_item=on_item,
     )
     observations: list[AcceptanceObservation] = []

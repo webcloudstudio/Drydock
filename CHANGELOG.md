@@ -592,6 +592,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-03: `drydock build` verifies fresh Python foundations even when authorized
+  dependencies are not provisioned yet. Usable pre-build criteria execute independently under
+  isolated baseline tooling, so passing post-build checks no longer reach publication without
+  verification records. Publication failures name missing verification, failed executions and
+  gates, retain strict proof requirements and use deterministic recovery instead of speculative
+  inline diagnosis or retrospective evidence edits.
+
 - 2026-11-03: `drydock build` gates run project tests against a disposable copy of the
   provisioned SQLite store, so tests that commit (`committed_session`) no longer change
   `data/app.db` and stop publication. A gate that writes the provisioned store directly fails

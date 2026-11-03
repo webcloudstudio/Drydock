@@ -858,33 +858,42 @@ class BuildPublication:
                 f"refit conflict review: {len(pairs)} pair(s), {len(self.provisional)} provisional retirement(s)"
             )
 
-    def passes(self, results, gates):
+    def passing_defects(self, results, gates):
+        """Explain every unmet publication precondition without changing its evidence."""
         by_id = {result.check_id: result for result in results}
         retired = {row["criterion_id"] for row in self.provisional}
         required = tuple(item for item in self.criteria if item.criterion_id not in retired)
-        passing = (
-            bool(required)
-            and all(
-                item.criterion_id in by_id
-                and by_id[item.criterion_id].outcome == "PASS"
-                and not by_id[item.criterion_id].skipped
-                for item in required
-            )
-            and all(gate.passed for gate in gates.values())
-        )
+        defects = [] if required else ["governing criterion set is empty"]
         history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
-        passing = passing and all(
-            history.verification.get(
+        for item in required:
+            identity = item.criterion_id
+            result = by_id.get(identity)
+            if result is None:
+                defects.append(f"{identity}: execution missing")
+            elif result.outcome != "PASS" or result.skipped:
+                defects.append(
+                    f"{identity}: execution {result.outcome}: {result.error or 'not passing'}"
+                )
+            status = history.verification.get(
                 (item.criterion_id, item.revision_sha256, self.environment), {}
             ).get("status")
-            == "VALID"
-            and not any(
+            if status != "VALID":
+                defects.append(
+                    f"{identity}: verification {status or 'missing'} for pinned revision/environment"
+                )
+            if any(
                 key[:2] == (item.criterion_id, item.revision_sha256)
                 and row["status"] == "UNFIXABLE"
                 for key, row in history.verification.items()
-            )
-            for item in required
-        )
+            ):
+                defects.append(f"{identity}: verification UNFIXABLE for pinned revision")
+        for identity, gate in gates.items():
+            if not gate.passed:
+                defects.append(f"{identity}: governed gate not passing")
+        return tuple(defects)
+
+    def passes(self, results, gates):
+        passing = not self.passing_defects(results, gates)
         if passing:
             self.last_gates = gates
             self.measured_files = files(self.candidate)

@@ -28,6 +28,7 @@ from drydock.acceptance import (
 )
 from drydock.proof_integrity import analyze_proof
 from drydock.source_roles import StagedAsset
+from drydock.target_environment import TargetEnvironment
 
 #: Where the build records each criterion's status, under the Target's ``evidence/``.
 ACCEPTANCE_STATUS_EVIDENCE = "acceptance-status.json"
@@ -375,6 +376,7 @@ def observe_empty_baseline(
     target_dir: Path,
     blueprint_dir: Path,
     staged: Iterable[StagedAsset] = (),
+    environment: TargetEnvironment | None = None,
 ) -> tuple[AcceptanceObservation, ...]:
     """Run ``checks`` in an empty directory holding only the staged inputs, never the product.
 
@@ -396,4 +398,5 @@ def observe_empty_baseline(
             target_dir=target_dir,
             blueprint_dir=blueprint_dir,
             strict_target=True,
+            **({"environment": environment} if environment is not None else {}),
         )

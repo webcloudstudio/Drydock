@@ -27,6 +27,14 @@ post-failure diagnosis in `diagnose.py`.
 
 ### Current contract
 
+`2026-11-03` · Refit governing-set failures are deterministic and bypass inline model
+execution. Build supplies exact missing/invalid verification, execution and gate identities and
+routes recovery to the owning framework/tooling. Inline prompt V2 prohibits manual evidence
+edits or retrospective RED claims and dependency substitutions unsupported by stack/lock evidence.
+Enforcement of the deterministic bypass is `diagnose.BLOCKED_PREFIXES` / `should_diagnose`;
+its parameterized negative test covers the new prefix. Prompt constraints for other model
+responses remain instructions, not a semantic output validator.
+
 | Concern | Contract |
 |---|---|
 | Authority | Approved intent and current command/topic contracts; preserved evidence establishes observed facts. |

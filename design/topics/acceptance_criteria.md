@@ -26,6 +26,16 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-11-03` · Build baseline observations use an explicit interpreter override when a fresh
+Target must provision authorized Python dependencies. A disposable stdlib-only environment
+supplies verification tooling outside the product tree; it cannot satisfy package imports from
+Drydock's own installed dependencies. Baseline-only error attribution treats missing authorized
+packages as dependency deliverables, without changing criterion source, code digest or post-build
+prerequisites. Each usable criterion executes independently; a genuinely unavailable runner or
+external executable yields no VALID proof. See [Build](../commands/build.md) and
+`tests/test_foundation_verification.py`. Missing verification still blocks publication, even
+when all current executions pass; no retrospective RED evidence is synthesized.
+
 `2026-11-02` · Versioned Build synchronizes candidate Python dependencies from the locked inputs
 before post-agent acceptance. Failed attempts recreate their environment from restored inputs;
 environment copying is removed. Application environment synchronization completes before passing
