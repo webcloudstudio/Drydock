@@ -205,7 +205,7 @@ def test_candidate_store_mutation_never_reaches_existing_application_data(tmp_pa
             connection.execute("DELETE FROM original")
         return runner()(prompt, working_directory, **kwargs)
 
-    with pytest.raises(SpecificationError, match="Managed store requires its resource owner"):
+    with pytest.raises(SpecificationError, match="changed the provisioned database"):
         build_target("Demo", target, build_dir=app, runner=mutate, repair_attempts=0)
     assert store.read_bytes() == baseline
     assert passing_states(target)[0]["last_passing_commit"] is None

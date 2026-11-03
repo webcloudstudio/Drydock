@@ -966,7 +966,11 @@ class BuildPublication:
                         if verified is not None and verified.applied:
                             continue
                     raise SpecificationError(
-                        f"Managed store requires its resource owner before publication: {name}"
+                        f"Build changed the provisioned database {name} during this step; "
+                        "publication refuses changes to it because only the DATABASE step owns it. "
+                        "Cause is usually a test or command that wrote to it directly: tests must "
+                        "use db_session() (rolled back) or a tmp_path store. Discard the candidate "
+                        "and rerun the step after correcting the writer."
                     )
         environment_sync = locked_python_environment(self.candidate)
         for name, pre in self.initial_resources.items():

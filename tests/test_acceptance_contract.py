@@ -392,3 +392,45 @@ def test_a_gate_still_times_out_under_the_bounded_runner(tmp_path):
 
     assert gate.outcome == OUTCOME_ERROR
     assert gate.timed_out
+
+
+def _provisioned_store(build_dir):
+    import sqlite3
+
+    (build_dir / "data").mkdir(parents=True)
+    store = build_dir / "data" / "app.db"
+    with sqlite3.connect(store) as connection:
+        connection.execute("CREATE TABLE rates(value TEXT)")
+    return store
+
+
+def test_gate_commits_reach_a_disposable_store_not_the_provisioned_one(tmp_path, monkeypatch):
+    from drydock.acceptance_contract import run_gate
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    store = _provisioned_store(tmp_path)
+    baseline = store.read_bytes()
+    script = (
+        "import os, sqlite3; c = sqlite3.connect(os.environ['DATABASE_URL']); "
+        "c.execute(\"INSERT INTO rates VALUES ('ZZO')\"); c.commit(); "
+        "assert c.execute('select count(*) from rates').fetchone()[0] == 1"
+    )
+    result = run_gate("unit", (sys.executable, "-c", script), build_dir=tmp_path)
+    assert result.outcome == "PASS", result.detail or result.stderr
+    assert store.read_bytes() == baseline
+
+
+def test_gate_writing_the_provisioned_store_directly_fails_with_its_cause(tmp_path, monkeypatch):
+    from drydock.acceptance_contract import run_gate
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    _provisioned_store(tmp_path)
+    script = (
+        "import sqlite3; c = sqlite3.connect('data/app.db'); "
+        "c.execute(\"INSERT INTO rates VALUES ('ZZO')\"); c.commit()"
+    )
+    result = run_gate("unit", (sys.executable, "-c", script), build_dir=tmp_path)
+    assert result.outcome == "FAIL"
+    assert "changed the provisioned store data/app.db" in result.detail

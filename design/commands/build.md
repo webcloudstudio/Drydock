@@ -53,6 +53,16 @@ failure records its partial environment image for retry. An abrupt kill inside u
 unrecorded changed image is refused as a possible concurrent edit; reconcile rather than overwrite.
 Old schema-1 in-flight journals are refused; existing passing states remain readable. The failed
 FxRates run 20261103.033142 has no publication journal and can resume Build after repair.
+`2026-11-03` · Gates (`acceptance_contract.run_gate`) run against a disposable copy of the
+application-owned SQLite store: the child receives `DATABASE_URL` set to a temporary copy (with
+`-wal`/`-shm`) and `DATABASE_PATH` removed, so project tests using `committed_session` never
+write the provisioned store. The original store is fingerprinted before and after; any change
+FAILs the gate with `gate changed the provisioned store <path>; tests must use db_session() or a
+tmp_path store`. Remote, external or unprovisioned stores are untouched. Publication's refusal of a
+changed provisioned store now names the cause and remedy (FxRates FX-007).
+Proof: `tests/test_acceptance_contract.py` disposable-store regressions and
+`test_candidate_store_mutation_never_reaches_existing_application_data`.
+
 Proof: `tests/test_refit_environments.py`, `tests/test_target_environment.py` and existing
 candidate/consumer/supersession crash regressions. This supersedes historical environment-copy
 and relocation details below. UAT verification remains pending; published evidence is unchanged.

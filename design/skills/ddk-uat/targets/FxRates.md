@@ -370,4 +370,9 @@ FX-006 checkpoint failure did not recur (fix 30964cd reached its stage).
   `data/app.db` digest unchanged; neighbor `test_candidate_store_mutation_never_reaches_existing_application_data`
   still raises.
 - Rerun boundary: compatible repair; affected-stage resume of block-11 after discarding the
-  candidate. Outcome: open.
+  candidate.
+- Fix: repairs 1–3 implemented 2026-11-03 (`acceptance_contract.disposable_store`, gate
+  fingerprint FAIL, publication message); commit recorded in git log. Outcome: unverified.
+- Residual: an agent running pytest itself inside the candidate (outside a gate) can still write
+  the store; publication then refuses with the clearer message. Writer of the FX-007 row (gate vs
+  agent shell) is undetermined.

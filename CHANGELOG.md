@@ -573,6 +573,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-03: `drydock build` gates run project tests against a disposable copy of the
+  provisioned SQLite store, so tests that commit (`committed_session`) no longer change
+  `data/app.db` and stop publication. A gate that writes the provisioned store directly fails
+  with the store path and remedy. Publication's refusal of a changed store now explains its cause
+  instead of `Managed store requires its resource owner before publication`.
 - 2026-11-03: `/ddk-uat` refuses invocation outside the exact
   `/mnt/c/Users/barlo/projects/drydock` root before loading prompts or inspecting evidence.
   A missing or unreadable `AGENTS.md` also stops the skill; valid invocation reads the root's
