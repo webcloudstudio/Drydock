@@ -573,6 +573,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-03: `/ddk-uat` refuses invocation outside the exact
+  `/mnt/c/Users/barlo/projects/drydock` root before loading prompts or inspecting evidence.
+  A missing or unreadable `AGENTS.md` also stops the skill; valid invocation reads the root's
+  tooling and repository instructions before diagnosis. The skill never changes directory to
+  bypass rejection.
+
 - 2026-11-02: `drydock build` reconstructs candidate and application Python environments from
   `pyproject.toml` and `uv.lock` using `uv sync --locked`, removing environment copying,
   path rewriting and per-block environment snapshots. This eliminates repeated-publication

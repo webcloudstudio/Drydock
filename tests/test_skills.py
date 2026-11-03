@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from drydock.skills import AGENT_SKILLS_DIRS, sync_skills
 
@@ -37,6 +40,47 @@ def test_repository_ddk_uat_skill_loads_versioned_diagnostic_prompt():
     assert "load_prompt('uat_diagnostic')" in skill
     assert "do not reconstruct the prompt from memory" in skill
     assert "Do not edit files or rerun the UAT" in skill
+
+
+def _uat_preflight():
+    skill = Path(".agents/skills/ddk-uat/SKILL.md").read_text(encoding="utf-8")
+    return skill.split("```bash\n", 1)[1].split("```", 1)[0]
+
+
+@pytest.mark.parametrize("workspace", ["root", "child", "other", "parent"])
+def test_uat_preflight_rejects_every_directory_except_exact_root(tmp_path, workspace):
+    root = Path("/mnt/c/Users/barlo/projects/drydock")
+    directories = {
+        "root": root,
+        "child": root / "design",
+        "other": tmp_path,
+        "parent": root.parent,
+    }
+    result = subprocess.run(
+        ["bash", "-c", _uat_preflight()],
+        cwd=directories[workspace],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (0 if workspace == "root" else 2)
+    assert result.stdout == ""
+    if workspace != "root":
+        assert "ERROR: /ddk-uat requires" in result.stderr
+
+
+def test_uat_preflight_requires_agents_file(tmp_path):
+    # Relocate only the expected root to exercise a missing contract without touching AGENTS.md.
+    preflight = _uat_preflight().replace("/mnt/c/Users/barlo/projects/drydock", str(tmp_path))
+    result = subprocess.run(
+        ["bash", "-c", preflight],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "requires a readable Drydock AGENTS.md" in result.stderr
 
 
 def test_metadata_version_upgrades_a_skill(tmp_path):

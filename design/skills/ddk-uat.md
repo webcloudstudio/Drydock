@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-28 V5 |
+| Version | 2026-11-03 V6 |
 | Description | Per-Target diagnosis-memory contract and index, with the historical central UAT ledger. |
 | Skill | `/ddk-uat` |
 | Prompts | `uat_diagnostic.md` |
@@ -29,6 +29,7 @@ so earlier causes and fixes remain discoverable.
 
 | Concern | Contract |
 |---|---|
+| Workspace | Invocation resolves exactly to `/mnt/c/Users/barlo/projects/drydock`; preflight exits 2 elsewhere or without readable `AGENTS.md`. No automatic `cd`; read root instructions before loading prompts or evidence. |
 | Review owner | Assistant reads current contracts, states assumptions/invariants/state owners and identifies a falsifying test. |
 | Ed's role | Decide only material product conflicts or unknown intent that the approved inputs cannot settle. |
 | Default scope | Investigate and update the Target diagnosis memory/index plus justified legacy Fix/Outcome changes; implementation requires explicit repair authorization. |
@@ -36,6 +37,13 @@ so earlier causes and fixes remain discoverable.
 | Recovery | Trace the earliest cause and resource owner; do not accommodate an incorrect upstream oracle in later code. |
 | Proof | Preserved evidence plus local regressions; only later clean affected-stage evidence marks a fix verified. |
 | Handoff | Ed runs → invokes the skill → reviews diagnosis/authorized repair → reruns. Four compact sections report verdict, material assumptions, causes and next action; full detail stays in the Target memory and evidence. |
+
+`2026-11-03` · Skill 1.8.0 checks the physical invocation directory before Target collection,
+prompt loading, evidence inspection or writes. Only the exact Drydock root is accepted; parent,
+child and unrelated directories fail with an explicit error and exit 2. Missing/unreadable
+`AGENTS.md` also fails; successful preflight requires reading its tooling and repository rules
+before diagnosis. The shared Claude/Codex definition remains one file. Subprocess regression
+checks exercise the actual preflight block without loading the diagnostic prompt or running UAT.
 
 `2026-10-28` · Prompt V12 and skill 1.7.0 require a plain-English causal explanation and
 recommendation, including the purpose and scope of unfamiliar mechanisms, and explicitly distinguish
