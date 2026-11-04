@@ -30,6 +30,8 @@ and measured something; everything else is reported, not charged.
 non-stdlib module, or `import_module`/`__import__` of one, as a failure path; stdlib-only or
 `except Exception`-swallowed imports stay vacuous. Tests: `tests/test_proof_integrity.py`
 (FxRates FX-019).
+A stored `ALWAYS_PASSES`/`vacuous` verdict survives a baseline only while the current analyzer
+still reaches it (`record_baseline_status`); otherwise it is replaced, also on resume.
 
 `2026-11-03` · Build baseline observations use an explicit interpreter override when a fresh
 Target must provision authorized Python dependencies. A disposable stdlib-only environment

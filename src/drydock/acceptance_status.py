@@ -251,7 +251,8 @@ def record_baseline_status(
 ) -> dict[str, CriterionStatus]:
     """Merge baseline classifications into the store and return the merged map.
 
-    A terminal status survives while its criterion's code is unchanged. A resumed block's tree
+    A terminal status survives while its criterion's code is unchanged, except a vacuity verdict
+    the current proof analysis no longer reaches. A resumed block's tree
     holds its own partial work, so its baseline never records PREBUILD_PASSES, and otherwise only
     fills gaps, replaces an edited criterion, or re-checks an ERROR whose environment may since
     have been repaired.
@@ -264,7 +265,14 @@ def record_baseline_status(
         # that the criterion was green before the block. Green in the empty directory still is.
         if resume and status.error_code in {ERROR_CURRENT_TREE, ERROR_EXISTING_BEHAVIOR}:
             continue
-        if existing is not None and existing.code_sha256 == status.code_sha256:
+        # A vacuity verdict depends on the analyzer as well as the code: when the current
+        # analyzer no longer finds the unchanged proof vacuous, the stored verdict is stale.
+        reanalyzed = (
+            existing is not None
+            and existing.error_code == ERROR_VACUOUS
+            and status.error_code != ERROR_VACUOUS
+        )
+        if existing is not None and existing.code_sha256 == status.code_sha256 and not reanalyzed:
             if existing.status in TERMINAL_STATUSES:
                 continue
             if resume and existing.status != STATUS_ERROR:

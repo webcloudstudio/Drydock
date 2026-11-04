@@ -180,6 +180,26 @@ def test_a_terminal_status_survives_a_baseline_while_the_code_is_unchanged(tmp_p
     assert read_acceptance_status(tmp_path)["ac"].status == STATUS_VALID
 
 
+def test_a_resumed_baseline_drops_a_vacuity_verdict_the_analyzer_no_longer_reaches(tmp_path):
+    # FxRates FX-019: run 20261104.055557 stored ALWAYS_PASSES for an import-only proof; the
+    # analyzer fix must take effect on resume without editing the criterion.
+    check = _check(code="import app_server\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    merged = record_baseline_status(
+        tmp_path, {"ac": classify_baseline(_observation(), check)}, resume=True
+    )
+    assert merged["ac"].status == STATUS_VALID
+
+
+def test_a_vacuity_verdict_the_analyzer_still_reaches_survives(tmp_path):
+    check = _check(code="import os\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    merged = record_baseline_status(
+        tmp_path, {"ac": classify_baseline(_observation(), check)}, resume=True
+    )
+    assert merged["ac"].status == STATUS_ALWAYS_PASSES
+
+
 def test_a_resumed_baseline_keeps_the_first_build_status(tmp_path):
     check = _check()
     record_baseline_status(tmp_path, {"ac": classify_baseline(_observation(), check)})

@@ -660,6 +660,12 @@ Framework a64535b; claude haiku. Plan and plan verify rc 0. Not clean.
 - Fix (authorized 2026-11-04): implemented as proposed in `proof_integrity.py`; regressions
   `test_import_only_product_proof_can_fail`, `test_stdlib_or_swallowed_import_stays_vacuous`;
   586 acceptance-area tests pass. Commit in git log. Outcome: unverified.
+- Resume of 20261104.055557 on 3fc92fc recurred: `acceptance-status.json` kept the 06:05:53
+  vacuous verdict because `record_baseline_status` preserves a terminal status while code_sha256
+  is unchanged. Fix (2026-11-04): a vacuity verdict the current analyzer no longer reaches is
+  replaced; regressions in `tests/test_acceptance_status.py`. Outcome: unverified.
+  Unrelated pre-existing red: `test_build_recovery_scenario.py::test_partial_regression_recovery_exhaustion_and_resume`
+  fails at HEAD without this change.
 
 Prior runs: 20261104.035430 stopped at plan-repair (`arch-project-files` imported `persistence`
 before its block — FX-015 class, plan verify caught it). 043122 = FX-018. 015104 = FX-016/017.
