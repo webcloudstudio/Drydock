@@ -164,13 +164,12 @@ metered execution is authorized by this plan.
 Recorded 2026-11-03. Each is a risk to design around, not a reason to stop.
 
 1. **Criteria shaped by the code.** If the criterion author sees existing code, `PRESATISFIED`
-   can close a story that does not meet its specification. Mitigation proposed in Questions:
-   criteria come from sources only.
+   can close a story that does not meet its specification. Mitigation (Ed, 2026-11-03):
+   criteria come from the specifications only.
 2. **Interface guessing on existing code.** Spec Kit specifications rarely fix names, CLI flags,
    routes or schemas. Criteria written from prose guess the interface, so a working feature can
-   fail at pretest. Build then rewrites working code to match the guess. This is the largest
-   risk for existing applications. Mitigation: read the interface (not the behavior) from the
-   existing code, or require `contracts/` for already-built features. This needs a design pass.
+   fail at pretest. Build then rewrites working code to match the guess. Mitigation: the
+   interface ledger (below). Criteria take behavior from the spec and names from the ledger.
 3. **No partial credit.** One red criterion sends the whole story to the builder, which may
    disturb the parts that already work. Regression sweeps catch damage but do not prevent it.
 4. **`spec.md`-only planning relies on model judgment.** Stack, structure and task split are
@@ -185,6 +184,24 @@ Recorded 2026-11-03. Each is a risk to design around, not a reason to stop.
    directory. Drydock's digests and evidence assume it is the only writer of product code.
 9. **Benefits are mostly planned.** Only the native-Blueprint items are proved. The marketing
    post can make few factual claims about Spec Kit until slices 0–1 ship.
+
+### Criteria source and interface ledger
+
+Ed's direction (2026-11-03): criteria are written from the specifications, never from the
+existing code. Drydock writes its criteria in addition to the supplied Spec Kit scenarios.
+
+Names come from an interface ledger, not from the criterion author's guess. The ledger reuses
+the existing ownership catalog (`refit_routing.ownership_catalog`, `src/drydock/refit_routing.py:33`),
+which records per Blueprint `provides`, `consumes`, `routes` and `description`. Native Blueprints
+fill it from header tables. Spec Kit features fill the same fields in the adapter index, from:
+
+1. `contracts/` and `plan.md` when present.
+2. The existing application (`--code`): routes, CLI commands and schemas read from the code.
+   Only names are read. Behavior still comes from the spec.
+3. Otherwise a Question.
+
+Every criterion that names an interface cites a ledger entry. Refit routing reads the same ledger,
+so a route resolves to its owning feature for Spec Kit and native Targets alike.
 
 ### Benefits list (input to the marketing post)
 
@@ -412,11 +429,7 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ## Questions
 
-- `2026-11-03` · Should `PRESATISFIED` (Decision 7) require the story's criteria to have been
-  written from the specification *before* the existing code was shown to the model? If the AC
-  author reads the code, a criterion can be shaped to what the code already does, and the story
-  closes without meeting the spec. Recommendation: yes. `drydock speckit` writes criteria from
-  sources only, and the existing code is used only for stack detection. Closes on Ed's call.
+- None.
 
 ## Actions
 
