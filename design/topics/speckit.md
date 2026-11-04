@@ -437,6 +437,10 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
   Evidence: the current graph ownership and acceptance-loading constraints cited in Details.
   Closure: versioned schemas, matching offline tests, operator documentation and measured
   acceptance for each advertised capability.
+- `2026-11-03` · Extend `ownership_catalog` (`src/drydock/refit_routing.py:33`) to read Spec Kit
+  feature entries from the adapter index. Today it reads only committed native Cores from the
+  lineage Registry. Closure: one catalog serves both Target kinds, with a test that routes a
+  Spec Kit route to its feature.
 - `2026-11-03` · Pin an upstream template commit and prepare representative private fixtures.
   Closure: compatibility matrix and reproducible source hashes outside published `uat/`.
 - `2026-11-03` · Review affected master specification blocks before implementation documentation
