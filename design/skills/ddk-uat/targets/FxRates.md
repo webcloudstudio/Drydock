@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V9 |
+| Version | 2026-11-04 V10 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -676,6 +676,38 @@ Prior runs: 20261104.035430 stopped at plan-repair (`arch-project-files` importe
 before its block — FX-015 class, plan verify caught it). 043122 = FX-018. 015104 = FX-016/017.
 Each fresh plan surfaces a different criterion-authoring defect; none share a cause.
 
+### Run 20261104.055557 resume — FX-019 fixed; store-init built before persistence, 2026-11-04
+
+Resume on 393134c, finished 16:55:59Z. Receipt failed / ERROR / acceptance NOT_RUN;
+10-initial-build-1 rc 1 at block-2 `store-init` (closed/failed, 3 of 7 calls, stall). Not clean.
+Block-1 `foundation` closed with e35935be, 3bf2e480, b521aec3 PASS
+(`10-initial-build-1.stdout.log:16-22`); `acceptance-status.json` e35935be VALID product-missing.
+**FX-019 outcome: fixed.**
+
+**FX-020 — Plan schedules a persistence consumer before the DATABASE story; Drydock; open.**
+- Observed: MANIFEST story 2 `store-init` (block 2) `consumes: persistence.initialize_database`,
+  `stack: persistence.md`, `depends: foundation` only. DATABASE.md story `database-schema` is
+  block 3. ACs 98b16454 / 8f38302e run `./fxrates init` and fail rc 1; agent blocker: "The
+  DATABASE step has not produced `persistence/`." 4/6, baseline 4/6, no call can fix it.
+- Mechanism (proved): `persistence/` is generated at the DATABASE.md story's step.
+  `plan_graph` interface-dependency check (`plan_graph.py:301`) only fires when some story
+  `provides` the interface; nobody provides `persistence.*`, so it passes silently.
+  `plan_verify._persistence_order_defects` (`plan_verify.py:380`) only inspects criteria that
+  import `persistence`; these criteria launch a subprocess, so it misses them too.
+- Same class as run 035430 (`arch-project-files` imported persistence early), which plan verify
+  caught only because the criterion imported it directly.
+- Repair (proposed): in `_persistence_order_defects`, also emit `persistence-order` for a story
+  built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
+  includes `persistence.md`, with message "add `depends: <database story>`". Plan's in-session
+  repair then re-blocks it. Regression: manifest fixture with this exact store-init/database-schema
+  pair yields one defect naming `database-schema`; neighbor: same story with
+  `depends: database-schema` (block 4) yields none.
+- Rerun boundary: fresh run (plan must change; a resume keeps this Manifest).
+- Recovered note (not a finding): agent reported "the restore between passes reverts my files,
+  so I reapplied them"; expected candidate reset between calls, unproved defect.
+
+FX-016 / FX-017 / FX-018: their blocks not reached; remain unverified.
+
 ## Decisions
 
 - None.
@@ -686,8 +718,10 @@ Each fresh plan surfaces a different criterion-authoring defect; none share a ca
 
 ## Actions
 
-- `2026-11-04` · FX-019: import-only proofs misjudged vacuous (run 20261104.055557); repair implemented,
-  unverified. Close on block-1 foundation passing with e35935be VALID.
+- `2026-11-04` · FX-020: persistence consumer scheduled before DATABASE story (run 20261104.055557
+  resume, block-2); repair proposed. Close on a fresh plan where store-init depends on the DATABASE story.
+
+- `2026-11-04` · FX-019: *Closed 2026-11-04* — block-1 passed on resume at 393134c.
 
 - `2026-11-04` · FX-018: normalizer guard implemented; unverified. Close on a fresh run whose
   plan keeps `from app_server import main` and passes block-3.
