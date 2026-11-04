@@ -5477,3 +5477,19 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
         assert result.exit_code() == 0
         with sqlite3.connect(canonical) as db:
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
+
+
+def test_governing_defects_name_the_owning_story():
+    # FxRates 20261104.015104 blamed the block's first story for another story's criterion.
+    from types import SimpleNamespace
+
+    from drydock.build_run import _with_owning_story
+
+    owners = {"052ef83d": SimpleNamespace(block_id="test-suite")}
+    lines = _with_owning_story(
+        ("052ef83d: verification PREBUILD_PASSES", "gate-x: governed gate not passing"), owners
+    )
+    assert lines == (
+        "052ef83d: verification PREBUILD_PASSES [story test-suite]",
+        "gate-x: governed gate not passing",
+    )

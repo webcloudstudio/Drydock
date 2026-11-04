@@ -433,3 +433,21 @@ def test_the_empty_baseline_holds_staged_inputs_and_no_product(tmp_path):
 
     assert observed["staged"].passed
     assert not observed["product"].passed
+
+
+def test_an_expected_failure_from_a_missing_script_is_product_missing():
+    # FxRates 20261104.015104: `sh bin/test.sh <missing>` asserted nonzero and "passed"
+    # on the empty tree only because bin/test.sh did not exist yet.
+    from drydock.acceptance_status import ERROR_PRODUCT_MISSING
+
+    stderr = "sh: 0: cannot open bin/test.sh: No such file\n"
+    empty = _observation(passed=True, stderr=stderr)
+    status = classify_baseline(_observation(passed=True, stderr=stderr), _check(), empty=empty)
+    assert (status.status, status.error_code) == (STATUS_VALID, ERROR_PRODUCT_MISSING)
+
+
+def test_a_clean_empty_tree_pass_is_still_prebuild_passes():
+    from drydock.acceptance_status import ERROR_EMPTY_TREE
+
+    status = classify_baseline(_observation(passed=True), _check(), empty=_observation(passed=True))
+    assert (status.status, status.error_code) == (STATUS_PREBUILD_PASSES, ERROR_EMPTY_TREE)

@@ -344,6 +344,16 @@ RunnerFn = Callable[..., object]
 TextCallback = Callable[[str], None]
 
 
+def _with_owning_story(defects, story_by_check):
+    """Name the story that owns each defective criterion; the block's first story may not."""
+    named = []
+    for line in defects:
+        identity = line.split(":", 1)[0]
+        owner = story_by_check.get(identity)
+        named.append(f"{line} [story {owner.block_id}]" if owner is not None else line)
+    return tuple(named)
+
+
 def _emit(on_text: TextCallback | None, message: str = "") -> None:
     if on_text is not None:
         on_text(message)
@@ -4337,7 +4347,9 @@ def _build_target(
         if not refit_passing and status not in {"failed", "blocked"}:
             status, state = "failed", "closed/failed"
             error = "Refit governing set incomplete: every required criterion and governed gate must pass"
-            failure_detail = "\n".join(_refit.passing_defects(acceptance, gate_results))
+            failure_detail = "\n".join(
+                _with_owning_story(_refit.passing_defects(acceptance, gate_results), story_by_check)
+            )
         # What this block proved joins the set every later block is swept against. Only green
         # criteria owned by the stories just built: a red one was never proven, and a criterion
         # carried in from an earlier block is already in the set.

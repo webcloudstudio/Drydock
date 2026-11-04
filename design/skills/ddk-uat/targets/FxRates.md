@@ -597,6 +597,12 @@ deleted it and rewrote it in the candidate (block-3 build summary). The prompt f
 named the published path as protected); there is still no per-call detector. Outcome: recurred
 (recovered); publication refusal not exercised.
 
+**FX-016 / FX-017 fix (authorized 2026-11-04, Ed chose A + C).** A: baseline treats an
+expected-failure pass caused by a missing launched script as product-missing, not
+PREBUILD_PASSES. C: defect lines name the owning story. Plan-stage check and Build pre-call
+refusal dropped. Not done: post-build pass with a missing script is not rejected; Provenance
+"Story:" line still shows the block's first story. Commit in git log. Outcome: unverified.
+
 **Prior outcomes.** FX-015 fixed (plan verify clean). FX-012 fixed (block-1 foundation checks
 verified and published). FX-013 unverified (advice still generic; see FX-017).
 
@@ -610,8 +616,7 @@ verified and published). FX-013 unverified (advice still generic; see FX-017).
 
 ## Actions
 
-- `2026-11-04` · FX-016 / FX-017: proposed repairs for run 20261104.015104 block-3; FX-016(2)
-  needs Ed's approval to add a plan-stage empty-tree check. Close on a fresh clean run past block-3.
+- `2026-11-04` · FX-016 / FX-017: fixes A + C implemented; unverified. Close on a clean run past block-3.
 
 - `2026-11-03` · FX-014: candidate prompt authorizes published tree; repairs implemented
   (run 20261103.185750, block-7); unverified. Close on clean resumed block-7 after repair.

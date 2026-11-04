@@ -608,6 +608,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-04: `drydock build` baseline: a criterion that expects a nonzero exit no longer counts
+  as passing before the build when the script or command it launches does not exist yet
+  ("cannot open", "command not found"); it is recorded as product-missing (VALID) instead of
+  `PREBUILD_PASSES`, so the block can publish. Governing-set failure details now name the story
+  that owns each defective criterion.
+
 - 2026-11-03: `drydock plan` detects acceptance criteria that call a CLI command provided by a
   later-block story during its in-session artifact repair, so the authoring model relocates that
   coverage before the plan is written. Previously the defect surfaced only in terminal

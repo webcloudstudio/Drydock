@@ -475,6 +475,10 @@ driver with exit `1`, no further diagnosis/build call, and the blocked cause las
 `drydock_runner.sh` also stops on that exit. Temporary fake-CLI scenarios verify pre-existing,
 build-time, and diagnosis-time provider blocks in `tests/test_diagnose_recovery.py`.
 
+- `2026-11-04` · Baseline: a pre-build pass whose stderr shows its launched script/command is
+  absent is product-missing (VALID), not PREBUILD_PASSES (`acceptance_status._launch_target_missing`).
+  Governing-set defect lines carry `[story <id>]` of the criterion owner (FxRates FX-016/017).
+
 ### Syntax
 
 ```text

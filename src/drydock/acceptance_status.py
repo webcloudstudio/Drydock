@@ -145,6 +145,12 @@ def classify_baseline(
     if observation.passed and not observation.integrity_ok:
         reasons = "; ".join(observation.integrity_reasons)
         return CriterionStatus(STATUS_ALWAYS_PASSES, ERROR_VACUOUS, digest, stamp, reasons)
+    # A check that expects failure "passes" when the program it launches does not exist yet.
+    # That is a missing deliverable, not a pass: record the product-missing red.
+    if (empty is not None and empty.passed and _launch_target_missing(empty.stderr)) or (
+        empty is None and observation.passed and _launch_target_missing(observation.stderr)
+    ):
+        return CriterionStatus(STATUS_VALID, ERROR_PRODUCT_MISSING, digest, stamp)
     if empty is not None and empty.passed:
         return CriterionStatus(STATUS_PREBUILD_PASSES, ERROR_EMPTY_TREE, digest, stamp)
     if observation.passed:
@@ -171,6 +177,19 @@ def classify_baseline(
     ):
         return CriterionStatus(STATUS_VALID, ERROR_PRODUCT_MISSING, digest, stamp)
     return CriterionStatus(STATUS_VALID, ERROR_BASELINE_RED, digest, stamp)
+
+
+_LAUNCH_MISSING_MARKERS = (
+    "cannot open",  # dash: sh: 0: cannot open bin/test.sh: No such file
+    "can't open file",  # python: can't open file '...': [Errno 2]
+    "No such file or directory",  # bash
+    "command not found",
+)
+
+
+def _launch_target_missing(stderr: str) -> bool:
+    """True when a passing run's stderr shows the script or command it launched is absent."""
+    return any(marker in (stderr or "") for marker in _LAUNCH_MISSING_MARKERS)
 
 
 def _reads_an_absent_path(stderr: str) -> bool:
