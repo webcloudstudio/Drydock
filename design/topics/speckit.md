@@ -156,6 +156,33 @@ usage/cost where available, including failures and run counts. A single successf
 supports a capability claim, not a general reliability or cost advantage. No live comparison or
 metered execution is authorized by this plan.
 
+### Known weaknesses of this plan
+
+Recorded 2026-11-03. Each is a risk to design around, not a reason to stop.
+
+1. **Criteria shaped by the code.** If the criterion author sees existing code, `PRESATISFIED`
+   can close a story that does not meet its specification. Mitigation proposed in Questions:
+   criteria come from sources only.
+2. **Interface guessing on existing code.** Spec Kit specifications rarely fix names, CLI flags,
+   routes or schemas. Criteria written from prose guess the interface, so a working feature can
+   fail at pretest. Build then rewrites working code to match the guess. This is the largest
+   risk for existing applications. Mitigation: read the interface (not the behavior) from the
+   existing code, or require `contracts/` for already-built features. This needs a design pass.
+3. **No partial credit.** One red criterion sends the whole story to the builder, which may
+   disturb the parts that already work. Regression sweeps catch damage but do not prevent it.
+4. **`spec.md`-only planning relies on model judgment.** Stack, structure and task split are
+   inferred. Expect many Questions, and expect plan quality below plan-backed input.
+5. **Strict pinning.** Any edit, including a typo fix, blocks Build until `refit`. A
+   formatting-only change policy is needed, or Refit must be cheap for no-op changes.
+6. **Default selection takes every feature.** Drafts and abandoned feature directories get
+   built. Spec Kit has no reliable "active" marker, so the user must deselect them.
+7. **Unpinned, customizable upstream format.** Customized templates may not parse. Support is
+   limited to the pinned template commit.
+8. **Two writers.** A user may still run `/speckit.implement` in the same application
+   directory. Drydock's digests and evidence assume it is the only writer of product code.
+9. **Benefits are mostly planned.** Only the native-Blueprint items are proved. The marketing
+   post can make few factual claims about Spec Kit until slices 0–1 ship.
+
 ### Benefits list (input to the marketing post)
 
 Each item is marked by what exists today. Only `proved` items may be stated as facts in a post.
