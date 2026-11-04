@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V7 |
+| Version | 2026-11-04 V8 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -606,6 +606,29 @@ refusal dropped. Not done: post-build pass with a missing script is not rejected
 **Prior outcomes.** FX-015 fixed (plan verify clean). FX-012 fixed (block-1 foundation checks
 verified and published). FX-013 unverified (advice still generic; see FX-017).
 
+### Run 20261104.043122
+
+Receipt: failed / execution ERROR / acceptance NOT_RUN; initial-build-1 exit 1; block-3
+`web-foundation` closed/failed on AC 0f88b401 (`web-module-level-app`), 6/7, stall after 3 calls.
+Framework 6331c31; claude haiku build (call 3 upgraded to sonnet, prompt limit). Not clean.
+
+**FX-018 — Plan import normalizer rewrote a correct module import; Drydock; open.**
+Model output `evidence/prompt_outputs/20261104.043731.616Z_fxrates_plan_claude.output.txt:192,222`
+wrote `from app_server import main` (the `app_server.main` module). `_foundation_import_rewrites`
+(`src/drydock/planning_session.py:3536`) looks up `main` in `entry_owners`, finds the cli.md
+foundation's entry callable `main` (package `cli`), and rewrites to `from cli import main`
+(warnings `04-plan.stdout.log:121-122`). `web-module-level-app` then fails
+(`'function' object has no attribute 'app'`); `web-never-initializes-store` passes vacuously
+by inspecting `cli.main`'s source. Agent correctly disputed the AC; Build cannot edit criteria.
+Repro: `_foundation_import_rewrites("from app_server import main\n", entry_owners(["python.md","fastapi.md","cli.md"]))`
+returns the `cli` rewrite. Repair (proposed): skip the rewrite when the statement already imports
+from a package some selected foundation publishes (`node.module` top package in
+`{c.package for c in owners.values()}`); invented packages still rewrite. Regression: that input
+returns `None`; neighbor `from marina_app import create_app` still rewrites to `app_server.main`.
+Rerun boundary: fresh run (plan output changes). Outcome: open.
+
+FX-016 / FX-017: not exercised (run stopped at block-3 before the test-suite story); remain unverified.
+
 ## Decisions
 
 - None.
@@ -615,6 +638,9 @@ verified and published). FX-013 unverified (advice still generic; see FX-017).
 - None.
 
 ## Actions
+
+- `2026-11-04` · FX-018: import normalizer rewrites `from app_server import main` to `cli`
+  (`planning_session.py:3536`, run 20261104.043122). Close on fix + regression and a fresh run past block-3.
 
 - `2026-11-04` · FX-016 / FX-017: fixes A + C implemented; unverified. Close on a clean run past block-3.
 
