@@ -657,6 +657,9 @@ Framework a64535b; claude haiku. Plan and plan verify rc 0. Not clean.
   `try: import x\nexcept ImportError: pass` stay vacuous.
 - Rerun boundary: fresh run or `drydock build FxRates --step block-1` resume (status recomputes
   from code digest; verify the resume reclassifies before relying on it).
+- Fix (authorized 2026-11-04): implemented as proposed in `proof_integrity.py`; regressions
+  `test_import_only_product_proof_can_fail`, `test_stdlib_or_swallowed_import_stays_vacuous`;
+  586 acceptance-area tests pass. Commit in git log. Outcome: unverified.
 
 Prior runs: 20261104.035430 stopped at plan-repair (`arch-project-files` imported `persistence`
 before its block — FX-015 class, plan verify caught it). 043122 = FX-018. 015104 = FX-016/017.
@@ -672,8 +675,8 @@ Each fresh plan surfaces a different criterion-authoring defect; none share a ca
 
 ## Actions
 
-- `2026-11-04` · FX-019: import-only proofs misjudged vacuous (run 20261104.055557); repair proposed,
-  not implemented. Close on block-1 foundation passing with e35935be VALID.
+- `2026-11-04` · FX-019: import-only proofs misjudged vacuous (run 20261104.055557); repair implemented,
+  unverified. Close on block-1 foundation passing with e35935be VALID.
 
 - `2026-11-04` · FX-018: normalizer guard implemented; unverified. Close on a fresh run whose
   plan keeps `from app_server import main` and passes block-3.

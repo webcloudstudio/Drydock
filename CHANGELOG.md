@@ -608,6 +608,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-04: Proof-integrity vacuity analysis now counts an import of a non-standard-library
+  module (`import`, `from ... import`, `importlib.import_module`, `__import__`) as a failure path.
+  An import-only acceptance criterion that is red on the empty tree is no longer recorded as
+  `ALWAYS_PASSES`, which had blocked the Build foundation step permanently.
+
 - 2026-11-04: `drydock plan` no longer retargets an acceptance-criterion import that already
   names a selected foundation package. `from app_server import main` (the web module) was
   rewritten to `from cli import main` because the CLI foundation's entry callable is `main`,

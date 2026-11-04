@@ -27,6 +27,7 @@ a criterion its PASS and never fails anything. Only the second is safe to keep.
 from __future__ import annotations
 
 import ast
+import sys
 import warnings
 from dataclasses import dataclass
 
@@ -70,6 +71,23 @@ def _is_checker_call(node: ast.Call) -> bool:
         kw.arg == "check" and isinstance(kw.value, ast.Constant) and kw.value.value is True
         for kw in node.keywords
     )
+
+
+def _is_product_import(node: ast.AST) -> bool:
+    """True for an import that raises ImportError when the product module is absent.
+
+    A standard-library import cannot discriminate the product, so it earns no credit.
+    """
+    if isinstance(node, ast.Import):
+        return any(alias.name.split(".")[0] not in sys.stdlib_module_names for alias in node.names)
+    if isinstance(node, ast.ImportFrom):
+        return node.level > 0 or (node.module or "").split(".")[0] not in sys.stdlib_module_names
+    if isinstance(node, ast.Call) and _call_name(node) in {"import_module", "__import__"}:
+        arg = node.args[0] if node.args else None
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return arg.value.split(".")[0] not in sys.stdlib_module_names
+        return True
+    return False
 
 
 def _is_meaningful_exit(node: ast.Call) -> bool:
@@ -147,6 +165,7 @@ def _suppresses(item: ast.withitem) -> bool:
 def _carries_failure(stmts: list[ast.stmt]) -> bool:
     return any(
         isinstance(node, (ast.Assert, ast.Raise))
+        or _is_product_import(node)
         or (isinstance(node, ast.Call) and (_is_checker_call(node) or _is_meaningful_exit(node)))
         for stmt in stmts
         for node in ast.walk(stmt)
@@ -241,7 +260,7 @@ def analyze_proof(code: str) -> ProofIntegrity:
     for node in _live_block(tree.body, dead):
         if isinstance(node, ast.Assert):
             asserts.append(node)
-        elif isinstance(node, ast.Raise):
+        elif isinstance(node, ast.Raise) or _is_product_import(node):
             has_meaningful = True
         elif isinstance(node, ast.Call):
             if _is_checker_call(node) or _is_meaningful_exit(node):

@@ -26,6 +26,11 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-11-04` · Vacuity analysis (`proof_integrity.analyze_proof`) treats a live import of a
+non-stdlib module, or `import_module`/`__import__` of one, as a failure path; stdlib-only or
+`except Exception`-swallowed imports stay vacuous. Tests: `tests/test_proof_integrity.py`
+(FxRates FX-019).
+
 `2026-11-03` · Build baseline observations use an explicit interpreter override when a fresh
 Target must provision authorized Python dependencies. A disposable stdlib-only environment
 supplies verification tooling outside the product tree; it cannot satisfy package imports from

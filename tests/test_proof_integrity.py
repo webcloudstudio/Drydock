@@ -140,3 +140,21 @@ def test_else_of_constant_true_branch_is_unreachable():
 
 def test_live_assertion_beside_dead_one_is_ok():
     assert analyze_proof("if False:\n    assert run() == 2\nassert run() == 3\n").ok
+
+
+def test_import_only_product_proof_can_fail():
+    # FxRates FX-019: run 20261104.055557 criterion e35935be, red on the empty tree.
+    code = (
+        "import importlib\n\n"
+        'for name in ("app_server", "persistence", "cli"):\n'
+        "    importlib.import_module(name)\n"
+    )
+    assert analyze_proof(code).ok
+    assert analyze_proof("import app_server\n").ok
+    assert analyze_proof("from persistence.rates import delete_from_date\n").ok
+
+
+def test_stdlib_or_swallowed_import_stays_vacuous():
+    assert not analyze_proof("import os\nimport json\n").ok
+    assert not analyze_proof('import importlib\nimportlib.import_module("json")\n').ok
+    assert not analyze_proof("try:\n    import app_server\nexcept Exception:\n    pass\n").ok
