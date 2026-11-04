@@ -1531,3 +1531,24 @@ def test_an_httpx_declaration_beside_httpx2_is_a_test_transport_defect(tmp_path)
     (defect,) = result.defects
     assert defect.kind == "test-transport"
     assert (defect.filename, defect.check_id) == ("FEATURE_History.md", "history-bounded-points")
+
+
+@pytest.mark.parametrize("report_block", [1, 2])
+def test_plan_artifact_repair_raises_acceptance_order_from_emitted_text(tmp_path, report_block):
+    # FxRates 20261104.001056 (FX-015): Plan must see this kind while the batch can be re-emitted,
+    # because `plan repair` deliberately leaves it unrepaired.
+    from drydock.build_plan import parse_build_plan
+    from drydock.planning_session import _acceptance_order_defects
+
+    target = _target(tmp_path, **{"FEATURE-Report": _RUNNABLE})
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(_FILTER_REPORT_MANIFEST.format(report_block=report_block), encoding="utf-8")
+    blocks = {"FEATURE-Filter.md": _EARLY_REPORT_CRITERION}
+    found = _acceptance_order_defects(blocks, parse_build_plan(manifest), target / "blueprint")
+    if report_block == 1:
+        assert found == ()
+    else:
+        assert [(d.source, d.check_id) for d in found] == [
+            ("FEATURE-Filter.md", "filtered-summary")
+        ]
+        assert "retain CLI integration coverage" in found[0].reason

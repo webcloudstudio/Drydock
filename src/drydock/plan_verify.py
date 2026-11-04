@@ -449,13 +449,7 @@ def implements_of(block: object) -> tuple[str, ...]:
 
 
 def _cli_order_defects(target_dir: Path) -> list[Defect]:
-    """Reject literal CLI criteria whose declared provider builds in a later block.
-
-    The interface comes from ``provides: <executable> <subcommand>``; neither project nor command
-    names are built in. Only computed block order establishes availability. Same-block providers
-    are available because Build implements the complete block before grading its criteria.
-    """
-    from drydock.acceptance_order import cli_arguments
+    """Reject literal CLI criteria whose declared provider builds in a later block."""
     from drydock.build_plan import parse_build_plan
 
     manifest = target_dir / "MANIFEST.md"
@@ -465,6 +459,33 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
         plan = parse_build_plan(manifest)
     except SpecificationError:
         return []
+
+    def checks_for(filename: str):
+        path = target_dir / "blueprint" / filename
+        if not path.is_file():
+            return ()
+        try:
+            return parse_programmatic_acceptance(path)
+        except ValueError:
+            return ()
+
+    return [
+        Defect(filename, check_id, "acceptance-order", detail)
+        for filename, check_id, detail in cli_order_findings(plan, checks_for)
+    ]
+
+
+def cli_order_findings(plan, checks_for) -> list[tuple[str, str, str]]:
+    """Return ``(filename, check_id, detail)`` for each forward CLI dependency in ``plan``.
+
+    The interface comes from ``provides: <executable> <subcommand>``; neither project nor command
+    names are built in. Only computed block order establishes availability. Same-block providers
+    are available because Build implements the complete block before grading its criteria.
+    ``checks_for(filename)`` supplies the parsed criteria, so terminal verification (files on
+    disk) and Plan's in-session artifact repair (emitted text) share one rule.
+    """
+    from drydock.acceptance_order import cli_arguments
+
     stories = [story for story in plan.blocks if story.block_type == "story"]
     providers: dict[tuple[str, ...], list] = {}
     for story in stories:
@@ -475,19 +496,12 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
             if len(tokens) < 2 or any(not re.fullmatch(r"[\w./-]+", token) for token in tokens):
                 continue
             providers.setdefault(tuple(tokens[1:]), []).append(story)
-    defects = []
+    findings = []
     for story in stories:
         if story.computed_block is None:
             continue
         for filename in implements_of(story):
-            path = target_dir / "blueprint" / filename
-            if not path.is_file():
-                continue
-            try:
-                checks = parse_programmatic_acceptance(path)
-            except ValueError:
-                continue
-            for check in checks:
+            for check in checks_for(filename):
                 required = {
                     prefix
                     for args in cli_arguments(check.code)
@@ -502,19 +516,16 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
                     ):
                         continue
                     owner = min(available, key=lambda item: item.computed_block)
-                    defects.append(
-                        Defect(
-                            filename,
-                            check.check_id,
-                            "acceptance-order",
-                            f"calls CLI `{' '.join(prefix)}`, provided by story `{owner.block_id}` "
-                            f"at block {owner.computed_block}, after story `{story.block_id}` "
-                            f"builds at block {story.computed_block}; test this story's own interface "
-                            "here and retain CLI integration coverage on a later story after all "
-                            "required capabilities exist; do not add a dependency cycle",
-                        )
-                    )
-    return defects
+                    findings.append((
+                        filename,
+                        check.check_id,
+                        f"calls CLI `{' '.join(prefix)}`, provided by story `{owner.block_id}` "
+                        f"at block {owner.computed_block}, after story `{story.block_id}` "
+                        f"builds at block {story.computed_block}; test this story's own "
+                        "interface here and retain CLI integration coverage on a later story "
+                        "after all required capabilities exist; do not add a dependency cycle",
+                    ))
+    return findings
 
 
 def _blueprint_files(blueprint_dir: Path) -> list[Path]:

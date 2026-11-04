@@ -608,6 +608,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-03: `drydock plan` detects acceptance criteria that call a CLI command provided by a
+  later-block story during its in-session artifact repair, so the authoring model relocates that
+  coverage before the plan is written. Previously the defect surfaced only in terminal
+  verification, which `drydock plan repair` cannot fix by design, leaving the plan unbuildable.
+
 - 2026-11-03: `drydock build` candidate steps now authorize only the private candidate. The
   Compass Build Write Guardrail is re-rendered at prompt assembly with the active build
   directory and lists the published application as protected; previously a frozen Compass told

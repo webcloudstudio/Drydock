@@ -229,6 +229,12 @@ and preserve end-to-end CLI checks on later consumers. Go function checks use ex
 through `drydock_go.run_test`. Mechanical `plan repair` leaves an ordering defect unchanged: moving
 coverage or changing topology requires replanning, not a criterion rewrite or dependency cycle.
 DrydockStats `20261026.011913` supplies the filter/report regression; no UAT evidence is modified.
+
+`2026-11-03` · Plan's in-session artifact repair also raises `acceptance-order`, through the shared
+pure `plan_verify.cli_order_findings(plan, checks_for)` that terminal verification uses, so the
+authoring model moves forward-CLI coverage while its batch can be re-emitted. `plan repair` is
+unchanged and still leaves this kind for replanning. FxRates `20261104.001056` (FX-015);
+regression `test_plan_artifact_repair_raises_acceptance_order_from_emitted_text`.
 Verification: 227 targeted tests pass; the full suite reports 4512 passed, 2 skipped and two
 environment failures (Drydock/drydock path spelling; a shell child selecting Python 3.10). Both
 failures pass when rerun from the installed lowercase checkout with `.venv/bin` first on PATH.

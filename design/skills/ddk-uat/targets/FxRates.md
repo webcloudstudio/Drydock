@@ -518,7 +518,7 @@ NOT_RUN; stopped at 06-plan-repair (`acceptance criteria still cannot run after 
 04-plan rc 0 but wrote a draft, unbuildable Manifest; 05/07 plan verify rc 1; 08 build-status rc 1
 is the standing gate. Not clean. FX-014 stage not reached; its fix remains unverified.
 
-**FX-015 — Plan authors forward-CLI acceptance and never repairs it in-session; Drydock; open.**
+**FX-015 — Plan authors forward-CLI acceptance and never repairs it in-session; Drydock; unverified.**
 - Observed: `FEATURE-Dispatch.md` AC `dispatch-help` loops `cli_runner(cmd, "--help")` over
   init/load/fetch/serve while story `cli-dispatch` builds at block 3 and the providers build at
   blocks 5–7. `plan verify` reports four `acceptance-order` defects
@@ -544,7 +544,9 @@ is the standing gate. Not clean. FX-014 stage not reached; its fix remains unver
   emission moving coverage passes and terminal verify is ok. Neighbor: same-block provider and
   nonzero-exit usage checks raise nothing (existing `tests/test_acceptance_order.py` cases).
 - Rerun boundary: fresh run (plan output is the defect; no compatible resume).
-- Fix: none. Outcome: open.
+- Fix (authorized 2026-11-03): implemented as proposed; `_acceptance_order_defects` in
+  `planning_session.py` over shared `plan_verify.cli_order_findings`. 888 plan tests pass.
+  Commit in git log. Outcome: unverified until a fresh FxRates run plans cleanly.
 
 Advisory plan warnings (not causal to FX-015): `live-load-new-date-visible` accepts [200, 404];
 `web-uvicorn-importable` undeclared python-package=uvicorn; Currencies AC omits GET /health.

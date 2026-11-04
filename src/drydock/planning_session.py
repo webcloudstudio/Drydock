@@ -2819,6 +2819,32 @@ def _criteria_missing_defects(
     )
 
 
+def _acceptance_order_defects(
+    blocks: dict[str, str], plan: BuildPlan, blueprint_dir: Path
+) -> tuple[MalformedAcceptance, ...]:
+    """Each criterion calling a CLI command a later-block story provides.
+
+    The same rule ``plan verify`` applies at the end of planning, raised here so the artifact
+    repair loop moves the coverage while the owning batch can still be re-emitted. ``plan
+    repair`` cannot fix this kind: it needs the story topology, not a criterion rewrite.
+    """
+    from drydock.plan_verify import cli_order_findings
+
+    def checks_for(name: str):
+        text = blocks.get(name)
+        if text is None:
+            path = blueprint_dir / name
+            if not path.is_file():
+                return ()
+            text = path.read_text(encoding="utf-8")
+        return _acceptance_checks(text, source=name)
+
+    return tuple(
+        MalformedAcceptance(check_id=check_id, source=filename, reason=detail)
+        for filename, check_id, detail in cli_order_findings(plan, checks_for)
+    )
+
+
 def _untested_operation_defects(blocks: dict[str, str]) -> tuple[MalformedAcceptance, ...]:
     """Each repository operation the emitted ``DATABASE.md``'s criteria never call.
 
@@ -4200,6 +4226,10 @@ def _validate_plan_output(
         + tuple(
             ("criteria-missing", defect)
             for defect in _criteria_missing_defects(blocks, plan, blueprint_dir)
+        )
+        + tuple(
+            ("acceptance-order", defect)
+            for defect in _acceptance_order_defects(blocks, plan, blueprint_dir)
         )
         + tuple(("operation-untested", defect) for defect in _untested_operation_defects(blocks))
         + tuple(
