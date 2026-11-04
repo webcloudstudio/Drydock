@@ -878,6 +878,9 @@ the oracle. Cost when broken: output criteria accept any successful command with
    owners, database interfaces, standalone imports, factory bindings, foundation imports,
    published clients (see [foundations](../topics/foundations.md)). Each is taken only when
    unambiguous; anything else is left for step 8.
+   The foundation-import rewrite applies only to an invented package: an import already from
+   any selected foundation's package (`from app_server import main`) is never retargeted, even
+   when the name matches another foundation's entry callable (`cli.main`) (FxRates FX-018).
 5. **Grade and repair** — weak criteria → warning and `material` decision; malformed criteria and
    database defects → artifact repair by defect kind.
 6. **Integrity** — refuse only what makes the plan unbuildable.

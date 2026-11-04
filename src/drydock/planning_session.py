@@ -3540,7 +3540,8 @@ def _foundation_import_rewrites(
 
     ``from marina_app import create_app`` on a FastAPI Target has found the right symbol under an
     invented name; the selected web server publishes it in ``app_server.main`` and nowhere else.
-    Rewritten only where the statement imports that one name, so a sibling name it also imports
+    An import already from a selected foundation's package is left alone, even when it binds a
+    name another foundation publishes. Rewritten only where the statement imports that one name, so a sibling name it also imports
     from the invented package is left for ``plan verify`` rather than silently dropped. Returns
     ``(code, ((callable, old module, new module), ...))``, or ``None`` when nothing changes.
     """
@@ -3555,12 +3556,15 @@ def _foundation_import_rewrites(
         key=lambda node: node.lineno,
         reverse=True,
     )
+    # An import from any selected foundation's package names a governed module, not an
+    # invented one: ``from app_server import main`` is the web module, not the cli entry.
+    published = {contract.package for contract in owners.values() if contract.package}
     for node in nodes:
         if node.level != 0 or not node.module or len(node.names) != 1:
             continue
         alias = node.names[0]
         owner = owners.get(alias.name)
-        if owner is None or node.module.split(".", 1)[0] == owner.package:
+        if owner is None or node.module.split(".", 1)[0] in published:
             continue
         start, end = node.lineno - 1, (node.end_lineno or node.lineno) - 1
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]

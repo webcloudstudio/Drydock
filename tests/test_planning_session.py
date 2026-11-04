@@ -6076,6 +6076,25 @@ def test_plan_imports_the_entry_callable_from_the_selected_foundation():
     )
 
 
+def test_plan_keeps_an_import_from_another_selected_foundation_package():
+    """FxRates FX-018: ``from app_server import main`` is the web module, not the cli entry."""
+    from drydock.planning_session import _normalize_foundation_imports
+
+    code = "from app_server import main\n\nassert main.app"
+    blocks = {
+        "FEATURE-Example.md": (
+            "# FEATURE: Example\n\n## Programmatic Acceptance\n\n"
+            f"=== AC first ===\nIntent: First.\n\n{code}\n=== END AC first ===\n"
+        )
+    }
+
+    warnings = _normalize_foundation_imports(blocks, ["python.md", "fastapi.md", "cli.md"])
+
+    checks = parse_programmatic_acceptance_text(blocks["FEATURE-Example.md"], source="x")
+    assert checks[0].code == code
+    assert warnings == ()
+
+
 def test_plan_follows_the_rewrite_to_the_module_each_foundation_publishes():
     from drydock.planning_session import _normalize_foundation_imports
 

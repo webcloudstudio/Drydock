@@ -608,6 +608,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-04: `drydock plan` no longer retargets an acceptance-criterion import that already
+  names a selected foundation package. `from app_server import main` (the web module) was
+  rewritten to `from cli import main` because the CLI foundation's entry callable is `main`,
+  producing an unpassable web criterion and a vacuous one. Only invented packages are rewritten.
 - 2026-11-04: `drydock build` baseline: a criterion that expects a nonzero exit no longer counts
   as passing before the build when the script or command it launches does not exist yet
   ("cannot open", "command not found"); it is recorded as product-missing (VALID) instead of

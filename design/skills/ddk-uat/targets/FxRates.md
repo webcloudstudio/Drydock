@@ -625,7 +625,9 @@ returns the `cli` rewrite. Repair (proposed): skip the rewrite when the statemen
 from a package some selected foundation publishes (`node.module` top package in
 `{c.package for c in owners.values()}`); invented packages still rewrite. Regression: that input
 returns `None`; neighbor `from marina_app import create_app` still rewrites to `app_server.main`.
-Rerun boundary: fresh run (plan output changes). Outcome: open.
+Rerun boundary: fresh run (plan output changes). Fix (authorized 2026-11-04): guard implemented
+as proposed with regression `test_plan_keeps_an_import_from_another_selected_foundation_package`;
+commit in git log. Outcome: unverified.
 
 FX-016 / FX-017: not exercised (run stopped at block-3 before the test-suite story); remain unverified.
 
@@ -639,8 +641,8 @@ FX-016 / FX-017: not exercised (run stopped at block-3 before the test-suite sto
 
 ## Actions
 
-- `2026-11-04` · FX-018: import normalizer rewrites `from app_server import main` to `cli`
-  (`planning_session.py:3536`, run 20261104.043122). Close on fix + regression and a fresh run past block-3.
+- `2026-11-04` · FX-018: normalizer guard implemented; unverified. Close on a fresh run whose
+  plan keeps `from app_server import main` and passes block-3.
 
 - `2026-11-04` · FX-016 / FX-017: fixes A + C implemented; unverified. Close on a clean run past block-3.
 
