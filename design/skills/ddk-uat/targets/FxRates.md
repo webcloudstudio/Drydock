@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V10 |
+| Version | 2026-11-04 V11 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -713,15 +713,59 @@ Block-1 `foundation` closed with e35935be, 3bf2e480, b521aec3 PASS
 
 FX-016 / FX-017 / FX-018: their blocks not reached; remain unverified.
 
+### Runs 20261104.180651 and 20261104.184230 — Haiku planning is the common cause, 2026-11-04
+
+Both on fe5085f, claude haiku, no plan override. 180651: failed at block-2 `database`, 0/5,
+criteria `r["date"]` on generated `RateRow` ("not subscriptable"). 184230: plan exit 1, three
+Haiku blueprint-batch refusals for DATABASE.md, retries exhausted. Not clean.
+
+**FX-021 — planning model regressed from Sonnet to Haiku by invocation; operator/config; open.**
+- 20261103.185750 (the run whose foundation passed) ran `plan FxRates --override
+  --plan-override-model sonnet`: every plan call Sonnet. All 7 runs since (001056 onward) ran
+  `plan FxRates --override` with no override (`result.json` 04-plan argv). No Drydock change
+  between f822dc2 and c0c476a touches model selection.
+- Without the override, Plan uses the Build model (haiku); Sonnet appears only by the
+  prompt-limit price-tier escalation (`~/.config/drydock/model_config.jsonl` haiku row,
+  limit 100,000 tokens, 98%). Batch 1 (~234-247 KB, under the limit) stays Haiku, and that
+  batch authors DATABASE.md in both runs. Later batches tip over and run Sonnet (180651 batch 2-6).
+- Consequence: FX-015, FX-016, FX-018, FX-019's import-only AC, FX-020 and the RateRow
+  criteria are all Haiku-authored plan defects; each run surfaced a new one because the plan
+  is regenerated. Each fix was valid, but they addressed symptoms of this cause.
+- Repair (operator, verified by evidence): rerun with `--plan-override-model sonnet`.
+  Drydock (proposed, needs Ed's decision): a configured planning model, so model choice does not
+  depend on prompt size.
+
+**FX-022 — receipt omits the plan override; Drydock reporting; open.**
+185750 `environment.plan_model` is "" although Plan ran with `--plan-override-model sonnet`,
+so the receipt could not show the regression. Repair (proposed): record the effective plan
+model in `environment.plan_model` from the lifecycle policy. Regression: a receipt for a run
+with `plan_model="sonnet"` shows it.
+
+**FX-023 — instruction-failure retry quotes the refusal back; Drydock; open.**
+184230 retries 2-3 embed the prior refusal prose; the model then answers "the task asks for the
+same output the prior attempt refused" (`evidence/prompt_outputs/20261104.184408.183Z_*`).
+All three retries were the same model with the same prompt plus the quote. Repair (proposed): an
+instruction-failure retry escalates to the model row's `escalate_model` and does not quote
+refusal prose (state only "no artifact blocks were emitted"). Regression: fake runner refusal
+then success; the second job's model is the escalation model and its prompt has no quote.
+
+**RateRow subscript criteria (180651):** a consequence of FX-021 (Haiku batch 1 authored
+DATABASE.md). The prompt states rows are dataclasses (`persistence/schema.py` row) but plan
+verify has no static check. Note only; not a repair recommendation yet.
+
 ## Decisions
 
 - None.
 
 ## Questions
 
-- None.
+- `2026-11-04` · FX-021: should Plan have its own configured default model (e.g. Sonnet) instead of
+  inheriting the Build model? Closes with Ed's decision.
 
 ## Actions
+
+- `2026-11-04` · FX-021/022/023: diagnosed (runs 180651, 184230); repairs proposed. Close on a run
+  planned with Sonnet passing plan and block-2.
 
 - `2026-11-04` · FX-020: persistence consumer scheduled before DATABASE story (run 20261104.055557
   resume, block-2); repair implemented, unverified. Close on a fresh plan where store-init depends on the DATABASE story.
