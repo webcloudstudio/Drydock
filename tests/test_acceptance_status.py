@@ -191,6 +191,15 @@ def test_a_resumed_baseline_drops_a_vacuity_verdict_the_analyzer_no_longer_reach
     assert merged["ac"].status == STATUS_VALID
 
 
+def test_a_resumed_green_tree_replaces_a_stale_vacuity_verdict(tmp_path):
+    # The resumed block-1 tree already satisfies the import; the empty tree is red.
+    check = _check(code="import app_server\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    status = classify_baseline(_observation(passed=True), check, empty=_observation())
+    merged = record_baseline_status(tmp_path, {"ac": status}, resume=True)
+    assert merged["ac"].status == STATUS_VALID
+
+
 def test_a_vacuity_verdict_the_analyzer_still_reaches_survives(tmp_path):
     check = _check(code="import os\n")
     record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")

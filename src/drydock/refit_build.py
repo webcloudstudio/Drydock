@@ -687,6 +687,16 @@ class BuildPublication:
                 ),
                 history.verification.get(key),
             )
+            fresh = statuses.get(item.criterion_id)
+            # A vacuity verdict the current proof analysis no longer reaches is stale: record the
+            # fresh classification instead of reusing it.
+            if (
+                previous is not None
+                and previous["status"] == "ALWAYS_PASSES"
+                and fresh is not None
+                and fresh.status != "ALWAYS_PASSES"
+            ):
+                previous = None
             if previous is not None:
                 if item.criterion_id in statuses:
                     statuses[item.criterion_id] = replace(

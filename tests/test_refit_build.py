@@ -730,3 +730,27 @@ def test_baseline_refusal_names_differing_paths(tmp_path):
     (app / "stray.py").write_text("x")
     with pytest.raises(SpecificationError, match=r"added stray\.py; preserve or remove"):
         BuildPublication(target, app)
+
+
+def test_verification_replaces_a_stale_always_passes_record(tmp_path):
+    # FxRates FX-019: a recorded vacuity verdict must not override a fresh classification the
+    # corrected proof analysis now reaches.
+    from dataclasses import replace
+
+    from drydock.acceptance_status import classify_baseline, observe_empty_baseline
+
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    empty = observe_empty_baseline(
+        publication.checks, target_dir=target, blueprint_dir=target / "blueprint"
+    )
+    fresh = {
+        check.check_id: classify_baseline(obs, check, empty=obs)
+        for check, obs in zip(publication.checks, empty, strict=True)
+    }
+    stale = {key: replace(value, status="ALWAYS_PASSES") for key, value in fresh.items()}
+    publication.verification(dict(stale))
+    merged = publication.verification(dict(fresh))
+    assert {status.status for status in merged.values()} == {"VALID"}
+    assert read_records(target / "refit/criteria.jsonl")[-1]["status"] == "VALID"

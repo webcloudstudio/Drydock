@@ -261,10 +261,6 @@ def record_baseline_status(
     changed = False
     for check_id, status in incoming.items():
         existing = known.get(check_id)
-        # Green on a resumed tree may be the block's own partial work, so it is never evidence
-        # that the criterion was green before the block. Green in the empty directory still is.
-        if resume and status.error_code in {ERROR_CURRENT_TREE, ERROR_EXISTING_BEHAVIOR}:
-            continue
         # A vacuity verdict depends on the analyzer as well as the code: when the current
         # analyzer no longer finds the unchanged proof vacuous, the stored verdict is stale.
         reanalyzed = (
@@ -272,6 +268,13 @@ def record_baseline_status(
             and existing.error_code == ERROR_VACUOUS
             and status.error_code != ERROR_VACUOUS
         )
+        # Green on a resumed tree may be the block's own partial work, so it is never evidence
+        # that the criterion was green before the block. Green in the empty directory still is.
+        # Replacing a stale vacuity verdict, red-with-nothing then green-now is VALID evidence.
+        if resume and status.error_code == ERROR_CURRENT_TREE:
+            continue
+        if resume and status.error_code == ERROR_EXISTING_BEHAVIOR and not reanalyzed:
+            continue
         if existing is not None and existing.code_sha256 == status.code_sha256 and not reanalyzed:
             if existing.status in TERMINAL_STATUSES:
                 continue

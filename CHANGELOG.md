@@ -613,7 +613,8 @@ command surface and Typed Specification contract are unstable and may change bet
   An import-only acceptance criterion that is red on the empty tree is no longer recorded as
   `ALWAYS_PASSES`, which had blocked the Build foundation step permanently. A stored vacuity
   verdict that the current analysis no longer reaches is re-derived at the next baseline,
-  including a resumed Build, so the correction applies without editing the criterion.
+  including a resumed Build and the Refit criteria ledger, so the correction applies without
+  editing the criterion.
 
 - 2026-11-04: `drydock plan` no longer retargets an acceptance-criterion import that already
   names a selected foundation package. `from app_server import main` (the web module) was

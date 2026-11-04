@@ -32,6 +32,8 @@ non-stdlib module, or `import_module`/`__import__` of one, as a failure path; st
 (FxRates FX-019).
 A stored `ALWAYS_PASSES`/`vacuous` verdict survives a baseline only while the current analyzer
 still reaches it (`record_baseline_status`); otherwise it is replaced, also on resume.
+The Refit criteria ledger (`refit_build.verification`) applies the same rule, and on resume a
+fresh empty-red/current-green status replaces the stale verdict as VALID.
 
 `2026-11-03` · Build baseline observations use an explicit interpreter override when a fresh
 Target must provision authorized Python dependencies. A disposable stdlib-only environment

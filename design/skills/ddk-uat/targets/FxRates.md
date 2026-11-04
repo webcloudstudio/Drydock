@@ -664,6 +664,11 @@ Framework a64535b; claude haiku. Plan and plan verify rc 0. Not clean.
   vacuous verdict because `record_baseline_status` preserves a terminal status while code_sha256
   is unchanged. Fix (2026-11-04): a vacuity verdict the current analyzer no longer reaches is
   replaced; regressions in `tests/test_acceptance_status.py`. Outcome: unverified.
+- Second stale holder (2026-11-04): `refit_build.BuildPublication.verification` reused the
+  `criteria.jsonl` ALWAYS_PASSES row over the fresh status, and the resume rule dropped a fresh
+  existing-behavior status. Both now yield to a non-vacuous fresh classification; regressions
+  `test_verification_replaces_a_stale_always_passes_record`,
+  `test_a_resumed_green_tree_replaces_a_stale_vacuity_verdict`. Outcome: unverified.
   Unrelated pre-existing red: `test_build_recovery_scenario.py::test_partial_regression_recovery_exhaustion_and_resume`
   fails at HEAD without this change.
 
