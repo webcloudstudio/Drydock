@@ -413,6 +413,7 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
         block = story.computed_block
         if block is None or block >= database.computed_block:
             continue
+        consumer = _consumes_persistence(story)
         for name in implements_of(story):
             path = blueprint_dir / name
             if name == "DATABASE.md" or not path.is_file():
@@ -421,6 +422,22 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
                 checks = parse_programmatic_acceptance(path)
             except ValueError:
                 continue  # reported as bad-container
+            if consumer:
+                # The story's own code needs the generated package, so every criterion it owns
+                # fails however it is written; only the schedule can change.
+                defects.extend(
+                    Defect(
+                        name,
+                        check.check_id,
+                        PERSISTENCE_ORDER,
+                        f"story `{story.block_id}` builds at block {block} and uses "
+                        f"`persistence`, which Drydock generates from DATABASE.md at block "
+                        f"{database.computed_block} (story `{database.block_id}`); add "
+                        f"`depends: {database.block_id}` so it builds after the DATABASE step",
+                    )
+                    for check in checks
+                )
+                continue
             defects.extend(
                 Defect(
                     name,
@@ -438,6 +455,20 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
                 )
             )
     return defects
+
+
+def _consumes_persistence(story: object) -> bool:
+    """True when a story's declared interfaces or stack need the generated ``persistence``."""
+    fields = getattr(story, "fields", {})
+
+    def values(key: str) -> list[str]:
+        raw = fields.get(key, ())
+        items = raw.split(",") if isinstance(raw, str) else raw or ()
+        return [str(item).strip() for item in items if str(item).strip()]
+
+    return any(item.split(".")[0] == "persistence" for item in values("consumes")) or (
+        "persistence.md" in values("stack")
+    )
 
 
 def implements_of(block: object) -> tuple[str, ...]:

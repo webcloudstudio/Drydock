@@ -27,6 +27,11 @@ written.
 
 ### Current contract
 
+`2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a
+story built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
+lists `persistence.md`, on each of its criteria, directing `depends: <database story>`. It is an
+authoring defect (replan), not in-session AC repair (FxRates FX-020).
+
 `2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
 `..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
 copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input

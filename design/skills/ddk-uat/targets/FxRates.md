@@ -703,6 +703,11 @@ Block-1 `foundation` closed with e35935be, 3bf2e480, b521aec3 PASS
   pair yields one defect naming `database-schema`; neighbor: same story with
   `depends: database-schema` (block 4) yields none.
 - Rerun boundary: fresh run (plan must change; a resume keeps this Manifest).
+- Fix (authorized 2026-11-04): implemented as proposed; regressions
+  `test_a_persistence_consumer_built_before_the_database_step_is_a_defect` (red before fix) and
+  `..._after_the_database_step_verifies_clean`; 1241 plan-area tests pass. Defect is a replan-class
+  authoring defect, so plan verify stops the run rather than Plan repairing it in-session.
+  Commit in git log. Outcome: unverified.
 - Recovered note (not a finding): agent reported "the restore between passes reverts my files,
   so I reapplied them"; expected candidate reset between calls, unproved defect.
 
@@ -719,7 +724,7 @@ FX-016 / FX-017 / FX-018: their blocks not reached; remain unverified.
 ## Actions
 
 - `2026-11-04` · FX-020: persistence consumer scheduled before DATABASE story (run 20261104.055557
-  resume, block-2); repair proposed. Close on a fresh plan where store-init depends on the DATABASE story.
+  resume, block-2); repair implemented, unverified. Close on a fresh plan where store-init depends on the DATABASE story.
 
 - `2026-11-04` · FX-019: *Closed 2026-11-04* — block-1 passed on resume at 393134c.
 

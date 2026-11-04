@@ -1101,6 +1101,71 @@ def test_a_criterion_importing_persistence_in_the_database_step_verifies_clean(t
     assert verify("Demo", target).ok
 
 
+_CONSUMER_MANIFEST = """# MANIFEST: Demo
+state: draft
+
+## story 1: Foundation
+id: foundation
+type: foundational
+block: 1
+implements: ARCHITECTURE.md
+instructions: |
+  Stand up the application.
+state: pending
+
+## story 2: Init
+id: store-init
+type: service
+block: 2
+implements: FEATURE-Status.md
+consumes: persistence.initialize_database
+stack: persistence.md, sqlite.md, cli.md
+depends: {depends}
+instructions: |
+  Initialize the store.
+state: pending
+
+## story 3: Store
+id: database-schema
+type: foundational
+block: 3
+implements: DATABASE.md
+depends: foundation
+instructions: |
+  Declare the store.
+state: pending
+"""
+
+
+def test_a_persistence_consumer_built_before_the_database_step_is_a_defect(tmp_path):
+    """FxRates 20261104.055557 (FX-020): `store-init` consumed `persistence.initialize_database`
+    at block 2; its subprocess criteria import nothing, so only the schedule shows the fault."""
+    target = _target(
+        tmp_path, ARCHITECTURE=_RUNNABLE, DATABASE=_RUNNABLE, **{"FEATURE-Status": _RUNNABLE}
+    )
+    (target / "MANIFEST.md").write_text(
+        _CONSUMER_MANIFEST.format(depends="foundation"), encoding="utf-8"
+    )
+
+    defects = verify("Demo", target).defects
+
+    assert defects and {d.kind for d in defects} == {"persistence-order"}
+    assert {d.filename for d in defects} == {"FEATURE-Status.md"}
+    assert "add `depends: database-schema`" in defects[0].detail
+
+
+def test_a_persistence_consumer_after_the_database_step_verifies_clean(tmp_path):
+    target = _target(
+        tmp_path, ARCHITECTURE=_RUNNABLE, DATABASE=_RUNNABLE, **{"FEATURE-Status": _RUNNABLE}
+    )
+    manifest = _CONSUMER_MANIFEST.format(depends="database-schema").replace(
+        "block: 2\nimplements: FEATURE-Status.md", "block: 4\nimplements: FEATURE-Status.md"
+    )
+    (target / "MANIFEST.md").write_text(manifest, encoding="utf-8")
+
+    assert verify("Demo", target).ok
+
+
 _FILTER_REPORT_MANIFEST = """# MANIFEST: Demo
 state: draft
 

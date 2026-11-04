@@ -608,6 +608,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-04: `drydock plan verify` refuses a Manifest that builds a story using the generated
+  `persistence` package (declared in `consumes` or a `persistence.md` stack) before the
+  DATABASE.md story, reporting `persistence-order` with the missing `depends:`. Previously only
+  criteria that imported `persistence` were checked, so Build failed the story at run time.
+
 - 2026-11-04: Proof-integrity vacuity analysis now counts an import of a non-standard-library
   module (`import`, `from ... import`, `importlib.import_module`, `__import__`) as a failure path.
   An import-only acceptance criterion that is red on the empty tree is no longer recorded as
