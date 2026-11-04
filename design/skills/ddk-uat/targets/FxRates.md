@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V8 |
+| Version | 2026-11-04 V9 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -631,6 +631,37 @@ commit in git log. Outcome: unverified.
 
 FX-016 / FX-017: not exercised (run stopped at block-3 before the test-suite story); remain unverified.
 
+### Run 20261104.055557 — import-only foundation criterion judged vacuous, 2026-11-04
+
+Receipt: failed / ERROR / acceptance NOT_RUN; 10-initial-build-1 rc 1 at block-1 `foundation`
+(closed/failed, "Refit governing set incomplete"); 11 build-status rc 1 is the standing signal.
+Framework a64535b; claude haiku. Plan and plan verify rc 0. Not clean.
+
+**FX-019 — static vacuity check ignores import failure; Drydock; open.**
+- Observed: ARCHITECTURE.md AC `foundation-package-layout` (e35935be) is
+  `importlib.import_module(name)` for app_server/persistence/cli, no assert. Baseline ran it red
+  (0/3 on empty tree), yet `acceptance-status.json` records `ALWAYS_PASSES vacuous` "proof
+  contains no assertion, raise, or failing exit"; the agent's product passed 2/3 + 25 tests.
+- Mechanism (proved): `acceptance_status.py:138-141` applies `analyze_proof` before observations;
+  `proof_integrity.analyze_proof` counts only assert/raise/checker/exit, so `import x`,
+  `from x import y`, `importlib.import_module` and `__import__` — which raise ImportError — score
+  as cannot-fail. ALWAYS_PASSES is terminal/excluded, so the governing set can never complete
+  and `--step block-1` repeats deterministically.
+- Repro: `analyze_proof("import app_server\n")` and the e35935be body both return ok=False.
+- Not causal: the agent's "not checked in the git index" line is its own unverified-item note;
+  Git checkpoints at block-1 succeeded (`10-initial-build-1.stdout.log:12-22`).
+- Repair (proposed): in `proof_integrity.analyze_proof`, treat live `ast.Import`/`ast.ImportFrom`
+  of a non-stdlib module and calls named `import_module`/`__import__` as meaningful failure
+  paths; imports inside a swallowing `try` stay dead via `_live_block`. Regression: the
+  e35935be body and `import app_server` are ok=True; neighbor: `import os` alone and
+  `try: import x\nexcept ImportError: pass` stay vacuous.
+- Rerun boundary: fresh run or `drydock build FxRates --step block-1` resume (status recomputes
+  from code digest; verify the resume reclassifies before relying on it).
+
+Prior runs: 20261104.035430 stopped at plan-repair (`arch-project-files` imported `persistence`
+before its block — FX-015 class, plan verify caught it). 043122 = FX-018. 015104 = FX-016/017.
+Each fresh plan surfaces a different criterion-authoring defect; none share a cause.
+
 ## Decisions
 
 - None.
@@ -640,6 +671,9 @@ FX-016 / FX-017: not exercised (run stopped at block-3 before the test-suite sto
 - None.
 
 ## Actions
+
+- `2026-11-04` · FX-019: import-only proofs misjudged vacuous (run 20261104.055557); repair proposed,
+  not implemented. Close on block-1 foundation passing with e35935be VALID.
 
 - `2026-11-04` · FX-018: normalizer guard implemented; unverified. Close on a fresh run whose
   plan keeps `from app_server import main` and passes block-3.
