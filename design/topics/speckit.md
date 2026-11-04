@@ -314,8 +314,9 @@ Build receives relevant original documents directly. An adapter supplies the str
 relationships and bindings that Drydock currently obtains from its typed documents. Direct
 injection does not remove the need for admission checks and structured execution contracts.
 
-The revised recommended adapter contracts select layout/format identification, preserved-layout
-snapshots and machine-owned metadata; upstream file extensions remain unchanged.
+The revised recommended adapter contracts select layout/format identification, sources referenced
+in place and pinned by digest, and machine-owned metadata. Upstream file extensions remain
+unchanged.
 
 ### 2. Manifest owns task execution and dependencies
 `2026-11-03` · `spec:approved` · `impl:unimplemented`
