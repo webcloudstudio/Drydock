@@ -145,7 +145,7 @@ implementing a later specification change with regression evidence.
 | Understand failures | Source/task/criterion provenance and retained execution evidence | Diagnose a deliberately failing requirement from the recorded evidence |
 
 The adoption demonstration should use a recognizable Spec Kit project, ordinary Drydock commands,
-and a short path from import to observable application behavior. Publish the supported input
+and a short path from `drydock speckit` to observable application behavior. Publish the supported input
 maturity, stacks, upstream baseline and limitations beside the demonstration. Do not require users
 to learn internal Core or acceptance schemas to start a supported build.
 
@@ -449,15 +449,15 @@ any new selection or revision flags require CLI contracts and help/exit-code tes
 1. **First complete build.** Add `drydock speckit` (configure, pin, Questions, plan, accept,
    report) and implement admission, digest pinning,
    adapter identity/schema, graph integration, obligation coverage, acceptance bindings and original
-   context injection together for one planned Python CLI feature without a database. Exercise
-   two execution tasks sharing that feature. Deliver import → Plan → Build → score/status through
-   existing commands, including bounded failure and resume, without duplicate feature documents.
+   context injection together for one Python CLI feature without a database, from `spec.md`
+   alone and with `plan.md`. Exercise two execution tasks sharing that feature. Deliver
+   `speckit` → `build` → score/status, including bounded failure and resume, without duplicate
+   feature documents.
    Exit gate: temporary-directory integration with fake agents and real acceptance execution;
    original bytes trace to task/proof/results; native Drydock regression tests still pass.
 2. **Multiple features and supplied tasks.** Add optional upstream tasks, explicit prerequisites,
    split/group mappings, local-ID collisions, foundation work and cross-feature integration.
-   Cover Plan continuation, replan and overwrite against pinned revisions. Remove the old Spec Kit
-   Manifest carrier when replacement behavior passes. Exit gate: multiple features with shared
+   Remove the old Spec Kit import path and Manifest carrier when replacement behavior passes. Exit gate: multiple features with shared
    prerequisites, separate task criteria, complete obligation coverage and graph failure cases.
 3. **Database delivery.** Normalize represented Python/SQLite models and operations into existing
    stack/database contracts. Keep authored constraints and reject absent schema decisions before
@@ -499,8 +499,8 @@ any new selection or revision flags require CLI contracts and help/exit-code tes
 
 ### Resource owners and material uncertainties
 
-Import/source lineage owns captured inputs; the Spec Kit adapter identifies roles and references;
-Plan owns work derivation and graph admission; Manifest owns executable state; existing acceptance
+`drydock speckit` owns admission, pinning, roles, references and work derivation; `plan_graph.py`
+owns graph admission; Manifest owns executable state; existing acceptance
 owners own grading and evidence; stack/database owners own generated contracts and lifecycle;
 Refit owns revisions and reconciliation; Build owns execution, repair and publication.
 
