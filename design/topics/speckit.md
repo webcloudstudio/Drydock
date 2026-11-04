@@ -67,7 +67,7 @@ this path.
 
 ```text
 drydock init <Target>                              # unchanged
-drydock speckit <Target> <speckit-root> [--feature <dir>]... [--code <app-dir>]
+drydock speckit <Target> <speckit-root> [--code <app-dir>]
 drydock build <Target>                             # unchanged command; pretest skips done stories
 drydock score / status / report <Target>           # unchanged
 # user edits specs with Spec Kit
@@ -76,9 +76,9 @@ drydock refit <Target>                             # the only re-entry point
 
 `drydock speckit` performs the integration in one pass:
 
-1. **Configure.** Record the Spec Kit root, the selected feature directories (default: all
-   feature directories with a `spec.md`) and the optional existing application directory in
-   Target configuration. Validate the layout. Copy nothing into `blueprint/`. The Spec Kit tree
+1. **Configure.** Record the Spec Kit root and the optional existing application directory in
+   Target configuration. Every feature directory with a `spec.md` is in scope. There is no
+   selection flag. Validate the layout. Copy nothing into `blueprint/`. The Spec Kit tree
    is the Blueprint.
 2. **Pin.** Record a content digest for every admitted file. Build compares the live tree with
    the pinned digests and refuses on drift, directing the user to `drydock refit`.
@@ -91,6 +91,9 @@ drydock refit <Target>                             # the only re-entry point
    - `spec.md` only: Drydock derives one node per user story. Technical context comes from the
      constitution, the existing code (when `--code` is given) and Target configuration. Missing
      language or database decisions become Questions, not guesses.
+   - Drydock orders the nodes itself: foundation before services before screens, honoring
+     declared prerequisites when present. Directory numbering does not set order. No manual
+     ordering or intervention.
    - The constitution (`.specify/memory/constitution.md`) maps to governing constraints in the
      build prompt context. It does not become a product requirement.
 5. **Accept.** Keep each Spec Kit Given/When/Then scenario as a criterion, and add Drydock
@@ -174,8 +177,8 @@ Recorded 2026-11-03. Each is a risk to design around, not a reason to stop.
    inferred. Expect many Questions, and expect plan quality below plan-backed input.
 5. **Strict pinning.** Any edit, including a typo fix, blocks Build until `refit`. A
    formatting-only change policy is needed, or Refit must be cheap for no-op changes.
-6. **Default selection takes every feature.** Drafts and abandoned feature directories get
-   built. Spec Kit has no reliable "active" marker, so the user must deselect them.
+6. **Every feature is built.** Drafts and abandoned feature directories get built too. The user
+   removes them from the Spec Kit tree.
 7. **Unpinned, customizable upstream format.** Customized templates may not parse. Support is
    limited to the pinned template commit.
 8. **Two writers.** A user may still run `/speckit.implement` in the same application
@@ -208,8 +211,8 @@ These defaults incorporate the 2026-11-03 review at Ed's request. They guide imp
 they do not claim current behavior or authorize master specification edits.
 
 1. **Admission and ownership.** Identify Spec Kit through explicit format metadata and validated
-   layout; retain upstream extensions. Select feature directories explicitly and include their
-   required governing/supporting artifacts. Never infer active scope from directory numbering.
+   layout; retain upstream extensions. Admit every feature directory with a `spec.md`, with its
+   governing and supporting artifacts. Drydock derives build order from content, not numbering.
    Reject mixed native/Spec Kit ownership in the first release with an actionable diagnostic.
    External originals remain user-owned and stay in place. `drydock speckit` integrates them
    by reference and pins content digests; it does not copy them into `blueprint/`. Build reads
@@ -252,7 +255,7 @@ they do not claim current behavior or authorize master specification edits.
    bindings; Build detects changed inputs and refuses silent refresh. Unchanged retries reuse
    existing proposals/tickets. Match renumbered tasks only through unambiguous recorded identity
    evidence; ambiguous matching stops intake. Deletion does not authorize product removal.
-7. **Initial scope.** Start with selected features with `spec.md` (with or without `plan.md`),
+7. **Initial scope.** Start with features with `spec.md` (with or without `plan.md`),
    optional `tasks.md`, one pinned upstream template commit and Python CLI applications without a
    database. An existing application is accepted as the initial build tree. The next slice adds
    Python/SQLite using existing owners. Mixed formats and other stacks receive explicit
@@ -439,6 +442,7 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ### Implementation sequence
 
+Slices are implementation order only. Ed tests the completed whole, not individual slices.
 Each slice includes command memories, README, changelog and applicable offline verification.
 No slice advertises support outside its demonstrated scope. Existing command syntax is reused;
 any new selection or revision flags require CLI contracts and help/exit-code tests.
