@@ -511,6 +511,44 @@ committed, last passing `092652a`), so FX-012/013 have partial supporting eviden
 - Fix (authorized 2026-11-03): repairs (1)-(3) implemented; (2) detects at publication of
   the same step rather than per agent call. Commit in git log. Outcome: unverified.
 
+### Run 20261104.001056 — plan acceptance-order dead end, 2026-11-03
+
+Framework `c0c476a`, claude/haiku (sonnet for some calls). Receipt failed / ERROR / acceptance
+NOT_RUN; stopped at 06-plan-repair (`acceptance criteria still cannot run after one repair pass`).
+04-plan rc 0 but wrote a draft, unbuildable Manifest; 05/07 plan verify rc 1; 08 build-status rc 1
+is the standing gate. Not clean. FX-014 stage not reached; its fix remains unverified.
+
+**FX-015 — Plan authors forward-CLI acceptance and never repairs it in-session; Drydock; open.**
+- Observed: `FEATURE-Dispatch.md` AC `dispatch-help` loops `cli_runner(cmd, "--help")` over
+  init/load/fetch/serve while story `cli-dispatch` builds at block 3 and the providers build at
+  blocks 5–7. `plan verify` reports four `acceptance-order` defects
+  (`evidence/commands/05-plan-verify.stdout.log`). The source asks for per-command help, not for
+  the dispatcher story to own it, so this is a planning-authoring defect, not kit contamination.
+- Mechanism (proved): `_cli_order_defects` (`src/drydock/plan_verify.py:451`) runs only in
+  terminal verification (`planning_session.py:6323`, `:7441`). The in-session artifact repair
+  loop (`planning_session.py:~4170-4230`) raises criteria-missing, operation-untested and other
+  kinds but not acceptance-order, so the authoring model never receives the defect while its
+  batch can be re-emitted. `plan repair` then classifies acceptance-order as
+  `requires_replanning` (`plan_verify.py:172-186`, `plan_repair.py:688`) and makes no LLM call
+  (06 `llm_executions: []`), by contract (design/commands/plan.md, 2026-10-25 entry). The kit's
+  plan → verify → repair sequence therefore cannot recover; Stage 1 prose guidance is the only
+  enforcement and haiku ignored it.
+- Repair (proposed): in `planning_session.py`, add an `acceptance-order` producer to the artifact
+  repair defect tuple, mirroring `_criteria_missing_defects` (which exists for the same reason),
+  computing blocks from the in-session `plan` and reusing `acceptance_order.cli_arguments` and the
+  provider matching from `_cli_order_defects` (factor one shared pure function; do not duplicate).
+  The repair instruction is the existing defect text: test the story's own interface, move CLI
+  integration to a later consumer, no dependency cycle. Keep `plan repair` behavior unchanged.
+- Regression: planning-session unit with a fake runner whose first batch emits a block-3 AC
+  calling a block-6 `provides` command → artifact repair receives `acceptance-order`; second
+  emission moving coverage passes and terminal verify is ok. Neighbor: same-block provider and
+  nonzero-exit usage checks raise nothing (existing `tests/test_acceptance_order.py` cases).
+- Rerun boundary: fresh run (plan output is the defect; no compatible resume).
+- Fix: none. Outcome: open.
+
+Advisory plan warnings (not causal to FX-015): `live-load-new-date-visible` accepts [200, 404];
+`web-uvicorn-importable` undeclared python-package=uvicorn; Currencies AC omits GET /health.
+
 ## Decisions
 
 - None.
