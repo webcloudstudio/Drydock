@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V6 |
+| Version | 2026-11-04 V7 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -551,6 +551,55 @@ is the standing gate. Not clean. FX-014 stage not reached; its fix remains unver
 Advisory plan warnings (not causal to FX-015): `live-load-new-date-visible` accepts [200, 404];
 `web-uvicorn-importable` undeclared python-package=uvicorn; Currencies AC omits GET /health.
 
+### Run 20261104.015104 — vacuous criterion blocks versioned publication, 2026-11-04
+
+Framework `48dfbb5`, claude haiku Build / sonnet Plan. Receipt failed / ERROR / acceptance
+NOT_RUN; 10-initial-build-1 rc 1 at block-3; 11 build-status rc 1 is the standing signal.
+Plan (04) and plan verify (05) clean: 77 criteria, all runnable. Blocks 1-2 closed/implemented
+with foundation checks PASS. Not clean. Paths relative to the run.
+
+**FX-016 — Plan authors a negative-only criterion that passes on an empty tree; Drydock; open.**
+- Observed: `FEATURE-TestSuite.md` AC `test-suite-runner-forwards-status` (052ef83d) runs
+  `sh bin/test.sh tests/no_such_test_file_for_status.py` and asserts only `returncode != 0`.
+  With no `bin/test.sh`, `sh` fails, so the criterion passes with no product
+  (`workspace/targets/FxRates/evidence/block-3.md:87-91`, "cannot open bin/test.sh").
+- Mechanism (proved): baseline records `PREBUILD_PASSES` (`acceptance_status.py:149`).
+  Versioned publication requires `VALID` for every required criterion
+  (`refit_build.py:883-915`), which a prepassed criterion can never reach, so
+  `build_run.py:4339` fails the block after a 7m52s call whose product passed 7/7 and 68 tests.
+  The outcome was fixed before the LLM call (baseline 3/7 recorded pre-call). Plan memory
+  (`design/commands/plan.md`, 2026-10-24 Criteria) relies on the build empty-tree baseline as the
+  only detector; no plan-stage check or criterion-repair route exists, so rerunning
+  `--step block-3` deterministically fails again.
+- Repair (proposed, ordered): (1) Build: before the agent call, when a required criterion of a
+  versioned-publication step records `PREBUILD_PASSES`, fail the step naming the criterion and
+  stating that the criterion, not the product, must change (Plan rewrite), without spending the
+  call. Regression: fake runner never invoked, error names 052ef83d; neighbor: `VALID
+  product-missing` criteria proceed. (2) Plan: run the existing empty-tree observation per
+  criterion in the in-session artifact repair loop and raise a `prebuild-passes` defect so the
+  author adds a positive discriminator (here: the runner exists and a passing path exits 0, the
+  missing path exits pytest's nonzero code). This revises the plan memory's "no new static
+  gates" entry; Ed approves. Regression: fake planning batch with this exact criterion receives
+  the defect; neighbor: a criterion red on empty tree raises nothing.
+- Rerun boundary: fresh run (plan output carries the defect).
+
+**FX-017 — failure provenance names the wrong story; Drydock reporting; open.**
+`evidence/commands/10-initial-build-1.stdout.log:64` attributes the failure to `cli-usage`;
+the only defect is 052ef83d, owned by `test-suite`. Recovery text advises
+`drydock build FxRates --step block-3`, which cannot succeed for a prepassed criterion (see
+FX-013). Repair (proposed): derive Story from the owner of each defective criterion in
+`passing_defects`; for `PREBUILD_PASSES` name Plan rewrite as recovery. Regression: report for a
+two-story block names the owning story.
+
+**FX-014 — stray write to the published tree recurred, self-corrected.** The block-3 agent wrote
+`build/FxRates/tests/test_cli_dispatch.py` (path slip omitting the candidate segment), noticed,
+deleted it and rewrote it in the candidate (block-3 build summary). The prompt fix held (agent
+named the published path as protected); there is still no per-call detector. Outcome: recurred
+(recovered); publication refusal not exercised.
+
+**Prior outcomes.** FX-015 fixed (plan verify clean). FX-012 fixed (block-1 foundation checks
+verified and published). FX-013 unverified (advice still generic; see FX-017).
+
 ## Decisions
 
 - None.
@@ -560,6 +609,9 @@ Advisory plan warnings (not causal to FX-015): `live-load-new-date-visible` acce
 - None.
 
 ## Actions
+
+- `2026-11-04` · FX-016 / FX-017: proposed repairs for run 20261104.015104 block-3; FX-016(2)
+  needs Ed's approval to add a plan-stage empty-tree check. Close on a fresh clean run past block-3.
 
 - `2026-11-03` · FX-014: candidate prompt authorizes published tree; repairs implemented
   (run 20261103.185750, block-7); unverified. Close on clean resumed block-7 after repair.
