@@ -8,7 +8,7 @@
 | Modules | `blockers.py`, `llm.py`, `cli.py`, `analyze.py`, `refit.py`, `planning_session.py`, `status.py`, `uat.py`, `quarterdeck_state.py`, `QuarterDeck/app.py`, `scripts/uat_repair_loop.sh` |
 | Prompts | — |
 | Tests | `tests/test_process_stop.py` |
-| Governs | [run](../commands/run.md), [build](../commands/build.md), [status](../commands/status.md), [uat](../commands/uat.md), [diagnose](../commands/diagnose.md), [plan](../commands/plan.md), [analyze](../commands/analyze.md), [refit](../commands/refit.md) |
+| Governs | [run](commands/run.md), [build](commands/build.md), [status](commands/status.md), [uat](commands/uat.md), [diagnose](commands/diagnose.md), [plan](commands/plan.md), [analyze](commands/analyze.md), [refit](commands/refit.md) |
 | Pending spec | 0 |
 | Pending impl | 0 |
 

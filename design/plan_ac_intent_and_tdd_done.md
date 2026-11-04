@@ -6,7 +6,7 @@
 | Description | Plan for AC intent metadata, authorized fixtures, and TDD repair context. |
 | Status | Implemented 2026-10-26 (Slice A `d0f0061`, Slice B `d79087b`); live validation pending. |
 | Modules | `acceptance.py`, `acceptance_oracle.py`, `plan_verify.py`, `plan_repair.py`, `ac_repair.py`, `planning_session.py`, `build.py` |
-| Related | [Acceptance criteria](acceptance_criteria.md), [Plan](../commands/plan.md), [Build](../commands/build.md) |
+| Related | [Acceptance criteria](acceptance_criteria.md), [Plan](commands/plan.md), [Build](commands/build.md) |
 
 ## Intent
 

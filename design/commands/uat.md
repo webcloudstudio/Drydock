@@ -214,7 +214,7 @@ evidence. The diagnostic classification does not change the runner's recorded ve
 codes. Cost when broken: an upstream warning is dismissed after recovery and its downstream
 failure is repaired several steps later while the generating defect remains.
 
-`2026-10-22` · **A child's provider stop is the run's cause.** A required step that fails while the run workspace's `BLOCKERS.md` holds an environmental blocker raises `stopped at <stage>: <reason>` from that file, and `declare_stop` announces the recorded halt rather than its own reason, because the first declaration wins ([process_stops](../topics/process_stops.md)). Cost when broken: `result.json` blames the failing block for a provider limit.
+`2026-10-22` · **A child's provider stop is the run's cause.** A required step that fails while the run workspace's `BLOCKERS.md` holds an environmental blocker raises `stopped at <stage>: <reason>` from that file, and `declare_stop` announces the recorded halt rather than its own reason, because the first declaration wins ([process_stops](../process_stops_done.md)). Cost when broken: `result.json` blames the failing block for a provider limit.
 
 `2026-10-14` · **Resume selects the recorded run and its failed stage together.** `drydock uat resume <Project>` selects the recorded run and its failed lifecycle stage as one recovery point. Losing the stage would send the selected run to `init`, which the runner rejects before recovery.
 

@@ -8,7 +8,7 @@
 | Modules | `quarterdeck_run.py`, `quarterdeck_state.py`, `standard_artifacts.py`, `manifest_edit.py`, `QuarterDeck/app.py`, `lifecycle.py` |
 | Prompts | — |
 | Tests | `tests/test_quarterdeck*.py`, `tests/test_manifest_edit.py`, `tests/test_lifecycle.py` |
-| Topics | [process_stops](../topics/process_stops.md), [lifecycle](../topics/lifecycle.md) |
+| Topics | [process_stops](../process_stops_done.md), [lifecycle](../topics/lifecycle.md) |
 | Pending spec | 0 |
 | Pending impl | 0 |
 

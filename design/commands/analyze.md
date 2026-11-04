@@ -70,7 +70,7 @@ settled questions re-asked every loop.
 block, deleted otherwise; an empty block fails closed. `2026-10-24` The module converts the
 model's blockers into the standard file owned by `analyze <Target>` (decision blockers with
 `### Question`), and only prior decision blockers are injected as prior answers
-([process_stops](../topics/process_stops.md)).
+([process_stops](../process_stops_done.md)).
 
 `2026-06-22` · **Quality is computed.** `Blocked` if `BLOCKERS.md` was written, `Questions` if any
 questionnaire is open, else `Ready`; the model's line is overwritten.

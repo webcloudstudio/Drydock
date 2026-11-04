@@ -138,7 +138,7 @@ never checks it, so existing Blueprints without intent still verify and build.
 fixtures and expected results without source citation.
 
 `2026-10-26` · `decimal_provenance_advisories` and its `plan verify` warning are removed
-([plan_ac_intent_and_tdd](../topics/plan_ac_intent_and_tdd.md), Slice A). Plan-selected decimal
+([plan_ac_intent_and_tdd](../plan_ac_intent_and_tdd_done.md), Slice A). Plan-selected decimal
 text such as LayersTesting `csv-format-cents-values` is admitted with no warning. Citation
 resolution, ordered-oracle and dependency defects are unchanged.
 
@@ -498,7 +498,7 @@ verify-and-repair stage, so six repairable criteria were never repaired. The ear
 unanswered required questionnaire stops Plan before any call. `2026-10-24` `--override` waives
 the questionnaire and an `analyze`-owned decision-only `BLOCKERS.md` (with its `Quality:
 Blocked`), recording one `analysis-blocker` waiver per decision; it never waives an environmental
-blocker or a `Quality: Blocked` with no file ([process_stops](../topics/process_stops.md)). The only stack gate is Python relational persistence without its Rigging.
+blocker or a `Quality: Blocked` with no file ([process_stops](../process_stops_done.md)). The only stack gate is Python relational persistence without its Rigging.
 
 `2026-09-22` · **Analyze owns `COMPASS.md`; the Commander owns `PLAN_COMPASS.md`.** Plan never
 appends sources to the Compass and never overwrites `PLAN_COMPASS.md`. *Broken:* stale pages
@@ -1008,13 +1008,13 @@ exist.
 
 - `2026-10-22` · *Closed locally:* optional adapter output-format cleanup is wired into planning calls;
   `OutputContract.forbid_outside_text` is enforced. Existing body validators remain authoritative. The proposed scope and test cases are persisted in
-  [planner_step_validation.md](../topics/planner_step_validation.md#output-shape-follow-up--2026-10-22).
+  [planner_step_validation.md](../planner_step_validation_done.md#output-shape-follow-up--2026-10-22).
 
 - `2026-10-22` · Implementation is committed in `48764ad`; 385 focused regressions pass.
   Validate the complete live plan command from saved inputs, then verify and build separately.
   Live execution is deferred: Ed instructed "do not transmit" on 2026-10-22. Do not send
   the saved inputs or retry the live sequence. Resume from
-  [planner_step_validation.md](../topics/planner_step_validation.md), which records the
+  [planner_step_validation.md](../planner_step_validation_done.md), which records the
   conversation, implementation, evidence paths, and continuation checklist.
 
 - `2026-10-21` · *Closed 2026-10-21:* the Stage 2 output contract is consistent. `DATABASE.md`
