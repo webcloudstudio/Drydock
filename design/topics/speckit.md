@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V3 |
+| Version | 2026-11-03 V4 |
 | Description | Reviewable design for building and evolving Spec Kit specifications directly through Drydock. |
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
 | Status | Revised implementation plan and builder positioning; native support is not implemented or proved. |
