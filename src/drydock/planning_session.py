@@ -275,9 +275,7 @@ _REUSE_PROMPT_NAME = "plan_reuse"
 _PLAN_MODE_LABELS = {
     "reuse-manifest-first": "REUSE mode: preserving existing Blueprint specs, regenerating MANIFEST.md",
     "full-rewrite": "OVERWRITE mode: regenerating Blueprint specs and MANIFEST.md from the analysis",
-    "speckit-translate": "SPEC-KIT mode: translating imported Spec Kit sources into the Blueprint",
 }
-_SPECKIT_PROMPT_NAME = "plan_create_speckit"
 _CONFORM_PROMPT_NAME = "plan_conform"
 _TERMINAL_SECTIONS = (
     "Programmatic Acceptance",
@@ -917,8 +915,8 @@ def _outside_text_is_waiver_eligible(
         return False
     if not _artifact_delimiters_are_complete(text, blocks):
         return False
-    # The plan artifact is last: `TOPOLOGY.md` for a declaration, `MANIFEST.md` for the reuse and
-    # Spec Kit prompts, which still emit the plan directly.
+    # The plan artifact is last: `TOPOLOGY.md` for a declaration, `MANIFEST.md` for the reuse
+    # prompt, which still emits the plan directly.
     if tuple(blocks)[-1] not in {"MANIFEST.md", TOPOLOGY_BLOCK}:
         return False
     normalized = [span.normalized for span in spans]
@@ -1282,14 +1280,6 @@ def _discard_unbuilt_specs(
         path.unlink()
         discarded.append(path.name)
     return discarded
-
-
-def _is_speckit_source(blueprint_dir: Path) -> bool:
-    """True when blueprint/sources/ holds a Spec Kit tree from ``import --format speckit``."""
-    sources_dir = blueprint_dir / "sources"
-    if (sources_dir / "memory" / "constitution.md").is_file():
-        return True
-    return any(sources_dir.glob("specs/*/spec.md"))
 
 
 def _is_reuse_candidate(specs: list[ExistingSpec]) -> bool:
@@ -3671,7 +3661,7 @@ PLAN_OUTPUT_CONTRACT = OutputContract(
 )
 
 #: The same contract for the declaration path. ``plan create`` asks for a topology declaration and
-#: Drydock serializes the Manifest from it; the reuse and Spec Kit prompts still emit ``MANIFEST.md``
+#: Drydock serializes the Manifest from it; the reuse prompt still emits ``MANIFEST.md``
 #: directly and keep :data:`PLAN_OUTPUT_CONTRACT`.
 PLAN_TOPOLOGY_CONTRACT = OutputContract(
     required=(TOPOLOGY_BLOCK,),
@@ -3913,7 +3903,7 @@ def _validate_plan_output(
 
     Two success carriers are accepted, branched on explicitly: a ``TOPOLOGY.md`` declaration,
     which Drydock verifies, orders, blocks, and serializes into ``MANIFEST.md`` here, and a
-    ``MANIFEST.md`` the model wrote directly, which the reuse and Spec Kit prompts still emit.
+    ``MANIFEST.md`` the model wrote directly, which the reuse prompt still emits.
     """
     # Branch on which plan artifact the response carries, before anything else reads it.
     carrier = TOPOLOGY_BLOCK if TOPOLOGY_BLOCK in blocks else "MANIFEST.md"
@@ -6410,16 +6400,12 @@ def create_plan(
     # replaces them, but they never force reuse mode or block regenerated content.
     force_rewrite = overwrite or replanning
     reuse_mode = not force_rewrite and _is_reuse_candidate(existing_specs)
-    speckit_mode = not force_rewrite and not reuse_mode and _is_speckit_source(blueprint_dir)
     imported_source_paths = _collect_sources(blueprint_dir, excluded_filenames=excluded_filenames)
     reusable_spec_paths: list[Path] | None = None
     normalized_existing: list[Path] = []
     if reuse_mode:
         prompt_name = _REUSE_PROMPT_NAME
         plan_mode = "reuse-manifest-first"
-    elif speckit_mode:
-        prompt_name = _SPECKIT_PROMPT_NAME
-        plan_mode = "speckit-translate"
     else:
         prompt_name = PROMPT_NAME
         plan_mode = "full-rewrite"

@@ -1,0 +1,461 @@
+"""``drydock speckit``: admission, pinning, Questions, graph, acceptance, database and build."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from drydock import speckit
+from drydock.build_plan import parse_build_plan
+from drydock.build_run import build_target
+from drydock.errors import SpecificationError
+
+_GREETER_SPEC = """# Feature Specification: Greeter
+
+## User Scenarios & Testing
+
+### User Story 1 - Greet a person (Priority: P1)
+
+A user greets someone by name.
+
+**Acceptance Scenarios**:
+
+1. **Given** the name Bob, **When** the user runs greet, **Then** it prints `Hello, Bob`.
+
+### User Story 2 - Greet loudly (Priority: P2)
+
+A user greets someone loudly.
+
+**Acceptance Scenarios**:
+
+1. **Given** the name Bob and --loud, **When** the user runs greet, **Then** it prints `HELLO, BOB`.
+
+## Requirements
+
+- **FR-001**: The CLI MUST print a greeting for the given name.
+"""
+
+_GREETER_PLAN = """# Implementation Plan: Greeter
+
+## Technical Context
+
+**Language/Version**: Python 3.11
+**Storage**: N/A
+**Project Type**: single
+"""
+
+_FAREWELL_SPEC = """# Feature Specification: Farewell
+
+### User Story 1 - Say goodbye (Priority: P1)
+
+**Acceptance Scenarios**:
+
+1. **Given** the name Ann, **When** the user runs farewell, **Then** it prints `Bye, Ann`.
+
+## Requirements
+
+- **FR-001**: The CLI MUST print a farewell. Depends on 001-greeter for name handling.
+"""
+
+_FAREWELL_TASKS = """# Tasks: Farewell
+
+## Phase 1: Setup
+
+- [ ] T001 Create farewell module skeleton
+
+## Phase 3: User Story 1 - Say goodbye (Priority: P1)
+
+- [x] T002 [US1] Implement farewell output in farewell.py
+
+## Phase 4: Polish
+
+- [ ] T003 Document the farewell command
+"""
+
+
+def _tree(root: Path, *, clarify: bool = False, farewell: bool = True) -> Path:
+    (root / ".specify" / "memory").mkdir(parents=True)
+    (root / ".specify" / "memory" / "constitution.md").write_text(
+        "# Constitution\n\nSmall Python CLIs only.\n", encoding="utf-8"
+    )
+    greeter = root / "specs" / "001-greeter"
+    greeter.mkdir(parents=True)
+    spec = _GREETER_SPEC
+    if clarify:
+        spec = spec.replace(
+            "A user greets someone loudly.",
+            "A user greets someone loudly. [NEEDS CLARIFICATION: uppercase or exclamation?]",
+        )
+    (greeter / "spec.md").write_text(spec, encoding="utf-8")
+    (greeter / "plan.md").write_text(_GREETER_PLAN, encoding="utf-8")
+    if farewell:
+        fare = root / "specs" / "002-farewell"
+        fare.mkdir(parents=True)
+        (fare / "spec.md").write_text(_FAREWELL_SPEC, encoding="utf-8")
+        (fare / "tasks.md").write_text(_FAREWELL_TASKS, encoding="utf-8")
+    return root
+
+
+def _tree_hash(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+class _Result:
+    def __init__(self, text: str, ok: bool = True) -> None:
+        self.text = text
+        self.ok = ok
+        self.execution_id = "fake"
+
+
+_CHECKS = {
+    "s1": "assert run('Bob') == 'Hello, Bob'",
+}
+
+
+def _criterion(check_id: str, intent: str, body: str) -> str:
+    return (
+        f"### {check_id}\n{intent}\n\n```python\n"
+        "import subprocess, sys\n"
+        "def run(*args):\n"
+        "    out = subprocess.run([sys.executable, 'app.py', *args], capture_output=True, "
+        "text=True)\n"
+        "    return out.stdout.strip()\n"
+        f"{body}\n```\n"
+    )
+
+
+def _expected(node: str, check_id: str) -> str:
+    if "farewell" in node:
+        return "assert run('bye', 'Ann') == 'Bye, Ann'"
+    if node.endswith("us2"):
+        return "assert run('Bob', '--loud') == 'HELLO, BOB'"
+    return "assert run('Bob') == 'Hello, Bob'"
+
+
+def acceptance_runner(prompt: str, working_directory, **kwargs):
+    acceptance_runner.calls.append(kwargs.get("parameters", {}))
+    node = kwargs["parameters"]["node"]
+    if node == "database":
+        return _Result(_DATABASE_TEXT)
+    scenario_ids = sorted(set(re.findall(rf"`({re.escape(node)}-s\d+)`", prompt)))
+    parts = ["## Programmatic Acceptance\n"]
+    for check_id in scenario_ids:
+        parts.append(_criterion(check_id, "Scenario (FR-001).", _expected(node, check_id)))
+    parts.append(
+        _criterion(
+            f"{node}-exists",
+            "The application entry point exists (FR-001).",
+            "from pathlib import Path\nassert Path('app.py').is_file()",
+        )
+    )
+    return _Result("\n".join(parts))
+
+
+acceptance_runner.calls = []  # type: ignore[attr-defined]
+
+
+@pytest.fixture(autouse=True)
+def _reset():
+    acceptance_runner.calls.clear()  # type: ignore[attr-defined]
+
+
+def _target(tmp_path: Path) -> Path:
+    target_dir = tmp_path / "targets" / "Demo"
+    (target_dir / "blueprint").mkdir(parents=True)
+    return target_dir
+
+
+def _integrate(tmp_path: Path, root: Path, **kwargs):
+    target_dir = kwargs.pop("target_dir", None) or _target(tmp_path)
+    return target_dir, speckit.integrate(
+        "Demo", target_dir, root, runner=acceptance_runner, **kwargs
+    )
+
+
+# ── Parsing ────────────────────────────────────────────────────────────────────────
+
+
+def test_admission_namespaces_local_ids_and_reads_tasks(tmp_path):
+    tree = speckit.admit(_tree(tmp_path / "sk"))
+
+    ids = {o.id for f in tree.features for o in f.obligations}
+    assert {"001-greeter/FR-001", "002-farewell/FR-001"} <= ids
+    assert "001-greeter/US2-S1" in ids
+    farewell = tree.features[1]
+    assert [t.local_id for t in farewell.tasks] == ["T001", "T002", "T003"]
+    assert farewell.tasks[1].story == 1 and farewell.tasks[1].checked
+    assert farewell.prerequisites == ("001-greeter",)
+    assert speckit.CONSTITUTION in tree.digests
+
+
+def test_admission_rejects_a_tree_without_specs(tmp_path):
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(SpecificationError, match="not a Spec Kit tree"):
+        speckit.admit(tmp_path / "empty")
+
+
+# ── Integration ────────────────────────────────────────────────────────────────────
+
+
+def test_integrate_derives_graph_acceptance_and_never_writes_the_tree(tmp_path):
+    root = _tree(tmp_path / "sk")
+    before = _tree_hash(root)
+
+    target_dir, result = _integrate(tmp_path, root)
+
+    assert _tree_hash(root) == before
+    plan = parse_build_plan(result.manifest)
+    ids = [b.block_id for b in plan.blocks]
+    assert ids.index("002-farewell-foundation") > ids.index("001-greeter-us1")
+    nodes = plan.by_id()
+    assert set(nodes["002-farewell-us1"].fields["depends"]) == {"002-farewell-foundation"}
+    assert "002-farewell-us1" in nodes["002-farewell-polish"].fields["depends"]
+    assert "integration" in nodes
+    # Two execution nodes share the greeter feature; each owns its own companion.
+    assert nodes["001-greeter-us1"].fields["implements"] == ("speckit/001-greeter-us1.md",)
+    assert nodes["001-greeter-us2"].fields["implements"] == ("speckit/001-greeter-us2.md",)
+    context = nodes["001-greeter-us1"].fields["context"]
+    assert "specs/001-greeter/spec.md" in context and speckit.CONSTITUTION in context
+    companion = (target_dir / "blueprint" / "speckit" / "001-greeter-us1.md").read_text()
+    assert "### 001-greeter-us1-s1" in companion
+    assert "**Given** the name Bob" in companion  # source scenario preserved verbatim
+    index = json.loads(result.index.read_text())
+    assert (
+        index["digests"]["specs/001-greeter/spec.md"]
+        == hashlib.sha256((root / "specs/001-greeter/spec.md").read_bytes()).hexdigest()
+    )
+    task = next(t for t in index["features"][1]["tasks"] if t["local_id"] == "T002")
+    assert task["node"] == "002-farewell-us1" and task["upstream_checked"] is True
+    assert {r["disposition"] for r in index["obligations"]} == {"automated"}
+    assert result.unresolved == ()
+    assert not list((target_dir / "blueprint").glob("FEATURE-*.md"))
+
+
+def test_clarification_blocks_only_its_story(tmp_path):
+    root = _tree(tmp_path / "sk", clarify=True)
+
+    target_dir, result = _integrate(tmp_path, root)
+
+    plan = parse_build_plan(result.manifest)
+    assert plan.by_id()["001-greeter-us2"].state == "blocked/questions"
+    assert plan.by_id()["001-greeter-us1"].state == "pending"
+    decisions = json.loads((target_dir / "DECISIONS.json").read_text())
+    question = next(d for d in decisions if d["story"] == "001-greeter-us2")
+    assert "specs/001-greeter/spec.md:" in question["description"]
+
+
+def test_missing_language_is_a_question_not_a_guess(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    (root / "specs" / "001-greeter" / "plan.md").unlink()
+    (root / ".specify" / "memory" / "constitution.md").write_text("# Constitution\n")
+
+    target_dir, result = _integrate(tmp_path, root)
+
+    decisions = json.loads((target_dir / "DECISIONS.json").read_text())
+    assert any(d["id"].endswith("-language") for d in decisions)
+    assert all(b.state == "blocked/questions" for b in parse_build_plan(result.manifest).blocks)
+
+
+def test_unsupported_language_and_mixed_ownership_fail_before_writing(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    plan = root / "specs" / "001-greeter" / "plan.md"
+    plan.write_text(_GREETER_PLAN.replace("Python 3.11", "Rust 1.80"))
+    with pytest.raises(SpecificationError, match="unsupported: language 'rust'"):
+        _integrate(tmp_path, root)
+
+    plan.write_text(_GREETER_PLAN)
+    target_dir = _target(tmp_path / "other")
+    (target_dir / "blueprint" / "FEATURE-Native.md").write_text("# FEATURE\n")
+    with pytest.raises(SpecificationError, match="either Spec Kit or native"):
+        _integrate(tmp_path, root, target_dir=target_dir)
+    assert not (target_dir / "MANIFEST.md").exists()
+
+
+def test_build_refuses_drifted_sources(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    target_dir, _ = _integrate(tmp_path, root)
+    speckit.check_pins(target_dir)
+
+    (root / "specs" / "001-greeter" / "spec.md").write_text(_GREETER_SPEC + "\nedited\n")
+
+    with pytest.raises(SpecificationError, match="changed since they were pinned"):
+        speckit.check_pins(target_dir)
+
+
+# ── Build ──────────────────────────────────────────────────────────────────────────
+
+_APP = """import sys
+args = sys.argv[1:]
+if args and args[0] == 'bye':
+    print(f'Bye, {args[1]}')
+elif '--loud' in args:
+    print(f'Hello, {args[0]}'.upper())
+else:
+    print(f'Hello, {args[0]}')
+"""
+
+
+def _git_env(monkeypatch):
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Build test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "build@example.invalid")
+    monkeypatch.setattr(
+        "drydock.rigging_compact.run_prompt",
+        lambda prompt, working_directory, **kwargs: _Result("# Compact\n\nBody\n"),
+    )
+
+
+def test_speckit_then_build_runs_real_acceptance_from_original_sources(tmp_path, monkeypatch):
+    _git_env(monkeypatch)
+    root = _tree(tmp_path / "sk", farewell=False)
+    target_dir, _ = _integrate(tmp_path, root)
+    build_dir = tmp_path / "build"
+    prompts: list[str] = []
+    failing = {"on": True}
+
+    def builder(prompt, working_directory, **kwargs):
+        prompts.append(prompt)
+        if failing["on"]:
+            return _Result("RESULT: FAILED\nFAILURE_SUMMARY: interrupted\n", ok=False)
+        Path(working_directory, "app.py").write_text(_APP, encoding="utf-8")
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    first = build_target("Demo", target_dir, build_dir=build_dir, runner=builder, repair_attempts=0)
+    assert first.steps[0].state == "closed/failed"
+    failing["on"] = False
+    first_calls = len(prompts)
+    # The original Spec Kit bytes reach the builder in place.
+    assert "the user runs greet" in prompts[0]
+    assert "Small Python CLIs only." in prompts[0]
+
+    messages: list[str] = []
+    build_target("Demo", target_dir, build_dir=build_dir, runner=builder, on_text=messages.append)
+
+    plan = parse_build_plan(target_dir / "MANIFEST.md")
+    assert all(b.state in {"closed/implemented", "closed/verified"} for b in plan.blocks)
+    # US1's code already greets loudly, so US2 closes pre-satisfied with no agent call.
+    assert any(m.startswith("presatisfied:") for m in messages)
+    assert len(prompts) == first_calls + 1
+
+
+# ── Database ───────────────────────────────────────────────────────────────────────
+
+_DATABASE_TEXT = """# DATABASE: Greeter
+
+## `greetings`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | |
+| name | TEXT | |
+
+## Access Patterns
+
+### FEATURE-GREETING-001 — Record greeting
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `greetings.create` |
+| Compatibility | rebuild |
+
+Input: CreateGreeting
+
+| Field | Type | Required |
+|---|---|---|
+| name | TEXT | yes |
+
+Output: Greeting
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| name | TEXT |
+"""
+
+
+def test_sqlite_without_data_model_is_a_question(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    plan = root / "specs" / "001-greeter" / "plan.md"
+    plan.write_text(_GREETER_PLAN.replace("**Storage**: N/A", "**Storage**: SQLite"))
+
+    target_dir, result = _integrate(tmp_path, root)
+
+    decisions = json.loads((target_dir / "DECISIONS.json").read_text())
+    assert any(d["id"].endswith("-data-model") for d in decisions)
+    assert not (target_dir / "blueprint" / "DATABASE.md").exists()
+
+
+def test_sqlite_data_model_normalizes_into_database_owner(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    feature = root / "specs" / "001-greeter"
+    (feature / "plan.md").write_text(
+        _GREETER_PLAN.replace("**Storage**: N/A", "**Storage**: SQLite")
+    )
+    (feature / "data-model.md").write_text("# Data Model\n\n## Greeting\n- id\n- name\n")
+
+    target_dir, result = _integrate(tmp_path, root)
+
+    database = (target_dir / "blueprint" / "DATABASE.md").read_text()
+    assert speckit.database_defects(database) == ()
+    nodes = parse_build_plan(result.manifest).by_id()
+    assert nodes["database"].fields["implements"] == ("DATABASE.md",)
+    assert "database" in nodes["001-greeter-us1"].fields["depends"]
+
+
+def test_database_rejected_twice_fails_with_owner_defects(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    feature = root / "specs" / "001-greeter"
+    (feature / "plan.md").write_text(
+        _GREETER_PLAN.replace("**Storage**: N/A", "**Storage**: SQLite")
+    )
+    (feature / "data-model.md").write_text("# Data Model\n")
+    target_dir = _target(tmp_path)
+
+    def bad(prompt, working_directory, **kwargs):
+        return _Result("## Access Patterns\n\n| Operation | Owner |\n")
+
+    with pytest.raises(SpecificationError, match="could not be normalized"):
+        speckit.integrate("Demo", target_dir, root, runner=bad)
+
+
+# ── CLI ────────────────────────────────────────────────────────────────────────────
+
+
+def test_cli_help_and_usage_exit_codes():
+    ok = subprocess.run(
+        [sys.executable, "-m", "drydock", "speckit", "--help"], capture_output=True, text=True
+    )
+    assert ok.returncode == 0 and "<speckit-root>" in ok.stdout
+    usage = subprocess.run(
+        [sys.executable, "-m", "drydock", "speckit"], capture_output=True, text=True
+    )
+    assert usage.returncode == 2
+
+
+def test_story_prerequisite_cycle_fails_before_the_manifest_is_written(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    (root / "specs" / "001-greeter" / "tasks.md").write_text(
+        "# Tasks\n\n## Dependencies\n\n"
+        "- User Story 1 depends on User Story 2\n"
+        "- User Story 2 depends on User Story 1\n",
+        encoding="utf-8",
+    )
+    target_dir = _target(tmp_path)
+
+    with pytest.raises(SpecificationError, match="cycle"):
+        speckit.integrate("Demo", target_dir, root, runner=acceptance_runner)
+    assert not (target_dir / "MANIFEST.md").exists()
+    assert acceptance_runner.calls == []  # type: ignore[attr-defined]

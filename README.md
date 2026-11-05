@@ -250,6 +250,7 @@ asserts the returned exit code.
 
 # ── A ── ANALYZE ─────────────────────────────────────────────────────────
     drydock import            MyApp <file|dir> # Import sources into the workspace
+ai  drydock speckit           MyApp <root>     # Build from a Spec Kit tree in place (replaces import/analyze/plan)
 ai  drydock analyze           MyApp            # Epic decomposition into stories & blockers
     drydock validate          MyApp            # Validate Build Plan
 ai  drydock score spec        MyApp            # Audit imported raw specifications

@@ -131,6 +131,8 @@ class StepRoots:
     blueprint_dir: Path
     stack_dir: Path
     rigging_dir: Path
+    #: A Spec Kit Target's live tree; its originals are read in place, never copied.
+    speckit_dir: Path | None = None
 
     def roots_for(self, role: str) -> tuple[Path, ...]:
         if role == "implements":
@@ -139,7 +141,8 @@ class StepRoots:
             # Imported sources resolve last: an authored Blueprint or Target file of the same
             # name is the plan's own and wins. A bare ``INSTRUCTIONS.md`` still reaches the
             # governed source brief instead of being reported missing.
-            return (self.blueprint_dir, self.target_dir, self.blueprint_dir / "sources")
+            roots = (self.blueprint_dir, self.target_dir, self.blueprint_dir / "sources")
+            return roots + ((self.speckit_dir,) if self.speckit_dir is not None else ())
         if role == "stack":
             from drydock.paths import stack_paths
 

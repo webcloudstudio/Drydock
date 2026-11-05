@@ -2686,6 +2686,10 @@ def build_target(
         evidence_dir = target_dir / "evidence"
 
     stack_dir = get_stack_dir()
+    from drydock.speckit import check_pins, speckit_root
+
+    # A Spec Kit Target builds from its live tree only while it matches the pinned digests.
+    check_pins(target_dir)
     from drydock.question_gates import synchronize_manifest_question_gates
 
     synchronized_plan = synchronize_manifest_question_gates(
@@ -2738,6 +2742,7 @@ def build_target(
         blueprint_dir=blueprint_dir,
         stack_dir=stack_dir,
         rigging_dir=get_rigging_root(),
+        speckit_dir=speckit_root(target_dir),
     )
 
     plan = synchronized_plan

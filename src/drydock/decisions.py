@@ -22,7 +22,7 @@ DECISIONS_FILENAME = "DECISIONS.json"
 
 DECISION_TYPES = frozenset({"choice", "text"})
 DECISION_SEVERITIES = frozenset({"low", "material", "blocking"})
-DECISION_ORIGINS = frozenset({"plan", "build", "analyze-questionnaire"})
+DECISION_ORIGINS = frozenset({"plan", "build", "analyze-questionnaire", "speckit"})
 DECISION_STATUSES = frozenset({"open", "recommended", "answered"})
 
 #: The two buckets a decision may attach to: a Blueprint file it governs, or the catch-all.

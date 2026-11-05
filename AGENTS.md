@@ -228,6 +228,7 @@ row here or breaks the format.
 | `rigging` | `design/commands/rigging.md` | `rigging_*.py` |
 | `run` | `design/commands/run.md` | `quarterdeck_*.py`, `QuarterDeck/app.py`, `lifecycle.py` |
 | `score` | `design/commands/score.md` | `score*.py`, `scorecard.py`, `sea_trials.py` |
+| `speckit` | `design/commands/speckit.md` | `speckit.py` |
 | `status` | `design/commands/status.md` | `status.py`, `project_status.py` |
 | `survey` | `design/commands/survey.md` | `survey.py` |
 | `uat` | `design/commands/uat.md` | `uat*.py`, `blockers.py` |

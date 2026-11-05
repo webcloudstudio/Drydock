@@ -350,7 +350,7 @@ def coverage_defects(
     construction, so a declaration accepted at Stage 1 cannot fail this rule afterwards.
 
     ``owners`` pairs each story's own ID with the analyzed IDs it claims. The gate is
-    inactive when ``analyzed_ids`` is empty — the Spec Kit and reuse paths plan without a
+    inactive when ``analyzed_ids`` is empty — the reuse path plans without a
     Story List.
     """
     fatal: list[str] = []

@@ -5,7 +5,7 @@
 | Version | 2026-10-15 V1 |
 | Description | Bring the Commander's source material into the Target as a read-only snapshot under `blueprint/sources/`, and optionally normalize an intent document into `COMPASS.md`. |
 | Route | import |
-| Modules | `import_markdown.py`, `import_source.py`, `import_speckit.py`, `source_refit.py`, `compass_sources.py`, `lineage.py` |
+| Modules | `import_markdown.py`, `import_source.py`, `source_refit.py`, `compass_sources.py`, `lineage.py` |
 | Prompts | `import_compass.md` |
 | Tests | `tests/test_import_*.py`, `tests/test_compass_sources.py` |
 | Topics | — |
@@ -25,6 +25,9 @@ changes only on an explicit import.
 
 ## Details
 
+`2026-11-05` · `--format speckit` is removed. Spec Kit trees are integrated in place by
+[`drydock speckit`](speckit.md); nothing is copied into `blueprint/sources/`.
+
 `2026-10-24` · The shared artifact parser treats repeated filenames within one response as
 updates and selects the final body before normal command validation. Earlier drafts cannot
 reject unrelated files; an unclosed final replacement is rejected without restoring the older
@@ -34,7 +37,7 @@ replacement contract.
 ### Syntax
 
 ```text
-drydock import <Target> <Source> [--format auto|markdown|source|speckit|compass|intent] [--force]
+drydock import <Target> <Source> [--format auto|markdown|source|compass|intent] [--force]
 drydock import <Target> --update
 ```
 
@@ -48,7 +51,7 @@ drydock import <Target> --update
 records `IMPORTED`. Cost when broken: a silent edit to the external tree changes what the next
 build means.
 
-`2026-06-10` · **Copy imports never call a model.** `markdown`, `source`, and `speckit` copy files
+`2026-06-10` · **Copy imports never call a model.** `markdown` and `source` copy files
 verbatim, preserving relative paths. Imported files must be UTF-8; a file that fails decoding is
 not analyzed. Cost when broken: an import that paraphrases the specification it is meant to
 preserve.

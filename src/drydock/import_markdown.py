@@ -61,9 +61,8 @@ def detect_import_format(source: Path) -> str:
     Precedence: source (code files present) → markdown. Raises UsageError when the format
     cannot be determined.
 
-    Detection never inspects another tool's layout. ``--format speckit`` remains available and
-    must be named explicitly, so importing a Spec Kit project is always the operator's stated
-    intent rather than something Drydock inferred from a hidden directory it went looking for.
+    Detection never inspects another tool's layout. A Spec Kit project is integrated in place
+    by ``drydock speckit``, never imported.
     """
     if source.is_dir() and any(
         p.suffix in _CODE_EXTENSIONS for p in source.rglob("*") if p.is_file()

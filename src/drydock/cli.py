@@ -1379,7 +1379,6 @@ def cmd_plan(args: argparse.Namespace) -> int:
     mode_label = {
         "reuse-manifest-first": "REUSE (existing Blueprint specs preserved)",
         "full-rewrite": "OVERWRITE (Blueprint specs regenerated from analysis)",
-        "speckit-translate": "SPEC-KIT (imported Spec Kit sources translated)",
     }.get(result.plan_mode, result.plan_mode or "unknown")
     print(f"Mode: {mode_label}")
     print(f"Provider: {llm_provider} / {model}")
@@ -1444,6 +1443,40 @@ def cmd_plan(args: argparse.Namespace) -> int:
         detail="unbuildable: follow verification recovery" if unbuildable else "",
         command=f"drydock plan {args.Target}",
     )
+    return 0
+
+
+def cmd_speckit(args: argparse.Namespace) -> int:
+    """Integrate a Spec Kit tree as the Target's Blueprint and derive its Manifest."""
+    from pathlib import Path as _Path
+
+    from drydock.config import build_dir_for, get_model, get_workspace, require_target_dir
+    from drydock.speckit import integrate
+
+    target_dir = require_target_dir(args.Target)
+    code_dir = _Path(args.code).expanduser().resolve() if args.code else None
+    result = integrate(
+        args.Target,
+        target_dir,
+        _Path(args.root),
+        code_dir=code_dir,
+        build_dir=build_dir_for(args.Target) if code_dir is not None else None,
+        llm_provider=_llm_provider(args),
+        model=get_model(getattr(args, "model", None)),
+        log_dir=get_workspace() / "logs",
+        on_text=print,
+    )
+    print(
+        f"Spec Kit integrated: {result.nodes} node(s), {len(result.companions)} acceptance file(s)"
+    )
+    print(f"  manifest:  {result.manifest}")
+    print(f"  index:     {result.index}")
+    print(f"  coverage:  {result.coverage}")
+    if result.questions:
+        print(f"  questions: {result.questions} open — answer them in the Spec Kit sources")
+    if result.unresolved:
+        print(f"  unresolved obligations: {len(result.unresolved)}")
+    print(f"Next: drydock build {args.Target}")
     return 0
 
 
@@ -1627,21 +1660,6 @@ def cmd_import(args: argparse.Namespace) -> int:
                 source_result.source,
                 source_result.imported,
                 source_result.blueprint_dir / "sources",
-            )
-            record_status(
-                target_dir, "IMPORTED", passed=True, command=f"drydock import {args.Target}"
-            )
-            return 0
-
-        if fmt == "speckit":
-            from drydock.import_speckit import import_speckit
-
-            speckit_result = import_speckit(args.Target, args.Target, source, td)
-            _commit_and_stamp(target_dir, "Import source snapshot")
-            print_import_result(
-                speckit_result.source,
-                speckit_result.imported,
-                speckit_result.blueprint_dir / "sources",
             )
             record_status(
                 target_dir, "IMPORTED", passed=True, command=f"drydock import {args.Target}"
@@ -4078,6 +4096,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_analyze.add_argument("Target", metavar="<Target>")
     _add_llm_override_flags(p_analyze)
 
+    # ── speckit ───────────────────────────────────────────────────────────────
+    p_speckit = sub.add_parser(
+        "speckit",
+        help="Integrate a Spec Kit tree as the Target's Blueprint and derive its Manifest.",
+        description=(
+            "drydock speckit <Target> <speckit-root> [--code <app-dir>]\n"
+            "Pins the Spec Kit tree in place, turns [NEEDS CLARIFICATION] into Questions,\n"
+            "derives MANIFEST.md and writes acceptance. Never writes to the Spec Kit tree."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_speckit.add_argument("Target", metavar="<Target>")
+    p_speckit.add_argument("root", metavar="<speckit-root>")
+    p_speckit.add_argument(
+        "--code",
+        default=None,
+        metavar="<app-dir>",
+        help="Existing application; seeds an empty build directory as the initial build tree.",
+    )
+    _add_llm_override_flags(p_speckit)
+
     # ── survey ────────────────────────────────────────────────────────────────
     p_survey = sub.add_parser(
         "survey",
@@ -4225,7 +4264,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("Source", metavar="<Source>", nargs="?", default=None)
     p_import.add_argument(
         "--format",
-        choices=["auto", "markdown", "source", "speckit", "compass", "intent"],
+        choices=["auto", "markdown", "source", "compass", "intent"],
         default="auto",
     )
     p_import.add_argument(
@@ -4710,6 +4749,14 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             from drydock.config import record_activity
 
             record_activity("analyze", args.Target, args.Target)
+        return rc
+
+    if command == "speckit":
+        rc = cmd_speckit(args)
+        if rc == 0:
+            from drydock.config import record_activity
+
+            record_activity("speckit", args.Target, args.Target)
         return rc
 
     if command == "survey":
@@ -5848,7 +5895,7 @@ def _log_target(args: argparse.Namespace) -> str:
 
 
 # Commands that always reach a model.
-_LLM_COMMANDS = frozenset({"analyze", "plan", "refit", "survey", "import", "uat"})
+_LLM_COMMANDS = frozenset({"analyze", "plan", "refit", "survey", "import", "uat", "speckit"})
 
 # Commands whose sub-verb decides. ``build status`` reports state, ``build`` calls a model;
 # ``score ac`` verifies acceptance deterministically, ``score release`` judges with a model;

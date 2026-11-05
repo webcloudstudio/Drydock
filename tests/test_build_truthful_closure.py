@@ -102,7 +102,8 @@ _MATRIX = [
         False,
         ["PASS"],
         "closed/implemented",
-        "1/1",
+        # Pre-satisfied: graded with no agent call, so no per-call status line.
+        None,
     ),
 ]
 

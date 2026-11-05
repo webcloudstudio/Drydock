@@ -6,7 +6,7 @@
 | Description | Turn imported sources into Blueprints and a Manifest Build can execute without further interpretation. |
 | Route | plan |
 | Modules | `planning_session.py`, `plan_verify.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
-| Prompts | `plan_create.md`, `plan_create_speckit.md`, `plan_continue.md`, `plan_conform.md`, `plan_reuse.md`, `plan_repair.md`, `plan_artifact_waiver.md`, `BLUEPRINTS_CONTRACT.md`, `MANIFEST_CONTRACT.md` |
+| Prompts | `plan_create.md`, `plan_continue.md`, `plan_conform.md`, `plan_reuse.md`, `plan_repair.md`, `plan_artifact_waiver.md`, `BLUEPRINTS_CONTRACT.md`, `MANIFEST_CONTRACT.md` |
 | Tests | `tests/test_plan*.py`, `tests/test_planning_session.py`, `tests/test_database_*.py` |
 | Topics | [foundations](../topics/foundations.md), [acceptance_criteria](../topics/acceptance_criteria.md) |
 | Pending spec | 1 |
@@ -26,6 +26,10 @@ written.
 ## Details
 
 ### Current contract
+
+`2026-11-05` · The `speckit-translate` mode and `plan_create_speckit` prompt are removed. Spec Kit
+Targets are planned by [`drydock speckit`](speckit.md); the model-authored Manifest carrier remains
+only for the reuse prompt.
 
 `2026-10-28` · Acceptance parsing and probe repair share declaration-boundary detection.
 Whitespace-only blanks and blanks between metadata lines do not terminate declarations;

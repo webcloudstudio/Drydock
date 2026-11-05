@@ -27,7 +27,8 @@ prompts here; deferred commands have no prompts yet.
 | `drydock analyze` | `analyze.md` | Implemented |
 | `drydock plan create` | `plan_create.md` | Implemented |
 | `drydock document generate` | `document_generate.md` | Implemented |
-| `drydock import` | `import_source.md`, `import_speckit.md` | Not yet ported — command is deferred |
+| `drydock speckit` | `speckit_accept.md`, `speckit_database.md` | Implemented |
+| `drydock import` | `import_source.md` | Not yet ported — command is deferred |
 | `drydock build` | `build_story.md`, `build_spike.md` | Not yet ported — command is deferred |
 
 ## Config-driven inputs

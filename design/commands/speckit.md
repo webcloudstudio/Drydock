@@ -1,0 +1,120 @@
+# MEMORY: drydock speckit
+
+| Field | Value |
+|---|---|
+| Version | 2026-11-05 V1 |
+| Description | Integrate a Spec Kit tree in place as a Target's Blueprint: pin it, ask its clarifications, derive the Manifest and author acceptance. |
+| Route | speckit |
+| Modules | `speckit.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
+| Prompts | `speckit_accept.md`, `speckit_database.md` |
+| Tests | `tests/test_speckit.py` |
+| Topics | Plan: `design/topics/speckit.md` on the `refit` checkout (read-only from `speckit`) |
+| Pending spec | 0 |
+| Pending impl | 0 |
+
+## Intent
+
+Build software directly from Spec Kit specifications without copying or rewriting them. The Spec
+Kit tree is the source of truth; the Manifest is the sole executable task list.
+
+## Guardrails
+
+- `2026-11-03` · The Manifest is the only executable task list. A competing list makes completion
+  and dependency authority ambiguous.
+- `2026-11-03` · Supplied Spec Kit scenarios are kept as criteria in addition to Drydock criteria.
+  Replacing them discards acceptance intent.
+- `2026-11-03` · No `FEATURE-*.md` copies of Spec Kit features. Duplicates drift.
+- `2026-11-03` · Criteria are written from the specifications, never from existing code. Code-shaped
+  criteria let a pre-satisfied story close without meeting its specification.
+
+## Details
+
+### Current contract
+
+`2026-11-05` · Implements plan slices 0–3 (Decisions 1–4, 7, 8). Decisions 5 and 6 re-entry
+through Refit and slice 4 are not implemented. The way back in is re-running `drydock speckit`.
+
+| Concern | Contract |
+|---|---|
+| Authority | The live Spec Kit tree (`specs/<feature>/`, `.specify/memory/constitution.md`) at the pinned digests. |
+| Preconditions | Initialized Target with no native Blueprint documents (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`); at least one `specs/<dir>/spec.md`. |
+| Mutations | `MANIFEST.md`, `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
+| Invariants | One companion per node; criterion ids start with the node id; scenario criteria are `<node>-s<k>`; obligation ids are `<feature>/<local>`, so local `FR-001`/`T001` never collide. |
+| Failure | Usage error exit 2; admission, unsupported scope, inconsistent graph or rejected database exit 1 before the Manifest is written. |
+| Proof | `tests/test_speckit.py`: fake agents, real acceptance execution, real build. |
+
+### Syntax
+
+```text
+drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-provider <p>]
+```
+
+### Rules
+
+- **Admission.** Every `specs/<dir>/` holding `spec.md` is a feature. Its `spec.md`, `plan.md`,
+  `tasks.md`, `research.md`, `data-model.md`, `quickstart.md` and `contracts/**` are admitted and
+  pinned by SHA-256 in `SPECKIT.json`. Feature identity is the slug of the directory name.
+- **Stack.** Language comes from `plan.md` `**Language/Version**`, else the constitution, else the
+  Target stack. Missing language is a blocking Question for every node. Only Python is supported;
+  storage is none or SQLite. Other values fail with `unsupported:`.
+- **Graph.** `tasks.md` Setup/Foundational tasks form `<feature>-foundation`; `[USn]` tasks or a
+  `User Story n` phase form `<feature>-us<n>`; remaining tasks form `<feature>-polish`, which depends
+  on the stories. Without tasks, each user story is one node; a spec without stories is one node.
+  `US2 depends on US1` lines in `tasks.md` add edges. A line with `depend`/`prerequisite`/`requires`
+  naming another feature directory makes that feature a prerequisite. More than one feature adds
+  an `integration` node depending on every feature's terminal nodes. SQLite adds a `database` node
+  implementing `DATABASE.md` that every feature node depends on. Phases are longest-path depth.
+  Ordering, verification and blocking use `plan_graph.compute_plan`; rendering uses
+  `plan_topology.render_manifest` (`source: speckit` preamble). Upstream checkboxes are recorded as
+  `upstream_checked` and never treated as completion.
+- **Context.** Each node's `context:` lists its original Spec Kit paths and the constitution. Build
+  resolves them against the Spec Kit root (`StepRoots.speckit_dir`), so the builder reads original
+  bytes in place.
+- **Questions.** Each `[NEEDS CLARIFICATION: …]` becomes a blocking `DECISIONS.json` record citing
+  `path:line`. A marker inside a user story blocks that story's node; elsewhere it blocks every node
+  of the feature; in the constitution it blocks every feature node. Prior `origin: speckit` records
+  are replaced on every run.
+- **Acceptance.** `speckit_accept` runs once per node with the original sources and the interface
+  ledger, never the existing code. The module keeps `## Programmatic Acceptance` and
+  `## Database Interface`, prefixes a machine-owned header and the verbatim source scenarios, and
+  validates: at least one criterion, one per source scenario, node-prefixed ids. One retry carries
+  the defects; residual defects become a blocking Question for that node.
+- **Coverage.** Each `FR-`/`SC-` obligation is `automated` when a feature criterion's Intent cites
+  it; each scenario obligation is `automated` when its `-s<k>` criterion exists. An uncovered
+  obligation without an open Question becomes a blocking Question. `SPECKIT_COVERAGE.md` lists
+  obligations, nodes, acceptance defects and open Questions.
+- **Interface ledger.** Per feature in `SPECKIT.json`: `provides` (contract files), `consumes`
+  (prerequisite features), `routes` (HTTP lines in `plan.md`/contracts), `description`, plus
+  `existing` names read from `--code` (argparse subcommands/options, route decorators, `CREATE
+  TABLE`). Names only; behavior comes from the specification.
+- **Database.** SQLite features without `data-model.md` raise a blocking Question and no
+  `DATABASE.md` is generated. Otherwise `speckit_database` normalizes data models and contracts
+  into `DATABASE.md`, validated by `database_contract_defects` and `validate_sqlite_schema`; one
+  retry carries the defects, then the command fails. `--code` with SQLite is unsupported.
+- **Existing code.** `--code` copies the application (without `.git`, caches, virtualenvs) into an
+  empty build directory. Build pretests each node; nodes whose criteria all show existing behavior
+  close pre-satisfied (see [build](build.md)).
+- **Pinning.** Build refuses when any admitted file changed, appeared or vanished since the pin and
+  directs the operator to re-run `drydock speckit`.
+
+## Decisions
+
+- None.
+
+## Questions
+
+- None.
+
+## Actions
+
+- `2026-11-05` · Decisions 5 and 6 (Refit re-entry) and slice 4 stay open for Ed after `refit`
+  merges. Closure: Ed closes them.
+- `2026-11-05` · Flip the plan's Decision flags (1–4, 7, 8 to `impl:implemented`) in
+  `design/topics/speckit.md` on the `refit` checkout; it was read-only for this session.
+  Closure: flags updated on `refit`.
+- `2026-11-05` · Live compatibility is unproved: no real Spec Kit project or live model has run
+  through `drydock speckit`. Closure: an Ed-owned live run on a pinned upstream template commit.
+
+## Working Notes
+
+- None.

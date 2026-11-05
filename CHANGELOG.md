@@ -10,6 +10,18 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-05: `drydock speckit <Target> <speckit-root> [--code <app-dir>]` integrates a Spec Kit
+  tree as the Target's Blueprint without copying it. It pins every admitted file by SHA-256 in
+  `SPECKIT.json`, turns `[NEEDS CLARIFICATION]` markers into blocking Questions on the affected
+  nodes, derives `MANIFEST.md` through the native graph owner from `spec.md` alone, with `plan.md`,
+  or with `tasks.md` (foundation, per-story and polish nodes, story and cross-feature
+  prerequisites, and a cross-feature integration node), and authors one acceptance companion per
+  node under `blueprint/speckit/` that keeps every Given/When/Then scenario and adds Drydock
+  criteria. `SPECKIT_COVERAGE.md` gives each `FR-`/`SC-`/scenario obligation a disposition;
+  uncovered obligations block their nodes. SQLite plans with `data-model.md` are normalized into a
+  validated `DATABASE.md` and a `database` node. `--code` seeds an empty build directory with an
+  existing application. Build reads the original Spec Kit files in place and refuses when they
+  drift from the pin. Scope: Python, no database or SQLite; live compatibility is unproved.
 - 2026-11-05: `drydock build` closes pre-satisfied stories without an agent call. A unit whose
   own criteria are all `VALID existing-behavior` at pretest (red in an empty directory, green on
   the current tree) is graded, its governed gates run, and it closes with a `presatisfied` lineage
@@ -1326,6 +1338,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Removed
 
+- 2026-11-05: `drydock import --format speckit` and the `speckit-translate` plan mode with its
+  `plan_create_speckit` prompt. `drydock speckit` replaces them.
 - 2026-10-25: `drydock_build_loop.sh` and its `DRYDOCK_RUNNER_MAX_BUILDS` bound are removed.
   `drydock_runner.sh` is deprecated: it forwards `<target> <model>` to `drydock run builder` and
   refuses an import-script argument. Its fixed model list and its haiku-to-sonnet analyze and plan

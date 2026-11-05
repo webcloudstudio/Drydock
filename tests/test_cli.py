@@ -2875,31 +2875,14 @@ class TestImport:
         assert "--format auto requires a file" in err
         assert not (tmp_target_root / "Tgt").exists()
 
-    def test_import_speckit_copies_specify_structure(
-        self, tmp_path, tmp_target_root, isolated_config, monkeypatch
-    ):
-        self._configure(tmp_target_root, monkeypatch)
-        src_dir = tmp_path / "sk"
-        (src_dir / ".specify" / "memory").mkdir(parents=True)
-        (src_dir / ".specify" / "memory" / "constitution.md").write_text("# C\n", encoding="utf-8")
-
-        rc, out, err = run_cli("import", "Tgt", str(src_dir), "--format", "speckit")
-
-        assert rc == 0, err
-        sources = tmp_target_root / "Tgt" / "blueprint" / "sources"
-        assert (sources / "memory" / "constitution.md").is_file()
-        assert not (sources / ".specify").exists()
-        assert "Target:" in out
-        assert "\nmemory/constitution.md" in out
-
     def test_import_auto_never_detects_another_tools_layout(
         self, tmp_path, tmp_target_root, isolated_config, monkeypatch
     ):
         """Automatic detection does not go looking for a Spec Kit tree.
 
         A directory carrying a Spec Kit layout is rejected like any other directory, and the
-        remedy names only Drydock's own formats. Importing Spec Kit sources remains possible
-        by naming ``--format speckit`` explicitly.
+        remedy names only Drydock's own formats. Spec Kit trees are integrated by
+        ``drydock speckit``.
         """
         self._configure(tmp_target_root, monkeypatch)
         src_dir = tmp_path / "sk"
