@@ -23,6 +23,34 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 — incompatible source binding, 2026-11-05
+
+Receipt: failed, execution PASS, acceptance FAIL; F00 original oracle exit 1. Framework
+`fdc0fc04c6b9b7b511e6d260da2586faf7881289`, codex/gpt-5.6-luna. Source provenance
+`FxRates/runs/20261105.034406`; the kit's `inputs/baseline.json` instead binds source run
+`FxRates/runs/20261026.202600` and exact authored History and Load bytes. Its README explicitly
+requires matching bytes or a reviewed kit update for a different source. The copied target has
+`FEATURE-API-History.md` and `FEATURE-ECB-Loader.md`, not the bound `FEATURE-History.md` and
+`FEATURE-Load.md`. `tests/check.py::main` reads the bound path before the exam and fails with
+ENOENT; F00's remaining steps and F01/F02 never run. This is a rejected incompatible input,
+not evidence of a Refit product defect. The separate original exam passed 35/35, AC 32/32,
+and release 10/10 after the failure; these do not establish Refit acceptance.
+
+**RT-005 — incompatible selected source; open.** Direct proof: compare `original_run.json`,
+`inputs/baseline.json`, and the copied Blueprint directory with the F00 stderr. No repair is
+verified or implemented. Use the documented bound original in a fresh destination, or separately
+review and prepare a coherent kit revision for the new run, including both bindings, frozen
+authored hashes, F01 replacement derived from the actual History Core, F02 ownership, phase paths,
+and independent state assertions. Do not just rename files or weaken the byte guard. Existing
+destination cannot be reused as a fresh copy. Local checks should reject mismatched paths/bytes
+and accept exact prepared bytes. Only a subsequent affected F00 run establishes the baseline.
+
+The copied source's build report notes one recovered block-5 attempt (43/45 cases initially;
+repair passed 42 tests). Its summary attributes this to tests assuming an unseeded database;
+this predates the copied campaign and has no established link to the binding mismatch. Full
+upstream cause remains undetermined; no repair recommendation is established for that observation.
+RT-001 remains unverified: this run never reached its affected stage.
+
 ### Run 20261026.202600 — first Refit run, 2026-11-02
 
 Receipt: failed / execution ERROR / acceptance NOT_RUN; refit-F00-3-drydock (`build --override`)
@@ -52,6 +80,9 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-05` · RT-005: select the documented bound source or prepare and independently verify a
+  revised kit for the selected source; close on a compatible F00 baseline. Investigate the copied
+  source's block-5 recovery separately if assessing that original build's cleanliness.
 - `2026-11-02` · RT-001: `drydock uat resume FxRates_RefitTest` must pass block-2 and F00. A
   block-2 `existing_behavior` FAIL and `baseline-red` for 926e352e were recorded under the defect
   (`refit/traces`, `evidence/acceptance-status.json`). If the resume misreads them, closure needs a
