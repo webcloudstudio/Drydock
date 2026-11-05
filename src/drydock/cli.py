@@ -4384,6 +4384,8 @@ def _is_machine_readable_query(args: argparse.Namespace) -> bool:
     command = getattr(args, "command", None)
     if command == "refit" and getattr(args, "refit_route", None) is not None:
         return True
+    if command == "report" and getattr(args, "args", None) == ["uat_report"]:
+        return True
     if command == "config":
         return getattr(args, "config_command", None) == "env"
     if command != "status":

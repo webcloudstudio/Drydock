@@ -18,7 +18,10 @@ Codex ``file_change``), and **Other** (every other tool).
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -54,6 +57,18 @@ class UatRunRow:
     edit_calls: int
     other_tool_calls: int
     llm_elapsed_ms: int
+    wall_ms: int | None = None
+    acceptance_passed: int | None = None
+    acceptance_failed: int | None = None
+    acceptance_unverified: int | None = None
+    release_verdict: str = ""
+    cost_usd: float | None = None
+    cache_write_tokens: int | None = None
+    resumed: bool = False
+    grader_passed: int | None = None
+    grader_failed: int | None = None
+    project_tests_passed: int | None = None
+    project_tests_skipped: int | None = None
 
     @property
     def date(self) -> str:
@@ -190,11 +205,16 @@ def _run_row(run_dir: Path, result: Mapping[str, Any]) -> UatRunRow:
     calls = dict.fromkeys(_CATEGORIES, 0)
     fresh = cache_read = output = llm_ms = 0
     tools = {"shell": 0, "edit": 0, "other": 0}
-    for record in _records(run_dir):
+    records = _records(run_dir)
+    costs = []
+    cache_writes = []
+    for record in records:
         calls[categorize(record)] += 1
         job = _mapping(record.get("job"))
         stats = _mapping(_mapping(record.get("result")).get("stats"))
         provider = str(job.get("llm") or "")
+        costs.append(stats.get("cost_usd"))
+        cache_writes.append(stats.get("cache_creation_input_tokens"))
         total_input, cached, out = normalize_tokens(provider, stats)
         fresh += max(total_input - cached, 0)
         cache_read += cached
@@ -204,6 +224,17 @@ def _run_row(run_dir: Path, result: Mapping[str, Any]) -> UatRunRow:
         if raw is not None:
             for kind, count in tool_calls(raw, provider).items():
                 tools[kind] += count
+    logs = run_dir / "evidence" / "commands"
+
+    def log_text(pattern: str) -> str:
+        return "\n".join(
+            p.read_text(encoding="utf-8", errors="replace") for p in logs.glob(pattern)
+        )
+
+    grader = re.search(r"(\d+) passed, (\d+) failed \(of \d+\)", log_text("*-test.stdout.log"))
+    tests = re.search(
+        r"st-002[^\n]*?(\d+) passed(?:, (\d+) skipped)?", log_text("*-score-release.stdout.log")
+    )
     return UatRunRow(
         project=run_dir.parent.parent.name,
         run_id=str(result.get("run_id") or run_dir.name),
@@ -217,6 +248,20 @@ def _run_row(run_dir: Path, result: Mapping[str, Any]) -> UatRunRow:
         edit_calls=tools["edit"],
         other_tool_calls=tools["other"],
         llm_elapsed_ms=llm_ms,
+        wall_ms=result.get("elapsed_ms") if isinstance(result.get("elapsed_ms"), int) else None,
+        acceptance_passed=_mapping(result.get("assertions")).get("passed"),
+        acceptance_failed=_mapping(result.get("assertions")).get("failed"),
+        acceptance_unverified=_mapping(result.get("assertions")).get("unverified"),
+        release_verdict=str(result.get("release_verdict") or ""),
+        cost_usd=sum(costs) if costs and all(isinstance(c, (int, float)) for c in costs) else None,
+        cache_write_tokens=sum(cache_writes)
+        if cache_writes and all(isinstance(c, int) for c in cache_writes)
+        else None,
+        resumed=bool(result.get("resumed_from")),
+        grader_passed=int(grader.group(1)) if grader else None,
+        grader_failed=int(grader.group(2)) if grader else None,
+        project_tests_passed=int(tests.group(1)) if tests else None,
+        project_tests_skipped=int(tests.group(2) or 0) if tests else None,
     )
 
 
@@ -224,10 +269,20 @@ def successful_runs(uat_root: Path) -> list[UatRunRow]:
     """Return every passed run under ``uat_root``, newest first."""
     rows: list[UatRunRow] = []
     for result_path in uat_root.glob("*/runs/*/result.json"):
+        if any(
+            p.is_symlink()
+            for p in (
+                result_path,
+                result_path.parent,
+                result_path.parent.parent,
+                result_path.parent.parent.parent,
+            )
+        ):
+            continue
         result = _read_json(result_path)
         if result.get("status") == "passed":
             rows.append(_run_row(result_path.parent, result))
-    rows.sort(key=lambda row: (row.run_id, row.project), reverse=True)
+    rows.sort(key=lambda row: (row.project.casefold(), row.date, row.run_id))
     return rows
 
 
@@ -300,58 +355,70 @@ def _table(title: str, headers: tuple[str, ...], values: list[tuple[str, ...]]) 
 
 
 def render_uat_report(rows: list[UatRunRow]) -> list[str]:
-    """Render the ``UAT RUN REPORT``: Drydock work, tokens, and tool calls with time."""
-    lines = ["UAT RUN REPORT", "--------------"]
-    if not rows:
-        lines.append("No successful UAT runs.")
-        return lines
-    key = ("Project", "Date", "Model")
-    keys = [(row.project, row.date, row.model) for row in rows]
-    lines += _table(
-        "DRYDOCK LLM CALLS",
-        (*key, "Stories", "Build", "Repair", "Plan", "Plan Rep", "Other", "Calls"),
-        [
-            (
-                *k,
-                "—" if row.stories is None else str(row.stories),
-                *(f"{row.calls[category]:,}" for category in _CATEGORIES),
-                f"{row.total_calls:,}",
-            )
-            for k, row in zip(keys, rows, strict=True)
-        ],
-    )
-    lines += _table(
-        "TOKENS",
-        (*key, "Fresh in", "Cache read", "Output", "Total"),
-        [
-            (
-                *k,
-                _tokens(row.fresh_input_tokens),
-                _tokens(row.cache_read_tokens),
-                _tokens(row.output_tokens),
-                _tokens(row.total_tokens),
-            )
-            for k, row in zip(keys, rows, strict=True)
-        ],
-    )
-    lines += _table(
-        "TOOL CALLS AND TIME",
-        (*key, "Shell", "Edit", "Other", "LLM min"),
-        [
-            (
-                *k,
-                f"{row.shell_calls:,}",
-                f"{row.edit_calls:,}",
-                f"{row.other_tool_calls:,}",
-                _minutes(row.llm_elapsed_ms),
-            )
-            for k, row in zip(keys, rows, strict=True)
-        ],
-    )
-    lines += [
-        "",
-        "Build = first attempt per block · Repair = build retries and diagnose · "
-        "Plan Rep = plan repairs",
-        "LLM min = every LLM call, resumes included",
-    ]
-    return lines
+    """Render one CSV record per passed run; unknown evidence is an empty field."""
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow((
+        "Project",
+        "Date",
+        "Run ID",
+        "Model",
+        "Stories",
+        "Build calls",
+        "Repair calls",
+        "Plan calls",
+        "Plan repair calls",
+        "Other calls",
+        "Total calls",
+        "Fresh input tokens*",
+        "Cache read tokens*",
+        "Cache write tokens*",
+        "Output tokens*",
+        "Total tokens*",
+        "Shell calls*",
+        "Edit calls*",
+        "Other tool calls*",
+        "LLM minutes",
+        "Run minutes*",
+        "Resumed",
+        "Acceptance passed",
+        "Acceptance failed",
+        "Acceptance unverified",
+        "Release verdict",
+        "Grader passed",
+        "Grader failed",
+        "Project tests passed*",
+        "Project tests skipped*",
+        "Recorded cost USD*",
+    ))
+    for row in sorted(rows, key=lambda r: (r.project.casefold(), r.date, r.run_id)):
+        writer.writerow((
+            row.project,
+            row.date,
+            row.run_id,
+            row.model,
+            row.stories,
+            *(row.calls[c] for c in _CATEGORIES),
+            row.total_calls,
+            row.fresh_input_tokens,
+            row.cache_read_tokens,
+            row.cache_write_tokens,
+            row.output_tokens,
+            row.total_tokens,
+            row.shell_calls,
+            row.edit_calls,
+            row.other_tool_calls,
+            f"{row.llm_elapsed_ms / 60000:.2f}",
+            f"{row.wall_ms / 60000:.2f}" if row.wall_ms is not None else None,
+            "yes" if row.resumed else "no",
+            row.acceptance_passed,
+            row.acceptance_failed,
+            row.acceptance_unverified,
+            row.release_verdict,
+            row.grader_passed,
+            row.grader_failed,
+            row.project_tests_passed,
+            row.project_tests_skipped,
+            f"{row.cost_usd:.6f}" if row.cost_usd is not None else None,
+        ))
+    return output.getvalue().splitlines()

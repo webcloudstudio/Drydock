@@ -15,6 +15,10 @@ command surface and Typed Specification contract are unstable and may change bet
   published application's absolute path as a protected entry. The agent had copied that path into
   its file writes, dirtying the published tree and failing publication (FxRates FX-014).
 
+### Changed
+
+- 2026-11-05: `drydock report uat_report` prints a CSV of passed runs ordered by project and date, including run identity, work, token and tool accounting, elapsed time, acceptance and recorded cost evidence. Provider-dependent fields are marked; unavailable evidence is blank.
+
 ### Added
 
 - 2026-11-03: Documentation: `design/topics/speckit.md` records the proposed native Spec Kit

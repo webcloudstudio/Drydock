@@ -70,6 +70,8 @@ cannot be published as a Git rollback. Status/build reports distinguish passing 
 criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
 The master specification is unchanged; these are approved methodology-plan behavior additions.
 
+`2026-11-05` · `report uat_report` emits CSV, one passed run per row, ordered by project, date and run ID. Headers marked `*` identify provider-dependent accounting or evidence. Token total excludes cache writes for cross-provider comparison; cache writes are separate when fully reported. Cost is the sum of recorded provider estimates only when every call reports it; otherwise blank. Run minutes are receipt elapsed time and may omit prior resumed work. Grader and project-test counts are extracted from preserved command output and remain blank when unavailable. No pricing is inferred.
+
 ### Syntax
 
 ```text
@@ -109,19 +111,6 @@ console report becomes coupled to a browser renderer or claims a different front
 stage, call, model, prompt bytes, estimated prompt tokens, run time, and status. It includes
 failed and incomplete calls, since a failed call still spent the prompt. Cost when broken: the
 largest prompts and slowest calls hide inside per-stage roll-ups.
-
-`2026-10-20` · **`report uat_report` compares only passed UAT runs, reads only, and prints.** It lists
-every `<workspace>/uat/<Kit>/runs/<run-id>/result.json` whose `status` is `passed`, newest first,
-keyed by Project (kit directory), Date (run id), and Model (`environment.model`), in three tables:
-Drydock LLM calls — Stories (Manifest story nodes), Build (`build` `attempt` 0), Repair (`build`
-`attempt` > 0, `diagnose`), Plan (synthesis, continuation, lineage), Plan Rep (plan
-artifact/declaration/coverage repair passes, `plan repair`), Other, Calls; Tokens — fresh input,
-cache read, output, total, with cache writes omitted because Codex does not report them; Tool
-calls and time — Shell, Edit, Other from raw transcripts, normalized across providers, and LLM
-minutes summed over every execution, resumes included. Run wall-clock is omitted because a resume overwrites command
-times. It covers the workspace, takes no Target, writes no `reports/` file, and is outside `--all`.
-Exits `1` when `<workspace>/uat` is absent. *Broken:* failed runs skew the comparison, or
-a report write invalidates published kit evidence.
 
 `2026-10-23` · **`report uat_summary` prints a 30-day passed-kit matrix.** The first line is
 `# 30 Day UAT Summary Report`; every table line starts with `#`. Sorted kit directories form
