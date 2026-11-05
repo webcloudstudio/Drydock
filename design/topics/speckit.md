@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V4 |
+| Version | 2026-11-04 V5 |
 | Description | Reviewable design for building and evolving Spec Kit specifications directly through Drydock. |
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
-| Status | Revised implementation plan and builder positioning; native support is not implemented or proved. |
+| Status | Implementation plan rebased onto `main` (branch `speckit`, worktree `drydock-feature`); native support is not implemented or proved. |
 | Pending spec | 8 approved decision sections; master specification unchanged |
 | Pending impl | 8 unimplemented decision sections |
 
@@ -30,7 +30,29 @@ friction within a declared compatibility scope.
   specification edits, UAT execution or changes to published UAT evidence. Live compatibility
   remains unproved.
 
+- `2026-11-04` · Ed requires Spec Kit work to branch from `main` in the `speckit` branch
+  (worktree `/mnt/c/Users/barlo/projects/drydock-feature`). `refit` is a separate project.
+  Depending on `refit`-only code would couple two unmerged projects and block delivery.
+
 ## Details
+
+### Branch baseline (2026-11-04)
+
+Implementation happens on `speckit`, branched from `main`. This plan file stays on `refit` in
+`/mnt/c/Users/barlo/projects/drydock`. Read it from there. Code references below were checked
+against `main`.
+
+- These exist on `main`: `import_speckit.py`, `planning_session.py`, `plan_graph.py`
+  (ownership checks near line 218), `acceptance.py` (`implements` loading near line 2582),
+  `acceptance_status.py` (`existing-behavior`, `PREBUILD_PASSES`, `ALWAYS_PASSES`),
+  `question_gates.py`, and the database owners.
+- These exist only on `refit`: `refit_routing.py` (`ownership_catalog`), `criterion_history.py`,
+  `specification_lineage.py`, `build_baseline.py`, `refit_*` modules. The `speckit` branch must
+  not import or recreate them.
+- Test environment: the shared editable install resolves `drydock` to the `refit` checkout. Tests
+  in the worktree must run with `PYTHONPATH=src` or a worktree-local venv
+  (`uv venv && uv pip install -e ".[dev]"`). Check this with
+  `python -c "import drydock; print(drydock.__file__)"` before you trust any result.
 
 ### Current contract
 
@@ -190,18 +212,19 @@ Recorded 2026-11-03. Each is a risk to design around, not a reason to stop.
 Ed's direction (2026-11-03): criteria are written from the specifications, never from the
 existing code. Drydock writes its criteria in addition to the supplied Spec Kit scenarios.
 
-Names come from an interface ledger, not from the criterion author's guess. The ledger reuses
-the existing ownership catalog (`refit_routing.ownership_catalog`, `src/drydock/refit_routing.py:33`),
-which records per Blueprint `provides`, `consumes`, `routes` and `description`. Native Blueprints
-fill it from header tables. Spec Kit features fill the same fields in the adapter index, from:
+Names come from an interface ledger, not from the criterion author's guess. On `main` the
+ledger is owned by the adapter index. Each feature entry records `provides`, `consumes`,
+`routes` and `description`, the same field set as `refit`'s `ownership_catalog`, so the two can
+merge without remapping. Spec Kit features fill these fields from:
 
 1. `contracts/` and `plan.md` when present.
 2. The existing application (`--code`): routes, CLI commands and schemas read from the code.
    Only names are read. Behavior still comes from the spec.
 3. Otherwise a Question.
 
-Every criterion that names an interface cites a ledger entry. Refit routing reads the same ledger,
-so a route resolves to its owning feature for Spec Kit and native Targets alike.
+Every criterion that names an interface cites a ledger entry. After `refit` merges into `main`,
+Refit routing reads the same ledger. A route then resolves to its owning feature for Spec Kit
+and native Targets alike.
 
 ### Benefits list (input to the marketing post)
 
@@ -217,7 +240,7 @@ Each item is marked by what exists today. Only `proved` items may be stated as f
 | Point it at an existing application: stories that already pass close without an LLM call | planned (pre-satisfied slice) |
 | Dependency-ordered build graph with parallel groups and cycle/provider checks | proved for native Blueprints (`plan_graph.py`) |
 | Bounded repair, resumable execution and recoverable publication | proved for native Blueprints |
-| Evolve by editing specs: `drydock refit` rebuilds affected work with regression sweeps | planned (slice 4); Refit exists for native Blueprints |
+| Evolve by editing specs: `drydock refit` rebuilds affected work with regression sweeps | deferred until `refit` merges into `main` (slice 4) |
 | Measured completion: per-criterion ledger, scorecard, usage and cost | proved for native Blueprints |
 | Any provider: subscription CLI agents (Claude Code, Codex, Gemini) selected by configuration | proved |
 | Generated application documentation | proved for native Blueprints |
@@ -263,7 +286,8 @@ they do not claim current behavior or authorize master specification edits.
    a semantic conflict. Durable missing product decisions return to authored sources; implementation
    sequencing belongs in Manifest instructions; proof details belong in acceptance artifacts.
    A refreshed source snapshot is required after user resolution.
-6. **Revision lifecycle.** Capture immutable inputs, validate a proposed plan, execute its candidate,
+6. **Revision lifecycle** (deferred until `refit` merges; on `main` only digest pinning and
+   Build's drift refusal apply). Capture immutable inputs, validate a proposed plan, execute its candidate,
    then advance accepted source bindings only with existing passing publication. Track accepted
    revisions per published Core/work binding; a Target-wide accepted snapshot advances only when
    all required affected work has published. Failed planning/build leaves prior accepted bindings
@@ -386,7 +410,7 @@ The normalized representation must satisfy existing database-owner interfaces. D
 their existing contracts unless Ed explicitly approves a change.
 
 ### 5. Refit reconciles changes across the Spec Kit tree
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:unimplemented` · deferred until `refit` merges into `main`
 
 The integration is ongoing, rather than a one-way conversion. Refit accepts Spec Kit changes as
 source inputs, reviews the relevant tree against an accepted revision and reconciles affected
@@ -413,6 +437,10 @@ The workflow is `init` → `speckit` → `build` → `refit`, as described under
 `import`, `analyze` and `plan` for Spec Kit Targets. `drydock refit` is the only way to take in
 later Spec Kit edits. `spec.md` alone is enough to plan.
 
+Until Decision 5 is implemented, the way back in on `main` is to re-run `drydock speckit` on the
+Target. It re-pins, re-derives the Manifest and keeps passed nodes through `PRESATISFIED`
+pretest.
+
 ### 7. Stories that pass at pretest close without a build pass
 `2026-11-03` · `spec:approved` · `impl:unimplemented`
 
@@ -437,10 +465,12 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
   Evidence: the current graph ownership and acceptance-loading constraints cited in Details.
   Closure: versioned schemas, matching offline tests, operator documentation and measured
   acceptance for each advertised capability.
-- `2026-11-03` · Extend `ownership_catalog` (`src/drydock/refit_routing.py:33`) to read Spec Kit
-  feature entries from the adapter index. Today it reads only committed native Cores from the
-  lineage Registry. Closure: one catalog serves both Target kinds, with a test that routes a
-  Spec Kit route to its feature.
+- `2026-11-03` · After `refit` merges into `main`, extend `ownership_catalog`
+  (`refit:src/drydock/refit_routing.py:33`) to read Spec Kit feature entries from the adapter
+  index. Closure: one catalog serves both Target kinds, with a test that routes a Spec Kit route
+  to its feature.
+- `2026-11-04` · Before slice 0, make worktree tests import worktree code (see Branch baseline).
+  Closure: `drydock.__file__` resolves under `drydock-feature/src`.
 - `2026-11-03` · Pin an upstream template commit and prepare representative private fixtures.
   Closure: compatibility matrix and reproducible source hashes outside published `uat/`.
 - `2026-11-03` · Review affected master specification blocks before implementation documentation
@@ -460,7 +490,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ### Implementation sequence
 
-Slices are implementation order only. Ed tests the completed whole, not individual slices.
+Slices 0–3 are implemented on `speckit` from `main`. Slice 4 waits for `refit` to merge.
+Slice 5 then covers only what was proved. Slices are implementation order only. Ed tests the completed whole, not individual slices.
 Each slice includes command memories, README, changelog and applicable offline verification.
 No slice advertises support outside its demonstrated scope. Existing command syntax is reused;
 any new selection or revision flags require CLI contracts and help/exit-code tests.
@@ -485,7 +516,7 @@ any new selection or revision flags require CLI contracts and help/exit-code tes
    stack/database contracts. Keep authored constraints and reject absent schema decisions before
    execution. Exit gate: actual provisioning, constraints, acceptance isolation and passing
    publication through existing resource owners. Broader engines/languages remain unsupported.
-4. **Source-driven evolution.** Implement explicit Refit intake, accepted-binding comparisons,
+4. **Source-driven evolution** (deferred until `refit` merges into `main`). Implement explicit Refit intake, accepted-binding comparisons,
    changed-work/dependency impact, criterion history and recoverable publication. Cover spec,
    plan, task, contract and governing-constraint changes; preserve unrelated passing state.
    Exit gate: a built fixture changes through its source tree and rebuilds; unchanged retries,
@@ -524,7 +555,7 @@ any new selection or revision flags require CLI contracts and help/exit-code tes
 `drydock speckit` owns admission, pinning, roles, references and work derivation; `plan_graph.py`
 owns graph admission; Manifest owns executable state; existing acceptance
 owners own grading and evidence; stack/database owners own generated contracts and lifecycle;
-Refit owns revisions and reconciliation; Build owns execution, repair and publication.
+Refit owns revisions and reconciliation (after merge); Build owns execution, repair and publication.
 
 The major uncertainty is semantic preservation across a flexible, unpinned upstream format.
 Arbitrary customized templates cannot be promised compatible merely because files use Markdown.
