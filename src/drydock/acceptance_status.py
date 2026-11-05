@@ -279,6 +279,28 @@ def prepassed_ids(
     )
 
 
+def presatisfied(
+    statuses: Mapping[str, CriterionStatus], checks: Iterable[ProgrammaticAcceptance]
+) -> bool:
+    """True when ``checks`` is non-empty and every one is current ``VALID existing-behavior``.
+
+    Such a story already behaves as specified: each criterion was red in an empty directory and
+    green on the current tree. A criterion passing on the empty tree, a vacuous one, an unobserved
+    one or any red one leaves the story to be built.
+    """
+    checks = tuple(checks)
+    if not checks:
+        return False
+    for check in checks:
+        entry = current_status(statuses, check)
+        if entry is None or (entry.status, entry.error_code) != (
+            STATUS_VALID,
+            ERROR_EXISTING_BEHAVIOR,
+        ):
+            return False
+    return True
+
+
 #: The verdicts of a criterion's last recorded run.
 OUTCOME_PASS = "PASS"
 OUTCOME_FAIL = "FAIL"

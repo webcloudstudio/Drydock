@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-11-05 V2 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
 | Modules | `build.py`, `build_run.py`, `build_state.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py` |
@@ -25,6 +25,18 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 ## Details
 
 ### Current contract
+
+`2026-11-05` · Pre-satisfied stories close without an agent call (all Targets). When a fresh
+(non-resumed, non-dry-run) unit has no excluded criteria and every criterion its own stories own
+is current `VALID existing-behavior` (red in the empty directory, green on the current tree), Build
+runs the unit's governed gates, grades its criteria and skips the agent. A red gate cancels the
+shortcut and the unit builds normally. Criteria that pass on the empty tree (`PREBUILD_PASSES`),
+vacuous criteria (`ALWAYS_PASSES`), unobserved criteria and red criteria never qualify. The unit
+appends a `presatisfied` event to `BUILD_LINEAGE.jsonl`, emits `presatisfied: <id> has no agent work`
+and closes through the existing finding rules: `closed/implemented` with the prepassed finding, or
+`closed/verified` when a governed gate passes. It is a finished dependency provider; regression
+sweeps include it and the code-digest rule invalidates it. Proof: `tests/test_build_run.py`
+(`presatisfied`, `red_governed_gate_overrides_presatisfied`).
 
 `2026-10-28` · Repair guidance groups related failures by cause and asks the agent to fix each
 coherent cluster feasible within a call; representative examples diagnose causes, not a one-case

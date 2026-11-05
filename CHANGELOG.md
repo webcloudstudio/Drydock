@@ -10,6 +10,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-05: `drydock build` closes pre-satisfied stories without an agent call. A unit whose
+  own criteria are all `VALID existing-behavior` at pretest (red in an empty directory, green on
+  the current tree) is graded, its governed gates run, and it closes with a `presatisfied` lineage
+  event. Empty-tree passes, vacuous criteria and any red criterion or gate still build. This lets
+  Build run against an existing application whose Manifest state is unknown.
 - 2026-10-29: Documentation: three Reddit posts adapt
   `docs/posts/20261029.specdrivendevelopment.md` for r/codex, r/ClaudeCode, and
   r/ClaudeWorkflows. They explain Drydock's software-building workflow, its correction

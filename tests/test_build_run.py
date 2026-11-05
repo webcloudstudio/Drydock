@@ -4010,8 +4010,8 @@ def test_idempotent_rewrite_still_grades_acceptance(tmp_path):
 
 
 def test_no_file_delta_is_advisory_when_acceptance_passes(tmp_path):
-    # A step whose deliverable is already byte-correct changes nothing and is still done. Its
-    # criterion was green before the build, so it measured nothing: implemented, not verified.
+    # A step whose deliverable is already byte-correct is pre-satisfied: it closes with no agent
+    # call. Its criterion was green before the build, so it is implemented, not verified.
     messages: list[str] = []
     target_dir, build_dir = _setup(tmp_path, manifest=_ONE_STORY)
     (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"), encoding="utf-8")
@@ -4030,7 +4030,7 @@ def test_no_file_delta_is_advisory_when_acceptance_passes(tmp_path):
     assert result.steps[0].state == "closed/implemented"
     assert _state(target_dir, "foundation") == "closed/implemented"
     assert _finding(target_dir, "foundation") == PREPASSED_FINDING
-    assert any("no files changed (advisory)" in message for message in messages)
+    assert any("presatisfied: foundation has no agent work" in message for message in messages)
 
 
 @pytest.mark.parametrize("correct", [True, False])
@@ -4047,13 +4047,14 @@ def test_noop_failure_report_is_graded_and_repairs_have_real_checks(tmp_path, co
     result = build_target("Demo", target_dir, build_dir=build_dir, runner=runner, repair_attempts=6)
     step = result.steps[0]
     evidence = step.evidence_path.read_text()
-    assert "## Agent self-report (advisory)" in evidence
     if correct:
-        assert len(runner.calls) == 1
+        # Green before the build: pre-satisfied, so the agent is never asked.
+        assert runner.calls == []
         assert step.status == "built"
         assert step.state == "closed/implemented"
         assert "PASS: foundation-file" in evidence
     else:
+        assert "## Agent self-report (advisory)" in evidence
         assert (
             len(runner.calls) == 3
         )  # The two flat measured repair passes exhaust the stall limit.
@@ -4095,7 +4096,8 @@ def test_noop_failure_report_still_runs_the_governed_story_gate(tmp_path):
         write_files=False, text="RESULT: FAILED\nFAILURE_SUMMARY: No files written.\n"
     )
     result = build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
-    assert len(runner.calls) == 1
+    # Pre-satisfied: the governed gate still decides, with no agent call.
+    assert runner.calls == []
     assert result.steps[0].state == "closed/verified"
     assert _finding(target_dir, "foundation") is None
 
@@ -4731,8 +4733,8 @@ def test_a_criterion_missing_a_staged_assets_variable_is_supplied_and_recorded(t
     step = result.steps[0]
     assert step.status == "built"
     assert step.acceptance[0].passed is True
-    # One pass. The criterion was satisfiable from the first call, so no repair was bought.
-    assert step.calls_used == 1
+    # The staged runner already satisfies the criterion: pre-satisfied, no agent call.
+    assert step.calls_used == 0
     decisions = {
         item["id"]: item
         for item in json.loads((target_dir / "DECISIONS.json").read_text(encoding="utf-8"))
@@ -5477,3 +5479,82 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
         assert result.exit_code() == 0
         with sqlite3.connect(canonical) as db:
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
+
+
+_PRESATISFIED_STORY = """# MANIFEST: Demo
+state: draft
+
+## story 1: Service
+id: service
+implements: SERVICE.md
+instructions: |
+  Build the service.
+state: pending
+"""
+
+_SERVICE_AC = (
+    "SVC SPEC CONTENT\n\n"
+    "## Programmatic Acceptance\n\n"
+    "### service-file\n"
+    "Service writes its output marker.\n\n"
+    "```python\n"
+    "from pathlib import Path\n"
+    "assert 'built service' in Path('service.txt').read_text(encoding='utf-8')\n"
+    "```\n"
+)
+
+
+def test_presatisfied_story_closes_without_agent_call(tmp_path):
+    target_dir, build_dir = _setup(tmp_path, manifest=_PRESATISFIED_STORY)
+    (target_dir / "blueprint" / "SERVICE.md").write_text(_SERVICE_AC, encoding="utf-8")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "service.txt").write_text("built service\n", encoding="utf-8")
+    runner = make_runner()
+    messages: list[str] = []
+
+    result = build_target(
+        "Demo", target_dir, build_dir=build_dir, runner=runner, on_text=messages.append
+    )
+
+    step = next(s for s in result.steps if s.block_id == "service")
+    assert step.status == "built"
+    assert _state(target_dir, "service") in {"closed/implemented", "closed/verified"}
+    assert runner.calls == []
+    assert any("presatisfied: service has no agent work" in m for m in messages)
+    rows = [
+        json.loads(line)
+        for line in (target_dir / "BUILD_LINEAGE.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(row["event"] == "presatisfied" and row["status"] == "presatisfied" for row in rows)
+
+
+def test_empty_tree_pass_is_not_presatisfied(tmp_path):
+    target_dir, build_dir = _setup(tmp_path, manifest=_PRESATISFIED_STORY)
+    (target_dir / "blueprint" / "SERVICE.md").write_text(
+        _SERVICE_AC.replace(
+            "assert 'built service' in Path('service.txt').read_text(encoding='utf-8')",
+            "assert Path('.').exists()",
+        ),
+        encoding="utf-8",
+    )
+    runner = make_runner()
+
+    build_target("Demo", target_dir, build_dir=build_dir, runner=runner)
+
+    assert runner.calls
+
+
+def test_red_governed_gate_overrides_presatisfied(tmp_path):
+    target_dir, build_dir = _setup(tmp_path, manifest=_ONE_STORY)
+    (target_dir / "blueprint" / "DATABASE.md").write_text(_marker_spec("ok\n"))
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "foundation.txt").write_text("ok\n")
+    _governed(
+        target_dir,
+        stages={"foundation": (sys.executable, "-c", "raise SystemExit(1)")},
+    )
+    runner = make_runner(write_files=False)
+
+    build_target("Demo", target_dir, build_dir=build_dir, runner=runner, repair_attempts=0)
+
+    assert runner.calls

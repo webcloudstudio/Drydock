@@ -70,6 +70,7 @@ from drydock.acceptance_status import (
     classify_baseline,
     excluded_criteria,
     observe_empty_baseline,
+    presatisfied,
     read_acceptance_status,
     record_baseline_status,
     record_status,
@@ -3264,7 +3265,34 @@ def build_target(
         # write: the package was generated above. Its criteria are graded directly. A model
         # call here could only report that it wrote nothing (ReadingList 20261022.231143).
         generated_only = bool(persistence_written) and _generated_only(unit)
-        if generated_only:
+        # A story whose own criteria all show existing behavior (red on the empty tree, green on
+        # this one) is already delivered: it is graded and closed with no agent call.
+        presatisfied_unit = (
+            not generated_only
+            and not unit.resume
+            and not dry_run
+            and not excluded
+            and presatisfied(
+                acceptance_statuses,
+                (check for check in checks if check.check_id in owned_check_ids),
+            )
+        )
+        if presatisfied_unit:
+            # A governed gate outranks the criteria: a red gate means the story is not delivered.
+            for gated_block in unit.steps:
+                stage = acceptance_contract.story_gate_for(
+                    *_story_ids(gated_block), gated_block.block_id
+                )
+                if stage is None:
+                    continue
+                stage_name, argv = stage
+                gate = run_gate(stage_name, argv, build_dir=resolved_build_dir)
+                gate_results[gated_block.block_id] = gate
+                _emit(on_text, f"gate: {gate.rendered}")
+            if any(gate.blocks for gate in gate_results.values()):
+                presatisfied_unit = False
+                gate_results = {}
+        if generated_only or presatisfied_unit:
             acceptance = _run_valid_criteria(
                 checks,
                 excluded,
@@ -3301,9 +3329,23 @@ def build_target(
                 state, status, error, failure_detail = "closed/verified", "built", None, ""
             _emit(
                 on_text,
-                f"generated: {unit.block_id} has no agent work — "
-                f"{len(acceptance) - len(failed_checks)}/{len(acceptance)} criteria pass",
+                f"{'presatisfied' if presatisfied_unit else 'generated'}: {unit.block_id} has "
+                f"no agent work — {len(acceptance) - len(failed_checks)}/{len(acceptance)} "
+                "criteria pass",
             )
+            if presatisfied_unit:
+                lineage.record(
+                    started_at=lineage_now(),
+                    result=None,
+                    attempt=None,
+                    status="presatisfied" if not failed_checks else "failed",
+                    event="presatisfied",
+                    details={
+                        "acceptance": acceptance,
+                        "pre_acceptance": pre_acceptance,
+                        "error": error,
+                    },
+                )
         elif unit.resume:
             # A resumed step keeps its prior partial work in the build directory. Re-run its
             # acceptance live so the first pass is seeded with the real, current failure — the
@@ -3356,7 +3398,7 @@ def build_target(
                 )
         attempt = 0
         while True:
-            if generated_only or (unit.resume and seed_feedback is None):
+            if generated_only or presatisfied_unit or (unit.resume and seed_feedback is None):
                 # Resume found the step already green, or the step is generated: skip the build
                 # and grade what exists.
                 break
