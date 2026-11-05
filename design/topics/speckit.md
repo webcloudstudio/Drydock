@@ -7,7 +7,7 @@
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
 | Status | Implementation plan rebased onto `main` (branch `speckit`, worktree `drydock-feature`); native support is not implemented or proved. |
 | Pending spec | 8 approved decision sections; master specification unchanged |
-| Pending impl | 8 unimplemented decision sections |
+| Pending impl | 2 unimplemented decision sections (Decisions 5, 6) |
 
 ## Intent
 
@@ -345,7 +345,7 @@ or approved for editing by this discussion.
 ## Decisions
 
 ### 1. Original Spec Kit files are native Blueprint inputs
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 Ed selected direct use of Spec Kit files instead of converting each feature into a duplicate
 `FEATURE-*.md`. Keep a stable 1:1 feature identity tied to its original specification, while
@@ -360,7 +360,7 @@ in place and pinned by digest, and machine-owned metadata. Upstream file extensi
 unchanged.
 
 ### 2. Manifest owns task execution and dependencies
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 The Manifest is the sole executable task list and build-state authority. Spec Kit requirements
 and design remain authored inputs; the Manifest records Drydock's work to implement them.
@@ -376,7 +376,7 @@ execution instructions from durable source requirements.
 Neither missing information nor an imported completion claim establishes measured completion.
 
 ### 3. Preserve supplied acceptance and add Drydock completeness
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 Every executable Manifest task requires usable acceptance criteria. Preserve Spec Kit acceptance
 intent and form additional Drydock criteria; these are additive obligations, not alternatives.
@@ -395,7 +395,7 @@ The recommended adapter contracts define storage, identity, binding and readines
 concrete versioned schemas and resolver interfaces remain implementation deliverables.
 
 ### 4. Database integration is a first-class adapter responsibility
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 Spec Kit data models and contracts must connect to Drydock's persistence and acceptance machinery.
 Passing data-model prose to the builder alone does not establish the contract required by the
@@ -442,7 +442,7 @@ Target. It re-pins, re-derives the Manifest and keeps passed nodes through `PRES
 pretest.
 
 ### 7. Stories that pass at pretest close without a build pass
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 A story whose criteria are all `VALID existing-behavior` at pretest closes as `PRESATISFIED`
 with no LLM call. Criteria that pass on the empty tree or are vacuous never count. This is a
@@ -450,7 +450,7 @@ Build change for all Targets. It lets Drydock run against existing applications 
 state is unknown.
 
 ### 8. `[NEEDS CLARIFICATION]` is a Drydock Question
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:implemented`
 
 Each marker becomes a Question with its source citation and blocks only the stories that cite it.
 The answer is written by the user into the Spec Kit sources and taken in by `refit`.
