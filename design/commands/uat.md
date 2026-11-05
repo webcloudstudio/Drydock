@@ -32,6 +32,12 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+- The FxRates Refit kit exercises the selected run's Manifest-owned History Core: a direct edit
+  adds a 100-point default, then an unassigned ticket changes it to 200. It requires evidence that
+  the original criterion passed, the replacement passed and the copied build adopted the precise
+  supersession, plus independent HTTP probes and the original exam. It does not bind to an older
+  run or its hashes. Live UAT and unassigned-ticket routing remain unverified.
+
 - Sealing (2026-11-03): `build_case_kit` (inventory, `SHA256SUMS`, README, receipt) runs only when
   `execution_status != "ERROR"`, announced as `Sealing evidence: …`. A stopped run prints
   `Run stopped before completion: evidence not sealed` and keeps only `result.json` and raw streams.

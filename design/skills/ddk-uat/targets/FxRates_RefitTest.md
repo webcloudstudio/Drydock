@@ -36,7 +36,19 @@ ENOENT; F00's remaining steps and F01/F02 never run. This is a rejected incompat
 not evidence of a Refit product defect. The separate original exam passed 35/35, AC 32/32,
 and release 10/10 after the failure; these do not establish Refit acceptance.
 
-**RT-005 — incompatible selected source; open.** Direct proof: compare `original_run.json`,
+**RT-005 — kit incorrectly binds a selected source to a previous run; open.** Ed clarified on
+2026-11-05 that this kit must test changes to the run passed by the operator, not require a
+specific earlier run or its hashes. The earlier interpretation below is superseded: the selected
+input is valid and the fixed binding is a kit defect. F01's complete replacement also embeds the
+old run's dependencies, database operation IDs and acceptance criteria, and F02 names an old
+Load Core. The selected run's Manifest identifies `FEATURE-API-History.md` for `api-history`
+and separates `FEATURE-ECB-Load-Command.md` from `FEATURE-ECB-Loader.md`; ownership for F02
+must be resolved from the actual selected plan rather than presumed from the old file. Preserve
+the selected Core's existing content and identity and apply the test delta to that Core; resolve
+owners from the selected Target and fail clearly on ambiguity. Verify on differing plans and
+preserve original behavior and independent checks. No repair has been implemented.
+
+Historical diagnosis (superseded): Direct proof: compare `original_run.json`,
 `inputs/baseline.json`, and the copied Blueprint directory with the F00 stderr. No repair is
 verified or implemented. Use the documented bound original in a fresh destination, or separately
 review and prepare a coherent kit revision for the new run, including both bindings, frozen
@@ -80,8 +92,11 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
-- `2026-11-05` · RT-005: select the documented bound source or prepare and independently verify a
-  revised kit for the selected source; close on a compatible F00 baseline. Investigate the copied
+- `2026-11-05` · RT-005 kit commit `b3ff7dc` resolves the selected Manifest provider, preserves its Core,
+  and test an unassigned change and exact 100-to-200 criterion supersession. Private fixture tests
+  pass; Ed's fresh UAT is required to verify actual routing and publication. Fix outcome: unverified.
+- `2026-11-05` · RT-005: remove prior-run coupling and implement selected-run Core resolution and
+  additive changes; close on independent checks and a passing compatible F00–F02 run. Investigate the copied
   source's block-5 recovery separately if assessing that original build's cleanliness.
 - `2026-11-02` · RT-001: `drydock uat resume FxRates_RefitTest` must pass block-2 and F00. A
   block-2 `existing_behavior` FAIL and `baseline-red` for 926e352e were recorded under the defect

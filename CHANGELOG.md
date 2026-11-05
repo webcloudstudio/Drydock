@@ -17,6 +17,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-05: The FxRates Refit UAT kit selects the History Blueprint from the supplied run,
+  tests a direct edit and an unassigned change, and verifies criterion supersession with independent
+  HTTP checks instead of requiring a frozen earlier run.
+
 - 2026-11-05: `drydock report uat_report` prints a CSV of passed runs ordered by project and date, including run identity, work, token and tool accounting, elapsed time, acceptance and recorded cost evidence. Provider-dependent fields are marked; unavailable evidence is blank.
 
 ### Added
