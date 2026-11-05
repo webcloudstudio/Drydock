@@ -410,7 +410,7 @@ The normalized representation must satisfy existing database-owner interfaces. D
 their existing contracts unless Ed explicitly approves a change.
 
 ### 5. Refit reconciles changes across the Spec Kit tree
-`2026-11-03` · `spec:approved` · `impl:unimplemented` · deferred until `refit` merges into `main`
+`2026-11-03` · `spec:approved` · `impl:unimplemented` · open; Ed implements after `refit` testing and merge
 
 The integration is ongoing, rather than a one-way conversion. Refit accepts Spec Kit changes as
 source inputs, reviews the relevant tree against an accepted revision and reconciles affected
@@ -429,7 +429,7 @@ Repeated unchanged intake must not duplicate work or erase evidence. Explicit in
 refresh and concurrent edits as specified in the recommended contracts.
 
 ### 6. `drydock speckit` is the integration entry point; Refit is the only re-entry
-`2026-11-03` · `spec:approved` · `impl:unimplemented`
+`2026-11-03` · `spec:approved` · `impl:unimplemented` · Refit re-entry stays open; Ed implements it after `refit` testing and merge
 
 The workflow is `init` → `speckit` → `build` → `refit`, as described under Operator workflow.
 `drydock speckit` configures the Spec Kit tree as the Blueprint, pins it, converts
@@ -469,6 +469,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
   (`refit:src/drydock/refit_routing.py:33`) to read Spec Kit feature entries from the adapter
   index. Closure: one catalog serves both Target kinds, with a test that routes a Spec Kit route
   to its feature.
+- `2026-11-04` · Decisions 5 and 6 (Refit re-entry) and slice 4 stay open. Ed implements them
+  after `refit` testing and merge. Speckit sessions do not implement them. Closure: Ed closes them.
 - `2026-11-04` · Before slice 0, make worktree tests import worktree code (see Branch baseline).
   Closure: `drydock.__file__` resolves under `drydock-feature/src`.
 - `2026-11-03` · Pin an upstream template commit and prepare representative private fixtures.
@@ -490,7 +492,7 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ### Implementation sequence
 
-Slices 0–3 are implemented on `speckit` from `main`. Slice 4 waits for `refit` to merge.
+Slices 0–3 are implemented on `speckit` from `main`. Slice 4 (Decisions 5 and 6 re-entry) stays open for Ed after `refit` testing and merge.
 Slice 5 then covers only what was proved. Slices are implementation order only. Ed tests the completed whole, not individual slices.
 Each slice includes command memories, README, changelog and applicable offline verification.
 No slice advertises support outside its demonstrated scope. Existing command syntax is reused;
