@@ -8,7 +8,7 @@
 | Modules | `speckit.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
 | Prompts | `speckit_accept.md`, `speckit_database.md` |
 | Tests | `tests/test_speckit.py` |
-| Topics | Plan: `design/topics/speckit.md` on the `refit` checkout (read-only from `speckit`) |
+| Topics | Plan: `design/topics/speckit.md` (in the main drydock checkout) |
 | Pending spec | 0 |
 | Pending impl | 0 |
 
@@ -109,9 +109,6 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 
 - `2026-11-05` · Decisions 5 and 6 (Refit re-entry) and slice 4 stay open for Ed after `refit`
   merges. Closure: Ed closes them.
-- `2026-11-05` · Flip the plan's Decision flags (1–4, 7, 8 to `impl:implemented`) in
-  `design/topics/speckit.md` on the `refit` checkout; it was read-only for this session.
-  Closure: flags updated on `refit`.
 - `2026-11-05` · Live compatibility is unproved: no real Spec Kit project or live model has run
   through `drydock speckit`. Closure: an Ed-owned live run on a pinned upstream template commit.
 
