@@ -730,18 +730,22 @@ in the candidate by Bash heredoc. Candidate work is complete; only the published
 The 5188c72 prompt fix held textually (prompt line 108 lists the published path as protected), but
 the absolute published path in the prompt remains a lure for Haiku path completion, and nothing
 detects the stray write until publication, 46 minutes later, with no recovery.
-- Recommendation 1 (proposed, Drydock, `build_run.py` step loop + `refit_build.BuildPublication`):
-  after every agent call, compare `files(application)`/directories/HEAD with `initial`. On drift,
-  record the stray paths, remove added untracked files and restore modified tracked files in the
-  published tree (only paths absent from `initial` or differing from its digest), and retry the
-  step with an instruction naming each stray path and the candidate path to use. Invariant:
-  publication still refuses any drift that survives; never copy stray files into the candidate.
-  Regression: fake runner writes `application/tests/x.py` → step retried, published tree restored,
-  retry prompt names `tests/x.py`; neighbor: clean call publishes unchanged.
-- Recommendation 2 (proposed, `compass_guardrail`/Build prompt): render the published tree in the
-  protected list without its absolute path (e.g. "the published application (not this directory)")
-  so the only absolute writable path in the prompt is the candidate. Regression: assembled step
-  prompt contains no absolute published-application path.
+- Recommendation (revised 2026-11-04 per Ed: reuse the existing Build Write Guardrail, add no new
+  enforcement mechanism). The normal-mode guardrail authorizes exactly two directories, the build
+  directory and the Target workspace, and everything else is "outside these authorized
+  directories". In a candidate step, `compass_guardrail.guardrail_text` already renders the
+  candidate as the authorized build directory (5188c72), but it also appends the absolute
+  published path as a "Protected" entry (`published_line`). That line is not part of the normal
+  guardrail and is the only absolute published-tree path in the prompt (prompt line 108). The agent
+  completed its Write/Edit paths from it. Change: remove `published_line`, so a candidate step gets
+  the unchanged normal guardrail with the candidate as its build directory. Keep the
+  `BuildPublication.publish` refusal as the backstop. No per-call tree check, no retry loop, no
+  provider deny rules.
+  Regression (`tests/test_compass_guardrail.py`): candidate-bound `guardrail_text` contains no
+  `build_dir_for(target)` path and is identical to the normal text except for the build directory.
+  Neighbor: published-mode text is unchanged.
+  Residual risk: the guardrail is prompt-only, so a model can still mistype a path. Publication
+  refusal still catches it, but only at the end.
 - Rerun: affected-stage resume is invalid while the published tree is dirty; fresh run after fix.
 Fix: none. Outcome: recurred.
 
