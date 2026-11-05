@@ -15,17 +15,12 @@ HEADING = "## Build Write Guardrail"
 def guardrail_text(target: str, target_dir: Path, *, build_dir: Path | None = None) -> str:
     """Render the managed guardrail with fully resolved active paths.
 
-    When ``build_dir`` is a private candidate rather than the published application, the
-    published application is listed as protected: Build publishes it, agents never write it.
+    A candidate step gets the same guardrail with the candidate as its build directory. The
+    published application is never named: it lies outside the authorized directories, and an
+    absolute path to it in the prompt invites the agent to write there (FxRates FX-014).
     """
     resolved_target = target_dir.expanduser().resolve()
-    published = build_dir_for(target).expanduser().resolve()
-    resolved_build = (build_dir or published).expanduser().resolve()
-    published_line = (
-        [f"  - `{published}/` (published application; Build publishes it from this candidate)"]
-        if resolved_build != published
-        else []
-    )
+    resolved_build = (build_dir or build_dir_for(target)).expanduser().resolve()
     lines = [
         START_MARKER,
         HEADING,
@@ -41,7 +36,6 @@ def guardrail_text(target: str, target_dir: Path, *, build_dir: Path | None = No
         f"  - `{resolved_target / 'COMPASS.md'}`",
         f"  - `{resolved_target / 'QuarterDeck'}/`",
         f"  - `{resolved_target / 'evidence'}/`",
-        *published_line,
         END_MARKER,
     ]
     return "\n".join(lines)

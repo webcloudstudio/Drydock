@@ -56,7 +56,10 @@ def test_rebind_guardrail_authorizes_only_the_candidate(tmp_path, monkeypatch):
     assert rebound.startswith("# Compass\n\nBody.")
     assert f"Authorized build directory: `{candidate.resolve()}`" in rebound
     assert f"Authorized build directory: `{published}`" not in rebound
-    assert f"`{published}/` (published application" in rebound
+    # The candidate guardrail never names the published tree (FxRates FX-014) and differs from
+    # the normal guardrail only in its build directory.
+    assert str(published) + "/" not in rebound.replace(str(candidate.resolve()), "")
+    assert rebound.replace(str(candidate.resolve()), str(published)) == compass
     # Published builds keep the analyze-time text exactly.
     assert rebind_guardrail(compass, "Marina", target_dir, build_dir=published) == compass
     assert rebind_guardrail("# No guardrail\n", "Marina", target_dir, build_dir=candidate) == (

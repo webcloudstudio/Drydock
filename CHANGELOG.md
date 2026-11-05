@@ -8,6 +8,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Fixed
+
+- 2026-11-04: `drydock build` candidate steps receive the normal Build Write Guardrail with the
+  candidate as the authorized build directory and the Target workspace, and no longer list the
+  published application's absolute path as a protected entry. The agent had copied that path into
+  its file writes, dirtying the published tree and failing publication (FxRates FX-014).
+
 ### Added
 
 - 2026-11-03: Documentation: `design/topics/speckit.md` records the proposed native Spec Kit

@@ -747,7 +747,7 @@ detects the stray write until publication, 46 minutes later, with no recovery.
   Residual risk: the guardrail is prompt-only, so a model can still mistype a path. Publication
   refusal still catches it, but only at the end.
 - Rerun: affected-stage resume is invalid while the published tree is dirty; fresh run after fix.
-Fix: none. Outcome: recurred.
+Fix: `compass_guardrail.guardrail_text` drops `published_line` (commit follows this entry); `tests/test_compass_guardrail.py` asserts candidate text equals normal text with only the build directory changed. Outcome: unverified.
 
 ### Runs 20261104.180651 and 20261104.184230 — Haiku planning is the common cause, 2026-11-04
 

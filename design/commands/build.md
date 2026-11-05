@@ -35,8 +35,10 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 `2026-11-03` · Candidate write authority (FxRates FX-014): Build re-renders Compass's managed
 Build Write Guardrail at prompt assembly (`build._step_file_text` → `compass_guardrail.rebind_guardrail`)
-so the authorized build directory is the active `build_dir`; when that is a candidate the
-published application is listed as protected. Published-path builds keep the analyze-time text
+so the authorized build directory is the active `build_dir`. A candidate step gets the normal
+guardrail unchanged except for that directory; the published application is never named
+(`2026-11-04`, FX-014 recurrence: an absolute published path listed as protected was copied
+into the agent's Write paths). Published-path builds keep the analyze-time text
 byte-for-byte. Publication refuses a published-tree change during the step naming each
 added/changed/removed path and the candidate; the passing-baseline refusal names the differing
 paths. No per-agent-call check exists; detection is at publication of the same step.
