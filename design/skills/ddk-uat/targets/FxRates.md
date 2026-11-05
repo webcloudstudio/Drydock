@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V11 |
+| Version | 2026-11-04 V12 |
 | Description | FxRates source fidelity, grader lifecycle and managed-state diagnosis. |
 | Target | FxRates |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates |
@@ -712,6 +712,38 @@ Block-1 `foundation` closed with e35935be, 3bf2e480, b521aec3 PASS
   so I reapplied them"; expected candidate reset between calls, unproved defect.
 
 FX-016 / FX-017 / FX-018: their blocks not reached; remain unverified.
+
+### Run 20261104.213925 — stray published-tree writes stop publication (FX-014 recurred), 2026-11-04
+
+Receipt: failed; 10-initial-build-1 exit 1 (46m34s), 11 build-status exit 1. Not clean.
+Story `load-rejection` closed/implemented, execution 20261104.222558.657Z-53576ae6, model
+claude-haiku-5-5. `BuildPublication.publish` (`src/drydock/refit_build.py:986`) refused:
+published tree gained `tests/test_fetch_download.py`, `tests/test_load_rejection.py`,
+`tests/zz_probe.txt`.
+
+**FX-014 — recurred (fatal).** Raw transcript
+`evidence/provider_raw/20261104.222558.657Z_fxrates_build_claude.raw.jsonl`, tool calls 14-17, 26,
+27, 29: Write/Edit with absolute `…/build/FxRates/tests/…` (candidate segment omitted) while cwd
+and all Bash calls used the candidate. The agent then could not find the files in the candidate,
+ran `find /`, wrote `zz_probe.txt` to the same wrong path to debug, and finally rewrote both tests
+in the candidate by Bash heredoc. Candidate work is complete; only the published tree is dirty.
+The 5188c72 prompt fix held textually (prompt line 108 lists the published path as protected), but
+the absolute published path in the prompt remains a lure for Haiku path completion, and nothing
+detects the stray write until publication, 46 minutes later, with no recovery.
+- Recommendation 1 (proposed, Drydock, `build_run.py` step loop + `refit_build.BuildPublication`):
+  after every agent call, compare `files(application)`/directories/HEAD with `initial`. On drift,
+  record the stray paths, remove added untracked files and restore modified tracked files in the
+  published tree (only paths absent from `initial` or differing from its digest), and retry the
+  step with an instruction naming each stray path and the candidate path to use. Invariant:
+  publication still refuses any drift that survives; never copy stray files into the candidate.
+  Regression: fake runner writes `application/tests/x.py` → step retried, published tree restored,
+  retry prompt names `tests/x.py`; neighbor: clean call publishes unchanged.
+- Recommendation 2 (proposed, `compass_guardrail`/Build prompt): render the published tree in the
+  protected list without its absolute path (e.g. "the published application (not this directory)")
+  so the only absolute writable path in the prompt is the candidate. Regression: assembled step
+  prompt contains no absolute published-application path.
+- Rerun: affected-stage resume is invalid while the published tree is dirty; fresh run after fix.
+Fix: none. Outcome: recurred.
 
 ### Runs 20261104.180651 and 20261104.184230 — Haiku planning is the common cause, 2026-11-04
 
