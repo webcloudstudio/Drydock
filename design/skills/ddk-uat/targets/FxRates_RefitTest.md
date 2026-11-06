@@ -23,6 +23,39 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed from `refit`) — F00 rebuild block-5 stall, 2026-11-06
+
+Receipt: failed, execution ERROR, acceptance NOT_RUN; `03-refit-F00-3-drydock` (`build --override`)
+exit 1 after 12 built, 1 failed. Framework `09649ad`, codex/gpt-5.6-luna. RT-005 binding is gone:
+F00 oracle exit 0, `refit` reported nothing to do. F01/F02 not reached. Not clean.
+
+**RT-006 — project pytest launched by a criterion shares one persistent store; Drydock; open.**
+AC `abe60271` (FEATURE-Test-Suite.md) runs `sh bin/test.sh`. Pre-build observation: 43/45, with
+`test_fetch_load_commands.py:78` and `test_loader_edge_cases.py:16` finding row
+`(2099-01-02, ZZZ, 0.943)`, which `tests/test_service_block.py:11,30` commits. Candidate changes list
+`data/app.db{,-wal,-shm}`. Established: residue from committed project tests reaches later tests
+in the harness-run suite. The agent's own runs pass 45–48 because `AgentStore` gives the agent
+per-test store copies (`build_state.py:_per_test_isolation`); the acceptance child gets none.
+`runner.py:_begin_store_transaction` documents that a launched process "commits normally against
+whatever store it names". Undetermined: which DSN the nested pytest received (conftest honors an
+inherited `DATABASE_PATH`/`DATABASE_URL`, else uses a fresh temp store). Same symptom as the copied
+source's recovered block-5 ("tests assuming an unseeded database"): recurrence across builds.
+
+**RT-007 — generated runner exits before printing its log; product (model); open.** All three
+calls rewrote `bin/test.sh` to run pytest inside `{ ...; exit "$STATUS"; } >"$LOG"`. A brace group
+runs in the current shell, so `exit` ends the script before `cat "$LOG"`: stdout and stderr are
+empty (post-build `stdout='', stderr=''`, rc 1). Repairs 1–2 saw no failure text, kept claiming 48
+passed, and stalled (`flat_calls=2`). Consequence of RT-006 for the red; independent for the blind repair.
+
+Repair recommendations (proposed, not implemented):
+1. RT-006, `src/drydock/acceptance.py` child env: when a criterion may launch the project's test
+   suite, inject the same `_per_test_isolation` environment (template = provisioned store copy,
+   `-p drydock_store_isolation`) the agent receives, so harness and agent observe identical suite
+   semantics; the provisioned store stays unmodified. Regression: fixture suite where test A commits
+   a row and test B asserts absence, launched from a criterion via `sh`, must pass; neighbor:
+   in-process criterion keeps its rollback transaction. Rerun: resume F00 block-5.
+2. RT-007: none in Drydock beyond (1); the harness already records rc. Optional note only.
+
 ### Run 20261105.034406 — incompatible source binding, 2026-11-05
 
 Receipt: failed, execution PASS, acceptance FAIL; F00 original oracle exit 1. Framework
@@ -92,6 +125,11 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-06` · RT-006 open: give criterion-launched project pytest per-test store isolation
+  (`acceptance.py` env, `build_state.py:_per_test_isolation`); first determine the DSN the nested
+  pytest received. Closes on F00 block-5 passing `abe60271` on first call.
+- `2026-11-06` · RT-005 kit fix `b3ff7dc` reached F00 build in run 20261105.034406 (oracle 0);
+  F01/F02 routing still unverified.
 - `2026-11-05` · RT-005 kit commit `b3ff7dc` resolves the selected Manifest provider, preserves its Core,
   and test an unassigned change and exact 100-to-200 criterion supersession. Private fixture tests
   pass; Ed's fresh UAT is required to verify actual routing and publication. Fix outcome: unverified.
