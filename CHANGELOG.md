@@ -10,6 +10,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-06: Lifecycle (`drydock run builder`, `drydock uat`): a build stage that arrives with every story
+  already `closed/implemented` (built by an earlier step, no governed oracle) now reports `incomplete`
+  instead of halting with "no buildable frontier before the first build pass". Unbuilt work still halts.
 - 2026-11-06: Acceptance: a project pytest suite launched by a criterion (for example `sh bin/test.sh`) now
   runs each test against its own copy of a snapshot of the provisioned store, the same per-test
   isolation the build agent receives. Commits from one test no longer reach later tests or the

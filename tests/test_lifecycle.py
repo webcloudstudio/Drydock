@@ -489,3 +489,48 @@ def test_a_diagnosis_that_fails_halts_the_build() -> None:
     assert lifecycle.build("initial") == HALTED
     assert calls == ["initial-ready", "initial-unstarted-check", "initial-diagnose-1"]
     assert halts == ["initial: diagnosis did not restore progress"]
+
+
+_FINISHED_MANIFEST = """# MANIFEST: Demo
+state: approved
+
+## feature 1: Core
+id: core
+
+## story 2: Foundation
+id: foundation
+parent: core
+state: closed/implemented
+
+## story 3: Service
+id: service
+parent: core
+depends: foundation
+state: {service}
+"""
+
+
+def _lifecycle_at(target_dir: Path, codes: dict[str, list[int]]):
+    lifecycle, calls, halts = _lifecycle(codes, Policy(repair_attempts=1, diagnose_attempts=0))
+    lifecycle.target_dir = target_dir
+    return lifecycle, calls, halts
+
+
+def test_a_stage_arriving_built_but_unverified_is_incomplete_not_halted(tmp_path: Path) -> None:
+    # RT-008: an earlier step built every story; no governed oracle verified them.
+    (tmp_path / "MANIFEST.md").write_text(
+        _FINISHED_MANIFEST.format(service="closed/implemented"), encoding="utf-8"
+    )
+    lifecycle, calls, halts = _lifecycle_at(tmp_path, {"-ready": [1], "-unstarted-check": [1]})
+    assert lifecycle.build("refit-F00-4") == INCOMPLETE
+    assert calls == ["refit-F00-4-ready", "refit-F00-4-unstarted-check"]
+    assert halts == []
+
+
+def test_a_stage_arriving_with_unbuildable_pending_work_still_halts(tmp_path: Path) -> None:
+    (tmp_path / "MANIFEST.md").write_text(
+        _FINISHED_MANIFEST.format(service="pending"), encoding="utf-8"
+    )
+    lifecycle, _calls, halts = _lifecycle_at(tmp_path, {"-ready": [1], "-unstarted-check": [1]})
+    assert lifecycle.build("initial") == HALTED
+    assert halts == ["initial: no buildable frontier before the first build pass"]

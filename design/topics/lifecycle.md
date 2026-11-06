@@ -33,6 +33,10 @@ run, how blockers are answered, and what UAT adds after the build.
 (`<stage>-unstarted-check` before the first pass, `<stage>-complete` after it). It returns
 `complete`, `incomplete`, or `halted`. Within `diagnose_attempts`, a failed build or an unfinished
 check runs `diagnose --apply` (`<stage>-diagnose-<n>`) and loops. A failed diagnosis halts.
+A zero-pass stage whose Manifest is all `FINISHED_STATES` (no disputed criteria) returns
+`incomplete`, as after a pass: an earlier step built it and no governed oracle verified it
+(`_finished_unverified`, RT-008). Only genuinely unbuilt work halts as "no buildable frontier".
+`Lifecycle` takes `target_dir` for that read; `BuildRun` and `run_fixture` pass it.
 `verify_plan` runs `plan verify`, one `plan repair` and `plan-verify-after-repair`, and halts if
 the plan still cannot run.
 

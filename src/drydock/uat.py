@@ -1588,6 +1588,7 @@ def run_fixture(
         execute=execute,
         halt=halt,
         build_passes=prior_passes,
+        target_dir=workspace / "targets" / fixture.target,
         build_failed_explanation=(
             "The build did not complete. UAT stopped before acceptance tests and "
             "scoring because the application is unfinished. Resolve the build "

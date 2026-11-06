@@ -149,6 +149,25 @@ BUILD_FAILED_EXPLANATION = (
 )
 
 
+def _finished_unverified(target_dir: Path | None) -> bool:
+    """True when every executable block is finished and no criterion is still disputed."""
+    if target_dir is None:
+        return False
+    from drydock.ac_repair import disputed_criteria
+    from drydock.build_plan import FINISHED_STATES, parse_build_plan
+
+    try:
+        plan = parse_build_plan(target_dir / "MANIFEST.md")
+    except Exception:  # noqa: BLE001 - an unreadable Manifest is not finished work
+        return False
+    executable = [block for block in plan.blocks if block.block_type in {"story", "spike"}]
+    return (
+        bool(executable)
+        and all(block.state in FINISHED_STATES for block in executable)
+        and not disputed_criteria(target_dir)
+    )
+
+
 class Lifecycle:
     """The steps from an empty Target to a complete build, issued through ``execute``."""
 
@@ -161,8 +180,10 @@ class Lifecycle:
         halt: Halt,
         build_passes: int = 0,
         build_failed_explanation: str = BUILD_FAILED_EXPLANATION,
+        target_dir: Path | None = None,
     ) -> None:
         self.target = target
+        self.target_dir = target_dir
         self.policy = policy
         self.build_passes = build_passes
         self.build_failed_explanation = build_failed_explanation
@@ -296,7 +317,10 @@ class Lifecycle:
                 reason = "diagnosis did not restore progress"
                 self._halt(stage, reason, summary=f"{stage}: {reason}", result=recovered)
                 return HALTED
-            if not unstarted:
+            if not unstarted or _finished_unverified(self.target_dir):
+                # Every block reached a terminal state that no governed oracle verified. That is
+                # the same incomplete-but-built outcome whether this stage or an earlier step
+                # built it, so arriving with zero passes is not an unbuildable Manifest.
                 return INCOMPLETE
             reason = (
                 "blocked before the first build pass"
@@ -456,7 +480,9 @@ class BuildRun:
         self._sequence = 0
         self._stage = ""
         self._halt_reason = ""
-        self.lifecycle = Lifecycle(target, policy, execute=self._execute, halt=self._halt)
+        self.lifecycle = Lifecycle(
+            target, policy, execute=self._execute, halt=self._halt, target_dir=target_dir
+        )
 
     # -- Lifecycle hooks --------------------------------------------------------
 

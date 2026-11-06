@@ -30,7 +30,7 @@ passes: `03-refit-F00-3-drydock` (`build --override`) exit 0, 14 built, 0 failed
 `abe60271` PASS. Ruled out: Refit did not lose the frontier. F00 `refit` correctly reported
 nothing to do, and the explicit `build --override` step rebuilt and closed all 14 stories.
 
-**RT-008 — lifecycle halts a complete-but-ungoverned build as "no buildable frontier"; Drydock; open.**
+**RT-008 — lifecycle halts a complete-but-ungoverned build as "no buildable frontier"; Drydock; unverified.** Fix: `lifecycle._finished_unverified` (commit below); regressions in `tests/test_lifecycle.py`.
 F00 step 4 (`{"build": true}`) runs after the explicit build: `status --ready` exit 1 (nothing
 pending, correct), so `passes == 0`. `status --check` exits 1 `INCOMPLETE (14 closed/implemented)`
 because only `closed/verified` counts as complete (`status.py:632`), and no story gate is a
@@ -149,7 +149,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
-- `2026-11-06` · RT-008, open: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
+- `2026-11-06` · RT-008 fixed locally, unverified: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
 - `2026-11-06` · RT-006 build stage passed in run 20261105.034406 at `e57961b` (14 built, AC `abe60271` PASS); eligible for `fixed` once the run completes.
 - `2026-11-06` · RT-006 fixed locally, unverified: criterion-launched pytest gets per-test store
   copies. Closes on F00 block-5 passing `abe60271` on first call in a resumed run.
