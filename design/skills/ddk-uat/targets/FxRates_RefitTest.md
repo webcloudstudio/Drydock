@@ -29,7 +29,7 @@ Receipt: failed, execution ERROR, acceptance NOT_RUN; `03-refit-F00-3-drydock` (
 exit 1 after 12 built, 1 failed. Framework `09649ad`, codex/gpt-5.6-luna. RT-005 binding is gone:
 F00 oracle exit 0, `refit` reported nothing to do. F01/F02 not reached. Not clean.
 
-**RT-006 — project pytest launched by a criterion shares one persistent store; Drydock; open.**
+**RT-006 — project pytest launched by a criterion shares one persistent store; Drydock; unverified.** Fix: `build_state.criterion_store_isolation` wired into `acceptance.py` (commit below); regression `tests/test_criterion_store_isolation.py`.
 AC `abe60271` (FEATURE-Test-Suite.md) runs `sh bin/test.sh`. Pre-build observation: 43/45, with
 `test_fetch_load_commands.py:78` and `test_loader_edge_cases.py:16` finding row
 `(2099-01-02, ZZZ, 0.943)`, which `tests/test_service_block.py:11,30` commits. Candidate changes list
@@ -47,7 +47,7 @@ runs in the current shell, so `exit` ends the script before `cat "$LOG"`: stdout
 empty (post-build `stdout='', stderr=''`, rc 1). Repairs 1–2 saw no failure text, kept claiming 48
 passed, and stalled (`flat_calls=2`). Consequence of RT-006 for the red; independent for the blind repair.
 
-Repair recommendations (proposed, not implemented):
+Repair recommendations (1 implemented, locally verified; UAT unverified):
 1. RT-006, `src/drydock/acceptance.py` child env: when a criterion may launch the project's test
    suite, inject the same `_per_test_isolation` environment (template = provisioned store copy,
    `-p drydock_store_isolation`) the agent receives, so harness and agent observe identical suite
@@ -125,9 +125,8 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
-- `2026-11-06` · RT-006 open: give criterion-launched project pytest per-test store isolation
-  (`acceptance.py` env, `build_state.py:_per_test_isolation`); first determine the DSN the nested
-  pytest received. Closes on F00 block-5 passing `abe60271` on first call.
+- `2026-11-06` · RT-006 fixed locally, unverified: criterion-launched pytest gets per-test store
+  copies. Closes on F00 block-5 passing `abe60271` on first call in a resumed run.
 - `2026-11-06` · RT-005 kit fix `b3ff7dc` reached F00 build in run 20261105.034406 (oracle 0);
   F01/F02 routing still unverified.
 - `2026-11-05` · RT-005 kit commit `b3ff7dc` resolves the selected Manifest provider, preserves its Core,

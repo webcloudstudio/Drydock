@@ -10,6 +10,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-06: Acceptance: a project pytest suite launched by a criterion (for example `sh bin/test.sh`) now
+  runs each test against its own copy of a snapshot of the provisioned store, the same per-test
+  isolation the build agent receives. Commits from one test no longer reach later tests or the
+  store, so harness and agent observe the same suite result. The per-criterion rollback cannot
+  cover a child process because the child commits on its own connection.
 - 2026-11-04: `drydock build` candidate steps receive the normal Build Write Guardrail with the
   candidate as the authorized build directory and the Target workspace, and no longer list the
   published application's absolute path as a protected entry. The agent had copied that path into

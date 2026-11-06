@@ -2803,10 +2803,12 @@ def _run_programmatic_acceptance(
             )
             # Own session so the timeout can reap the whole tree, and a bounded address
             # space so a runaway is stopped by the kernel long before the timeout.
+            from drydock.build_state import criterion_store_isolation
             from drydock.refit_measurement import measure
 
+            check_env = {**env, **criterion_store_isolation(Path(tmp), build_dir, env)}
             with measure(
-                check, build_dir=build_dir, target_dir=target_dir, environment=env
+                check, build_dir=build_dir, target_dir=target_dir, environment=check_env
             ) as measured_env:
                 process = subprocess.Popen(
                     [str(environment.interpreter), str(runner), str(script)],

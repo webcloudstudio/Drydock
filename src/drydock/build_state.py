@@ -98,6 +98,40 @@ def _per_test_isolation(call_dir: Path, template: Path) -> dict[str, str]:
     }
 
 
+def criterion_store_isolation(
+    scratch: Path, build_dir: Path, env: dict[str, str]
+) -> dict[str, str]:
+    """Per-test store copies for project pytest that an acceptance criterion launches.
+
+    The harness rollback lives on one pinned connection inside the criterion's process; a child
+    process commits on its own connection and cannot join it. A pytest the criterion launches
+    therefore sees the same isolation the build agent sees: each test opens its own copy of a
+    snapshot of the provisioned store, so no test's commit reaches another test or the store.
+    The criterion's own process is unaffected because the plugin acts only inside pytest.
+    """
+    configured = env.get("DATABASE_URL") or env.get("DATABASE_PATH") or DEFAULT_DSN
+    if configured.startswith(("postgres://", "postgresql://")):
+        return {}
+    raw = Path(configured.split("://", 1)[-1]).expanduser()
+    store = raw if raw.is_absolute() else build_dir / raw
+    if not store.is_file():
+        return {}
+    call_dir = scratch / "store-isolation"
+    call_dir.mkdir()
+    template = call_dir / "template.db"
+    with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+        with closing(sqlite3.connect(template)) as copy:
+            source.backup(copy)
+    isolation = _per_test_isolation(call_dir, template)
+    isolation["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(call_dir / "plugin"), env.get("PYTHONPATH", "")) if part
+    )
+    isolation["PYTEST_ADDOPTS"] = " ".join(
+        part for part in (env.get("PYTEST_ADDOPTS", ""), f"-p {_ISOLATION_PLUGIN}") if part
+    )
+    return isolation
+
+
 @dataclass
 class AgentStore:
     build_dir: Path

@@ -279,6 +279,15 @@ rollback scopes and owned committed records. Cost when broken: setup rolled back
 it seeds (FxRates `20261024.051856`: six HTTP criteria 404 against a correct product), shared
 residue, or criteria testing an unprovisioned store.
 
+`2026-11-06` · **A criterion-launched project pytest gets per-test store copies.** A child process
+cannot join the runner's pinned transaction. `acceptance.py` therefore adds
+`build_state.criterion_store_isolation` to each criterion's environment: a snapshot of the
+configured SQLite store as `DRYDOCK_STORE_TEMPLATE` and `-p drydock_store_isolation` through
+`PYTEST_ADDOPTS`, so each launched pytest test opens its own copy. The criterion's own process is
+unaffected and no store means no isolation. Proof: `tests/test_criterion_store_isolation.py`.
+Cost when broken: FxRates_RefitTest `20261105.034406` block-5 red at 43/45 from committed residue
+while the agent's isolated runs passed (RT-006).
+
 
 `2026-10-19` · Native Go statuses survive the outer executor. Skip, not-run and unavailable are UNVERIFIED; compilation errors and native failures remain failures with distinct error text. The outer process group timeout terminates descendants. Breaking this rule counts a skipped test as proof.
 
