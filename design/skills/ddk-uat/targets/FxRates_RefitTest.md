@@ -30,7 +30,7 @@ passes: `03-refit-F00-3-drydock` (`build --override`) exit 0, 14 built, 0 failed
 `abe60271` PASS. Ruled out: Refit did not lose the frontier. F00 `refit` correctly reported
 nothing to do, and the explicit `build --override` step rebuilt and closed all 14 stories.
 
-**RT-008 — lifecycle halts a complete-but-ungoverned build as "no buildable frontier"; Drydock; unverified.** Fix: `lifecycle._finished_unverified` (commit below); regressions in `tests/test_lifecycle.py`.
+**RT-008 — lifecycle halts a complete-but-ungoverned build as "no buildable frontier"; Drydock; unverified.** Fix: `lifecycle._finished_unverified` (`6039c1c`); regressions in `tests/test_lifecycle.py`.
 F00 step 4 (`{"build": true}`) runs after the explicit build: `status --ready` exit 1 (nothing
 pending, correct), so `passes == 0`. `status --check` exits 1 `INCOMPLETE (14 closed/implemented)`
 because only `closed/verified` counts as complete (`status.py:632`), and no story gate is a
