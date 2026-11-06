@@ -23,6 +23,30 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed, framework `e57961b`) — F00 false "no frontier" halt, 2026-11-06
+
+Receipt: failed, ERROR, acceptance NOT_RUN, stopped at `refit-F00-4`. Not clean. RT-006 stage now
+passes: `03-refit-F00-3-drydock` (`build --override`) exit 0, 14 built, 0 failed, block-5 AC
+`abe60271` PASS. Ruled out: Refit did not lose the frontier. F00 `refit` correctly reported
+nothing to do, and the explicit `build --override` step rebuilt and closed all 14 stories.
+
+**RT-008 — lifecycle halts a complete-but-ungoverned build as "no buildable frontier"; Drydock; open.**
+F00 step 4 (`{"build": true}`) runs after the explicit build: `status --ready` exit 1 (nothing
+pending, correct), so `passes == 0`. `status --check` exits 1 `INCOMPLETE (14 closed/implemented)`
+because only `closed/verified` counts as complete (`status.py:632`), and no story gate is a
+governed oracle. `lifecycle.py:277-312`: with `passes > 0` this state returns `INCOMPLETE` and
+the run proceeds; with `passes == 0` it halts with the DECISIONS.json text. DECISIONS.json has no
+blocker (check would exit 2). Same Manifest end state as the original run, which passed.
+Repro: lifecycle unit with a Manifest of all `closed/implemented` stories, ready=1, check=1.
+
+1. `src/drydock/lifecycle.py` build stage: when unstarted and check exits 1 and every executable
+   block is in `FINISHED_STATES` with no disputed criteria, return `INCOMPLETE` (as the
+   `passes > 0` path does) instead of halting. Keep the halt for genuine pending/blocked work.
+   Regression: all-`closed/implemented` + zero passes → INCOMPLETE; neighbour: a `pending` story
+   with ready=1 still halts. Rerun boundary: resume at `refit-F00-4`; build state is compatible.
+2. Optional kit note: the F00 `build --override` step precedes `{"build": true}`, which always
+   arrives complete. Not a defect once (1) lands.
+
 ### Run 20261105.034406 (resumed from `refit`) — F00 rebuild block-5 stall, 2026-11-06
 
 Receipt: failed, execution ERROR, acceptance NOT_RUN; `03-refit-F00-3-drydock` (`build --override`)
@@ -125,6 +149,8 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-06` · RT-008, open: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
+- `2026-11-06` · RT-006 build stage passed in run 20261105.034406 at `e57961b` (14 built, AC `abe60271` PASS); eligible for `fixed` once the run completes.
 - `2026-11-06` · RT-006 fixed locally, unverified: criterion-launched pytest gets per-test store
   copies. Closes on F00 block-5 passing `abe60271` on first call in a resumed run.
 - `2026-11-06` · RT-005 kit fix `b3ff7dc` reached F00 build in run 20261105.034406 (oracle 0);
