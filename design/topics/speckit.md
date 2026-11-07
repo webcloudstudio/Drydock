@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-04 V5 |
+| Version | 2026-11-06 V6 |
 | Description | Reviewable design for building and evolving Spec Kit specifications directly through Drydock. |
 | Modules | `import_speckit.py`, `planning_session.py`, `plan_graph.py`, `build.py`, `build_run.py`, `acceptance*.py`, `database_contract.py`, `refit*.py`, `source_refit.py` |
-| Status | Implementation plan rebased onto `main` (branch `speckit`, worktree `drydock-feature`); native support is not implemented or proved. |
+| Status | Slices 0–3 implemented on branch `speckit` in worktree `drydock-feature`; live compatibility is unproved. |
 | Pending spec | 8 approved decision sections; master specification unchanged |
 | Pending impl | 2 unimplemented decision sections (Decisions 5, 6) |
 
@@ -56,11 +56,16 @@ against `main`.
 
 ### Current contract
 
-The current implementation imports Spec Kit sources and translates them into Drydock documents.
-Native Spec Kit Blueprints, additive acceptance companions and continuous reconciliation are
-proposed here; they are not current behavior.
+On branch `speckit`, `drydock speckit` integrates the original Spec Kit tree in place, pins
+admitted inputs, derives the Manifest and acceptance companions, and reports coverage and
+Questions. Python with no database or SQLite is supported; existing code with SQLite is not.
+Build detects source drift; re-running `drydock speckit` is the current re-entry path. Build can
+close pre-satisfied stories without an agent call. Offline tests use fake agents; no real Spec Kit
+project or live model has proved compatibility. Refit re-entry and continuous reconciliation
+remain unimplemented. The detailed implemented contract is in
+`drydock-feature/design/commands/speckit.md`.
 
-Evidence inspected during this discussion:
+Historical baseline evidence inspected before implementation:
 
 - `src/drydock/import_speckit.py`: explicit Spec Kit import copies `.specify/` and `specs/`
   inputs into `blueprint/sources/`. It flattens the `.specify/` prefix. Its discovery data class
@@ -475,6 +480,10 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
   Closure: `drydock.__file__` resolves under `drydock-feature/src`.
 - `2026-11-03` · Pin an upstream template commit and prepare representative private fixtures.
   Closure: compatibility matrix and reproducible source hashes outside published `uat/`.
+- `2026-11-06` · Establish a deterministic acceptance fixture: pin all input files, specify exact
+  CLI inputs, outputs and exit codes, and supply an independent executable oracle including edge
+  cases. Record the upstream provenance and revision if sourced from GitHub. Closure: the same
+  oracle can evaluate repeated builds without relying on model-authored acceptance alone.
 - `2026-11-03` · Review affected master specification blocks before implementation documentation
   changes. Closure: individual block approvals and authorized edits, or explicit deferral.
 - `2026-11-03` · Fix the Spec Kit prompt/importer path mismatch: `prompts/plan_create_speckit.md`
