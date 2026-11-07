@@ -1,5 +1,7 @@
 # Refit methodology implementation plan
 
+> **Deprecated 2026-11-07.** Merged into [design/commands/refit.md](commands/refit.md); retained as history.
+
 | Field | Value |
 |---|---|
 | Updated | 2026-11-02 |

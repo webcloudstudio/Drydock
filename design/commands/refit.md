@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V8 |
+| Version | 2026-11-07 V9 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
+| Modules | `refit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
 | Prompts | `refit_conflict_review.md`, `refit.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
@@ -14,15 +14,167 @@
 
 ## Intent
 
-Turn a change to a built Target into ordered work the build implements. Every change becomes a
-versioned Core revision or a per-Core ticket with persistent identity; a verified ticket becomes a
-Manifest story and Build applies stories in dependency order. Refit never builds.
+Maintain built software through versioned Core Blueprints and per-Core change tickets. Every change
+becomes a Core revision or a ticket with persistent identity; a verified ticket becomes a Manifest
+story and Build applies stories in dependency order. Refit never builds. Success means each built
+copy selects its own outstanding work, every applicable requirement is verified and measured,
+intentional replacement is distinguished from regression, and integration folds tickets into their
+Core without losing history or replaying completed work.
+
+A refit starts from one of four inputs (Ed, 2026-11-07):
+
+1. **Conformed change ticket** with usable acceptance: READY_TO_BUILD.
+2. **Unconformed ticket on a known Blueprint**: PROPOSED, no story, until revised and verified.
+3. **Freeform ticket**: routing through the Manifest/catalog resolves the root Core and converts
+   it to a conformed per-Core ticket, or hands it to new-Core planning.
+4. **Modified Blueprint**: a direct Core edit is a new Core revision, no synthetic ticket.
+
+Build manages superseded criteria: a later passing requirement retires an earlier one only through
+measured, reviewed and published conflict resolution (see Methodology).
 
 ## Guardrails
 
 - None.
 
 ## Details
+
+### Sources merged here
+
+`2026-11-07` · This file is the single Refit memory. It absorbs the methodology plan and the release
+test plan, both renamed as deprecated history: [methodology](../refit_methodology_plan_done.md)
+(stage evidence, completion review at `25f7bba`) and
+[release test plan](../RefitRelease_Test_Plan_done.md) (full case wording). Their current content
+is summarized below; the archived files are not maintained.
+
+### Methodology
+
+**Ownership and identity.** A Core is an authored function, including `DATABASE.md` when the
+Manifest gives it ownership; Rigging, sources, compacts and generated context are not Cores.
+Blueprint, request and criterion IDs are persistent; paths and sequence numbers are labels.
+A ticket belongs to one Core. A multi-Core request splits into per-Core tickets sharing a request
+ID; shared request identity creates no dependency, explicit `Depends On` does. Per-Core UTC order
+plus a durable ordinal fixes precedence. Criterion ID (UUIDv5 of Blueprint ID + local label) is
+distinct from revision, containing file and result; integration transfers it unchanged.
+
+**Records** (`<Target>/refit/`, schema-versioned, strict, never replaced by empty history):
+`requests.jsonl` (intake), `specifications.jsonl` (revisions, integration parents, lifecycle),
+`catalog.json` (derived routing view), `operations/` (transaction journals), `builds/<id>.json`
+(per-copy applied revisions, `last_passing_commit`), `criteria.jsonl` (verification,
+existing-behavior, executions, supersession), `traces/` (measurement envelopes). Source commits
+precede the records that cite them.
+
+**State dimensions** (independent): ticket readiness PROPOSED → READY_TO_BUILD; ticket integration
+active → LOGICAL_DELETE; per-copy unapplied → applied only on passing publication; criterion
+verification (UNFIXABLE terminal per unchanged revision; `is_existing_behavior` never changes it);
+criterion supersession active → SUPERSEDED only with a passing published step.
+
+**Passing baseline.** Each application copy has its own build ID; a clone starts unapplied, a
+continuing workspace keeps its ID. An existing HEAD is not passing until its governing set is
+verified. Candidates build privately; failure restores the prior passing software before repair.
+Publication journals application, Manifest, applied revisions and resource fingerprints as one
+operation. Git recovery is never database rollback; an unsafe store change stops incomplete.
+
+**Governing set.** Active Core criteria + selected and previously applied ticket criteria, by
+identity and revision; exclude unselected future tickets and effectively superseded criteria.
+Only new/revised criteria are pretested.
+
+**Supersession.** Earlier E retires for later L only when: (1) E's unchanged revision passed on
+prior software and fails now under matching conditions; (2) L is active, later in the Core's
+order (including within one step), and passes; (3) measured radii intersect on a changed symbol
+or file-write target; (4) model review of code, Intent, order, results and overlap finds them
+mutually exclusive. 1–3 are deterministic. Retirement is provisional until all remaining criteria
+pass, effective per adopting copy, permanent in that lineage, and survives integration.
+
+**Integration.** Explicit selection appends ticket text in request order, transfers criteria with
+identities/results/radii, increments the Core and marks tickets LOGICAL_DELETE. Pure integration is
+equivalent to prior Core + exact tickets, so the current copy does not replay; lagging copies keep
+historical proofs.
+
+**Routing and propagation.** Committed Core IDs/paths and declared provider interfaces match;
+description/measurement are candidates only; no match is a new-Core handoff. Service contracts
+pin provider UUID/revision; material signature change resets owner, changed consumers and their
+closure; DATABASE uses operation fingerprints and its storage-only exclusions.
+
+**Out of scope.** Database service, plugin framework, second build loop, arbitrary migration,
+model summary of a new Core version (patent claim 6), confidence refinement (claim 10).
+
+### Release test inventory
+
+`2026-11-07` · Tracking table for the release campaign. Status: `TODO` (not authored), `KIT`
+(authored, not run), `LIVE` (oracle passed in a published run), `PRIV` (private deterministic
+test passes), `FAIL`, `DROP`. Kit: `Fx` = FxRates_RefitTest, `Cs` = CsvStat_RefitTest (planned),
+`Priv` = private pytest only (branching or fault injection, which linear `refit_phases` cannot
+express). Old plan IDs are kept for traceability.
+
+**Decision: FxRates_RefitTest covers everything except Go.** FxRates has a `DATABASE.md` Core
+with three API consumers (Rates, Convert, History), an independent Health Core, a CLI, an HTTP
+surface, SQLite and Python measurement, so intake, supersession, integration, per-copy, DATABASE
+and service propagation all fit one Target. LayersTesting is not needed: its cost-centre lane
+duplicates FxRates DATABASE coverage. Go native-measurement limits and Go workflow preservation
+need a Go Target, so add **CsvStat_RefitTest**. Quakes/DrydockStats/DupFind breadth lanes are
+dropped. Branch-only and interruption cases stay private in either kit.
+
+| ID | Item | Kit | Old | Status |
+|---|---|---|---|---|
+| **Intake — the four entry paths** |||||
+| I1 | Modified Blueprint: Core revision once, no ticket, owned work rescheduled | Fx F01 | F01 | LIVE (run 20261105.034406 oracles) |
+| I2 | Conformed ticket via `refit add` file: READY, one story, prior work kept | Fx F02 | F02 | LIVE (same run) |
+| I3 | Conformed ticket via stdin + `--request-id`; `--add` alias | Fx | intake | TODO |
+| I4 | Raw `TICKET-*` in inbox normalized and conformed | Fx | intake | TODO |
+| I5 | Unconformed ticket (prose-only/malformed AC) stays PROPOSED, no story; revised → READY | Fx | C10, C12 | TODO |
+| I6 | Freeform ticket: `refit route`/`/ddk-refit` resolves root Core, writes conformed ticket | Fx | P01, `/ddk-refit` | TODO |
+| I7 | Freeform ambiguous / no match: candidates or new-Core handoff, nothing built | Fx | P02, M07 | TODO |
+| I8 | One request across two Cores: one ticket per Core, retry idempotent | Fx | P08, E01 | TODO |
+| I9 | Direct edit while tickets active: explicit selection required | Fx | E03 | TODO |
+| **Supersession** |||||
+| S1 | Yellow passes with real handler measurement; no retirement | Fx F03 | F03 | TODO |
+| S2 | Blue: prior yellow fails, blue passes, reviewed retirement published | Fx F04 | F04 | TODO |
+| S3 | Green: blue retired, yellow stays retired, exactly two retired | Fx F05 | F05 | TODO |
+| S4 | Queue Y/B/G before one build: chained blocks retire in order | Fx | C01, C02 | TODO |
+| S5 | Later criterion fails, or unrelated regression: no retirement | Priv | C04, C05 | PRIV (verify) |
+| S6 | Ineligible pair (never passed, env change, no overlap) never reviewed | Priv | C06 | PRIV (verify) |
+| S7 | Overlap but compatible (color + heading): both kept | Fx | C07 | TODO |
+| S8 | Malformed/unresolved review reply: bounded recovery, baseline kept | Priv | C08 | PRIV (verify) |
+| S9 | File-write overlap branch retires (`<file-write>` in overlap) | Priv, then Fx | C13 | TODO |
+| S10 | Same-step later order (claim 5) | Priv | C02a, C03 | TODO |
+| S11 | Unselected later ticket and retired criteria excluded from governing set | Fx | C15 | TODO |
+| S12 | Existing-behavior flag true/false, verification unchanged | Fx | C14 | TODO |
+| **Integration and copies** |||||
+| N1 | Integrate READY tickets: identities/results/radii kept, LOGICAL_DELETE, no replay | Fx F06 | F06 | TODO |
+| N2 | Lagging copy B catches up; clone C starts unapplied; retired never reactivate | Fx F07 | F07 | TODO |
+| N3 | New ticket on integrated Core; second integration; lineage walk lists all | Fx F08–F09 | F08, F09 | TODO |
+| N4 | Invalid selections (PROPOSED, wrong Core, duplicate) refused | Priv | E04 | PRIV (verify) |
+| **DATABASE and service propagation** |||||
+| D1 | Additive DATABASE operation + consumer ticket: provider first, exact output | Fx | D02 | TODO |
+| D2 | Additive table on populated store: preserved or explicit recovery stop | Fx | D03 | TODO |
+| D3 | Incompatible column change: stop incomplete, rows and applied state kept | Fx | D04 | TODO |
+| D4 | Storage-only change (index/length): callers not rebuilt | Fx | D05 | TODO |
+| D5 | Provider implementation-only edit: consumers stay satisfied | Fx | P03 | TODO |
+| D6 | Material signature change: Rates/Convert/History owed, Health not | Fx | P04, D06 | TODO |
+| D7 | Failed consumer; lagging B keeps owed work | Fx | P06, D07 | TODO |
+| D8 | Malformed contract / unknown pin stops before model | Priv | P05, P07 | PRIV (verify) |
+| **Measurement** |||||
+| M1 | One-Core step KNOWN, multi-Core POSSIBLE | Fx | M01, M02 | TODO |
+| M2 | Deleted element/file recorded; prior trace usable | Fx | M03 | TODO (claim 3 labels unimplemented) |
+| M3 | One envelope per criterion; file + network interactions; rollup union | Fx | M04–M06 | TODO |
+| **Go** |||||
+| G1 | Direct edit `--with-total` → ticket `--sort-columns` → ticket `--exclude-column` → integrate → no replay; 22/22 originals | Cs | C-G01..03 | TODO |
+| G2 | Go native coverage limitation envelope; no fabricated trace; native conflict stays unresolved | Cs | §10 | TODO |
+| **Recovery and identity** |||||
+| R1 | Rename, metadata-only edit, duplicate IDs | Priv | E02 | PRIV (verify) |
+| R2 | Deleted Core/ticket source; pinned historical build loads | Priv | E06 | TODO (caveat open) |
+| R3 | Concurrent intake / lock wait 60 s | Priv | E07 | TODO (caveat open) |
+| R4 | Staged/unstaged operator files preserved | Priv | E08 | PRIV (verify) |
+| R5 | Interrupted source op, publication, integration recover once | Priv | E09, E10, E13 | PRIV (verify) |
+| R6 | Candidate failure restores baseline; UNFIXABLE/0-0/provider stop finite | Priv | E11, E12 | PRIV (verify) |
+| **Release** |||||
+| X1 | Repeat main sequence fresh; installed-wheel slice | Fx | §13.7 | TODO |
+| X2 | PostgreSQL isolation, or explicit unverified restriction | — | §8 | TODO |
+
+`PRIV (verify)` means the methodology plan cites a permanent test; map the exact test name before
+marking `PRIV`. Gate rules carried from the test plan: product and Refit-state oracles are separate;
+expected answers are frozen before the run; missing checks are `UNVERIFIED`, never passed; no
+`--reset`, weakened acceptance or patched product code converts a failure.
 
 ### Current contract
 
@@ -44,7 +196,7 @@ campaigns now run as published `drydock uat` runs through `refit_phases` (see
 [uat](uat.md)). The plan corrects C01/C02 (chained blocks publish per block) and adds F09, C02a,
 C13-C15, M01-M07 and a claim map.
 
-`2026-11-02` · [The release test plan](../RefitRelease_Test_Plan.md) defines an isolated
+`2026-11-02` · [The release test plan](../RefitRelease_Test_Plan_done.md) defines an isolated
 `refit_tests/` laboratory, staged FxRates direct-edit/ticket/color changes, ledger schema/report
 experiments, Python/Go coverage, per-copy integration/propagation and adversarial recovery cases.
 Independent phase-owned product oracles and Refit-state invariants are separate gates. Original
@@ -434,7 +586,10 @@ Test plan omissions, each open until a case passes or Ed drops it:
 - `2026-11-02` · Phase results appear only as command records and `refit_copies.jsonl`; receipts have
   no per-phase table. Closes on a report section or Ed accepting that.
 
-- `2026-11-02` · Prepare and execute [the Refit release campaign](../RefitRelease_Test_Plan.md).
+- `2026-11-07` · Author CsvStat_RefitTest (Go) for G1–G2 and extend FxRates_RefitTest with
+  F03–F09, intake, DATABASE and propagation phases per the Release test inventory. Closes when
+  every inventory row is LIVE, PRIV or DROP.
+- `2026-11-02` · Prepare and execute [the Refit release campaign](../RefitRelease_Test_Plan_done.md).
   Begin with isolated F00–F02 fixtures and independent expected outputs; then Ed runs the baseline
   and staged live checks. Close with recorded product/state/recovery outcomes, a release decision,
   and disposition of C12/E06/E07's ordering/deletion/lock caveats. This plan creates no fixtures

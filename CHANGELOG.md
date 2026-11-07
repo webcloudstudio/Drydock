@@ -33,6 +33,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- Documentation: the Refit methodology plan and release test plan are merged into the `refit` Memory File (`design/commands/refit.md`), which now holds the four refit entry paths, the methodology contracts and a tracked release test inventory; FxRates_RefitTest covers all but Go, and a CsvStat_RefitTest kit is planned for Go. The two plan files are retained as deprecated `_done.md` history.
+
 - 2026-11-05: The FxRates Refit UAT kit selects the History Blueprint from the supplied run,
   tests a direct edit and an unassigned change, and verifies criterion supersession with independent
   HTTP checks instead of requiring a frozen earlier run.
@@ -68,7 +70,7 @@ command surface and Typed Specification contract are unstable and may change bet
 - 2026-11-02: `drydock uat` kits declare ordered `refit_phases` in `uat.json`, with `copy`,
   `drydock`, `build` and `oracle` steps, so a single published run can exercise direct Core edits,
   tickets, integration and independent checks. Copy retains Drydock identity and records hashes.
-- 2026-11-02: Documentation: `design/RefitRelease_Test_Plan.md` defines isolated staged Refit
+- 2026-11-02: Documentation: `design/RefitRelease_Test_Plan_done.md` defines isolated staged Refit
   release campaigns using authored FxRates, ledger and Go fixtures. Direct Core edits, repeated
   tickets, measured supersession, integration, lagging copies, schema/report changes and recovery
   receive independent product/state gates; populated-store refusal is distinguished from fresh
