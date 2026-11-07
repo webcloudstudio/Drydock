@@ -23,6 +23,30 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed, framework `9571185`) — release gate st-002/st-009, 2026-11-06
+
+Receipt: failed, execution PASS, acceptance FAIL at `36-score-release` exit 1. Not clean. RT-008
+stage passed (`refit-F00-4`). Refit worked: F01 revised `FEATURE-API-History.md` and reset 3
+blocks (3 built); F02 conformed TICKET-001 into one story (1 built); all F01/F02 oracles and
+`33-test` (35/35) passed. Ruled out: Refit story generation.
+
+**RT-009 — per-test store isolation hides cross-test pollution in the product suite; Drydock; open.**
+`sh bin/test.sh` (whole suite, one store): 54 passed, 1 failed. `tests/test_offline_suite.py:103`
+asserts `/rates/latest == 2098-04-03`; `tests/test_api_contract.py:41` seeds `2099-04-01` into the
+same committed store. Both authored by block-5 builds (`0e7ba60`, `1856788`). Story gates run
+pytest through `build_state._per_test_isolation` (RT-006, `e57961b`), so each test saw a fresh
+store and the conflict never surfaced before `score release`, which runs `bin/test.sh` un-isolated.
+Undetermined: why build HEAD is a block-5 `[candidate]` (`1856788`) after block-7 `[built]`, and
+why block-7 closed with `4/5 checks passed` (`24-refit-F02-3-build-1`).
+Repro: product tree at `1856788`, `sh bin/test.sh` → 1 failed; `pytest tests/test_offline_suite.py` alone → pass.
+
+1. Proposed, `src/drydock/acceptance.py` / `build_state.py`: keep per-test isolation for
+   criterion-launched pytest, but the suite-level gate (the story implementing a "bin/test.sh exits
+   zero" criterion and the final verification block) also runs `bin/test.sh` once without the
+   isolation plugin against a fresh template store; a failure fails the story with the test name.
+   Regression: two tests seeding conflicting "latest" rows → isolated pass, suite gate fail;
+   neighbour: independent tests pass both. Rerun: fresh run (block gates change).
+
 ### Run 20261105.034406 (resumed, framework `e57961b`) — F00 false "no frontier" halt, 2026-11-06
 
 Receipt: failed, ERROR, acceptance NOT_RUN, stopped at `refit-F00-4`. Not clean. RT-006 stage now
@@ -149,6 +173,8 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-06` · RT-009, open: per-test isolation masks suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.
+- `2026-11-06` · RT-008 passed `refit-F00-4` in run 20261105.034406; eligible for `fixed`.
 - `2026-11-06` · RT-008 fixed locally, unverified: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
 - `2026-11-06` · RT-006 build stage passed in run 20261105.034406 at `e57961b` (14 built, AC `abe60271` PASS); eligible for `fixed` once the run completes.
 - `2026-11-06` · RT-006 fixed locally, unverified: criterion-launched pytest gets per-test store
