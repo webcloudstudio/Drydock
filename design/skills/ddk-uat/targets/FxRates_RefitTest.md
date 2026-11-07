@@ -40,7 +40,14 @@ Undetermined: why build HEAD is a block-5 `[candidate]` (`1856788`) after block-
 why block-7 closed with `4/5 checks passed` (`24-refit-F02-3-build-1`).
 Repro: product tree at `1856788`, `sh bin/test.sh` → 1 failed; `pytest tests/test_offline_suite.py` alone → pass.
 
-1. Proposed, `src/drydock/acceptance.py` / `build_state.py`: keep per-test isolation for
+Correction 2026-11-06 (Ed): per-test store copies (`93acdf6`, RT-006 `e57961b`) violate the
+2026-10-24 decision: one populated store, harness BEGIN/ROLLBACK per AC, never per-AC/per-test
+copies. Recommendation (1) below is withdrawn. Replacement, proposed: remove per-test copies; a
+subprocess AC (cannot join the transaction) runs against the one populated store, which the
+harness snapshots before and restores after (rollback-equivalent). Product tests must assert
+owned keys or relative to a pre-read baseline, never an absolute `/rates/latest`. Supersession
+not implicated: st-002/st-009 unchanged by F01/F02; the conflict is two tests from one story.
+0. Withdrawn: keep per-test isolation for
    criterion-launched pytest, but the suite-level gate (the story implementing a "bin/test.sh exits
    zero" criterion and the final verification block) also runs `bin/test.sh` once without the
    isolation plugin against a fresh template store; a failure fails the story with the test name.
