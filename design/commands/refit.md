@@ -106,70 +106,59 @@ test passes), `FAIL`, `DROP`. Kit: `Fx` = FxRates_RefitTest, `Cs` = CsvStat_Refi
 `Priv` = private pytest only (branching or fault injection, which linear `refit_phases` cannot
 express). Old plan IDs are kept for traceability.
 
-**Decision: FxRates_RefitTest covers everything except Go.** FxRates has a `DATABASE.md` Core
-with three API consumers (Rates, Convert, History), an independent Health Core, a CLI, an HTTP
-surface, SQLite and Python measurement, so intake, supersession, integration, per-copy, DATABASE
-and service propagation all fit one Target. LayersTesting is not needed: its cost-centre lane
-duplicates FxRates DATABASE coverage. Go native-measurement limits and Go workflow preservation
-need a Go Target, so add **CsvStat_RefitTest**. Quakes/DrydockStats/DupFind breadth lanes are
-dropped. Branch-only and interruption cases stay private in either kit.
+**Decision (Ed, 2026-11-07): Refit is tested in FxRates_RefitTest only.** The other nine kits get
+no Refit phases. One Refit input per phase, so every intake path and each supersession is
+observed separately. Go has no Refit test bed yet (G1–G2). Branch-only and fault-injection cases
+stay private. `KIT Fnn` = authored in that phase, not yet run.
 
-| ID | Item | Kit | Old | Status |
+| ID | Item | Phase | Old | Status |
 |---|---|---|---|---|
 | **Intake — the four entry paths** |||||
-| I1 | Modified Blueprint: Core revision once, no ticket, owned work rescheduled | Fx F01 | F01 | LIVE (run 20261105.034406 oracles) |
-| I2 | Conformed ticket via `refit add` file: READY, one story, prior work kept | Fx F02 | F02 | LIVE (same run) |
-| I3 | Conformed ticket via stdin + `--request-id`; `--add` alias | Fx | intake | TODO |
-| I4 | Raw `TICKET-*` in inbox normalized and conformed | Fx | intake | TODO |
-| I5 | Unconformed ticket (prose-only/malformed AC) stays PROPOSED, no story; revised → READY | Fx | C10, C12 | TODO |
-| I6 | Freeform ticket: `refit route`/`/ddk-refit` resolves root Core, writes conformed ticket | Fx | P01, `/ddk-refit` | TODO |
-| I7 | Freeform ambiguous / no match: candidates or new-Core handoff, nothing built | Fx | P02, M07 | TODO |
-| I8 | One request across two Cores: one ticket per Core, retry idempotent | Fx | P08, E01 | TODO |
-| I9 | Direct edit while tickets active: explicit selection required | Fx | E03 | TODO |
+| I1 | Modified Blueprint: one Core revision, no ticket | F01 | F01 | LIVE (run 20261105.034406) |
+| I2 | Freeform inbox request routed to its root Core | F02 | F02, P01 | LIVE (same run) |
+| I3 | Conformed ticket, `refit add` file, fixed `--request-id` | F03 | intake | KIT F03 |
+| I4 | Unconformed ticket via stdin: PROPOSED, no story | F04 | C10 | KIT F04 |
+| I5 | Same ticket revised with acceptance: READY, built | F05 | C10, C11 | KIT F05 |
+| I6 | `refit route` exact match / vague query, read-only | F03 | P01, P02, M07 | KIT F03 |
+| I7 | Direct edit while a ticket is active: refused, then integration | F10 | E03 | KIT F10 |
+| I8 | One request across two Cores, retry idempotent | Priv | P08, E01 | PRIV (verify) |
 | **Supersession** |||||
-| S1 | Yellow passes with real handler measurement; no retirement | Fx F03 | F03 | TODO |
-| S2 | Blue: prior yellow fails, blue passes, reviewed retirement published | Fx F04 | F04 | TODO |
-| S3 | Green: blue retired, yellow stays retired, exactly two retired | Fx F05 | F05 | TODO |
-| S4 | Queue Y/B/G before one build: chained blocks retire in order | Fx | C01, C02 | TODO |
-| S5 | Later criterion fails, or unrelated regression: no retirement | Priv | C04, C05 | PRIV (verify) |
-| S6 | Ineligible pair (never passed, env change, no overlap) never reviewed | Priv | C06 | PRIV (verify) |
-| S7 | Overlap but compatible (color + heading): both kept | Fx | C07 | TODO |
-| S8 | Malformed/unresolved review reply: bounded recovery, baseline kept | Priv | C08 | PRIV (verify) |
-| S9 | File-write overlap branch retires (`<file-write>` in overlap) | Priv, then Fx | C13 | TODO |
-| S10 | Same-step later order (claim 5) | Priv | C02a, C03 | TODO |
-| S11 | Unselected later ticket and retired criteria excluded from governing set | Fx | C15 | TODO |
-| S12 | Existing-behavior flag true/false, verification unchanged | Fx | C14 | TODO |
+| S1 | 100 retired by 200 (freeform ticket) | F02 | F04 | LIVE (same run) |
+| S2 | 200 retired by 50 | F06 | F05 | KIT F06 |
+| S3 | 50 retired by 25; exactly three retired; 100 never re-runs | F07 | F05 | KIT F07 |
+| S4 | Compatible overlap (limit parameter) retires nothing | F03 | C07 | KIT F03 |
+| S5 | Later failing / unrelated regression cannot retire | Priv | C04, C05 | PRIV (verify) |
+| S6 | Ineligible pair never reviewed | Priv | C06 | PRIV (verify) |
+| S7 | Malformed review reply | Priv | C08 | PRIV (verify) |
+| S8 | File-write overlap branch | Priv | C13 | TODO |
+| S9 | Same-step later order (claim 5) | Priv | C02a, C03 | TODO |
+| S10 | Existing-behavior flag true | F09 | C14 | KIT F09 |
 | **Integration and copies** |||||
-| N1 | Integrate READY tickets: identities/results/radii kept, LOGICAL_DELETE, no replay | Fx F06 | F06 | TODO |
-| N2 | Lagging copy B catches up; clone C starts unapplied; retired never reactivate | Fx F07 | F07 | TODO |
-| N3 | New ticket on integrated Core; second integration; lineage walk lists all | Fx F08–F09 | F08, F09 | TODO |
-| N4 | Invalid selections (PROPOSED, wrong Core, duplicate) refused | Priv | E04 | PRIV (verify) |
-| **DATABASE and service propagation** |||||
-| D1 | Additive DATABASE operation + consumer ticket: provider first, exact output | Fx | D02 | TODO |
-| D2 | Additive table on populated store: preserved or explicit recovery stop | Fx | D03 | TODO |
-| D3 | Incompatible column change: stop incomplete, rows and applied state kept | Fx | D04 | TODO |
-| D4 | Storage-only change (index/length): callers not rebuilt | Fx | D05 | TODO |
-| D5 | Provider implementation-only edit: consumers stay satisfied | Fx | P03 | TODO |
-| D6 | Material signature change: Rates/Convert/History owed, Health not | Fx | P04, D06 | TODO |
-| D7 | Failed consumer; lagging B keeps owed work | Fx | P06, D07 | TODO |
-| D8 | Malformed contract / unknown pin stops before model | Priv | P05, P07 | PRIV (verify) |
+| N1 | Integrate four tickets: LOGICAL_DELETE, identities kept, no replay | F08 | F06 | KIT F08 |
+| N2 | Lagging copy B and clone C catch up; retirements match | F00, F13 | F07 | KIT F13 |
+| N3 | Invalid selections refused | Priv | E04 | PRIV (verify) |
+| **DATABASE** |||||
+| D1 | Storage-only edit resets no caller | F11 | D05 | KIT F11 |
+| D2 | Contract edit owes its consumer only | F12 | D06, P04 | KIT F12 |
+| D3 | Incompatible schema edit refused; state and store kept | F14 | D04 | KIT F14 |
+| D4 | Malformed contract / unknown pin | Priv | P05, P07 | PRIV (verify) |
 | **Measurement** |||||
-| M1 | One-Core step KNOWN, multi-Core POSSIBLE | Fx | M01, M02 | TODO |
-| M2 | Deleted element/file recorded; prior trace usable | Fx | M03 | TODO (claim 3 labels unimplemented) |
-| M3 | One envelope per criterion; file + network interactions; rollup union | Fx | M04–M06 | TODO |
+| M1 | Single-Core step KNOWN with observations | F03 | M01 | KIT F03 |
+| M2 | Deleted elements, multi-Core POSSIBLE, rollup | Priv | M02–M06 | TODO (claim 3 labels unimplemented) |
 | **Go** |||||
-| G1 | Direct edit `--with-total` → ticket `--sort-columns` → ticket `--exclude-column` → integrate → no replay; 22/22 originals | Cs | C-G01..03 | TODO |
-| G2 | Go native coverage limitation envelope; no fabricated trace; native conflict stays unresolved | Cs | §10 | TODO |
-| **Recovery and identity** |||||
-| R1 | Rename, metadata-only edit, duplicate IDs | Priv | E02 | PRIV (verify) |
-| R2 | Deleted Core/ticket source; pinned historical build loads | Priv | E06 | TODO (caveat open) |
-| R3 | Concurrent intake / lock wait 60 s | Priv | E07 | TODO (caveat open) |
-| R4 | Staged/unstaged operator files preserved | Priv | E08 | PRIV (verify) |
-| R5 | Interrupted source op, publication, integration recover once | Priv | E09, E10, E13 | PRIV (verify) |
-| R6 | Candidate failure restores baseline; UNFIXABLE/0-0/provider stop finite | Priv | E11, E12 | PRIV (verify) |
+| G1 | Go Refit sequence | none | C-G01..03 | TODO — no Go test bed |
+| G2 | Go native measurement limitation | none | §10 | TODO — no Go test bed |
+| **Recovery** |||||
+| R1 | Rename, duplicate IDs, operator files, interrupted ops, finite stops | Priv | E02, E08–E13 | PRIV (verify) |
+| R2 | Deleted Core; concurrent intake lock | Priv | E06, E07 | TODO (caveats open) |
 | **Release** |||||
-| X1 | Repeat main sequence fresh; installed-wheel slice | Fx | §13.7 | TODO |
-| X2 | PostgreSQL isolation, or explicit unverified restriction | — | §8 | TODO |
+| X1 | Repeat fresh; installed wheel | — | §13.7 | TODO |
+| X2 | PostgreSQL isolation or explicit restriction | — | §8 | TODO |
+
+Uncertain frozen expectations, which a live run decides: F12 assumes Refit maps the
+`rates.upsert` contract change to the Loader story through the Feature's Database Interface;
+F13 assumes `build --build-dir` leaves copy A's default directory unchanged; F14 accepts refusal at
+either refit or build.
 
 `PRIV (verify)` means the methodology plan cites a permanent test; map the exact test name before
 marking `PRIV`. Gate rules carried from the test plan: product and Refit-state oracles are separate;
@@ -586,9 +575,9 @@ Test plan omissions, each open until a case passes or Ed drops it:
 - `2026-11-02` · Phase results appear only as command records and `refit_copies.jsonl`; receipts have
   no per-phase table. Closes on a report section or Ed accepting that.
 
-- `2026-11-07` · Author CsvStat_RefitTest (Go) for G1–G2 and extend FxRates_RefitTest with
-  F03–F09, intake, DATABASE and propagation phases per the Release test inventory. Closes when
-  every inventory row is LIVE, PRIV or DROP.
+- `2026-11-07` · FxRates_RefitTest F03–F14 authored (15 kit unit tests pass); Ed runs it. Closes
+  when every `KIT` row in the Release test inventory is LIVE or FAIL with a diagnosis.
+- `2026-11-07` · Go has no Refit test bed (G1–G2). Closes when Ed names one.
 - `2026-11-02` · Prepare and execute [the Refit release campaign](../RefitRelease_Test_Plan_done.md).
   Begin with isolated F00–F02 fixtures and independent expected outputs; then Ed runs the baseline
   and staged live checks. Close with recorded product/state/recovery outcomes, a release decision,
