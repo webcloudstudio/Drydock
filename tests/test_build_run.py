@@ -5452,7 +5452,8 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
         test_path = Path(kwargs["environment"]["DATABASE_URL"])
         assert test_path != canonical
         with sqlite3.connect(test_path) as db:
-            assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 0
+            # The agent tests against a copy of the populated store, never an empty one.
+            assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
             db.execute("INSERT INTO records VALUES ('test')")
         _write_markers(prompt, working_directory)
         if tamper:

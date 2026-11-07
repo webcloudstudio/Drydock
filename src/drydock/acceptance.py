@@ -2783,7 +2783,12 @@ def _run_programmatic_acceptance(
         # ``File "<string>", line N`` with no source text, so a failing assertion names
         # neither the assertion nor the expectation it asserted. Written to a file, the
         # traceback carries the offending line and the failure is diagnosable in one pass.
-        with tempfile.TemporaryDirectory(prefix="drydock-acceptance-") as tmp:
+        from drydock.build_state import criterion_store_snapshot
+
+        with (
+            tempfile.TemporaryDirectory(prefix="drydock-acceptance-") as tmp,
+            criterion_store_snapshot(Path(tmp), build_dir, env),
+        ):
             script = Path(tmp) / f"{check.check_id or 'acceptance'}.py"
             script.write_text(check.code + "\n", encoding="utf-8")
             # The criterion runs through the value-capture harness rather than directly, so a
@@ -2803,10 +2808,9 @@ def _run_programmatic_acceptance(
             )
             # Own session so the timeout can reap the whole tree, and a bounded address
             # space so a runaway is stopped by the kernel long before the timeout.
-            from drydock.build_state import criterion_store_isolation
             from drydock.refit_measurement import measure
 
-            check_env = {**env, **criterion_store_isolation(Path(tmp), build_dir, env)}
+            check_env = dict(env)
             with measure(
                 check, build_dir=build_dir, target_dir=target_dir, environment=check_env
             ) as measured_env:

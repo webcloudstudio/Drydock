@@ -146,7 +146,7 @@ selecting the supported output protocol and retaining the existing nonempty-sele
 | Scope | Each criterion is isolated; project pytest outside the harness has different transaction ownership. |
 | Invariants | Preserve supplied published text; Plan-selected fixtures and expected results need no source provenance. |
 | Uncertainty | No static provenance check exists; a failed criterion never authorizes changing its expected value. |
-| State | Harness rollback remains canonical CRUD isolation; configuration-only SQLite tests use harness-owned disposable cwd/DSNs, without schema; agent-call stores are separately provisioned. |
+| State | Harness rollback remains canonical CRUD isolation; each criterion process runs on the one populated store, snapshotted and restored (`criterion_store_snapshot`); configuration-only SQLite tests use harness-owned disposable cwd/DSNs, without schema; agent-call stores are populated copies. |
 | Proof | Serialized-fixture round trips, schema/state isolation and negative oracle regressions. |
 
 `2026-10-26` · `drydock_acceptance.py` is copied beside each Python criterion and runner,
@@ -279,14 +279,18 @@ rollback scopes and owned committed records. Cost when broken: setup rolled back
 it seeds (FxRates `20261024.051856`: six HTTP criteria 404 against a correct product), shared
 residue, or criteria testing an unprovisioned store.
 
-`2026-11-06` · **A criterion-launched project pytest gets per-test store copies.** A child process
-cannot join the runner's pinned transaction. `acceptance.py` therefore adds
-`build_state.criterion_store_isolation` to each criterion's environment: a snapshot of the
-configured SQLite store as `DRYDOCK_STORE_TEMPLATE` and `-p drydock_store_isolation` through
-`PYTEST_ADDOPTS`, so each launched pytest test opens its own copy. The criterion's own process is
-unaffected and no store means no isolation. Proof: `tests/test_criterion_store_isolation.py`.
-Cost when broken: FxRates_RefitTest `20261105.034406` block-5 red at 43/45 from committed residue
-while the agent's isolated runs passed (RT-006).
+`2026-11-06` · **Every criterion runs against the one populated store, restored afterwards.**
+Supersedes the per-test store copies (`93acdf6`, RT-006), which broke Ed's 2026-10-24 decision (one
+populated store, rollback per AC, never per-AC or per-test copies) and hid cross-test conflicts
+until `score release` (RT-009). A child process cannot join the runner's pinned transaction, so
+`acceptance.py` wraps each criterion in `build_state.criterion_store_snapshot`: SQLite is backed up
+before and restored only if its fingerprint changed; PostgreSQL is copied with
+`CREATE DATABASE <db>_drydock_snapshot TEMPLATE <db>` and recreated from it afterwards (`psql`,
+`DROP ... WITH (FORCE)`), on pass, fail or exception. The in-process harness rollback is unchanged.
+Stack guidance (`Rigging/stack/{sqlite,postgres}{,_compact}.md`) requires tests to assert owned rows
+or changes relative to a value read first, never absolute aggregates. Proof:
+`tests/test_criterion_store_snapshot.py`. Uncertainty: PostgreSQL restore is unit-tested with a fake
+`psql` only; it needs `CREATEDB` rights and no other open connections.
 
 
 `2026-10-19` · Native Go statuses survive the outer executor. Skip, not-run and unavailable are UNVERIFIED; compilation errors and native failures remain failures with distinct error text. The outer process group timeout terminates descendants. Breaking this rule counts a skipped test as proof.
@@ -411,6 +415,8 @@ file-exists stubs), and rejects a plan where no story carries it. Deferred becau
 4. **Criterion isolation:** resolved 2026-10-22 by rollback scopes and owned committed records.
 
 ## Actions
+
+- `2026-11-06` · PostgreSQL criterion snapshot/restore (`build_state.criterion_store_snapshot`) is proved only with a fake `psql`; closes on a live run that restores a populated PostgreSQL store after a writing criterion.
 
 - `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
   failure, stage-3 failing-criterion and stage-4 conflict live scenarios in `design/refit_methodology_plan_done.md`, on a

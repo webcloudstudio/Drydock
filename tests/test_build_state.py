@@ -43,10 +43,10 @@ def test_test_writes_are_disposable_and_repeatable_without_changing_managed_stor
             test_path = Path(state.environment["DATABASE_URL"])
             paths.append(test_path)
             assert state.environment["DATABASE_PATH"] == str(test_path)
-            assert rows(test_path) == []
+            assert rows(test_path) == [("existing",)]
             with sqlite3.connect(test_path) as db:
                 db.execute("INSERT INTO records VALUES ('test')")
-            assert rows(test_path) == [("test",)]
+            assert rows(test_path) == [("existing",), ("test",)]
         assert not state.violation
         assert not test_path.exists()
         assert not state.backup_path.exists()
@@ -154,11 +154,8 @@ def test_{second}_commits_a_row():
 """
 
 
-@pytest.mark.parametrize(("first", "second"), [("a", "b"), ("b", "a")])
-def test_two_project_tests_in_one_agent_call_cannot_contaminate_each_other(
-    store, tmp_path, first, second
-):
-    """FxRates 20261026.173232: committed project-test writes collided within one call."""
+def test_project_tests_share_one_populated_agent_store(store, tmp_path):
+    """Tests see the populated data and each other's commits, as the release suite does."""
     import os
     import subprocess
     import sys
@@ -167,51 +164,22 @@ def test_two_project_tests_in_one_agent_call_cannot_contaminate_each_other(
     project = tmp_path / "project"
     project.mkdir()
     (project / "test_store.py").write_text(
-        _COMMITTING_TESTS.format(first=first, second=second), encoding="utf-8"
-    )
-    with AgentStore(build, target) as state:
-        template = Path(state.environment["DATABASE_URL"])
-        child = {**os.environ, **state.environment}
-        completed = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly", "-p", "no:cacheprovider"],
-            cwd=project,
-            env=child,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert completed.returncode == 0, completed.stdout + completed.stderr
-        assert "2 passed" in completed.stdout
-        assert rows(template) == []
-    assert rows(canonical) == [("existing",)]
-    assert not (project / "drydock_store_isolation.py").exists()
-
-
-def test_without_the_plugin_the_same_tests_collide(store, tmp_path):
-    """Falsifier: the shared call store alone lets the second test see the first's row."""
-    import os
-    import subprocess
-    import sys
-
-    build, target, _ = store
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "test_store.py").write_text(
         _COMMITTING_TESTS.format(first="a", second="b"), encoding="utf-8"
     )
     with AgentStore(build, target) as state:
-        child = {**os.environ, **state.environment}
-        child.pop("PYTEST_ADDOPTS")
+        assert "PYTEST_ADDOPTS" not in state.environment
         completed = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly", "-p", "no:cacheprovider"],
             cwd=project,
-            env=child,
+            env={**os.environ, **state.environment},
             capture_output=True,
             text=True,
             check=False,
         )
     assert completed.returncode == 1
-    assert "1 failed, 1 passed" in completed.stdout
+    # Absolute assertions fail against populated, shared state; the canonical store is untouched.
+    assert "2 failed" in completed.stdout
+    assert rows(canonical) == [("existing",)]
 
 
 def test_wal_checkpoint_without_logical_change_does_not_stop(store):
@@ -229,8 +197,8 @@ def test_wal_checkpoint_without_logical_change_does_not_stop(store):
 def test_agent_receives_the_acceptance_helper(store):
     build, target, _ = store
     with AgentStore(build, target) as state:
-        plugin = Path(state.environment["PYTHONPATH"].split(__import__("os").pathsep)[0])
-        assert (plugin / "drydock_acceptance.py").is_file()
+        helper = Path(state.environment["PYTHONPATH"].split(__import__("os").pathsep)[0])
+        assert (helper / "drydock_acceptance.py").is_file()
         import os
         import subprocess
         import sys

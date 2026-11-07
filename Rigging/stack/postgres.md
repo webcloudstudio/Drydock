@@ -124,7 +124,9 @@ project's pytest suite) the fixture starts its own transaction and rolls it back
 creates a temporary database or applies schema. `committed_session()` opens the same store with
 autocommit for project tests that need committed state, and joins the harness transaction under
 acceptance. A process the criterion launches cannot see that transaction and must not depend on
-its rows. Never reset the database or delete unrelated records.
+its rows. Never reset the database or delete unrelated records. The store is populated and
+shared by every test: assert only rows the test owns, or a change relative to a value read first,
+never an absolute aggregate such as the latest date, a total count or a minimum.
 
 ---
 

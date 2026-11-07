@@ -30,7 +30,7 @@ stage passed (`refit-F00-4`). Refit worked: F01 revised `FEATURE-API-History.md`
 blocks (3 built); F02 conformed TICKET-001 into one story (1 built); all F01/F02 oracles and
 `33-test` (35/35) passed. Ruled out: Refit story generation.
 
-**RT-009 — per-test store isolation hides cross-test pollution in the product suite; Drydock; open.**
+**RT-009 — per-test store isolation hides cross-test pollution in the product suite; Drydock; unverified.** Fix: `criterion_store_snapshot` replaces per-test copies; populated agent store; stack test-authoring rule (commit below). Regression `tests/test_criterion_store_snapshot.py`.
 `sh bin/test.sh` (whole suite, one store): 54 passed, 1 failed. `tests/test_offline_suite.py:103`
 asserts `/rates/latest == 2098-04-03`; `tests/test_api_contract.py:41` seeds `2099-04-01` into the
 same committed store. Both authored by block-5 builds (`0e7ba60`, `1856788`). Story gates run
@@ -180,7 +180,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
-- `2026-11-06` · RT-009, open: per-test isolation masks suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.
+- `2026-11-06` · RT-009, fixed locally, unverified (needs fresh run; block-5 tests must be regenerated under the new rule): per-test isolation masked suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.
 - `2026-11-06` · RT-008 passed `refit-F00-4` in run 20261105.034406; eligible for `fixed`.
 - `2026-11-06` · RT-008 fixed locally, unverified: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
 - `2026-11-06` · RT-006 build stage passed in run 20261105.034406 at `e57961b` (14 built, AC `abe60271` PASS); eligible for `fixed` once the run completes.

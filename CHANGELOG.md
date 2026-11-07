@@ -10,6 +10,14 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-06: Acceptance (`drydock build`, `drydock score ac`): every criterion now runs against the one
+  populated store, which is snapshotted before and restored after the criterion, so writes by a
+  process the criterion launches leave nothing behind. SQLite restores from a backup when the file
+  changed; PostgreSQL snapshots the database as a template and recreates it. This replaces per-test
+  throwaway store copies, which tested against the wrong data and hid cross-test conflicts until
+  `score release`. Build-agent test stores are now copies of the populated store instead of empty
+  schemas. Stack guidance requires tests to assert owned rows or relative changes, never absolute
+  aggregates such as the latest date.
 - 2026-11-06: Lifecycle (`drydock run builder`, `drydock uat`): a build stage that arrives with every story
   already `closed/implemented` (built by an earlier step, no governed oracle) now reports `incomplete`
   instead of halting with "no buildable frontier before the first build pass". Unbuilt work still halts.
