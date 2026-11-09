@@ -23,6 +23,25 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed from `refit`, framework `d0d303a`) — copy B wrong build dir, 2026-11-08
+
+Receipt: failed, execution ERROR, acceptance NOT_RUN, `10-refit-F00-6-drydock` exit 1. Not clean.
+Provider recorded as `claude` while calls ran `CODEX/gpt-5.6-luna`. F00-4 and clone-B passed.
+
+- **RT-010** (kit source, open): `uat.json:63` (and `:570`, `:578`) passes `--build-dir {run}/copies/B`,
+  but `scenario.py:535` clones to `copies/B/<Target>` and `--build-dir` names the application
+  directory itself (`cli.py:3461`, `config.py:186` = `<root>/<Target>`). Build ran in `copies/B`,
+  which holds only `FxRates/`: `provision_uv_environment` (`target_environment.py:71`) found no
+  `pyproject.toml`/`uv.lock`, and `evidence/block-1.md` reports no `app_server/`. The agent said
+  checks passed because it ran `FxRates/bin/test.sh` from the parent. Reproduction: compare
+  `copies/B` listing with the clone destination. Repair: change the three steps to
+  `{run}/copies/<X>/{target}`. Rerun boundary: resume `refit` (kit-only change, copies are fresh).
+- **RT-011** (Drydock, open, reporting): the stop diagnosis told the operator to add
+  `pyproject.toml`/`uv.lock` under `workspace/targets/FxRates/`, the Target directory, not the build
+  directory. Not causal. Proposed: include the resolved build directory in the provisioning
+  failure detail (`target_environment.py:72`) so diagnosis cannot misplace it.
+- Undetermined: run tree `build/FxRates` shows uncommitted edits from this resume; not examined.
+
 ### Run 20261105.034406 (resumed, framework `9571185`) — release gate st-002/st-009, 2026-11-06
 
 Receipt: failed, execution PASS, acceptance FAIL at `36-score-release` exit 1. Not clean. RT-008
@@ -180,6 +199,8 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-09` · RT-010, open: point F00-6/F00-7 `--build-dir` at `{run}/copies/<X>/{target}` in `uat.json`; closes on copies B/C building and `copies-current` passing.
+- `2026-11-09` · RT-011, open: provisioning failure names the build directory; closes on a unit test of the message.
 - `2026-11-06` · RT-009, fixed locally, unverified (needs fresh run; block-5 tests must be regenerated under the new rule): per-test isolation masked suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.
 - `2026-11-06` · RT-008 passed `refit-F00-4` in run 20261105.034406; eligible for `fixed`.
 - `2026-11-06` · RT-008 fixed locally, unverified: zero-pass build stage halts on all-`closed/implemented` Manifest (`lifecycle.py:299-312`); closes on fix + resume passing `refit-F00-4`.
