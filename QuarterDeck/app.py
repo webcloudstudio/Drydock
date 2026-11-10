@@ -1034,7 +1034,14 @@ def _render_directory_table(
         stem = Path(name).stem
         cells = [_directory_cell(meta, body, col, stem) for col in columns]
         rows.append((_directory_cell(meta, body, sort_key, stem), cells, name))
-    rows.sort(key=lambda r: (r[0] == "", r[0], r[2]))
+    def _sort_key(row: tuple[str, list[str], str]) -> tuple[bool, int, float, str, str]:
+        value = row[0]
+        try:
+            return (value == "", 0, float(value), "", row[2])
+        except ValueError:
+            return (value == "", 1, 0.0, value, row[2])
+
+    rows.sort(key=_sort_key)
     head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
     trs = "".join(
         f"<tr class='dir-row' onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"

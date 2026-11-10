@@ -94,6 +94,12 @@ def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkey
     assert "<th>date</th>" in table
     assert table.index("Earlier.") < table.index("Later.")
 
+    (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8")
+    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\norder: 20\n---\nTwenty.\n", encoding="utf-8")
+    numeric = quarterdeck.render_markdown_directory({**item, "table": {"columns": ["id"], "sort": "order"}})
+    assert numeric.index("B_EVENT") < numeric.index("A_EVENT")
+
+    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\n---\nLater.\n", encoding="utf-8")
     selected = quarterdeck.render_markdown_directory({**item, "selected_file": "B_EVENT.md"})
     assert "Later." in selected and "&larr; Timeline" in selected
 
