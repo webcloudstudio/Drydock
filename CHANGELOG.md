@@ -36,6 +36,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-10: `scripts/uat_repair_loop.sh` clears the selected kit’s stored runs before each fresh attempt, including Refit kits supplied with `--original-run`; resume and explicit run selection are rejected.
+
 - Documentation: the Refit methodology plan and release test plan are merged into the `refit` Memory File (`design/commands/refit.md`), which now holds the four refit entry paths, the methodology contracts and a tracked release test inventory; FxRates_RefitTest covers all but Go, and a CsvStat_RefitTest kit is planned for Go. The two plan files are retained as deprecated `_done.md` history.
 
 - 2026-11-05: The FxRates Refit UAT kit selects the History Blueprint from the supplied run,

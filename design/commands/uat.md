@@ -32,6 +32,12 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`scripts/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
+arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
+selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Resume and explicit
+run selection are unsupported. This operator-controlled cleanup removes published evidence;
+the operator must reconcile kit indexes, checksums, and Git history.
+
 - The FxRates Refit kit exercises the selected run's Manifest-owned History Core: a direct edit
   adds a 100-point default, then an unassigned ticket changes it to 200. It requires evidence that
   the original criterion passed, the replacement passed and the copied build adopted the precise
