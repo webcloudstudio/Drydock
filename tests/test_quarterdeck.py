@@ -2622,3 +2622,14 @@ def test_regen_strip_renders_on_commanders_chair():
     quarterdeck = _load_quarterdeck()
     out = quarterdeck._wrap_page({"id": "commanders_chair", "regen": "python3 bin/corpus.py dashboard"}, "<iframe></iframe>")
     assert "regen-strip" in out and "python3 bin/corpus.py dashboard" in out
+
+
+def test_story_thread_section_and_scene_body_edits_preserve_rest():
+    quarterdeck = _load_quarterdeck()
+    page = "---\nid: X\n---\n\nRole.\n\n## Ed's Direction\n\n- keep\n\n## Open Questions\n\n- [ ] old\n\n## Main Beats\n\nT\n"
+    out = quarterdeck.st_replace_section(page, "Open Questions", "- [ ] new")
+    assert "- [ ] new" in out and "old" not in out and "- keep" in out and "## Main Beats\n\nT" in out
+    scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld desc.\n\n## Notes\n\nOriginal.\n"
+    new = quarterdeck.st_replace_scene_body(scene, "New desc.", "2026-11-10")
+    assert "New desc." in new and "Old desc." not in new and "## Notes\n\nOriginal." in new
+    assert "updated: '2026-11-10'" in new
