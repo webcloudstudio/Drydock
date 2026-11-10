@@ -237,7 +237,11 @@ Each type maps to one Python renderer in the `TYPES` registry in `app.py`. **Add
 ### `markdown`
 
 Renders a markdown file as HTML (tables, fenced code, sane lists). YAML frontmatter and a leading
-`# H1` are stripped — the page header supplies the title. `tabs: true` renders each `##` section
+`# H1` are stripped — the page header supplies the title. Set `frontmatter: card` on a `markdown`,
+`editable_markdown`, or `markdown_directory` item to render the frontmatter as a header card
+instead: `title` as a heading, `type`/`status` as badges, scalar fields as a table, and a
+`links: {type: [ids]}` map as chips. Use it for record-style corpora where the frontmatter is the
+data. Invalid YAML falls back to stripping. `tabs: true` renders each `##` section
 as a clickable tab. This is the default — if an artifact only needs to be read, make it markdown.
 
 ### `editable_markdown`

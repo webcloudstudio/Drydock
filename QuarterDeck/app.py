@@ -716,6 +716,55 @@ def _strip_frontmatter(text: str) -> str:
     return text
 
 
+def _split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
+    """Return (parsed YAML frontmatter or None, body). Unparseable frontmatter yields None."""
+    if text.startswith("---\n") or text.startswith("---\r\n"):
+        end = text.find("\n---", 4)
+        if end != -1:
+            try:
+                meta = yaml.safe_load(text[4:end])
+            except yaml.YAMLError:
+                meta = None
+            return (meta if isinstance(meta, dict) else None), text[end + 4 :].lstrip("\n")
+    return None, text
+
+
+def _render_frontmatter_card(meta: dict[str, Any]) -> str:
+    """Render record frontmatter as a header card: title, badges, field table, link chips."""
+    esc = lambda v: html.escape(str(v))  # noqa: E731
+    badges = "".join(
+        f"<span class='fm-badge fm-{esc(k)} fm-v-{esc(meta[k])}'>{esc(meta[k])}</span>"
+        for k in ("type", "status") if meta.get(k) not in (None, "")
+    )
+    rows = []
+    for key, value in meta.items():
+        if key in ("title", "type", "status", "links") or value in (None, "", [], {}):
+            continue
+        if isinstance(value, dict):
+            value = "; ".join(f"{k}: {v}" for k, v in value.items())
+        elif isinstance(value, list):
+            value = ", ".join(map(str, value))
+        rows.append(f"<tr><th>{esc(key)}</th><td>{esc(value)}</td></tr>")
+    links = meta.get("links") if isinstance(meta.get("links"), dict) else {}
+    for ltype, targets in links.items():
+        targets = targets if isinstance(targets, list) else [targets]
+        chips = "".join(f"<span class='fm-chip'>{esc(t)}</span>" for t in targets if t not in (None, ""))
+        if chips:
+            rows.append(f"<tr><th>{esc(ltype)}</th><td>{chips}</td></tr>")
+    title = f"<h2 class='fm-title'>{esc(meta['title'])}</h2>" if meta.get("title") else ""
+    table = f"<table class='fm-table'>{''.join(rows)}</table>" if rows else ""
+    return f"<div class='fm-card'>{title}<div class='fm-badges'>{badges}</div>{table}</div>"
+
+
+def _render_md_document(item: dict[str, Any], raw: str) -> str:
+    """Render markdown source honouring the item's ``frontmatter`` option (``strip`` default, ``card``)."""
+    meta, body = _split_frontmatter(raw)
+    body = _strip_leading_h1(body)
+    card = _render_frontmatter_card(meta) if meta and item.get("frontmatter") == "card" else ""
+    rendered = _render_markdown_tabbed(item, body) if item.get("tabs") else _md(body)
+    return card + rendered
+
+
 def _strip_leading_h1(text: str) -> str:
     """Suppress a file's leading H1 when QuarterDeck already supplies the document title."""
     return re.sub(r"\A[ \t]*# [^\n]*(?:\n+|$)", "", text, count=1)
@@ -788,10 +837,11 @@ def _render_sea_trials(text: str) -> str:
 
 
 def render_markdown_item(item: dict[str, Any]) -> str:
-    text = _strip_leading_h1(
-        _strip_frontmatter(resolve_path(item["path"]).read_text(encoding="utf-8"))
-    )
+    raw = resolve_path(item["path"]).read_text(encoding="utf-8")
+    text = _strip_leading_h1(_strip_frontmatter(raw))
     helper = _render_help_note(item)
+    if item.get("frontmatter") == "card":
+        return helper + _render_md_document(item, raw)
     if item.get("id") == "analysis":
         text = re.sub(r"(?m)^\|\s*ID\s*\|\s*Story\s*\|", "| Story ID | Story |", text)
         rendered = _render_markdown_tabbed(item, text) if item.get("tabs") else _md(text)
@@ -809,7 +859,7 @@ def render_editable_markdown(item: dict[str, Any]) -> str:
     item_id = html.escape(item["id"])
     try:
         raw = resolve_path(item["path"]).read_text(encoding="utf-8")
-        rendered = _md(_strip_leading_h1(_strip_frontmatter(raw)))
+        rendered = _render_md_document({**item, "tabs": False}, raw)
     except HTTPException:
         raw = ""
         rendered = "<p><em>File not yet created — edit and save to create it.</em></p>"
@@ -848,7 +898,7 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
             raise HTTPException(status_code=400, detail="Invalid Markdown filename")
         if not candidate.is_file():
             raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
-        body = _md(_strip_leading_h1(_strip_frontmatter(candidate.read_text(encoding="utf-8"))))
+        body = _render_md_document(item, candidate.read_text(encoding="utf-8"))
     return (
         f"<h1>{html.escape(item.get('label', 'Documents'))}</h1>"
         f"<label class='directory-selector' for='directory-file-{item_id}'>Filename</label>"
@@ -3908,6 +3958,21 @@ _STYLE = """
                                  text-transform:uppercase; color:#64748b; }
   .sea-trials-doc .doc-note table { font-size:13px; }
   .sea-trials-doc .doc-note > *:last-child { margin-bottom:10px; }
+  .fm-card { margin:0 0 18px; padding:12px 16px; background:#f8fafc; border:1px solid #e2e8f0;
+             border-left:4px solid #7c3aed; border-radius:6px; }
+  .fm-title { margin:0 0 6px; font-size:1.25em; }
+  .fm-badges { margin-bottom:8px; }
+  .fm-badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:9px; margin-right:4px;
+              background:#e2e8f0; color:#334155; text-transform:uppercase; letter-spacing:.04em; }
+  .fm-status { background:#dbeafe; color:#1e40af; }
+  .fm-v-draft { background:#cffafe; color:#155e75; } .fm-v-inbox { background:#fef3c7; color:#92400e; }
+  .fm-v-final, .fm-v-revised { background:#dcfce7; color:#166534; }
+  .fm-v-parked { background:#f1f5f9; color:#64748b; } .fm-v-rejected { background:#fee2e2; color:#991b1b; }
+  .fm-table { width:auto; font-size:13px; margin:0; } .fm-table th { text-align:left; color:#64748b;
+              font-weight:500; padding:2px 14px 2px 0; vertical-align:top; white-space:nowrap; }
+  .fm-table td { padding:2px 0; }
+  .fm-chip { display:inline-block; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; padding:0 6px;
+             margin:1px 4px 1px 0; border-radius:4px; background:#ede9fe; color:#5b21b6; }
   .page-note { margin:0 0 14px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe;
                border-radius:6px; color:#1e3a8a; font-size:13px; line-height:1.45; }
   .page-note code { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; font-size:.95em; }
