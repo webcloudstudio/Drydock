@@ -105,6 +105,12 @@ def _git_path(root: Path, name: str) -> Path:
     return path if path.is_absolute() else root / path
 
 
+def _candidate_root(application: Path, build_id: str) -> Path:
+    # A candidate inside the published .git tree can cause agent patch tools to resolve
+    # relative paths against the enclosing published worktree instead of the candidate.
+    return application.parent / ".drydock-candidates" / build_id
+
+
 def read_state(path: Path) -> dict:
     try:
         row = json.loads(path.read_text())
@@ -302,7 +308,7 @@ class BuildPublication:
         if not self.state_path.exists():
             write_json_atomic(self.state_path, self.state)
         self.operation_id = str(uuid4())
-        self.directory = _git_path(self.application, f"drydock-candidates/{self.operation_id}")
+        self.directory = _candidate_root(self.application, self.build_id) / self.operation_id
         self.candidate = self.directory / "application"
         self.candidate.mkdir(parents=True)
         for name in sorted(self.initial_directories):
@@ -1094,9 +1100,11 @@ class BuildPublication:
         }:
             raise SpecificationError("Invalid build publication journal")
         candidate = Path(row["candidate"])
-        if not candidate.resolve().is_relative_to(
-            _git_path(self.application, "drydock-candidates").resolve()
-        ):
+        roots = (
+            _candidate_root(self.application, self.build_id),
+            _git_path(self.application, "drydock-candidates"),  # in-flight older journals
+        )
+        if not any(candidate.resolve().is_relative_to(root.resolve()) for root in roots):
             raise SpecificationError("Invalid candidate publication ownership")
         if row["state"]["build_id"] != self.build_id or row["state"]["workspace"] != str(
             self.application
@@ -1289,12 +1297,15 @@ class BuildPublication:
                 keep.add(Path(json.loads(marker.read_text())["candidate"]).resolve().parent)
             except (OSError, ValueError, KeyError, TypeError):
                 return 0  # an unreadable recovery record is recovery's to judge; remove nothing
-        root = _git_path(self.application, "drydock-candidates")
         removed = 0
-        for path in sorted(root.iterdir()) if root.is_dir() else ():
-            if path.is_dir() and path.resolve() not in keep:
-                shutil.rmtree(path, ignore_errors=True)
-                removed += 1
+        for root in (
+            _candidate_root(self.application, self.build_id),
+            _git_path(self.application, "drydock-candidates"),
+        ):
+            for path in sorted(root.iterdir()) if root.is_dir() else ():
+                if path.is_dir() and path.resolve() not in keep:
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed += 1
         if removed:
             print(f"cleanup: removed {removed} candidate{'s' if removed != 1 else ''}")
         return removed

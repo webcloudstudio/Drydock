@@ -33,6 +33,13 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-10` · Private Refit candidates reside in a build-identity-scoped directory beside the
+published application, outside its Git worktree. The published tree still rejects concurrent
+changes at publication. Recovery accepts in-flight journals from the former `.git` location;
+cleanup scopes both locations to the owning build. This prevents the nested candidate layout from
+presenting the published repository as an enclosing working tree to agent patch tools. UAT proof
+remains pending; placement alone does not sandbox an agent with unrestricted filesystem access.
+
 `2026-11-03` · Candidate write authority (FxRates FX-014): Build re-renders Compass's managed
 Build Write Guardrail at prompt assembly (`build._step_file_text` → `compass_guardrail.rebind_guardrail`)
 so the authorized build directory is the active `build_dir`. A candidate step gets the normal

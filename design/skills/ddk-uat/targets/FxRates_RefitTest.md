@@ -23,6 +23,29 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed 2026-11-10) — F03 published-path write
+
+Recorded failed, execution ERROR, acceptance NOT_RUN, `40-refit-F03-4-build-1` exit 1; not
+clean. F02 passed on this resume; F03's first agent call updated candidate `app_server/main.py`
+and published `tests/test_api_contract.py` in one file-change operation (raw transcript
+`20261110.220322.891Z_fxrates_build_codex.raw.jsonl`, item 8). The agent later edited the candidate
+test, and its second call passed 5/5 checks; publication correctly detected the separate published
+edit. The agent first regressed the established 200-point default and repaired it on call 2;
+that recovery is independent of the published-path stop. Stale SQLite compact warning recurred.
+
+**RT-014 recurrence — candidate nested within published Git directory; Drydock/provider; unverified.**
+Build placed the candidate under the published `.git/drydock-candidates/` tree. This exposes the
+published worktree as an enclosing path to patch tooling; the exact internal path-resolution choice
+of the provider is not recorded. Build now places candidates beside the application, scoped by
+build identity, retains old journal recovery and detects real concurrent writes. Local regression
+tests cover isolation and publication recovery; only a later affected-stage UAT proves the
+provider no longer makes this error. An unrestricted agent can still explicitly write elsewhere.
+Verification: 11 focused candidate, recovery, cleanup and concurrent-write tests passed;
+repository-wide Ruff passed. The full suite was interrupted during worker startup and did not
+produce a result.
+The failed run's published test remains modified; reconcile it with the passing baseline before
+resuming, rather than overwriting evidence automatically.
+
 ### Run 20261105.034406 (resumed 2026-11-10) — published file modified during F02
 
 Recorded failed, execution ERROR, acceptance NOT_RUN; `27-refit-F02-3-build-1` exit 1; not clean.

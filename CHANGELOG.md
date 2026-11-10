@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-10: `drydock build` places Refit candidates outside the published application tree,
+  avoiding the nested Git layout implicated in agent patches reaching the published worktree;
+  existing publication recovery and concurrent-change protection remain in force.
+
 - 2026-11-10: FxRates Refit UAT kit clones now transfer the managed SQLite store through the builder snapshot/restore interface, preserving data and independent copy state instead of stopping on a missing database.
 
 - 2026-11-09: Build (`drydock build`): an acceptance environment provisioning failure for a missing

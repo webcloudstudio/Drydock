@@ -613,8 +613,25 @@ def test_failed_publication_commit_cannot_expose_retirement(tmp_path, monkeypatc
 
 
 def _candidates(app):
-    root = app / ".git" / "drydock-candidates"
+    import json
+
+    identity = app / ".git" / "drydock-build-identity.json"
+    if not identity.exists():
+        return []
+    root = app.parent / ".drydock-candidates" / json.loads(identity.read_text())["build_id"]
     return sorted(root.iterdir()) if root.is_dir() else []
+
+
+def test_candidate_is_outside_published_worktree_and_is_its_own_git_root(tmp_path):
+    target, app = setup(tmp_path)
+    publication = BuildPublication(target, app)
+    assert not publication.candidate.is_relative_to(app)
+    assert git(publication.candidate, "rev-parse", "--show-toplevel").strip() == str(
+        publication.candidate
+    )
+    (publication.candidate / "product.py").write_text("candidate\n")
+    assert not (app / "product.py").exists()
+    publication.abandon()
 
 
 def test_build_leaves_no_candidates_after_publish_or_failure(tmp_path):
@@ -637,7 +654,7 @@ def test_cleanup_keeps_candidate_named_by_publication_journal(tmp_path):
 
     target, app = setup(tmp_path)
     publication = BuildPublication(target, app)
-    orphan = app / ".git" / "drydock-candidates" / "orphan"
+    orphan = publication.directory.parent / "orphan"
     orphan.mkdir()
     publication.journal_path.write_text(json.dumps({"candidate": str(publication.candidate)}))
     assert publication.cleanup() == 1
