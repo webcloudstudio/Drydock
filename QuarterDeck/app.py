@@ -3130,6 +3130,52 @@ def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
     return sorted(out, key=lambda t: int(t[1].get("order") or 0))
 
 
+_ST_ENTITY_RE = re.compile(r'<a href="([a-z_]+):([A-Za-z0-9_]+)">(.*?)</a>')
+
+
+def _st_entity_links(item: dict[str, Any], rendered: str) -> str:
+    """Turn ``[text](type:ID)`` links into coloured entity links opening the record in a new tab.
+
+    ``entity_items`` maps a link type to the markdown_directory item that holds its records.
+    Unknown types or missing records render as plain highlighted text.
+    """
+    mapping = item.get("entity_items") or {}
+    titles: dict[tuple[str, str], str] = {}
+
+    def title_of(etype: str, rid: str, target: dict[str, Any] | None) -> str | None:
+        key = (etype, rid)
+        if key not in titles:
+            titles[key] = ""
+            if target and target.get("path"):
+                try:
+                    f = resolve_path(target["path"]) / f"{rid}.md"
+                    if f.is_file():
+                        meta, _ = _split_frontmatter(f.read_text(encoding="utf-8"))
+                        titles[key] = str((meta or {}).get("title") or rid)
+                except HTTPException:
+                    pass
+        return titles[key] or None
+
+    def sub(m: re.Match) -> str:
+        etype, rid, text = m.group(1), m.group(2), m.group(3)
+        cls = f"st-ent st-ent-{etype if etype in _ST_TAG_COLORS + ('scene',) else 'other'}"
+        target_id = mapping.get(etype)
+        target = None
+        if target_id:
+            try:
+                target = find_item(target_id)
+            except HTTPException:
+                target = None
+        title = title_of(etype, rid, target)
+        if not title:
+            return f"<span class='{cls} st-ent-missing' title='{etype}: {rid} (no record)'>{text}</span>"
+        href = f"/?item={quote(target_id)}&file={quote(rid)}.md"
+        tip = html.escape(f"{etype}: {title}", quote=True)
+        return f"<a class='{cls}' href='{href}' target='_blank' rel='noopener' title='{tip}'>{text}</a>"
+
+    return _ST_ENTITY_RE.sub(sub, rendered)
+
+
 def _st_cmd_strip(item_id: str, label: str, cmd: str) -> str:
     if not cmd:
         return ""
@@ -3229,10 +3275,12 @@ def render_story_thread(item: dict[str, Any]) -> str:
         info = html.escape(m.group(0).strip("* ")) if m else f"Assembled {stamp}"
         newest = max((p.stat().st_mtime for p, _, _ in scenes), default=0)
         stale = " <span class='st-stale'>scenes changed since; re-assemble</span>" if newest > apath.stat().st_mtime else ""
-        prose = re.sub(r"(?m)^(#.*|\*Assembled [^\n]*\*)\s*$", "", text)
-        paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n", prose) if p.strip()]
-        story_html += (f"<p class='subtle'>{info}{stale}</p><div class='st-story'>"
-                       + "".join(f"<p>{_inline_md(p)}</p>" for p in paras) + "</div>")
+        body_md = re.sub(r"(?m)^(# .*|\*Assembled [^\n]*\*)\s*$", "", text)
+        legend = ("<div class='st-legend'><span class='st-ent st-ent-scene'>scene</span>"
+                  "<span class='st-ent st-ent-character'>character</span><span class='st-ent st-ent-cast'>cast</span>"
+                  "<span class='st-ent st-ent-location'>location</span><span class='st-ent st-ent-timeline'>event</span></div>")
+        story_html += (f"<p class='subtle'>{info}{stale}</p>{legend}<div class='st-sheet'>"
+                       + _st_entity_links(item, _md(body_md)) + "</div>")
     except HTTPException:
         story_html += "<p class='empty'>Not assembled yet. Paste the prompt above into Claude Code.</p>"
 
@@ -4376,8 +4424,18 @@ _STYLE = """
              border-radius:4px; padding:6px 8px; resize:vertical; }
   .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
   .st-id { font-size:11px; color:#94a3b8; }
-  .st-story { max-width:760px; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; }
-  .st-story p { margin:0; text-indent:1.5em; } .st-story p:first-child { text-indent:0; }
+  .st-sheet { max-width:980px; font-size:14px; line-height:1.45; }
+  .st-sheet h2 { font-size:15px; margin:16px 0 4px; padding-bottom:3px; border-bottom:1px solid #e2e8f0; color:#0f172a; }
+  .st-sheet ul { list-style:none; padding:0; margin:0; } .st-sheet li { padding:2px 0; }
+  .st-sheet strong { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#64748b; font-weight:500; }
+  .st-sheet em { color:#64748b; font-style:normal; font-size:12.5px; }
+  .st-ent { text-decoration:none; padding:0 3px; border-radius:3px; }
+  .st-ent:hover { text-decoration:underline; }
+  .st-ent-scene { color:#0f172a; font-weight:600; background:#f1f5f9; }
+  .st-ent-character { color:#1e40af; background:#dbeafe; } .st-ent-cast { color:#5b21b6; background:#ede9fe; }
+  .st-ent-location { color:#166534; background:#dcfce7; } .st-ent-timeline { color:#92400e; background:#fef3c7; }
+  .st-ent-other { color:#334155; background:#f1f5f9; } .st-ent-missing { opacity:.6; border-bottom:1px dashed; }
+  .st-legend { display:flex; gap:6px; margin:4px 0 8px; font-size:12px; }
   .st-stale { color:#b45309; font-weight:600; }
   .st-report { border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px; margin:8px 0; }
   .st-report summary { cursor:pointer; font-weight:600; }
@@ -5088,8 +5146,10 @@ def index(request: Request = None) -> str:
     }}
     bindNavButtons();
     const requestedItem = new URLSearchParams(window.location.search).get('item');
+    const _qp = new URLSearchParams(window.location.search);
     const initialItem = requestedItem || localStorage.getItem(lastItemKey) || defaultItemId;
-    loadDoc(initialItem || defaultItemId);
+    if (requestedItem && _qp.get('file')) loadDirectory(requestedItem, _qp.get('file'));
+    else loadDoc(initialItem || defaultItemId);
   </script>
 </body></html>"""
 
