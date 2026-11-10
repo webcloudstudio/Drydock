@@ -975,6 +975,8 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
         for name in files
     ]
     selected = str(item.get("selected_file", ""))
+    if item.get("table"):
+        return _render_directory_table(item, directory, files, selected)
     body = "<p class='empty'>Select a filename to view it.</p>"
     if selected:
         candidate = (directory / selected).resolve()
@@ -988,6 +990,61 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
         f"<label class='directory-selector' for='directory-file-{item_id}'>Filename</label>"
         f"<select id='directory-file-{item_id}' onchange=\"loadDirectory('{item_id}', this.value)\">"
         f"{''.join(options)}</select><div class='directory-document'>{body}</div>"
+    )
+
+
+def _directory_cell(meta: dict[str, Any], body: str, column: str, stem: str) -> str:
+    """Return one table cell value: frontmatter key, ``id`` (falls back to stem), or ``text`` (body)."""
+    if column == "text":
+        flat = " ".join(body.split())
+        return flat if len(flat) <= 160 else flat[:157] + "..."
+    if column == "id":
+        return str(meta.get("id") or stem)
+    value = meta.get(column, "")
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def _render_directory_table(
+    item: dict[str, Any], directory: Path, files: list[str], selected: str
+) -> str:
+    """Render a markdown_directory as a sortable record table (``table:`` config).
+
+    Config: ``table: {columns: [id, date, text], sort: date}``. Columns are frontmatter keys;
+    ``text`` is the body. Rows open the record; a selected record shows with a back link.
+    """
+    item_id = html.escape(item["id"], quote=True)
+    label = html.escape(item.get("label", "Documents"))
+    if selected:
+        candidate = (directory / selected).resolve()
+        if directory not in candidate.parents or candidate.suffix.lower() != ".md":
+            raise HTTPException(status_code=400, detail="Invalid Markdown filename")
+        if not candidate.is_file():
+            raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
+        back = f"<p><a href='#' onclick=\"loadDirectory('{item_id}', '');return false;\">&larr; {label}</a></p>"
+        return back + _render_md_document(item, candidate.read_text(encoding="utf-8"))
+    config = item["table"] if isinstance(item["table"], dict) else {}
+    columns = [str(c) for c in config.get("columns") or ["id", "title", "status"]]
+    sort_key = str(config.get("sort") or columns[0])
+    rows = []
+    for name in files:
+        meta, body = _split_frontmatter((directory / name).read_text(encoding="utf-8"))
+        meta = meta or {}
+        stem = Path(name).stem
+        cells = [_directory_cell(meta, body, col, stem) for col in columns]
+        rows.append((_directory_cell(meta, body, sort_key, stem), cells, name))
+    rows.sort(key=lambda r: (r[0] == "", r[0], r[2]))
+    head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
+    trs = "".join(
+        f"<tr class='dir-row' onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
+        + "".join(f"<td>{html.escape(c)}</td>" for c in cells)
+        + "</tr>"
+        for _, cells, name in rows
+    )
+    return (
+        f"<h1>{label}</h1>{_render_help_note(item)}"
+        f"<table class='dir-table'><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table>"
     )
 
 
@@ -4397,6 +4454,7 @@ _STYLE = """
   .fm-v-draft { background:#cffafe; color:#155e75; } .fm-v-inbox { background:#fef3c7; color:#92400e; }
   .fm-v-final, .fm-v-revised { background:#dcfce7; color:#166534; }
   .fm-v-parked { background:#f1f5f9; color:#64748b; } .fm-v-rejected { background:#fee2e2; color:#991b1b; }
+  .dir-table td { vertical-align:top; font-size:13px; } .dir-row { cursor:pointer; } .dir-row:hover { background:#f1f5f9; }
   .fm-table { width:auto; font-size:13px; margin:0; } .fm-table th { text-align:left; color:#64748b;
               font-weight:500; padding:2px 14px 2px 0; vertical-align:top; white-space:nowrap; }
   .fm-table td { padding:2px 0; }

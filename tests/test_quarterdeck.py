@@ -79,6 +79,25 @@ def test_markdown_directory_starts_empty_and_renders_selected_file(tmp_path, mon
     assert "<strong>Implemented.</strong>" in selected
 
 
+def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    directory = tmp_path / "timeline"
+    directory.mkdir()
+    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\ndate: '2016-06-23'\n---\nLater.\n", encoding="utf-8")
+    (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\ndate: '2001'\n---\nEarlier.\n", encoding="utf-8")
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
+
+    item = {"id": "tl", "label": "Timeline", "path": "../timeline",
+            "table": {"columns": ["id", "date", "text"], "sort": "date"}}
+    table = quarterdeck.render_markdown_directory(item)
+    assert "Select a filename" not in table
+    assert "<th>date</th>" in table
+    assert table.index("Earlier.") < table.index("Later.")
+
+    selected = quarterdeck.render_markdown_directory({**item, "selected_file": "B_EVENT.md"})
+    assert "Later." in selected and "&larr; Timeline" in selected
+
+
 def test_markdown_directory_rejects_path_traversal(tmp_path, monkeypatch):
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "blueprint"
