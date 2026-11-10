@@ -10,6 +10,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-09: Build (`drydock build`): an acceptance environment provisioning failure for a missing
+  `pyproject.toml`/`uv.lock` now names the build directory it checked, so a wrong `--build-dir` is
+  visible and the stop diagnosis no longer points the operator at the Target directory.
 - 2026-11-06: Acceptance (`drydock build`, `drydock score ac`): every criterion now runs against the one
   populated store, which is snapshotted before and restored after the criterion, so writes by a
   process the criterion launches leave nothing behind. SQLite restores from a backup when the file

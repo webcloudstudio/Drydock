@@ -119,3 +119,12 @@ def test_real_uv_creates_independent_path_correct_environments_offline(tmp_path,
     (roots[0] / ".venv/private-marker").touch()
     assert synchronize_python_environment(roots[1])
     assert not (roots[1] / ".venv/private-marker").exists()
+
+
+def test_provision_failure_names_the_build_directory(tmp_path):
+    from drydock.target_environment import provision_uv_environment
+
+    result = provision_uv_environment(tmp_path)
+
+    assert result.interpreter is None
+    assert str(tmp_path) in result.detail

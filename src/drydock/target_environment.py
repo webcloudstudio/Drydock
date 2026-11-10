@@ -69,7 +69,9 @@ def seed_python_project(build_dir: Path, name: str) -> Path | None:
 def provision_uv_environment(build_dir: Path) -> TargetEnvironment:
     """Validate the lock and provision the Target `.venv` through its uv workflow."""
     if not (build_dir / "pyproject.toml").is_file() or not (build_dir / "uv.lock").is_file():
-        return TargetEnvironment(None, "pyproject.toml and uv.lock are required", "not provisioned")
+        return TargetEnvironment(
+            None, f"pyproject.toml and uv.lock are required in {build_dir}", "not provisioned"
+        )
     uv = shutil.which("uv")
     if uv is None:
         return TargetEnvironment(None, "uv executable is unavailable", "not provisioned")
