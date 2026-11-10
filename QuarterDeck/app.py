@@ -1027,14 +1027,16 @@ def _render_directory_table(
     config = item["table"] if isinstance(item["table"], dict) else {}
     columns = [str(c) for c in config.get("columns") or ["id", "title", "status"]]
     sort_key = str(config.get("sort") or columns[0])
+    filter_key = str(config.get("filter") or "")
     rows = []
     for name in files:
         meta, body = _split_frontmatter((directory / name).read_text(encoding="utf-8"))
         meta = meta or {}
         stem = Path(name).stem
         cells = [_directory_cell(meta, body, col, stem) for col in columns]
-        rows.append((_directory_cell(meta, body, sort_key, stem), cells, name))
-    def _sort_key(row: tuple[str, list[str], str]) -> tuple[bool, int, float, str, str]:
+        group = _directory_cell(meta, body, filter_key, stem) if filter_key else ""
+        rows.append((_directory_cell(meta, body, sort_key, stem), cells, name, group))
+    def _sort_key(row: tuple[str, list[str], str, str]) -> tuple[bool, int, float, str, str]:
         value = row[0]
         try:
             return (value == "", 0, float(value), "", row[2])
@@ -1044,13 +1046,27 @@ def _render_directory_table(
     rows.sort(key=_sort_key)
     head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
     trs = "".join(
-        f"<tr class='dir-row' onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
+        f"<tr class='dir-row' data-group='{html.escape(group, quote=True)}'"
+        f" onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
         + "".join(f"<td>{html.escape(c)}</td>" for c in cells)
         + "</tr>"
-        for _, cells, name in rows
+        for _, cells, name, group in rows
     )
+    picker = ""
+    if filter_key:
+        values = sorted({row[3] for row in rows if row[3]})
+        opts = "<option value=''>All</option>" + "".join(
+            f"<option value='{html.escape(v, quote=True)}'>{html.escape(v)}</option>" for v in values
+        )
+        picker = (
+            f"<label class='directory-selector'>{html.escape(filter_key)} "
+            "<select onchange=\"var v=this.value;this.closest('label').nextElementSibling"
+            ".querySelectorAll('tr.dir-row').forEach(function(r){r.style.display="
+            "(!v||r.dataset.group===v)?'':'none';});\">"
+            f"{opts}</select></label>"
+        )
     return (
-        f"<h1>{label}</h1>{_render_help_note(item)}"
+        f"<h1>{label}</h1>{_render_help_note(item)}{picker}"
         f"<table class='dir-table'><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table>"
     )
 

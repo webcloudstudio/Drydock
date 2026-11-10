@@ -97,6 +97,8 @@ def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkey
     (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8")
     (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\norder: 20\n---\nTwenty.\n", encoding="utf-8")
     numeric = quarterdeck.render_markdown_directory({**item, "table": {"columns": ["id"], "sort": "order"}})
+    filtered = quarterdeck.render_markdown_directory({**item, "table": {"columns": ["id"], "filter": "id"}})
+    assert "<option value='A_EVENT'>A_EVENT</option>" in filtered and "data-group='B_EVENT'" in filtered
     assert numeric.index("B_EVENT") < numeric.index("A_EVENT")
 
     (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\n---\nLater.\n", encoding="utf-8")
