@@ -23,6 +23,29 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed 2026-11-10) — published file modified during F02
+
+Recorded failed, execution ERROR, acceptance NOT_RUN; `27-refit-F02-3-build-1` exit 1; not clean.
+F00 clone B and its build now pass, exercising RT-012's kit fix; F01 rebuild and its 35-case
+oracle pass. The final F02 publication refuses a changed published `tests/test_service_block.py`.
+
+**RT-014 — agent wrote to the published application; provider/execution boundary; open.** Raw
+provider transcript `evidence/provider_raw/20261110.180849.349Z_fxrates_build_codex.raw.jsonl`,
+item 6, records an update to the published test path while updating `app_server/main.py` in the
+candidate. Item 10 subsequently updates the candidate test. Publication detects the published
+change and preserves the candidate; this is a genuine outside-candidate write, not a database
+snapshot failure. The transcript does not establish why the agent selected the published path or
+whether an enforceable containment mechanism can prevent it without obstructing legitimate work.
+Inspect the assembled prompt and execution adapter and reproduce the write boundary before
+selecting a repair; do not silently overwrite a potentially independent published change. The
+stale `sqlite_compact.md` warning recurred independently; no causal link is established.
+
+Ed directs that acceptance snapshot and restore the store and that builds/clones receive the
+latest database even when it is not tracked by Git. The existing per-criterion snapshot and kit
+clone backup implement parts of that intent; their general coverage and failure recovery require
+an end-to-end audit before claiming this contract is complete. No product repair was made in this
+diagnosis. RT-012 remains unverified until clean affected-stage evidence, despite clone B passing.
+
 ### Run 20261105.034406 (resumed from `refit`, framework `f3f6cbb`) — clone lacks managed store, 2026-11-10
 
 Recorded ERROR, acceptance NOT_RUN, step `10-refit-F00-6-drydock` exit 1; not clean.
@@ -231,6 +254,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-10` · RT-014: inspect prompt and adapter write-path enforcement, reproduce the published-path write, and implement a verified correction without overwriting independent changes; then Ed verifies the affected F02 stage. Audit latest-store propagation and snapshot/restore across build, clone and acceptance, including untracked SQLite and WAL, against Ed's clarified requirement.
 - `2026-11-10` · RT-012: kit fix `ef6d458` passed private clone tests; close on a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
 - `2026-11-09` · RT-010, fixed in kit `2cb7491`, unverified: `--build-dir {run}/copies/<X>/{target}`; closes on copies B/C building and `copies-current` passing. Remove `copies/B` before resuming.
 - `2026-11-09` · RT-011, fixed locally, unverified: provisioning failure names the build directory (`target_environment.py:72`, `test_provision_failure_names_the_build_directory`); closes on a rerun diagnosis naming the correct path.
