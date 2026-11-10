@@ -853,13 +853,97 @@ def render_markdown_item(item: dict[str, Any]) -> str:
     return helper + _md(text)
 
 
+#: ``- [ ] Ed: text`` / ``- [x] Prompt: `text` `` / ``- [ ] Run: `cmd` `` with optional trailing ``(ID)``.
+_TASK_RE = re.compile(r"^(\s*[-*] \[)([ xX])(\] )(?:(Ed|Prompt|Run):\s*)?(.*?)\s*$")
+_TASK_REF_RE = re.compile(r"\s+\(([A-Z][A-Z0-9]*-\d+)\)$")
+
+
+def _checklist_section(raw: str, heading: str) -> tuple[int, int] | None:
+    """Return [start, end) line indexes of the body under ``heading`` (exact line), or None."""
+    lines = raw.split("\n")
+    level = len(heading) - len(heading.lstrip("#"))
+    for i, line in enumerate(lines):
+        if line.strip() == heading.strip():
+            end = len(lines)
+            for j in range(i + 1, len(lines)):
+                m = re.match(r"^(#{1,6}) ", lines[j])
+                if m and len(m.group(1)) <= level:
+                    end = j
+                    break
+            return i + 1, end
+    return None
+
+
+def _render_task_row(item_id: str, index: int, line: str) -> str:
+    m = _TASK_RE.match(line)
+    checked = m.group(2).lower() == "x"
+    kind = (m.group(4) or "Ed").lower()
+    text = m.group(5)
+    ref = ""
+    rm = _TASK_REF_RE.search(text)
+    if rm:
+        ref, text = rm.group(1), text[: rm.start()]
+    copy_text = text.strip().strip("`") if kind in ("prompt", "run") else ""
+    body = _inline_md(text) if text else ""
+    copy_btn = (
+        f"<button class='ck-copy' data-copy='{html.escape(copy_text, quote=True)}' "
+        "onclick=\"qdCopy(this)\">copy</button>" if copy_text else ""
+    )
+    return (
+        f"<li class='ck-row ck-{kind}{' ck-done' if checked else ''}'>"
+        f"<input type='checkbox' class='ck-box'{' checked' if checked else ''} "
+        f"data-line='{index}' data-text='{html.escape(line, quote=True)}' "
+        f"onchange=\"toggleTask('{item_id}', this)\">"
+        f"<span class='ck-kind'>{kind.upper()}</span>"
+        f"<span class='ck-text'>{body}</span>{copy_btn}"
+        f"<span class='ck-ref'>{html.escape(ref)}</span></li>"
+    )
+
+
+def _render_checklist_document(item: dict[str, Any], raw: str) -> str | None:
+    """Render ``raw`` with the configured ``checklist`` section as interactive task rows."""
+    heading = str(item.get("checklist") or "").strip()
+    span = _checklist_section(raw, heading) if heading else None
+    if not span:
+        return None
+    lines = raw.split("\n")
+    start, end = span
+    rows, extra = [], []
+    for idx in range(start, end):
+        if _TASK_RE.match(lines[idx]):
+            rows.append(_render_task_row(html.escape(item["id"]), idx, lines[idx]))
+        elif lines[idx].strip():
+            extra.append(lines[idx])
+    pre = "\n".join(lines[: start - 1])
+    post = "\n".join(lines[end:])
+    title = html.escape(heading.lstrip("#").strip())
+    return (
+        _render_md_document(item, pre)
+        + f"<h2>{title}</h2><ul class='checklist'>{''.join(rows)}</ul>"
+        + (_md("\n".join(extra)) if extra else "")
+        + _md(post)
+    )
+
+
+def toggle_task_line(raw: str, line: int, expected: str, checked: bool) -> str:
+    """Flip one task checkbox. Refuses if the line moved or is not a task."""
+    lines = raw.split("\n")
+    if not 0 <= line < len(lines) or lines[line] != expected or not _TASK_RE.match(expected):
+        raise HTTPException(status_code=409, detail="Checklist changed on disk; reload and retry")
+    m = _TASK_RE.match(expected)
+    lines[line] = m.group(1) + ("x" if checked else " ") + expected[m.end(2):]
+    return "\n".join(lines)
+
+
 def render_editable_markdown(item: dict[str, Any]) -> str:
     """Markdown that the human can edit in place. Renders the doc plus an Edit
     toggle; Save POSTs the raw source back to the file (creates the file if absent)."""
     item_id = html.escape(item["id"])
     try:
         raw = resolve_path(item["path"]).read_text(encoding="utf-8")
-        rendered = _render_md_document({**item, "tabs": False}, raw)
+        rendered = _render_checklist_document(item, raw) or _render_md_document(
+            {**item, "tabs": False}, raw
+        )
     except HTTPException:
         raw = ""
         rendered = "<p><em>File not yet created — edit and save to create it.</em></p>"
@@ -3011,6 +3095,206 @@ def render_ticket_detail(item: dict[str, Any], ticket_id: str) -> str:
 # ── Type registry ───────────────────────────────────────────────────────────────
 
 
+# ── Story thread (tabbed: Intent / Questions / Beats / Story / Reports) ─────────────────
+
+_ST_TAG_COLORS = ("character", "cast", "location", "timeline", "lore", "lines")
+
+
+def _st_fmt(item: dict[str, Any], key: str) -> str:
+    """Config value with ``{story}`` substituted from the item's ``story`` field."""
+    return str(item.get(key) or "").replace("{story}", str(item.get("story", "")))
+
+
+def _st_sections(body: str) -> list[tuple[str, str]]:
+    """Split a story page body into (heading, content); the preamble has heading ''."""
+    parts = re.split(r"(?m)^## (.+?)\s*$", body)
+    out = [("", parts[0])]
+    out += [(parts[i].strip(), parts[i + 1]) for i in range(1, len(parts), 2)]
+    return out
+
+
+def _st_scene_body(body: str) -> tuple[str, str]:
+    """Split a scene body into (description, '## Notes...' tail)."""
+    m = re.search(r"(?m)^## Notes\s*$", body)
+    return (body[: m.start()].strip(), body[m.start():]) if m else (body.strip(), "")
+
+
+def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
+    directory = resolve_path(_st_fmt(item, "scenes_dir"))
+    story = str(item.get("story", ""))
+    out = []
+    for path in directory.glob("*.md"):
+        meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+        if meta and str(meta.get("story")) == story:
+            out.append((path, meta, body))
+    return sorted(out, key=lambda t: int(t[1].get("order") or 0))
+
+
+def _st_cmd_strip(item_id: str, label: str, cmd: str) -> str:
+    if not cmd:
+        return ""
+    c = html.escape(cmd, quote=True)
+    return (
+        f"<div class='regen-strip'><span class='regen-label'>{html.escape(label)}</span>"
+        f"<code class='regen-cmd'>{html.escape(cmd)}</code>"
+        f"<button class='ck-copy' data-copy='{c}' onclick=\"qdCopy(this)\">copy</button>"
+        f"<button class='ck-copy' onclick=\"stRun('{item_id}', this.dataset.cmd)\" data-cmd='{c}'>run</button></div>"
+    )
+
+
+def _st_section_editor(item_id: str, heading: str, content: str, checklist: bool) -> str:
+    text = content.strip()
+    view = _md(text) if text else "<p class='empty'>(empty)</p>"
+    if checklist:
+        view = re.sub(r"<li>\[ \]", "<li class='st-q'>☐", view)
+        view = re.sub(r"<li>\[[xX]\]", "<li class='st-q st-q-done'>☑", view)
+    h = html.escape(heading, quote=True)
+    return (
+        f"<div class='st-section' data-heading='{h}'>"
+        f"<div class='st-view'>{view}</div>"
+        f"<div class='st-edit' style='display:none'><textarea class='doc-source st-src'>{html.escape(text)}</textarea>"
+        f"<div class='doc-edit-actions'><button class='save-btn' onclick=\"stSaveSection('{item_id}', this)\">Save</button>"
+        f"<button class='cancel-btn' onclick=\"stToggle(this, false)\">Cancel</button></div></div>"
+        f"<button class='ph-btn ph-edit st-edit-btn' onclick=\"stToggle(this, true)\">Edit</button></div>"
+    )
+
+
+def _st_beat_row(item_id: str, meta: dict[str, Any], body: str) -> str:
+    """One non-wrapping line per beat; clicking the line opens an editor beneath it."""
+    sid = html.escape(str(meta.get("id", "")), quote=True)
+    desc, _ = _st_scene_body(body)
+    flat = re.sub(r"\s+", " ", desc).strip()
+    chips = []
+    for ltype, targets in (meta.get("links") or {}).items():
+        cls = ltype if ltype in _ST_TAG_COLORS else "other"
+        for t in targets if isinstance(targets, list) else [targets]:
+            chips.append(f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>")
+    status = html.escape(str(meta.get("status", "")))
+    order = html.escape(str(meta.get("order", "")))
+    return (
+        f"<div class='st-beat' data-id='{sid}'>"
+        f"<div class='st-line' onclick=\"stBeatOpen(this)\">"
+        f"<span class='st-ord'>{order}</span>"
+        f"<span class='st-ttl'>{html.escape(str(meta.get('title', '')))}</span>"
+        f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
+        f"<span class='fm-badge fm-v-{status}'>{status}</span>{''.join(chips)}"
+        f"<span class='st-dsc'>{html.escape(flat)}</span></div>"
+        f"<div class='st-beat-edit' style='display:none'>"
+        f"<label>Order <input class='st-order' type='number' step='1' value='{order}'></label>"
+        f"<textarea class='st-desc' rows='4'>{html.escape(desc)}</textarea>"
+        f"<div class='st-beat-foot'><code class='st-id'>{sid}</code><span>"
+        f"<button class='save-btn' onclick=\"stSaveBeat('{item_id}', this)\">Save</button>"
+        f"<button class='cancel-btn' onclick=\"stBeatOpen(this)\">Cancel</button></span></div></div></div>"
+    )
+
+
+def render_story_thread(item: dict[str, Any]) -> str:
+    item_id = html.escape(item["id"])
+    raw = resolve_path(item["path"]).read_text(encoding="utf-8")
+    meta, body = _split_frontmatter(raw)
+    sections = dict(_st_sections(body))
+    intent_h = str(item.get("intent_section", "Ed's Direction"))
+    questions_h = str(item.get("questions_section", "Open Questions"))
+    role = _md(sections.get("", "").strip())
+
+    intent = f"<div class='st-role'>{role}</div><h3>{html.escape(intent_h)}</h3>" + _st_section_editor(
+        item_id, intent_h, sections.get(intent_h, ""), False)
+    questions = _st_section_editor(item_id, questions_h, sections.get(questions_h, ""), True)
+
+    scenes = _st_scenes(item)
+    beats_parts, band = [], None
+    for _, m, b in scenes:
+        bnd = int(m.get("order") or 0) // 1000
+        if bnd != band:
+            band = bnd
+            beats_parts.append(f"<h3 class='st-band'>{ {0: 'Prologue / Unplaced', 9: 'Conclusion'}.get(bnd, f'Act {bnd}') }</h3>")
+        beats_parts.append(_st_beat_row(item_id, m, b))
+    beats = (
+        f"<p class='subtle'>{len(scenes)} beats. Click a line to edit order or description; "
+        "order changes re-key the scene.</p><div class='st-beats'>"
+        + ("".join(beats_parts) or "<p class='empty'>No scenes.</p>") + "</div>"
+    )
+
+    prompt = _st_fmt(item, "assemble_prompt")
+    story_html = (
+        f"<div class='regen-strip'><span class='regen-label'>⟳ Prompt</span><code class='regen-cmd'>"
+        f"{html.escape(prompt)}</code><button class='ck-copy' data-copy='{html.escape(prompt, quote=True)}' "
+        "onclick=\"qdCopy(this)\">copy</button></div>" if prompt else ""
+    )
+    try:
+        apath = resolve_path(_st_fmt(item, "assembled"))
+        text = apath.read_text(encoding="utf-8")
+        stamp = datetime.fromtimestamp(apath.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        m = re.search(r"(?m)^\*Assembled [^\n]*\*\s*$", text)
+        info = html.escape(m.group(0).strip("* ")) if m else f"Assembled {stamp}"
+        newest = max((p.stat().st_mtime for p, _, _ in scenes), default=0)
+        stale = " <span class='st-stale'>scenes changed since; re-assemble</span>" if newest > apath.stat().st_mtime else ""
+        prose = re.sub(r"(?m)^(#.*|\*Assembled [^\n]*\*)\s*$", "", text)
+        paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n", prose) if p.strip()]
+        story_html += (f"<p class='subtle'>{info}{stale}</p><div class='st-story'>"
+                       + "".join(f"<p>{_inline_md(p)}</p>" for p in paras) + "</div>")
+    except HTTPException:
+        story_html += "<p class='empty'>Not assembled yet. Paste the prompt above into Claude Code.</p>"
+
+    rep_parts = []
+    root = _current_base_dir()
+    for pattern in item.get("reports") or []:
+        pat = Path(pattern.replace("{story}", str(item.get("story", ""))))
+        rdir = (root / pat.parent).resolve()
+        if _current_project_root() not in rdir.parents and rdir != _current_project_root():
+            continue
+        for rp in sorted(rdir.glob(pat.name)) if rdir.is_dir() else []:
+            stamp = datetime.fromtimestamp(rp.stat().st_mtime).strftime("%Y-%m-%d")
+            rep_parts.append(
+                f"<details class='st-report'><summary>{html.escape(rp.name)} <span class='subtle'>{stamp}</span></summary>"
+                f"{_md(_strip_frontmatter(rp.read_text(encoding='utf-8')))}</details>")
+    analyze = _st_fmt(item, "analyze_prompt")
+    reports = (
+        (f"<div class='regen-strip'><span class='regen-label'>⟳ Prompt</span><code class='regen-cmd'>"
+         f"{html.escape(analyze)}</code><button class='ck-copy' data-copy='{html.escape(analyze, quote=True)}' "
+         "onclick=\"qdCopy(this)\">copy</button></div>" if analyze else "")
+        + ("".join(rep_parts) or "<p class='empty'>No reports for this thread yet.</p>")
+    )
+
+    tabs = [("Intent", intent), ("Questions", questions), ("Beats", beats), ("Story", story_html), ("Reports", reports)]
+    btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
+                   for i, (t, _) in enumerate(tabs))
+    panes = "".join(f"<div class='md-tab-pane{' active' if i == 0 else ''}' data-tab='{i}'>{c}</div>"
+                    for i, (_, c) in enumerate(tabs))
+    return (f"{_render_help_note(item)}<div class='story-thread md-tabs' data-item='{item_id}'>"
+            f"<div class='md-tab-bar'>{btns}</div><div class='md-tab-body'>{panes}</div></div>")
+
+
+def st_replace_section(raw: str, heading: str, content: str) -> str:
+    pattern = re.compile(rf"(?ms)^(## {re.escape(heading)}[ \t]*\n)(.*?)(?=^## |\Z)")
+    if not pattern.search(raw):
+        raise HTTPException(status_code=404, detail=f"No '## {heading}' section")
+    return pattern.sub(lambda m: m.group(1) + "\n" + content.strip() + "\n\n", raw, count=1)
+
+
+def st_replace_scene_body(raw: str, description: str, today_str: str) -> str:
+    end = raw.find("\n---", 4)
+    if not raw.startswith("---") or end == -1:
+        raise HTTPException(status_code=400, detail="Scene has no frontmatter")
+    head, body = raw[: end + 4], raw[end + 4 :]
+    _, notes = _st_scene_body(body)
+    head = re.sub(r"(?m)^updated:.*$", f"updated: '{today_str}'", head, count=1)
+    return head + "\n\n" + description.strip() + "\n" + ("\n" + notes if notes else "")
+
+
+def _st_run(item: dict[str, Any], cmd: str) -> str:
+    import subprocess
+
+    allowed = {_st_fmt(item, "refresh_cmd")} - {""}
+    if cmd not in allowed and not cmd.startswith(_st_fmt(item, "reorder_cmd").split("{")[0] or "\0"):
+        raise HTTPException(status_code=400, detail="Command not configured for this item")
+    cwd = resolve_path(str(item.get("cwd", "..")))
+    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=120)
+    if r.returncode:
+        raise HTTPException(status_code=500, detail=(r.stderr or r.stdout).strip()[-800:])
+    return r.stdout.strip()
+
+
 @dataclass(frozen=True)
 class TypeDef:
     required: tuple[str, ...]
@@ -3021,6 +3305,7 @@ TYPES: dict[str, TypeDef] = {
     "markdown": TypeDef(("path",), render_markdown_item),
     "document": TypeDef((), render_document_item),
     "editable_markdown": TypeDef(("path",), render_editable_markdown),
+    "story_thread": TypeDef(("path", "story", "scenes_dir"), render_story_thread),
     "jsonl": TypeDef(("path",), render_jsonl_item),
     "kanban": TypeDef(("path",), render_kanban),
     "decisions": TypeDef(("path",), render_decisions),
@@ -3129,8 +3414,19 @@ _H1_RE = re.compile(r"^\s*<h1[^>]*>.*?</h1>\s*", re.DOTALL | re.IGNORECASE)
 
 def _wrap_page(item: dict[str, Any], body: str) -> str:
     """Wrap rendered body with the standard page header: title, filename, action buttons."""
+    regen = str(item.get("regen") or "").strip()
+    regen_html = ""
+    if regen:
+        kind = str(item.get("regen_kind") or "run").lower()
+        regen_html = (
+            f"<div class='regen-strip'><span class='regen-label'>"
+            f"{'⟳ Prompt' if kind == 'prompt' else '⟳ Regenerate'}</span>"
+            f"<code class='regen-cmd'>{html.escape(regen)}</code>"
+            f"<button class='ck-copy' data-copy='{html.escape(regen, quote=True)}' "
+            "onclick=\"qdCopy(this)\">copy</button></div>"
+        )
     if item.get("id") == "commanders_chair":
-        return body
+        return regen_html + body
 
     label = html.escape(_item_label(item))
     iid = html.escape(item["id"])
@@ -3164,7 +3460,7 @@ def _wrap_page(item: dict[str, Any], body: str) -> str:
     return (
         f"<div class='page-header'>"
         f"<div class='ph-title-row'><h1 class='ph-title'>{label}</h1>{fname_html}</div>"
-        f"{acts_html}"
+        f"{acts_html}{regen_html}"
         f"<hr class='ph-divider'>"
         f"</div>" + body
     )
@@ -3382,6 +3678,85 @@ def api_set_source(item_id: str, update: SourceUpdate, request: Request = None) 
         path = resolve_write_path(item["path"])
         path.write_text(update.content, encoding="utf-8")
         return {"ok": True, "item_id": item_id}
+
+
+class TaskToggle(BaseModel):
+    line: int
+    text: str
+    checked: bool
+
+
+@app.post("/api/document/{item_id}/task")
+def api_toggle_task(item_id: str, update: TaskToggle, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = find_item(item_id)
+        if item.get("type") != "editable_markdown" or not item.get("checklist"):
+            raise HTTPException(status_code=400, detail=f"Item {item_id!r} has no checklist")
+        path = resolve_write_path(item["path"])
+        raw = path.read_text(encoding="utf-8")
+        path.write_text(toggle_task_line(raw, update.line, update.text, update.checked), encoding="utf-8")
+        return {"ok": True, "item_id": item_id}
+
+
+class StorySection(BaseModel):
+    heading: str
+    content: str
+
+
+class StoryBeat(BaseModel):
+    id: str
+    order: int
+    description: str
+
+
+class StoryRun(BaseModel):
+    cmd: str
+
+
+def _story_item(item_id: str) -> dict[str, Any]:
+    item = find_item(item_id)
+    if item.get("type") != "story_thread":
+        raise HTTPException(status_code=400, detail=f"Item {item_id!r} is not a story thread")
+    return item
+
+
+@app.post("/api/story/{item_id}/section")
+def api_story_section(item_id: str, update: StorySection, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = _story_item(item_id)
+        path = resolve_write_path(item["path"])
+        path.write_text(st_replace_section(path.read_text(encoding="utf-8"), update.heading, update.content),
+                        encoding="utf-8")
+        return {"ok": True}
+
+
+@app.post("/api/story/{item_id}/beat")
+def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = _story_item(item_id)
+        hit = next(((p, m) for p, m, _ in _st_scenes(item) if str(m.get("id")) == update.id), None)
+        if not hit:
+            raise HTTPException(status_code=404, detail=f"No scene {update.id}")
+        path, meta = hit
+        raw = path.read_text(encoding="utf-8")
+        new = st_replace_scene_body(raw, update.description, date.today().isoformat())
+        if new != raw:
+            path.write_text(new, encoding="utf-8")
+        out = []
+        if int(meta.get("order") or 0) != update.order:
+            tmpl = _st_fmt(item, "reorder_cmd")
+            if not tmpl:
+                raise HTTPException(status_code=400, detail="reorder_cmd not configured")
+            out.append(_st_run(item, tmpl.replace("{id}", update.id).replace("{order}", str(update.order))))
+        if _st_fmt(item, "refresh_cmd"):
+            out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
+        return {"ok": True, "output": "\n".join(out)}
+
+
+@app.post("/api/story/{item_id}/run")
+def api_story_run(item_id: str, update: StoryRun, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_run(_story_item(item_id), update.cmd)}
 
 
 @app.post("/api/technology-stack/{item_id}")
@@ -3976,6 +4351,53 @@ _STYLE = """
   .page-note { margin:0 0 14px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe;
                border-radius:6px; color:#1e3a8a; font-size:13px; line-height:1.45; }
   .page-note code { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; font-size:.95em; }
+  .st-role { color:#475569; font-size:13.5px; margin-bottom:8px; }
+  .st-section { position:relative; } .st-edit-btn { margin-top:6px; }
+  .st-q { list-style:none; margin-left:-18px; } .st-q-done { color:#94a3b8; text-decoration:line-through; }
+  .st-band { margin:18px 0 8px; color:#334155; border-bottom:1px solid #e2e8f0; padding-bottom:4px; }
+  .st-beats { border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; }
+  .st-beat { border-top:1px solid #f1f5f9; } .st-beat:first-child { border-top:none; }
+  .st-line { display:flex; align-items:center; gap:8px; padding:4px 10px; white-space:nowrap; overflow:hidden;
+             cursor:pointer; font-size:13px; } .st-line:hover { background:#f8fafc; }
+  .st-line > * { flex:none; } .st-line .fm-badge { margin:0; }
+  .st-ord { width:38px; font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#64748b; }
+  .st-ttl { font-weight:600; color:#0f172a; } .st-yr { color:#64748b; font-size:12px; }
+  .st-dsc { flex:1 1 auto !important; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#64748b; margin-left:12px; }
+  .st-beat-edit { padding:8px 12px 10px 56px; background:#f8fafc; }
+  .st-order { width:70px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; padding:2px 4px;
+              border:1px solid #cbd5e1; border-radius:4px; }
+  .st-beat-title { flex:1; font-weight:600; } .st-year { color:#64748b; font-size:12.5px; }
+  .st-tags { margin:6px 0; display:flex; flex-wrap:wrap; gap:4px; }
+  .st-tag { font-size:11.5px; padding:1px 8px; border-radius:10px; background:#f1f5f9; color:#334155; }
+  .st-tag-character { background:#dbeafe; color:#1e40af; } .st-tag-cast { background:#ede9fe; color:#5b21b6; }
+  .st-tag-location { background:#dcfce7; color:#166534; } .st-tag-timeline { background:#fef3c7; color:#92400e; }
+  .st-tag-lore { background:#fce7f3; color:#9d174d; } .st-notag { font-size:11.5px; color:#cbd5e1; }
+  .st-desc { width:100%; box-sizing:border-box; font:inherit; font-size:13.5px; line-height:1.45; border:1px solid #e2e8f0;
+             border-radius:4px; padding:6px 8px; resize:vertical; }
+  .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+  .st-id { font-size:11px; color:#94a3b8; }
+  .st-story { max-width:760px; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; }
+  .st-story p { margin:0; text-indent:1.5em; } .st-story p:first-child { text-indent:0; }
+  .st-stale { color:#b45309; font-weight:600; }
+  .st-report { border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  .st-report summary { cursor:pointer; font-weight:600; }
+  .regen-strip { display:flex; align-items:center; gap:10px; margin:0 0 10px; padding:6px 10px; background:#f8fafc;
+                 border:1px solid #e2e8f0; border-radius:6px; font-size:12.5px; }
+  .regen-label { color:#0f766e; font-weight:600; white-space:nowrap; }
+  .regen-cmd { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; color:#334155; flex:1; overflow-x:auto; white-space:nowrap; }
+  .checklist { list-style:none; padding:0; margin:6px 0 18px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; }
+  .ck-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border-top:1px solid #f1f5f9; }
+  .ck-row:first-child { border-top:none; } .ck-row:hover { background:#f8fafc; }
+  .ck-box { width:17px; height:17px; flex:none; cursor:pointer; accent-color:#0d9488; }
+  .ck-kind { flex:none; width:58px; text-align:center; font-size:10.5px; font-weight:700; letter-spacing:.04em;
+             padding:2px 0; border-radius:4px; }
+  .ck-ed .ck-kind { background:#fef3c7; color:#92400e; } .ck-prompt .ck-kind { background:#ede9fe; color:#5b21b6; }
+  .ck-run .ck-kind { background:#ccfbf1; color:#115e59; }
+  .ck-text { flex:1; line-height:1.4; } .ck-text code { font-size:.92em; }
+  .ck-done .ck-text { text-decoration:line-through; color:#94a3b8; } .ck-done .ck-kind { opacity:.45; }
+  .ck-ref { flex:none; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:#94a3b8; }
+  .ck-copy { flex:none; font-size:11px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px;
+             cursor:pointer; color:#475569; } .ck-copy:hover { background:#f1f5f9; }
   .ph-title-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:6px; }
   .ph-title { margin:0; line-height:1.2; font-size:1.5em; }
   .ph-filename { font-size:12px; color:#94a3b8; font-family:ui-monospace,'Cascadia Code',Consolas,monospace; white-space:nowrap; }
@@ -4431,6 +4853,54 @@ def index(request: Request = None) -> str:
     function compassNormalize(itemId) {{
       if (!confirm('Reorder all groups into canonical layer-band order?')) return;
       compassEdit(itemId, {{kind: 'normalize'}});
+    }}
+    function qdCopy(btn) {{
+      navigator.clipboard.writeText(btn.dataset.copy).then(() => {{
+        const t = btn.textContent; btn.textContent = 'copied'; setTimeout(() => btn.textContent = t, 1200);
+      }});
+    }}
+    function _stTab(el) {{
+      const t = el.closest('.md-tabs'); return t ? [...t.querySelectorAll('.md-tab-btn')].findIndex(b => b.classList.contains('active')) : 0;
+    }}
+    async function _stReload(itemId, tab) {{
+      await loadDoc(itemId);
+      const b = contentEl.querySelectorAll('.story-thread .md-tab-btn')[tab]; if (b) b.click();
+    }}
+    async function _stPost(itemId, kind, body, el) {{
+      const tab = _stTab(el);
+      const r = await fetch(`/api/story/${{itemId}}/${{kind}}`, {{
+        method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify(body)
+      }});
+      if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Failed: ' + (d.detail || r.status)); return; }}
+      await _stReload(itemId, tab);
+    }}
+    function stToggle(btn, on) {{
+      const s = btn.closest('.st-section');
+      s.querySelector('.st-view').style.display = on ? 'none' : '';
+      s.querySelector('.st-edit-btn').style.display = on ? 'none' : '';
+      s.querySelector('.st-edit').style.display = on ? '' : 'none';
+    }}
+    function stSaveSection(itemId, btn) {{
+      const s = btn.closest('.st-section');
+      _stPost(itemId, 'section', {{heading: s.dataset.heading, content: s.querySelector('.st-src').value}}, btn);
+    }}
+    function stBeatOpen(el) {{
+      const e = el.closest('.st-beat').querySelector('.st-beat-edit');
+      e.style.display = e.style.display === 'none' ? '' : 'none';
+    }}
+    function stSaveBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      _stPost(itemId, 'beat', {{id: c.dataset.id, order: +c.querySelector('.st-order').value,
+        description: c.querySelector('.st-desc').value}}, btn);
+    }}
+    function stRun(itemId, cmd) {{ _stPost(itemId, 'run', {{cmd}}, contentEl.querySelector('.story-thread .md-tab-btn.active')); }}
+    async function toggleTask(itemId, box) {{
+      const r = await fetch(`/api/document/${{itemId}}/task`, {{
+        method: 'POST', headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{line: +box.dataset.line, text: box.dataset.text, checked: box.checked}})
+      }});
+      if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Update failed: ' + (d.detail || r.status)); }}
+      loadDoc(itemId);
     }}
     async function saveDoc(itemId) {{
       const e = _editable(itemId); if (!e) return;
