@@ -23,6 +23,38 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed from `refit`, framework `f3f6cbb`) — clone lacks managed store, 2026-11-10
+
+Recorded ERROR, acceptance NOT_RUN, step `10-refit-F00-6-drydock` exit 1; not clean.
+F00 rebuild passed 14 stories and 35/35 verification cases; clone B passed its Git clone step.
+`status --ready` and `--check` exit 1 are expected no-frontier / closed-implemented signals.
+The prior RT-010 path correction is exercised: Build now names `copies/B/FxRates`.
+
+**RT-012 — Git clone omits the managed SQLite store; kit source; open.** `tests/scenario.py:534-547`
+clones copy A using Git alone. Both Git trees track `.drydock-persistence.json` but do not track
+`data/app.db`; copy A has the store, copy B has no `data/`. `build_state.AgentStore.__enter__`
+resolves the default managed path and refuses a provenance-bearing tree without that store before
+calling the build agent. The traceback in the diagnosis prompt proves that boundary. Direct
+reproduction: compare `git ls-files .drydock-persistence.json data/app.db` in both copies and
+check the two paths; no database open is required. This is not evidence that the DATABASE owner
+failed to provision copy A. Proposed kit repair: clone an independent consistent SQLite backup of
+copy A's managed store, including committed WAL contents, to the same relative path in the new
+clone; refuse a missing source rather than fabricate an empty store. Cover populated data and WAL,
+independence after writes, and missing-source refusal in private kit tests; verify a storeless
+non-persistence clone remains valid. Resume at clone B only after removing the failed B copy and
+confirming compatible source state; otherwise start fresh. Fix: none. Outcome: open.
+
+**RT-013 — diagnosis incorrectly attributes missing clone store to DATABASE owner; Drydock reporting;
+open.** Inline diagnosis asserts the owner did not provision the store, although it sees only a
+missing path and the source build did provision it. The diagnosis prompt also reports `BUILD_DIR: -`
+despite the explicit CLI option. Determine why this field is absent and provide the resolved build
+path and clone context before recommending a specific reporting implementation; causal correction
+is RT-012. The diagnosis provider returned 0, but its conclusion is unsupported.
+
+Independent warning: `sqlite_compact.md` was stale in blocks 3–5; Build used the full source file.
+No causal link to the missing clone store is established. Refresh the governed compact artifact
+through its normal authoring workflow; no compact-generation run was performed here.
+
 ### Run 20261105.034406 (resumed from `refit`, framework `d0d303a`) — copy B wrong build dir, 2026-11-08
 
 Receipt: failed, execution ERROR, acceptance NOT_RUN, `10-refit-F00-6-drydock` exit 1. Not clean.
@@ -199,6 +231,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-10` · RT-012: preserve the populated managed SQLite store in independent kit clones; close on private clone tests and a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
 - `2026-11-09` · RT-010, fixed in kit `2cb7491`, unverified: `--build-dir {run}/copies/<X>/{target}`; closes on copies B/C building and `copies-current` passing. Remove `copies/B` before resuming.
 - `2026-11-09` · RT-011, fixed locally, unverified: provisioning failure names the build directory (`target_environment.py:72`, `test_provision_failure_names_the_build_directory`); closes on a rerun diagnosis naming the correct path.
 - `2026-11-06` · RT-009, fixed locally, unverified (needs fresh run; block-5 tests must be regenerated under the new rule): per-test isolation masked suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.
