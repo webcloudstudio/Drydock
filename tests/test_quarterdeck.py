@@ -2603,3 +2603,22 @@ def test_the_served_chair_follows_the_blockers_file(tmp_path, monkeypatch):
     assert "BLOCKED: Alpha · uat Alpha" in served()
     clear_blockers(alpha)
     assert "<p>overview</p>" in served()
+
+
+def test_checklist_renders_task_rows_and_toggles_one_line():
+    quarterdeck = _load_quarterdeck()
+    raw = "# T\n\n## Actions\n- [ ] Ed: Decide X  (DECIDE-1)\n- [x] Prompt: `do y`\n- [ ] Run: `ls -l`\n\n## Board\ntext\n"
+    out = quarterdeck._render_checklist_document({"id": "ns", "checklist": "## Actions"}, raw)
+    assert out.count("class='ck-box'") == 3
+    assert "ck-ed" in out and "ck-prompt ck-done" in out and "ck-run" in out
+    assert "DECIDE-1" in out and "data-copy='ls -l'" in out and "Board" in out
+    flipped = quarterdeck.toggle_task_line(raw, 3, "- [ ] Ed: Decide X  (DECIDE-1)", True)
+    assert flipped == raw.replace("- [ ] Ed: Decide X", "- [x] Ed: Decide X")
+    with pytest.raises(quarterdeck.HTTPException):
+        quarterdeck.toggle_task_line(raw, 4, "- [ ] Ed: Decide X  (DECIDE-1)", True)
+
+
+def test_regen_strip_renders_on_commanders_chair():
+    quarterdeck = _load_quarterdeck()
+    out = quarterdeck._wrap_page({"id": "commanders_chair", "regen": "python3 bin/corpus.py dashboard"}, "<iframe></iframe>")
+    assert "regen-strip" in out and "python3 bin/corpus.py dashboard" in out
