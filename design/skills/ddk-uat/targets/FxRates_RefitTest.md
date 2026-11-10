@@ -30,7 +30,7 @@ F00 rebuild passed 14 stories and 35/35 verification cases; clone B passed its G
 `status --ready` and `--check` exit 1 are expected no-frontier / closed-implemented signals.
 The prior RT-010 path correction is exercised: Build now names `copies/B/FxRates`.
 
-**RT-012 — Git clone omits the managed SQLite store; kit source; open.** `tests/scenario.py:534-547`
+**RT-012 — Git clone omits the managed SQLite store; kit source; unverified.** `tests/scenario.py:534-547`
 clones copy A using Git alone. Both Git trees track `.drydock-persistence.json` but do not track
 `data/app.db`; copy A has the store, copy B has no `data/`. `build_state.AgentStore.__enter__`
 resolves the default managed path and refuses a provenance-bearing tree without that store before
@@ -42,7 +42,7 @@ copy A's managed store, including committed WAL contents, to the same relative p
 clone; refuse a missing source rather than fabricate an empty store. Cover populated data and WAL,
 independence after writes, and missing-source refusal in private kit tests; verify a storeless
 non-persistence clone remains valid. Resume at clone B only after removing the failed B copy and
-confirming compatible source state; otherwise start fresh. Fix: none. Outcome: open.
+confirming compatible source state; otherwise start fresh. Fix: kit `ef6d458`; snapshot and restore use the generated builder, with 11 private scenario tests passing including WAL contents, independence, missing-source refusal and a non-persistence clone. Outcome: unverified pending Ed’s affected-stage UAT.
 
 **RT-013 — diagnosis incorrectly attributes missing clone store to DATABASE owner; Drydock reporting;
 open.** Inline diagnosis asserts the owner did not provision the store, although it sees only a
@@ -231,7 +231,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
-- `2026-11-10` · RT-012: preserve the populated managed SQLite store in independent kit clones; close on private clone tests and a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
+- `2026-11-10` · RT-012: kit fix `ef6d458` passed private clone tests; close on a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
 - `2026-11-09` · RT-010, fixed in kit `2cb7491`, unverified: `--build-dir {run}/copies/<X>/{target}`; closes on copies B/C building and `copies-current` passing. Remove `copies/B` before resuming.
 - `2026-11-09` · RT-011, fixed locally, unverified: provisioning failure names the build directory (`target_environment.py:72`, `test_provision_failure_names_the_build_directory`); closes on a rerun diagnosis naming the correct path.
 - `2026-11-06` · RT-009, fixed locally, unverified (needs fresh run; block-5 tests must be regenerated under the new rule): per-test isolation masked suite pollution (`test_offline_suite.py:103` vs `test_api_contract.py:41`); closes on suite-level un-isolated gate + clean `score release`.

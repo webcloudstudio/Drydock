@@ -32,6 +32,12 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-10` · FxRates Refit kit clones transfer the managed SQLite store using the generated
+`persistence.builder` snapshot and restore operations after cloning source; each clone owns an
+independent store. Missing or external source stores fail rather than creating an empty store.
+Kit commit `ef6d458`; private tests cover WAL contents, independence, missing source and a
+non-persistence clone. Live UAT remains unverified.
+
 `scripts/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
 arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
 selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Resume and explicit
