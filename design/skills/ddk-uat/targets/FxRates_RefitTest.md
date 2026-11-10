@@ -43,6 +43,7 @@ provider no longer makes this error. An unrestricted agent can still explicitly 
 Verification: 11 focused candidate, recovery, cleanup and concurrent-write tests passed;
 repository-wide Ruff passed. The full suite was interrupted during worker startup and did not
 produce a result.
+Fix: `03832a2`; outcome: unverified pending affected-stage UAT.
 The failed run's published test remains modified; reconcile it with the passing baseline before
 resuming, rather than overwriting evidence automatically.
 
