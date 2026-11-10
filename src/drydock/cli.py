@@ -2048,12 +2048,21 @@ def cmd_run_builder(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _quarterdeck_target_dir(target: str | None, targets_root: Path) -> Path:
+    """Resolve ``<Target>``: a path (contains a separator, or starts with ``.``/``~``) is used
+    as the project root directly; a bare name resolves under the targets root."""
+    if not target:
+        return _resolve_latest_target(targets_root)
+    if "/" in target or os.sep in target or target.startswith((".", "~")):
+        return Path(target).expanduser().resolve()
+    return targets_root / target
+
+
 def cmd_run_quarterdeck(args: argparse.Namespace) -> int:
     from drydock import quarterdeck_run as _qd
     from drydock.config import get_quarterdeck_port, get_target_directory
 
-    targets_root = get_target_directory()
-    target_dir = targets_root / args.Target if args.Target else _resolve_latest_target(targets_root)
+    target_dir = _quarterdeck_target_dir(args.Target, get_target_directory())
     port = args.port if args.port is not None else get_quarterdeck_port()
     host = args.host
 
@@ -4261,7 +4270,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "Target",
         metavar="<Target>",
         nargs="?",
-        help="Configured target name; omit to use the most recently updated target.",
+        help=(
+            "Configured target name, or a path to any project directory containing "
+            "QuarterDeck/console.yaml (e.g. ../TheTruth); omit to use the most recently "
+            "updated target."
+        ),
     )
     p_run_qd.add_argument(
         "--port",
