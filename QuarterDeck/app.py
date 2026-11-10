@@ -3205,30 +3205,35 @@ def _st_section_editor(item_id: str, heading: str, content: str, checklist: bool
     )
 
 
-def _st_beat_row(item_id: str, meta: dict[str, Any], body: str) -> str:
-    """One non-wrapping line per beat; clicking the line opens an editor beneath it."""
+def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str = "") -> str:
+    """Aligned grid row: Year | Status | Tags | Location | Summary. Click to expand the editor."""
     sid = html.escape(str(meta.get("id", "")), quote=True)
     desc, _ = _st_scene_body(body)
     flat = re.sub(r"\s+", " ", desc).strip()
-    chips = []
+    tags, locs = [], []
     for ltype, targets in (meta.get("links") or {}).items():
         cls = ltype if ltype in _ST_TAG_COLORS else "other"
         for t in targets if isinstance(targets, list) else [targets]:
-            chips.append(f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>")
+            chip = f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>"
+            (locs if ltype == "location" else tags).append(chip)
     status = html.escape(str(meta.get("status", "")))
     order = html.escape(str(meta.get("order", "")))
+    link = (f"<a href='/?item={quote(scene_item)}&file={quote(str(meta.get('id', '')))}.md' target='_blank' "
+            f"rel='noopener'>Link</a>") if scene_item else ""
     return (
         f"<div class='st-beat' data-id='{sid}'>"
         f"<div class='st-line' onclick=\"stBeatOpen(this)\">"
-        f"<span class='st-ord'>{order}</span>"
-        f"<span class='st-ttl'>{html.escape(str(meta.get('title', '')))}</span>"
         f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
-        f"<span class='fm-badge fm-v-{status}'>{status}</span>{''.join(chips)}"
-        f"<span class='st-dsc'>{html.escape(flat)}</span></div>"
+        f"<span><span class='fm-badge fm-v-{status}'>{status}</span></span>"
+        f"<span class='st-cell-tags'>{''.join(tags)}</span>"
+        f"<span class='st-cell-tags'>{''.join(locs)}</span>"
+        f"<span class='st-sum'><span class='st-ttl'>{html.escape(str(meta.get('title', '')))}</span> "
+        f"<span class='st-dsc'>{html.escape(flat)}</span></span></div>"
         f"<div class='st-beat-edit' style='display:none'>"
-        f"<label>Order <input class='st-order' type='number' step='1' value='{order}'></label>"
+        f"<div class='st-beat-head'><input class='st-order' type='number' step='1' value='{order}' title='order'>"
+        f"<code class='st-id'>[{sid}]</code>{link}</div>"
         f"<textarea class='st-desc' rows='4'>{html.escape(desc)}</textarea>"
-        f"<div class='st-beat-foot'><code class='st-id'>{sid}</code><span>"
+        f"<div class='st-beat-foot'><span></span><span>"
         f"<button class='save-btn' onclick=\"stSaveBeat('{item_id}', this)\">Save</button>"
         f"<button class='cancel-btn' onclick=\"stBeatOpen(this)\">Cancel</button></span></div></div></div>"
     )
@@ -3248,16 +3253,17 @@ def render_story_thread(item: dict[str, Any]) -> str:
     questions = _st_section_editor(item_id, questions_h, sections.get(questions_h, ""), True)
 
     scenes = _st_scenes(item)
+    scene_item = str((item.get("entity_items") or {}).get("scene", ""))
     beats_parts, band = [], None
     for _, m, b in scenes:
         bnd = int(m.get("order") or 0) // 1000
         if bnd != band:
             band = bnd
             beats_parts.append(f"<h3 class='st-band'>{ {0: 'Prologue / Unplaced', 9: 'Conclusion'}.get(bnd, f'Act {bnd}') }</h3>")
-        beats_parts.append(_st_beat_row(item_id, m, b))
+        beats_parts.append(_st_beat_row(item_id, m, b, scene_item))
     beats = (
         f"<p class='subtle'>{len(scenes)} beats. Click a line to edit order or description; "
-        "order changes re-key the scene.</p><div class='st-beats'>"
+        "order changes re-key the scene.</p><div class='st-beats'><div class='st-line st-head'><span>Year</span><span>Status</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
         + ("".join(beats_parts) or "<p class='empty'>No scenes.</p>") + "</div>"
     )
 
@@ -4405,14 +4411,17 @@ _STYLE = """
   .st-band { margin:18px 0 8px; color:#334155; border-bottom:1px solid #e2e8f0; padding-bottom:4px; }
   .st-beats { border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; }
   .st-beat { border-top:1px solid #f1f5f9; } .st-beat:first-child { border-top:none; }
-  .st-line { display:flex; align-items:center; gap:8px; padding:4px 10px; white-space:nowrap; overflow:hidden;
-             cursor:pointer; font-size:13px; } .st-line:hover { background:#f8fafc; }
-  .st-line > * { flex:none; } .st-line .fm-badge { margin:0; }
-  .st-ord { width:38px; font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#64748b; }
-  .st-ttl { font-weight:600; color:#0f172a; } .st-yr { color:#64748b; font-size:12px; }
-  .st-dsc { flex:1 1 auto !important; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#64748b; margin-left:12px; }
-  .st-beat-edit { padding:8px 12px 10px 56px; background:#f8fafc; }
-  .st-order { width:70px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; padding:2px 4px;
+  .st-line { display:grid; grid-template-columns:48px 78px minmax(140px,22%) minmax(110px,14%) 1fr; gap:10px;
+             align-items:start; padding:5px 10px; cursor:pointer; font-size:13px; line-height:1.45; }
+  .st-line:hover { background:#f8fafc; } .st-line .fm-badge { margin:0; }
+  .st-head { cursor:default; font-size:11.5px; font-weight:600; color:#64748b; text-transform:uppercase;
+             background:#f8fafc; border-bottom:1px solid #e2e8f0; } .st-head:hover { background:#f8fafc; }
+  .st-cell-tags { display:flex; flex-wrap:wrap; gap:3px; min-width:0; }
+  .st-ttl { font-weight:600; color:#0f172a; } .st-yr { color:#64748b; font-size:12.5px; font-family:ui-monospace,Consolas,monospace; }
+  .st-sum { min-width:0; } .st-dsc { color:#475569; }
+  .st-beat-edit { padding:8px 12px 10px 12px; background:#f8fafc; }
+  .st-beat-head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .st-order { width:6ch; box-sizing:content-box; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; padding:2px 4px;
               border:1px solid #cbd5e1; border-radius:4px; }
   .st-beat-title { flex:1; font-weight:600; } .st-year { color:#64748b; font-size:12.5px; }
   .st-tags { margin:6px 0; display:flex; flex-wrap:wrap; gap:4px; }
