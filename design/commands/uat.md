@@ -202,6 +202,25 @@ without an environmental blocker keep their existing handling. Regression eviden
 `tests/test_uat.py::test_a_provider_block_ends_optional_steps_and_the_kit_sweep` and
 `tests/test_process_stop.py::test_uat_prints_the_halt_after_reports_and_checkpointing`.
 
+### FxRates Refit final-verdict diagnosis — 2026-11-11
+
+Read-only evidence: `uat/FxRates_RefitTest/runs/20261105.034406/result.json` and
+`evidence/commands/` (campaign executed 2026-11-10/11 from the matching original FxRates run).
+The recorded FAILED verdict is supported by step 46 (`refit-F03-5-oracle`):
+`FAIL: limit criterion has no measurement envelope`. F03's checker reached this assertion after
+checking the criterion passed and exactly one retirement remained. Later phases did not execute;
+final scoring continued under the existing failed-oracle contract. Release passed the ten original
+Sea Trials; that does not establish completion of the Refit campaign. Execution PASS describes
+runner execution, not all planned phases succeeding.
+
+Step 48 independently failed `uat-history-default-100` (1 of 35 criteria), although steps 33/34
+had verified replacement execution, supersession and an independent 200-point HTTP response.
+The frozen source still contains the old 100-point assertion. This establishes inconsistent
+criterion selection between Refit and final acceptance scoring; the corrective code path remains
+to be investigated. `uat_console.render_result` selects the last failed command, so its step-48
+diagnostic displaces the earlier oracle's stderr while the recorded Error still names step 46.
+No UAT command, grader, probe or published-evidence mutation was performed during diagnosis.
+
 ### Syntax
 
 ```text
@@ -338,6 +357,13 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
    superseded, or open?
 
 ## Actions
+
+- `2026-11-11` · FxRates_RefitTest `20261105.034406`: investigate absent F03 measurement
+  envelope (step 46), reconcile `score ac` selection with adopted retirement (step 48), and
+  surface the campaign-stopping oracle diagnostic alongside the last failed scoring command.
+  Close with isolated regression proof and Ed's subsequent live evidence; retain the published
+  run unchanged. Current diagnosis establishes symptoms and verdict provenance, not envelope
+  defect ownership or a completed repair.
 
 - `2026-11-02` · Serial `tests/test_uat.py::test_build_blocker_retains_child_error_and_explains_the_stop`
   fails its exact unwrapped-substring assertion in the terminal banner. Reproduced by loading
