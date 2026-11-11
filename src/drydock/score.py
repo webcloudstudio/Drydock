@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Protocol
@@ -470,6 +470,50 @@ def _scoped_checks(plan: BuildPlan, blueprint_dir: Path, block, *, defects: list
     return tuple(checks)
 
 
+def _build_checks(target_dir, build_dir, plan, *, step_id=None, defects):
+    """Score the copy's adopted requirements, using committed revisions after Refit."""
+    from drydock.refit_build import passing_states
+    from drydock.refit_conflicts import published_supersessions
+    from drydock.refit_governing import load_governing, select_governing
+    from drydock.specification_lineage import Registry
+
+    states = [
+        state
+        for state in passing_states(target_dir)
+        if Path(state["workspace"]).resolve() == build_dir.resolve()
+    ]
+    if len(states) > 1:
+        raise SpecificationError(f"Ambiguous passing state for build directory: {build_dir}")
+    block = _resolve_scope_block(plan, step_id) if step_id is not None else None
+    if not states:
+        if block is None:
+            return all_programmatic_acceptance(plan, target_dir / "blueprint", defects=defects)
+        return _scoped_checks(plan, target_dir / "blueprint", block, defects=defects)
+    state = states[0]
+    if not state["last_passing_commit"]:
+        raise SpecificationError(f"Build has no published passing baseline: {build_dir}")
+    registry = Registry.load(target_dir)
+    criteria = select_governing(
+        registry,
+        applied=state["applied"],
+        selected={},
+        supersessions=published_supersessions(target_dir),
+        retired=state.get("retired_criteria", ()),
+    )
+    if block is not None:
+        stories = plan.children(block.block_id) if block.block_type == "feature" else [block]
+        sources = {name for story in stories for name in story.fields.get("implements", ())}
+        criteria = tuple(
+            item for item in criteria if item.source_path.removeprefix("blueprint/") in sources
+        )
+    loaded = load_governing(target_dir, registry, criteria)
+    # Persistent IDs distinguish same-named criteria in different Cores/tickets and match
+    # the build's recorded acceptance status and execution history.
+    return tuple(
+        replace(loaded[item.criterion_id], check_id=item.criterion_id) for item in criteria
+    )
+
+
 def preview_checks(
     target_dir: Path, *, step_id: str | None = None
 ) -> tuple[tuple[ProgrammaticAcceptance, ...], dict[str, tuple[str, str]]]:
@@ -481,12 +525,9 @@ def preview_checks(
     a scope error surfaces from ``verify_acs`` itself rather than being shadowed here.
     """
     plan = parse_build_plan(target_dir / "MANIFEST.md")
-    blueprint_dir = target_dir / "blueprint"
-    if step_id is None:
-        checks = all_programmatic_acceptance(plan, blueprint_dir, defects=[])
-    else:
-        block = _resolve_scope_block(plan, step_id)
-        checks = _scoped_checks(plan, blueprint_dir, block, defects=[])
+    checks = _build_checks(
+        target_dir, get_build_dir(target_dir.name, target_dir), plan, step_id=step_id, defects=[]
+    )
     return checks, blueprint_owners(plan)
 
 
@@ -542,10 +583,10 @@ def verify_acs(
 ) -> AcReport:
     """Verify Blueprint acceptance assertions deterministically.
 
-    One verdict per Blueprint Programmatic Acceptance assertion. A whole-target run (``step_id``
-    is ``None``) rewrites ``SOUNDINGS.md`` in full from fresh results; the board is a pure
-    projection of every current Blueprint assertion. A scoped run (``step_id`` names a feature or
-    story) verifies only that block's assertions and leaves the board untouched.
+    One verdict per selected Programmatic Acceptance assertion. Versioned copies use their
+    adopted committed requirements; other Targets use current Blueprints. A whole-target run
+    rewrites ``SOUNDINGS.md`` from fresh results. A scoped run (``step_id`` names a feature or
+    story) verifies only that block's selected assertions and leaves the board untouched.
     """
     from drydock.technology_stack import require_database_connection
 
@@ -563,11 +604,9 @@ def verify_acs(
     # that is a pure projection of every Blueprint assertion reads as a spec with no acceptance.
     # The report carries the reason so the gap is visible rather than merely absent.
     acceptance_defects: list[str] = []
-    if step_id is None:
-        checks = all_programmatic_acceptance(plan, blueprint_dir, defects=acceptance_defects)
-    else:
+    if step_id is not None:
         scope_block = _resolve_scope_block(plan, step_id)
-        checks = _scoped_checks(plan, blueprint_dir, scope_block, defects=acceptance_defects)
+    checks = _build_checks(target_dir, build_dir, plan, step_id=step_id, defects=acceptance_defects)
     _provision_authorized_environment(checks, plan, target_dir, build_dir)
     observations = observe_programmatic_acceptance(
         checks,

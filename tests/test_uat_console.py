@@ -361,3 +361,46 @@ def test_passing_expected_failure_keeps_recorded_verdict_and_manual_checks(
     destination = io.StringIO()
     monkeypatch.setattr("drydock.console.color_enabled", lambda stream: stream is destination)
     assert render_result(result, stream=destination).startswith("\x1b[32m")
+
+
+def test_final_result_preserves_campaign_stop_before_later_scoring_failure(tmp_path):
+    from drydock.uat import CommandResult, UATResult
+    from drydock.uat_console import render_result
+
+    (tmp_path / "oracle.stderr").write_text("FAIL: missing execution record\n")
+    (tmp_path / "score.stderr").write_text("error: old count expected 100\n")
+    result = UATResult(
+        fixture="RefitKit",
+        target="Demo",
+        run_id="fake",
+        status="failed",
+        elapsed_ms=100,
+        build_passes=1,
+        output_dir=str(tmp_path),
+        score_exit_codes={"acceptance": 1, "release": 0},
+        usage={},
+        release_verdict="PASSED",
+        error="RefitKit: refit-F03-5-oracle exited 1",
+        commands=(
+            CommandResult(
+                ("python", "scenario.py", "limit-pass"),
+                1,
+                1,
+                "",
+                "oracle.stderr",
+                "46-refit-F03-5-oracle",
+            ),
+            CommandResult(
+                ("drydock", "score", "ac", "Demo"), 1, 1, "", "score.stderr", "48-score-acceptance"
+            ),
+            CommandResult(
+                ("drydock", "score", "release", "Demo"), 0, 1, "", "", "50-score-release"
+            ),
+        ),
+    )
+    output = render_result(result)
+    assert "Campaign stopped: step 46" in output
+    assert "FAIL: missing execution record" in output
+    assert "Last failed command: step 48" in output
+    assert "error: old count expected 100" in output
+    assert "Release Sea Trials: PASSED" in output

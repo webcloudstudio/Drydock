@@ -38,6 +38,20 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ## Details
 
+### Current contract
+
+`2026-11-11` · Measurement files remain execution-owned:
+`refit/traces/<measurement-run-id>/measurement.json`. Passing criterion execution events cite
+those IDs in `measurement_runs`; criterion IDs are not directory names. The FxRates F03 checker
+now follows the latest matching passing execution's references, verifying criterion revision,
+build ID, execution attempt, application commit, execution phase, KNOWN confidence and observations.
+No acceptance condition is removed. Private fixtures reject absent/unlinked, mismatched and empty
+records. The published FxRates run contains four limit-criterion measurement records; its F03
+failure came from the checker's incorrect path, not missing producer output. Published evidence
+is unchanged. Kit repair commit: `32e9de6`; all 21 private kit tests pass.
+Live verification remains Ed's action.
+
+
 ### Sources merged here
 
 `2026-11-07` · This file is the single Refit memory. It absorbs the methodology plan and the release

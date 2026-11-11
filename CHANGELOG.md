@@ -10,6 +10,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-11: `drydock score ac` now scores each versioned application's adopted, committed
+  criteria, excluding superseded requirements and pending tickets while retaining the original
+  requirements for lagging copies. Scoped scoring and progress previews use the same selection.
+  FxRates Refit F03 now locates measurement records through passing execution references, with
+  identity and observation checks retained. UAT final failure summaries preserve the campaign's
+  stopping diagnostic alongside subsequent scoring failures and distinguish release Sea Trials.
+
 - 2026-11-10: `drydock build` places Refit candidates outside the published application tree,
   avoiding the nested Git layout implicated in agent patches reaching the published worktree;
   existing publication recovery and concurrent-change protection remain in force.

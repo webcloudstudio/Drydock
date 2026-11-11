@@ -33,6 +33,20 @@ _RESET = "\x1b[0m"
 _FRAME_EDGES = frozenset("╭│╰+|")
 
 
+def _command_diagnostic(command, output_dir):
+    if not command.stderr_path:
+        return []
+    path = Path(command.stderr_path)
+    if not path.is_absolute():
+        path = Path(output_dir) / path
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            diagnostic = handle.read(4096)
+        return [line.strip() for line in diagnostic.splitlines()[:3] if line.strip()]
+    except OSError:
+        return []
+
+
 def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
     """Final recorded verdict, after checkpointing; failed probes are not run verdicts."""
     from drydock.uat import result_blockers
@@ -53,22 +67,36 @@ def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
             ),
             None,
         )
+        # The campaign can stop on an oracle and still run final scoring. Preserve the
+        # diagnostic named by the recorded run error, even when scoring fails later.
+        cause = (
+            next(
+                (
+                    command
+                    for command in result.commands
+                    if command.returncode
+                    and re.sub(r"^\d+-", "", command.label) + " exited " + str(command.returncode)
+                    in result.error
+                ),
+                None,
+            )
+            if result.error
+            else None
+        )
+        if cause is not None and cause is not failed:
+            details.append(
+                f"Campaign stopped: {format_label(cause.label)} (exit {cause.returncode})"
+            )
+            details.append(format_argv(cause.argv))
+            details.extend(_command_diagnostic(cause, result.output_dir))
+        if release_verdict := getattr(result, "release_verdict", ""):
+            details.append(f"Release Sea Trials: {release_verdict} (separate from campaign)")
         if failed:
             details.append(
                 f"Last failed command: {format_label(failed.label)} (exit {failed.returncode})"
             )
             details.append(format_argv(failed.argv))
-            if failed.stderr_path:
-                try:
-                    with Path(failed.stderr_path).open(
-                        encoding="utf-8", errors="replace"
-                    ) as handle:
-                        diagnostic = handle.read(4096)
-                    details.extend(
-                        line.strip() for line in diagnostic.splitlines()[:3] if line.strip()
-                    )
-                except OSError:
-                    pass  # The recorded run error remains authoritative when a log is absent.
+            details.extend(_command_diagnostic(failed, result.output_dir))
     if result.error:
         details.append(f"{'Reported' if result.status == 'passed' else 'Error'}: {result.error}")
     details.extend(result.degraded)

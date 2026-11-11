@@ -625,6 +625,16 @@ instrumented Python children. Envelopes retain exact criterion revisions/applica
 process correlation, raw references and coverage limitations. Native/service coverage can be
 unavailable; missing traces mean unknown impact. Go execution retains its native result contract.
 Core rollups union active criterion radii; deleted elements remain in history.
+The FxRates Refit checker follows the passing execution's `measurement_runs` references and
+checks the build, criterion revision and execution identity; criterion IDs are not trace paths.
+
+`drydock score ac` scores a versioned application's adopted requirements from committed revisions,
+excluding superseded criteria and unbuilt tickets. Scoped scoring uses the same set. Persistent
+criterion IDs keep same-named criteria distinct and align scoring with Build history. Copies that
+have not adopted a replacement retain their original requirements. Unversioned Targets retain
+Blueprint-based scoring. Final UAT failure boxes show the campaign-stopping diagnostic alongside
+any later scoring failure and label release Sea Trials separately from campaign acceptance.
+
 
 Build reviews a possible requirement replacement only after an unchanged earlier criterion has
 passed previously and now fails, a later same-Core requirement passes, and their measured radii

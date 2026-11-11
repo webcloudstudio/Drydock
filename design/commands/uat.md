@@ -32,6 +32,13 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-11` · The final failure box retains the command and bounded stderr named by the
+recorded campaign error when a later scoring command also fails. It separately shows that last
+failed command and the release Sea Trials verdict. Relative evidence paths resolve under the run
+output directory. This changes presentation only; run verdicts, evidence and exit codes remain
+unchanged. `tests/test_uat_console.py` reproduces an F03 stop followed by acceptance failure and
+release success using temporary logs.
+
 `2026-11-10` · FxRates Refit kit clones transfer the managed SQLite store using the generated
 `persistence.builder` snapshot and restore operations after cloning source; each clone owns an
 independent store. Missing or external source stores fail rather than creating an empty store.
@@ -364,12 +371,17 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
-- `2026-11-11` · FxRates_RefitTest `20261105.034406`: investigate absent F03 measurement
-  envelope (step 46), reconcile `score ac` selection with adopted retirement (step 48), and
-  surface the campaign-stopping oracle diagnostic alongside the last failed scoring command.
-  Close with isolated regression proof and Ed's subsequent live evidence; retain the published
-  run unchanged. Current diagnosis establishes symptoms and verdict provenance, not envelope
-  defect ownership or a completed repair.
+- `2026-11-11` · FxRates_RefitTest `20261105.034406`: local repairs select adopted criteria
+  during scoring, follow execution-linked F03 measurement paths and preserve the stopping
+  diagnostic in the final box. The run actually contains the limit measurements; the checker
+  looked under the criterion ID instead of a measurement-run ID. Live verification is unverified;
+  close on Ed's subsequent campaign passing F03 and reaching later phases. Published runs remain
+  unchanged. Kit repair: `32e9de6` (21 private tests passed). Private regression results are
+  recorded in the associated score/Refit contracts. Full regression 2026-11-11: 4,990
+  passed, two skipped, seven failed; two console compatibility failures were fixed and all 25
+  console/process-stop checks then passed. Five build regression-sweep tests remain to be
+  investigated independently. Repository-wide Ruff reports five existing context-manager
+  annotation errors in unchanged files; changed-file Ruff passes.
 
 - `2026-11-02` · Serial `tests/test_uat.py::test_build_blocker_retains_child_error_and_explains_the_stop`
   fails its exact unwrapped-substring assertion in the terminal banner. Reproduced by loading

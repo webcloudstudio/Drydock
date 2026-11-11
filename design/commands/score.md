@@ -24,6 +24,22 @@ stamps its verdict onto one regenerated `SCORECARD.md`, which is the project's r
 
 ## Details
 
+### Current contract
+
+`2026-11-11` · `score ac` and its progress preview select the application copy's published
+Refit governing set by applied revisions and adopted retirements, reading exact committed
+criteria through the shared selector. Pending tickets and later source edits do not change that
+exam. Scoped runs intersect that set with the selected Manifest story/feature; whole-target runs
+rewrite SOUNDINGS. Versioned criteria use persistent IDs, matching Build history and distinguishing
+identical local labels. Targets without a recorded copy state retain Blueprint-based scoring;
+a recorded copy without a passing baseline, ambiguous copy state or invalid committed evidence
+fails rather than silently falling back. Scoring executes current application code; it does not
+reuse earlier passing results or mutate Refit history. Release Sea Trials are unchanged.
+Proof: `tests/test_score_refit.py` exercises real checks before/after supersession, lagging copies,
+pending tickets, mutable source edits, scoped selection and integration with fake build agents.
+Master specification unchanged; this documents the Refit-aware scoring behavior here and in README.
+
+
 `2026-10-25` · Scoring console progress accepts only explicit heartbeat, auto-compaction,
 workspace, and output-cleanup telemetry prefixes. Raw grader JSON deltas, including chunks
 starting with hyphens, equals signs, or indentation, are suppressed. The final parsed verdict
