@@ -44,6 +44,8 @@ import re
 import shlex
 import tempfile
 import threading
+import time
+import logging
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -63,6 +65,16 @@ try:
     from drydock import __copyright__ as DRYDOCK_COPYRIGHT
 except Exception:  # pragma: no cover - QuarterDeck can run outside the package tree.
     DRYDOCK_COPYRIGHT = "Copyright (c) 2026 Web Cloud Studio. All rights reserved."
+
+_LOG = logging.getLogger("quarterdeck")
+if not _LOG.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s [QuarterDeck] %(message)s", "%H:%M:%S"))
+    _LOG.addHandler(_h)
+    _LOG.setLevel(logging.INFO)
+    _LOG.propagate = False
+#: Requests at or above this many milliseconds are tagged SLOW in the log.
+SLOW_REQUEST_MS = float(os.environ.get("QUARTERDECK_SLOW_MS", "500"))
 
 # The console runtime may live in the package while its state lives in a Target
 # tree. ``QUARTERDECK_DIR`` overrides the state directory (holding console.yaml,
@@ -449,6 +461,20 @@ _NO_STORE_HEADERS = {"Cache-Control": "no-store, must-revalidate", "Vary": "Cook
 
 
 @app.middleware("http")
+async def _log_request_timing(request: Request, call_next):
+    """Log each /api request duration and expose it as a Server-Timing header."""
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
+    if request.url.path.startswith("/api/"):
+        flag = " SLOW" if elapsed_ms >= SLOW_REQUEST_MS else ""
+        _LOG.info("%s %s?%s %d %.0fms%s", request.method, request.url.path,
+                  request.url.query, response.status_code, elapsed_ms, flag)
+    return response
+
+
+@app.middleware("http")
 async def _no_store_target_scoped_responses(request: Request, call_next):
     response = await call_next(request)
     if request.url.path not in {"/logo.png", "/favicon.ico", "/favicon.svg"}:
@@ -740,25 +766,58 @@ def _status_badge(value: Any, compact: bool) -> str:
     return f"<span class='fm-badge fm-status fm-v-{v}' title='{v}'>{html.escape(text)}</span>"
 
 
-def _record_backlinks(item: dict[str, Any], record_id: str, self_type: str = "") -> dict[str, list[str]]:
-    """Return {source_type: [ids]} of records in ``item['backlinks']`` dirs that link to record_id."""
-    found: dict[str, list[str]] = {}
+#: Parsed-record cache: path -> (mtime_ns, size, meta, body). Re-parsed only when the file changes.
+_RECORD_CACHE: dict[str, tuple[int, int, dict[str, Any] | None, str]] = {}
+
+
+def _read_record(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """Return (frontmatter, body) for ``path``, cached on (mtime_ns, size)."""
+    st = path.stat()
+    key = str(path)
+    hit = _RECORD_CACHE.get(key)
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2], hit[3]
+    meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+    _RECORD_CACHE[key] = (st.st_mtime_ns, st.st_size, meta, body)
+    return meta, body
+
+
+def _backlink_index(item: dict[str, Any]) -> dict[str, list[tuple[str, str]]]:
+    """Return {target_id: [(source_type, source_id), ...]} over ``item['backlinks']`` dirs."""
+    index: dict[str, list[tuple[str, str]]] = {}
     for rel in item.get("backlinks") or []:
         try:
             directory = resolve_path(rel)
         except HTTPException:
             continue
         for path in sorted(directory.rglob("*.md")):
-            meta, _ = _split_frontmatter(path.read_text(encoding="utf-8"))
+            meta, _ = _read_record(path)
             links = (meta or {}).get("links")
             if not isinstance(links, dict):
                 continue
-            if str(meta.get("id")) == record_id and str(meta.get("type")) == self_type:
-                continue
-            if any(record_id in (t if isinstance(t, list) else [t]) for t in links.values()):
-                found.setdefault(str(meta.get("type") or directory.name), []).append(
-                    str(meta.get("id") or path.stem)
-                )
+            stype = str(meta.get("type") or directory.name)
+            sid = str(meta.get("id") or path.stem)
+            targets: set[str] = set()
+            for t in links.values():
+                targets.update(str(x) for x in (t if isinstance(t, list) else [t]) if x not in (None, ""))
+            for target in targets:
+                index.setdefault(target, []).append((stype, sid))
+    return index
+
+
+def _record_backlinks(
+    item: dict[str, Any],
+    record_id: str,
+    self_type: str = "",
+    index: dict[str, list[tuple[str, str]]] | None = None,
+) -> dict[str, list[str]]:
+    """Return {source_type: [ids]} of records in ``item['backlinks']`` dirs that link to record_id."""
+    index = _backlink_index(item) if index is None else index
+    found: dict[str, list[str]] = {}
+    for stype, sid in index.get(record_id, []):
+        if sid == record_id and stype == self_type:
+            continue
+        found.setdefault(stype, []).append(sid)
     return found
 
 
@@ -1075,13 +1134,15 @@ def _render_directory_table(
     columns = [str(c) for c in config.get("columns") or ["id", "title", "status"]]
     sort_key = str(config.get("sort") or columns[0])
     filter_key = str(config.get("filter") or "")
+    filter_cols = [str(c) for c in config.get("filters") or ["story", "status"] if str(c) in columns]
+    index = _backlink_index(item) if any(c.startswith("backlinks.") for c in columns) else None
     rows = []
     for name in files:
-        meta, body = _split_frontmatter((directory / name).read_text(encoding="utf-8"))
+        meta, body = _read_record(directory / name)
         meta = meta or {}
         stem = Path(name).stem
-        if any(c.startswith("backlinks.") for c in columns):
-            meta = {**meta, "backlinks": _record_backlinks(item, str(meta.get("id") or stem), str(meta.get("type") or ""))}
+        if index is not None:
+            meta = {**meta, "backlinks": _record_backlinks(item, str(meta.get("id") or stem), str(meta.get("type") or ""), index)}
         cells = [_directory_cell(meta, body, col, stem) for col in columns]
         group = _directory_cell(meta, body, filter_key, stem) if filter_key else ""
         rows.append((_directory_cell(meta, body, sort_key, stem), cells, name, group))
@@ -1093,12 +1154,22 @@ def _render_directory_table(
             return (value == "", 1, 0.0, value, row[2])
 
     rows.sort(key=_sort_key)
-    head = "".join(f"<th>{html.escape(c.split('.')[-1])}</th>" for c in columns)
+    head = "".join(
+        f"<th class='dir-sort' data-col='{i}' title='Sort by {html.escape(c)}' "
+        "onclick=\"qdSortTable(this)\">"
+        f"{html.escape(c.split('.')[-1])}<span class='dir-arrow'></span></th>"
+        for i, c in enumerate(columns)
+    )
+    col_index = {c: i for i, c in enumerate(columns)}
     trs = "".join(
         f"<tr class='dir-row' data-group='{html.escape(group, quote=True)}'"
-        f" onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
         + "".join(
-            f"<td>{_status_badge(c, True)}</td>"
+            f" data-f-{html.escape(fc.replace('.', '-'), quote=True)}='{html.escape(cells[col_index[fc]], quote=True)}'"
+            for fc in filter_cols
+        )
+        + f" onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
+        + "".join(
+            f"<td data-v='{html.escape(c, quote=True)}'>{_status_badge(c, True)}</td>"
             if col == "status" and item.get("compact_status") and c
             else f"<td>{html.escape(c)}</td>"
             for col, c in zip(columns, cells)
@@ -1106,22 +1177,30 @@ def _render_directory_table(
         + "</tr>"
         for _, cells, name, group in rows
     )
-    picker = ""
-    if filter_key:
-        values = sorted({row[3] for row in rows if row[3]})
+    selects = []
+    for key in ([filter_key] if filter_key else []) + filter_cols:
+        attr = "group" if key == filter_key else "f-" + key.replace(".", "-")
+        if key == filter_key:
+            values = sorted({row[3] for row in rows if row[3]})
+        else:
+            values = sorted({row[1][col_index[key]] for row in rows if row[1][col_index[key]]})
+        if len(values) < 2:
+            continue
         opts = "<option value=''>All</option>" + "".join(
             f"<option value='{html.escape(v, quote=True)}'>{html.escape(v)}</option>" for v in values
         )
-        picker = (
-            f"<label class='directory-selector'>{html.escape(filter_key)} "
-            "<select onchange=\"var v=this.value;this.closest('label').nextElementSibling"
-            ".querySelectorAll('tr.dir-row').forEach(function(r){r.style.display="
-            "(!v||r.dataset.group===v)?'':'none';});\">"
-            f"{opts}</select></label>"
+        selects.append(
+            f"<label class='directory-selector'>{html.escape(key.split('.')[-1])} "
+            f"<select data-attr='{html.escape(attr, quote=True)}' onchange='qdFilterTable(this)'>{opts}</select></label>"
         )
+    toolbar = (
+        "<div class='dir-toolbar'>"
+        "<input type='search' class='dir-search' placeholder='Filter text…' oninput='qdFilterTable(this)'>"
+        f"{''.join(selects)}<span class='dir-count'>{len(rows)} of {len(rows)}</span></div>"
+    )
     return (
-        f"<h1>{label}</h1>{_render_help_note(item)}{picker}"
-        f"<table class='dir-table'><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table>"
+        f"<h1>{label}</h1>{_render_help_note(item)}<div class='dir-wrap'>{toolbar}"
+        f"<table class='dir-table'><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table></div>"
     )
 
 
@@ -4531,6 +4610,11 @@ _STYLE = """
   .fm-v-draft { background:#cffafe; color:#155e75; } .fm-v-inbox { background:#fef3c7; color:#92400e; }
   .fm-v-final, .fm-v-revised { background:#dcfce7; color:#166534; }
   .fm-v-parked { background:#f1f5f9; color:#64748b; } .fm-v-rejected { background:#fee2e2; color:#991b1b; }
+  .dir-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px; }
+  .dir-search { flex:1 1 220px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; }
+  .dir-count { font-size:12px; color:#64748b; }
+  .dir-sort { cursor:pointer; user-select:none; white-space:nowrap; } .dir-sort:hover { background:#e2e8f0; }
+  .dir-arrow { font-size:10px; margin-left:3px; color:#475569; }
   .dir-table td { vertical-align:top; font-size:13px; } .dir-row { cursor:pointer; } .dir-row:hover { background:#f1f5f9; }
   .fm-table { width:auto; font-size:13px; margin:0; } .fm-table th { text-align:left; color:#64748b;
               font-weight:500; padding:2px 14px 2px 0; vertical-align:top; white-space:nowrap; }
@@ -4934,6 +5018,34 @@ def index(request: Request = None) -> str:
       if (!res.ok) {{ contentEl.innerHTML = `<p style="color:#991b1b">${{data.detail || 'Error'}}</p>`; return; }}
       localStorage.setItem(lastItemKey, itemId);
       contentEl.innerHTML = data.html;
+    }}
+    function qdSortTable(th) {{
+      const table = th.closest('table'), col = +th.dataset.col, tbody = table.tBodies[0];
+      const dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
+      table.querySelectorAll('th.dir-sort').forEach(h => {{ delete h.dataset.dir; h.querySelector('.dir-arrow').textContent = ''; }});
+      th.dataset.dir = dir; th.querySelector('.dir-arrow').textContent = dir === 'asc' ? '\u25B2' : '\u25BC';
+      const val = r => {{ const c = r.cells[col]; return (c.dataset.v ?? c.textContent).trim(); }};
+      const rows = Array.from(tbody.rows), sign = dir === 'asc' ? 1 : -1;
+      rows.sort((a, b) => {{
+        const x = val(a), y = val(b);
+        if (!x !== !y) return x ? -1 : 1;
+        const nx = Number(x), ny = Number(y);
+        const c = (x !== '' && y !== '' && !isNaN(nx) && !isNaN(ny)) ? nx - ny
+          : x.localeCompare(y, undefined, {{numeric: true, sensitivity: 'base'}});
+        return c * sign;
+      }});
+      rows.forEach(r => tbody.appendChild(r));
+    }}
+    function qdFilterTable(el) {{
+      const wrap = el.closest('.dir-wrap'), q = wrap.querySelector('.dir-search').value.trim().toLowerCase();
+      const sels = Array.from(wrap.querySelectorAll('select[data-attr]')).filter(s => s.value);
+      let shown = 0; const rows = wrap.querySelectorAll('tr.dir-row');
+      rows.forEach(r => {{
+        const ok = sels.every(s => r.getAttribute('data-' + s.dataset.attr) === s.value)
+          && (!q || q.split(/\\s+/).every(t => r.textContent.toLowerCase().includes(t)));
+        r.style.display = ok ? '' : 'none'; if (ok) shown++;
+      }});
+      wrap.querySelector('.dir-count').textContent = shown + ' of ' + rows.length;
     }}
     async function loadTicket(itemId, ticketId) {{
       const res = await fetch(`/api/ticket/${{itemId}}/${{ticketId}}`);

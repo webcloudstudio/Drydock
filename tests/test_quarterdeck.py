@@ -79,6 +79,19 @@ def test_markdown_directory_starts_empty_and_renders_selected_file(tmp_path, mon
     assert "<strong>Implemented.</strong>" in selected
 
 
+def test_backlink_index_resolves_inbound_links_once(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    (directory / "S1.md").write_text("---\nid: S1\ntype: scene\nlinks:\n  cast: [CREW]\n---\n", encoding="utf-8")
+    (directory / "S2.md").write_text("---\nid: S2\ntype: scene\nlinks:\n  cast: CREW\n  location: [BASE]\n---\n", encoding="utf-8")
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
+    item = {"backlinks": ["../scenes"]}
+    index = quarterdeck._backlink_index(item)
+    assert quarterdeck._record_backlinks(item, "CREW", "cast", index) == {"scene": ["S1", "S2"]}
+    assert quarterdeck._record_backlinks(item, "BASE", "location") == {"scene": ["S2"]}
+
+
 def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkeypatch):
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "timeline"
@@ -91,7 +104,8 @@ def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkey
             "table": {"columns": ["id", "date", "text"], "sort": "date"}}
     table = quarterdeck.render_markdown_directory(item)
     assert "Select a filename" not in table
-    assert "<th>date</th>" in table
+    assert "data-col='1'" in table and ">date<span class='dir-arrow'>" in table
+    assert "class='dir-search'" in table and "qdSortTable(this)" in table
     assert table.index("Earlier.") < table.index("Later.")
 
     (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8")
