@@ -729,28 +729,70 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
     return None, text
 
 
-def _render_frontmatter_card(meta: dict[str, Any]) -> str:
+STATUS_SHORT = {"accepted": "A", "draft": "D", "revised": "V", "final": "F", "parked": "P",
+                "rejected": "X", "inbox": "I", "triaged": "T"}
+
+
+def _status_badge(value: Any, compact: bool) -> str:
+    """Status badge; ``compact`` shows a one-letter code with the full state as tooltip."""
+    v = html.escape(str(value))
+    text = STATUS_SHORT.get(str(value), v[:1].upper()) if compact else v
+    return f"<span class='fm-badge fm-status fm-v-{v}' title='{v}'>{html.escape(text)}</span>"
+
+
+def _record_backlinks(item: dict[str, Any], record_id: str, self_type: str = "") -> dict[str, list[str]]:
+    """Return {source_type: [ids]} of records in ``item['backlinks']`` dirs that link to record_id."""
+    found: dict[str, list[str]] = {}
+    for rel in item.get("backlinks") or []:
+        try:
+            directory = resolve_path(rel)
+        except HTTPException:
+            continue
+        for path in sorted(directory.rglob("*.md")):
+            meta, _ = _split_frontmatter(path.read_text(encoding="utf-8"))
+            links = (meta or {}).get("links")
+            if not isinstance(links, dict):
+                continue
+            if str(meta.get("id")) == record_id and str(meta.get("type")) == self_type:
+                continue
+            if any(record_id in (t if isinstance(t, list) else [t]) for t in links.values()):
+                found.setdefault(str(meta.get("type") or directory.name), []).append(
+                    str(meta.get("id") or path.stem)
+                )
+    return found
+
+
+def _render_frontmatter_card(
+    meta: dict[str, Any], compact_status: bool = False, backlinks: dict[str, list[str]] | None = None
+) -> str:
     """Render record frontmatter as a header card: title, badges, field table, link chips."""
     esc = lambda v: html.escape(str(v))  # noqa: E731
-    badges = "".join(
-        f"<span class='fm-badge fm-{esc(k)} fm-v-{esc(meta[k])}'>{esc(meta[k])}</span>"
-        for k in ("type", "status") if meta.get(k) not in (None, "")
-    )
+    badges = ""
+    if meta.get("type") not in (None, ""):
+        badges += f"<span class='fm-badge fm-type fm-v-{esc(meta['type'])}'>{esc(meta['type'])}</span>"
+    if meta.get("status") not in (None, ""):
+        badges += _status_badge(meta["status"], compact_status)
     rows = []
     for key, value in meta.items():
         if key in ("title", "type", "status", "links") or value in (None, "", [], {}):
             continue
         if isinstance(value, dict):
-            value = "; ".join(f"{k}: {v}" for k, v in value.items())
-        elif isinstance(value, list):
+            for k, v in value.items():
+                if v not in (None, "", [], {}):
+                    rows.append(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>")
+            continue
+        if isinstance(value, list):
             value = ", ".join(map(str, value))
         rows.append(f"<tr><th>{esc(key)}</th><td>{esc(value)}</td></tr>")
+    chip = lambda t: f"<span class='fm-chip'>{esc(t)}</span>"  # noqa: E731
     links = meta.get("links") if isinstance(meta.get("links"), dict) else {}
     for ltype, targets in links.items():
         targets = targets if isinstance(targets, list) else [targets]
-        chips = "".join(f"<span class='fm-chip'>{esc(t)}</span>" for t in targets if t not in (None, ""))
+        chips = "".join(chip(t) for t in targets if t not in (None, ""))
         if chips:
             rows.append(f"<tr><th>{esc(ltype)}</th><td>{chips}</td></tr>")
+    for stype, ids in (backlinks or {}).items():
+        rows.append(f"<tr><th>&larr; {esc(stype)}</th><td>{''.join(chip(i) for i in ids)}</td></tr>")
     title = f"<h2 class='fm-title'>{esc(meta['title'])}</h2>" if meta.get("title") else ""
     table = f"<table class='fm-table'>{''.join(rows)}</table>" if rows else ""
     return f"<div class='fm-card'>{title}<div class='fm-badges'>{badges}</div>{table}</div>"
@@ -760,7 +802,10 @@ def _render_md_document(item: dict[str, Any], raw: str) -> str:
     """Render markdown source honouring the item's ``frontmatter`` option (``strip`` default, ``card``)."""
     meta, body = _split_frontmatter(raw)
     body = _strip_leading_h1(body)
-    card = _render_frontmatter_card(meta) if meta and item.get("frontmatter") == "card" else ""
+    card = ""
+    if meta and item.get("frontmatter") == "card":
+        back = _record_backlinks(item, str(meta.get("id")), str(meta.get("type") or "")) if item.get("backlinks") and meta.get("id") else None
+        card = _render_frontmatter_card(meta, bool(item.get("compact_status")), back)
     rendered = _render_markdown_tabbed(item, body) if item.get("tabs") else _md(body)
     return card + rendered
 
@@ -1000,7 +1045,9 @@ def _directory_cell(meta: dict[str, Any], body: str, column: str, stem: str) -> 
         return flat if len(flat) <= 160 else flat[:157] + "..."
     if column == "id":
         return str(meta.get("id") or stem)
-    value = meta.get(column, "")
+    value: Any = meta
+    for part in column.split("."):
+        value = value.get(part, "") if isinstance(value, dict) else ""
     if isinstance(value, (list, tuple)):
         return ", ".join(str(v) for v in value)
     return "" if value is None else str(value)
@@ -1033,6 +1080,8 @@ def _render_directory_table(
         meta, body = _split_frontmatter((directory / name).read_text(encoding="utf-8"))
         meta = meta or {}
         stem = Path(name).stem
+        if any(c.startswith("backlinks.") for c in columns):
+            meta = {**meta, "backlinks": _record_backlinks(item, str(meta.get("id") or stem), str(meta.get("type") or ""))}
         cells = [_directory_cell(meta, body, col, stem) for col in columns]
         group = _directory_cell(meta, body, filter_key, stem) if filter_key else ""
         rows.append((_directory_cell(meta, body, sort_key, stem), cells, name, group))
@@ -1044,11 +1093,16 @@ def _render_directory_table(
             return (value == "", 1, 0.0, value, row[2])
 
     rows.sort(key=_sort_key)
-    head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
+    head = "".join(f"<th>{html.escape(c.split('.')[-1])}</th>" for c in columns)
     trs = "".join(
         f"<tr class='dir-row' data-group='{html.escape(group, quote=True)}'"
         f" onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
-        + "".join(f"<td>{html.escape(c)}</td>" for c in cells)
+        + "".join(
+            f"<td>{_status_badge(c, True)}</td>"
+            if col == "status" and item.get("compact_status") and c
+            else f"<td>{html.escape(c)}</td>"
+            for col, c in zip(columns, cells)
+        )
         + "</tr>"
         for _, cells, name, group in rows
     )

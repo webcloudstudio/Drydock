@@ -106,6 +106,25 @@ def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkey
     assert "Later." in selected and "&larr; Timeline" in selected
 
 
+def test_markdown_directory_backlinks_and_compact_status(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    cast = tmp_path / "cast"
+    chars = tmp_path / "characters"
+    cast.mkdir()
+    chars.mkdir()
+    (cast / "CREW.md").write_text("---\nid: CREW\ntype: cast\nstatus: accepted\n---\nCrew.\n", encoding="utf-8")
+    (chars / "ANN.md").write_text(
+        "---\nid: ANN\ntype: character\nstatus: draft\nlinks:\n  cast: [CREW]\n---\nAnn.\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda p: tmp_path / Path(p).name)
+    item = {"id": "c", "label": "Cast", "path": "cast", "frontmatter": "card", "compact_status": True,
+            "backlinks": ["characters"], "table": {"columns": ["id", "status", "backlinks.character"]}}
+    table = quarterdeck.render_markdown_directory(item)
+    assert "<td>ANN</td>" in table and "title='accepted'>A<" in table
+    card = quarterdeck.render_markdown_directory({**item, "selected_file": "CREW.md"})
+    assert "&larr; character" in card and "ANN" in card
+
+
 def test_markdown_directory_rejects_path_traversal(tmp_path, monkeypatch):
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "blueprint"
