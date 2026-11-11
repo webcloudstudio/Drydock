@@ -215,6 +215,12 @@ runner execution, not all planned phases succeeding.
 
 Step 48 independently failed `uat-history-default-100` (1 of 35 criteria), although steps 33/34
 had verified replacement execution, supersession and an independent 200-point HTTP response.
+The final acceptance stdout explicitly records the returned `body["count"]` as 200,
+passes `uat-history-default-200` and `uat-history-limit-param`, and totals PASS 34 / FAIL 1.
+Earlier F01 steps 21/22 passed the 100-point requirement and independent HTTP check; F02
+steps 33/34 passed replacement/supersession and independent 200-point HTTP verification.
+These intermediate checks are not full `score ac` totals. Excluding only the retired 100-point
+check from the final observed set yields 34/34 passing active checks, not a newly executed score.
 The frozen source still contains the old 100-point assertion. This establishes inconsistent
 criterion selection between Refit and final acceptance scoring; the corrective code path remains
 to be investigated. `uat_console.render_result` selects the last failed command, so its step-48
