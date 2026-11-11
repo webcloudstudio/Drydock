@@ -3486,9 +3486,21 @@ def render_story_thread(item: dict[str, Any]) -> str:
         f"{html.escape(prompt)}</code><button class='ck-copy' data-copy='{html.escape(prompt, quote=True)}' "
         "onclick=\"qdCopy(this)\">copy</button></div>" if prompt else ""
     )
+    edited_raw, edited_note = None, ""
+    if _st_fmt(item, "assembled_edited"):
+        try:
+            edited_raw = resolve_path(_st_fmt(item, "assembled_edited")).read_text(encoding="utf-8")
+        except HTTPException:
+            edited_raw = None
     try:
         apath = resolve_path(_st_fmt(item, "assembled"))
-        text = apath.read_text(encoding="utf-8")
+        text = edited_raw if edited_raw is not None else apath.read_text(encoding="utf-8")
+        if edited_raw is not None:
+            sync = _st_fmt(item, "sync_cmd")
+            edited_note = ("<p class='st-stale'>Edited, not yet applied to beats. "
+                           + (f"<button class='save-btn' onclick=\"stRun('{item_id}', "
+                              f"'{html.escape(sync, quote=True)}', this)\">Apply to Beats</button> " if sync else "")
+                           + f"<button class='cancel-btn' onclick=\"stDiscardStory('{item_id}', this)\">Discard edits</button></p>")
         stamp = datetime.fromtimestamp(apath.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
         m = re.search(r"(?m)^\*Assembled [^\n]*\*\s*$", text)
         info = html.escape(m.group(0).strip("* ")) if m else f"Assembled {stamp}"
@@ -3498,8 +3510,18 @@ def render_story_thread(item: dict[str, Any]) -> str:
         legend = ("<div class='st-legend'><span class='st-ent st-ent-scene'>scene</span>"
                   "<span class='st-ent st-ent-character'>character</span><span class='st-ent st-ent-cast'>cast</span>"
                   "<span class='st-ent st-ent-location'>location</span><span class='st-ent st-ent-timeline'>event</span></div>")
-        story_html += (f"<p class='subtle'>{info}{stale}</p>{legend}<div class='st-sheet'>"
-                       + _st_entity_links(item, _md(body_md)) + "</div>")
+        build = _st_fmt(item, "build_cmd")
+        tools = ("<div class='st-story-tools'>"
+                 "<button class='st-edit-btn' onclick='stStoryEdit(this, true)'>Edit</button>"
+                 + (f" <button class='st-edit-btn' onclick=\"stRun('{item_id}', '{html.escape(build, quote=True)}', this)\">"
+                    "Regenerate from beats</button>" if build else "") + "</div>"
+                 if _st_fmt(item, "assembled_edited") else "")
+        editor = (f"<div class='st-story-edit' style='display:none'><textarea class='st-story-src' rows='30' "
+                  f"style='width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px'>{html.escape(text)}</textarea>"
+                  f"<div><button class='save-btn' onclick=\"stSaveStory('{item_id}', this)\">Save</button>"
+                  "<button class='cancel-btn' onclick='stStoryEdit(this, false)'>Cancel</button></div></div>")
+        story_html += (f"<p class='subtle'>{info}{stale}</p>{edited_note}{tools}{legend}<div class='st-story-view'><div class='st-sheet'>"
+                       + _st_entity_links(item, _md(body_md)) + f"</div></div>{editor}")
     except HTTPException:
         story_html += "<p class='empty'>Not assembled yet. Paste the prompt above into Claude Code.</p>"
 
@@ -3552,11 +3574,12 @@ def st_replace_scene_body(raw: str, description: str, today_str: str) -> str:
 def _st_run(item: dict[str, Any], cmd: str) -> str:
     import subprocess
 
-    allowed = {_st_fmt(item, "refresh_cmd")} - {""}
+    allowed = {_st_fmt(item, k) for k in ("refresh_cmd", "build_cmd", "sync_cmd")} - {""}
     if cmd not in allowed and not cmd.startswith(_st_fmt(item, "reorder_cmd").split("{")[0] or "\0"):
         raise HTTPException(status_code=400, detail="Command not configured for this item")
     cwd = resolve_path(str(item.get("cwd", "..")))
-    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=120)
+    long_run = cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}
+    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=1800 if long_run else 120)
     if r.returncode:
         raise HTTPException(status_code=500, detail=(r.stderr or r.stdout).strip()[-800:])
     return r.stdout.strip()
@@ -3980,6 +4003,10 @@ class StoryRun(BaseModel):
     cmd: str
 
 
+class StoryText(BaseModel):
+    content: str
+
+
 def _story_item(item_id: str) -> dict[str, Any]:
     item = find_item(item_id)
     if item.get("type") != "story_thread":
@@ -4018,6 +4045,22 @@ def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> 
         if _st_fmt(item, "refresh_cmd"):
             out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
         return {"ok": True, "output": "\n".join(out)}
+
+
+@app.post("/api/story/{item_id}/story")
+def api_story_text(item_id: str, update: StoryText, request: Request = None) -> dict[str, Any]:
+    """Save (or, with empty content, discard) Ed's edit of the assembled story."""
+    with _request_context(request):
+        item = _story_item(item_id)
+        if not _st_fmt(item, "assembled_edited"):
+            raise HTTPException(status_code=400, detail="assembled_edited not configured")
+        path = resolve_write_path(_st_fmt(item, "assembled_edited"))
+        if update.content.strip():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(update.content.rstrip() + "\n", encoding="utf-8")
+        elif path.exists():
+            path.unlink()
+        return {"ok": True}
 
 
 @app.post("/api/story/{item_id}/run")
@@ -5207,7 +5250,22 @@ def index(request: Request = None) -> str:
       _stPost(itemId, 'beat', {{id: c.dataset.id, order: +c.querySelector('.st-order').value,
         description: c.querySelector('.st-desc').value}}, btn);
     }}
-    function stRun(itemId, cmd) {{ _stPost(itemId, 'run', {{cmd}}, contentEl.querySelector('.story-thread .md-tab-btn.active')); }}
+    function stRun(itemId, cmd, btn) {{
+      if (btn) {{ btn.disabled = true; btn.textContent = 'Running (LLM, may take minutes)...'; }}
+      _stPost(itemId, 'run', {{cmd}}, contentEl.querySelector('.story-thread .md-tab-btn.active'));
+    }}
+    function stStoryEdit(btn, on) {{
+      const p = btn.closest('.md-tab-pane');
+      p.querySelector('.st-story-view').style.display = on ? 'none' : '';
+      p.querySelector('.st-story-tools').style.display = on ? 'none' : '';
+      p.querySelector('.st-story-edit').style.display = on ? '' : 'none';
+    }}
+    function stSaveStory(itemId, btn) {{
+      _stPost(itemId, 'story', {{content: btn.closest('.md-tab-pane').querySelector('.st-story-src').value}}, btn);
+    }}
+    function stDiscardStory(itemId, btn) {{
+      if (confirm('Discard your story edits?')) _stPost(itemId, 'story', {{content: ''}}, btn);
+    }}
     async function toggleTask(itemId, box) {{
       const r = await fetch(`/api/document/${{itemId}}/task`, {{
         method: 'POST', headers: {{'Content-Type': 'application/json'}},
