@@ -3327,9 +3327,51 @@ def _st_sections(body: str) -> list[tuple[str, str]]:
 
 
 def _st_scene_body(body: str) -> tuple[str, str]:
-    """Split a scene body into (description, '## Notes...' tail)."""
-    m = re.search(r"(?m)^## Notes\s*$", body)
+    """Split a scene body into (description, tail). The description is the preamble before the
+    first ``## `` heading, so beat edits never touch ``## Text``, ``## Notes``, or other sections."""
+    m = re.search(r"(?m)^## ", body)
     return (body[: m.start()].strip(), body[m.start():]) if m else (body.strip(), "")
+
+
+#: Headings that end a scene's ``## Text`` section. Text may contain its own ``#``/``##`` headings.
+_ST_TEXT_STOP = ("Notes", "Revision Notes", "Editorial placement", "Purpose")
+
+
+def _st_scene_text(body: str, heading: str = "Text", stops: tuple[str, ...] = _ST_TEXT_STOP) -> str | None:
+    """Return the manuscript text under ``## <heading>`` up to the next stop heading, or None."""
+    m = re.search(rf"(?m)^## {re.escape(heading)}\s*$", body)
+    if not m:
+        return None
+    rest = body[m.end():]
+    stop = re.search(r"(?m)^## (" + "|".join(re.escape(h) for h in stops) + r")\b.*$", rest)
+    return (rest[: stop.start()] if stop else rest).strip()
+
+
+def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], str]], scene_item: str) -> str:
+    """Manuscript view: each scene's ``## Text`` in story order, formatted, with a slim meta line."""
+    heading = str(item.get("text_section", "Text"))
+    parts, total, written = [], 0, 0
+    for _, m, b in scenes:
+        text = _st_scene_text(b, heading)
+        sid = str(m.get("id", ""))
+        link = (f" · <a href='/?item={quote(scene_item)}&file={quote(sid)}.md' target='_blank' rel='noopener'>open</a>"
+                if scene_item else "")
+        if text and text.upper() != "NA" and not text.upper().startswith("NA "):
+            words = len(re.findall(r"[A-Za-z0-9']+", text))
+            total += words
+            written += 1
+            body = f"<div class='st-ms-body'>{_md(text)}</div>"
+        else:
+            words = 0
+            desc, _ = _st_scene_body(b)
+            body = f"<p class='empty'>Not written. {html.escape(re.sub(chr(10) + '+', ' ', desc)[:300])}</p>"
+        parts.append(
+            f"<section class='st-ms-scene'><div class='st-ms-meta'>{html.escape(str(m.get('order', '')))} · "
+            f"<b>{html.escape(str(m.get('title', sid)))}</b> · {_status_badge(m.get('status', ''), compact=True)}"
+            f" · {words} words{link}</div>{body}</section>")
+    head = (f"<p class='subtle'>{written} of {len(scenes)} scenes written · {total} words. "
+            f"Shows each scene's <code>## {html.escape(heading)}</code> section in order; edit the scene record to change it.</p>")
+    return head + ("<div class='st-ms'>" + "".join(parts) + "</div>" if parts else "<p class='empty'>No scenes.</p>")
 
 
 def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
@@ -3545,7 +3587,9 @@ def render_story_thread(item: dict[str, Any]) -> str:
         + ("".join(rep_parts) or "<p class='empty'>No reports for this thread yet.</p>")
     )
 
-    tabs = [("Story", story_html), ("Intent", intent), ("Questions", questions), ("Beats", beats), ("Reports", reports)]
+    text_tab = _st_text_tab(item, scenes, scene_item)
+    tabs = [("Story", story_html), ("Text", text_tab), ("Intent", intent), ("Questions", questions),
+            ("Beats", beats), ("Reports", reports)]
     btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
                    for i, (t, _) in enumerate(tabs))
     panes = "".join(f"<div class='md-tab-pane{' active' if i == 0 else ''}' data-tab='{i}'>{c}</div>"
@@ -4695,6 +4739,16 @@ _STYLE = """
              border-radius:4px; padding:6px 8px; resize:vertical; }
   .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
   .st-id { font-size:11px; color:#94a3b8; }
+  .st-ms { max-width:760px; margin:0 auto; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; color:#1e293b; }
+  .st-ms-scene { padding:18px 0 26px; border-bottom:1px dashed #cbd5e1; }
+  .st-ms-meta { font-family:ui-sans-serif,system-ui,sans-serif; font-size:12px; color:#64748b; margin-bottom:10px; }
+  .st-ms-body h1 { font-size:26px; text-align:center; letter-spacing:.06em; margin:10px 0 6px; }
+  .st-ms-body h2 { font-size:18px; margin:22px 0 6px; border-bottom:1px solid #e2e8f0; }
+  .st-ms-body h3 { font-size:16px; margin:16px 0 4px; text-align:center; font-style:italic; }
+  .st-ms-body blockquote { margin:14px 24px; padding-left:14px; border-left:3px solid #cbd5e1; }
+  .st-ms-body table { border-collapse:collapse; margin:10px 0; font-size:14px; }
+  .st-ms-body th, .st-ms-body td { border:1px solid #cbd5e1; padding:4px 10px; text-align:left; }
+  .st-ms-body hr { border:0; border-top:1px solid #cbd5e1; margin:20px 30%; }
   .st-sheet { max-width:980px; font-size:14px; line-height:1.45; }
   .st-sheet h2 { font-size:15px; margin:16px 0 4px; padding-bottom:3px; border-bottom:1px solid #e2e8f0; color:#0f172a; }
   .st-sheet ul { list-style:none; padding:0; margin:0; } .st-sheet li { padding:2px 0; }

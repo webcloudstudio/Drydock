@@ -2693,3 +2693,13 @@ def test_story_thread_section_and_scene_body_edits_preserve_rest():
     new = quarterdeck.st_replace_scene_body(scene, "New desc.", "2026-11-10")
     assert "New desc." in new and "Old desc." not in new and "## Notes\n\nOriginal." in new
     assert "updated: '2026-11-10'" in new
+
+
+def test_story_thread_text_section_extraction_and_beat_edit_preserve_text():
+    quarterdeck = _load_quarterdeck()
+    body = "Desc.\n\n## Text\n\n# DOC\n\n## 1. PART\n\nBody.\n\n## Revision Notes\n\n- n\n"
+    assert quarterdeck._st_scene_text(body) == "# DOC\n\n## 1. PART\n\nBody."
+    assert quarterdeck._st_scene_text("Desc only.") is None
+    scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld.\n\n## Text\n\nPROSE\n"
+    new = quarterdeck.st_replace_scene_body(scene, "New.", "2026-11-11")
+    assert "New." in new and "Old." not in new and "## Text\n\nPROSE" in new
