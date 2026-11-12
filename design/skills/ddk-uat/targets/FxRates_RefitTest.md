@@ -23,6 +23,35 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed 2026-11-12) — F08 integration oracle
+
+Recorded execution PASS, acceptance FAIL, step 95 `refit-F08-5-oracle` exit 1; not clean.
+F08 integrated History Core `99293ea3-3d76-4af6-a9b5-599a9e42a1d5` revision 3,
+transferred criterion identities and logically deleted four tickets. The no-replay check passed.
+The release Sea Trials passed independently. Stale `sqlite_compact.md` warnings recurred in
+F00 builds; no link to this failure is established. Target status also reports missing terminal
+sections and Version headers for the four ticket Blueprints; their causal relevance is unproved.
+
+**RT-015 — F08 oracle demands a changed publication record for pure integration; kit source; open.**
+`tests/scenario.py:854` compares the raw applied Core revision to the new revision. Build A's
+passing record `ccb0fd86-1ab1-4af9-be26-8da1b60fedd3.json` retains revision 2 and all four
+selected ticket revisions. `refit_governing.equivalent_versions` computes revision 3 from those
+exact parents; the latest Core is revision 3. Integration explicitly reports unchanged applied
+state, and `design/commands/refit.md` requires no replay and publication-owned applied state.
+Direct read-only reproduction: load Registry and the build record, compare raw applied revision 2,
+`equivalent_versions(...)[core_id]` 3, and latest revision 3. The private connected integration
+test asserts the passing state is unchanged and a lagging copy must build. No evidence establishes
+a recurrence of this exact oracle defect; earlier RT-015 is not present in this memory.
+
+Proposed kit-authoring repair: in `integrated_history`, independently check unchanged published
+state and exact integration ancestry against the previously applied Core and selected ticket
+revisions; reject missing or mismatched parents and direct edits, while retaining identity,
+retirement and no-replay assertions. Cover exact parents and missing/mismatched parent neighbors
+in private kit tests. A compatible resume at F08 oracle requires Ed to review the kit change and
+confirm frozen scenario inputs; otherwise start fresh. Diagnosis did not change kit tests or
+published evidence. Framework/provider revision: unknown; provider codex, model gpt-5.6-luna as
+reported in prior run history. Fix: none; outcome: open.
+
 ### Run 20261105.034406 (resumed 2026-11-10) — F03 published-path write
 
 Recorded failed, execution ERROR, acceptance NOT_RUN, `40-refit-F03-4-build-1` exit 1; not
