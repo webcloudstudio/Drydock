@@ -27,6 +27,17 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun started 2026-11-12 11:24 local, framework `772c5b6`) — copy-and-patch, in progress
+
+- Mode: no rebuild. `original/` holds the FxRates receipt; F00 verified carried passing record `add4d0fb` at `235cc4398d7f` (oracle 35/35, refit no-op, no frontier).
+- Builds so far, each one story: F01 block-3 `api-history` (drift reset, 1 call); F02 block-7 ticket-001 (1 call); F03 block-8 `feature-api-history-refit-001` (2 calls); F05 `feature-ecb-load-command-refit-001` (1 call, 8/8).
+- Finding RT-REPAIR-F03 (open, undetermined): F03 call 1 failed check `68e09625-7dfe-5bd4-9e64-d9195569fd6f` (4/5), repair call passed. Run is not clean. Cause unread; needs call-1 output and check definition.
+- At diagnosis: step 60 (F06-1 oracle) running, no `result.json`; verdict pending.
+- Timing (to step 63): 5 builds = 62 min wall. Build-agent LLM time 950 s (~16 min, 25%). The rest is criterion measurement: each criterion of the affected Core is measured about 3 times per build (one `existing_behavior` pre-measurement and roughly two `execution` runs, from `refit/traces/*/measurement.json`): F01 13, F02 16, F03 21, F05 24, F06 19 measurements. Around 3 min before the agent call and around 5 min after it in every build. This follows the recorded contract (existing-behavior observation plus repeated final candidate verification), but it is the dominant cost. Open question RT-TIME-01 (raised 2026-11-12): is each repeat necessary?
+- F01 rebuilt 3 stories (`api-history`, `automated-tests`, `full-verification`; ~20 min). This matches the 2026-09-22 refit decision (drift resets consumers and their transitive dependents). The two dependent stories cost about 9 min of extra agent work for a History default change.
+- Run setup: launched 11:24, first step 11:31 (the copy plus relocation takes about 7 min).
+- Report fix: phase titles and step purposes added (framework change plus kit `uat.json`). They take effect on the next run, not this one.
+
 ### Run 20261105.034406 (resumed 2026-11-12 13:55Z, framework `ec21d5f`) — copy B store deleted by agent
 
 Recorded failed, execution ERROR, acceptance NOT_RUN; `10-refit-F00-6-drydock` (copy B build) exit 1

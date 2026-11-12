@@ -8,6 +8,14 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Added
+
+- `drydock uat` Refit phases explain themselves: `uat.json` phases accept a `title` and steps a
+  `purpose`. The console prints each phase and step in plain English, and the run report shows
+  each command's purpose beside its command line. Lifecycle steps (`status --ready`, `build`,
+  `status --check`, status snapshots) get a standard purpose. The FxRates Refit kit declares
+  every phase title and step purpose.
+
 ### Fixed
 
 - 2026-11-12: `drydock build` hides its disposable `.drydock-tests/` store folder from Git, so

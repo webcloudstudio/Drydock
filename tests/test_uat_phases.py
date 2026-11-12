@@ -175,3 +175,43 @@ def test_expected_refusal_passes_and_unexpected_exit_stops(tmp_path):
     assert result.status == "failed"
     assert "expected 1" in result.error
     assert not any("score-" in label for label, _, _ in seen)
+
+
+def test_titles_and_purposes_are_validated_strings(tmp_path):
+    phases = phases_from_config(
+        [{"id": "A", "title": " Edit ", "steps": [{"build": True, "purpose": " Build it "}]}],
+        tmp_path,
+        where="uat.json",
+    )
+    assert phases[0].title == "Edit"
+    assert phases[0].steps[0].purpose == "Build it"
+    with pytest.raises(SpecificationError, match="purpose must be a string"):
+        phases_from_config(
+            [{"id": "A", "steps": [{"build": True, "purpose": 1}]}], tmp_path, where="uat.json"
+        )
+
+
+def test_every_recorded_step_carries_a_plain_purpose(tmp_path):
+    kit = _kit(
+        tmp_path,
+        [
+            {
+                "id": "F01",
+                "title": "Direct edit",
+                "steps": [
+                    {"drydock": ["refit", "{target}"]},
+                    {"build": True},
+                    {"oracle": ["sh", "o.sh"], "purpose": "Probe the HTTP limit"},
+                ],
+            }
+        ],
+    )
+
+    result, _ = _run(tmp_path, kit)
+
+    purposes = {c.label.split("-", 1)[1]: c.purpose for c in result.commands}
+    assert purposes["refit-F01-1-drydock"].startswith("Reconcile changed Blueprints")
+    assert purposes["refit-F01-2-ready"].startswith("Ask whether any story is ready")
+    assert purposes["refit-F01-3-oracle"] == "Probe the HTTP limit"
+    payload = json.loads(Path(result.output_dir, "result.json").read_text())
+    assert any(c.get("purpose") == "Probe the HTTP limit" for c in payload["commands"])

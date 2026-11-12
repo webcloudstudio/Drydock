@@ -168,6 +168,13 @@ def _receipt_llm_logs(
     return tuple(linked)
 
 
+def _stage_cell(label: str, purpose: str) -> str:
+    """Show the step label with the plain-English purpose beneath it."""
+    if not purpose:
+        return _cell(label)
+    return f"<td>{html.escape(label)}<br><small>{html.escape(purpose)}</small></td>"
+
+
 def _step_llm_log(case_root: Path, label: str) -> Path:
     """Path of the one activity log a step publishes, beside its stdout and stderr."""
     return case_root / "evidence" / "commands" / f"{label}.llm.log"
@@ -498,8 +505,10 @@ def _render_case_markdown(
         stdout = str(item.get("stdout_path") or "")
         links = [f"[stdout]({stdout})", f"[stderr]({item.get('stderr_path') or ''})"]
         links.extend(f"[llm]({path})" for path in logs)
+        purpose = str(item.get("purpose") or "").replace("|", "\\|")
+        stage = f"{item.get('label', '')}" + (f" — {purpose}" if purpose else "")
         lines.append(
-            f"| {item.get('label', '')} | `{argv}` | {item.get('returncode', '')} "
+            f"| {stage} | `{argv}` | {item.get('returncode', '')} "
             f"| {int(item.get('elapsed_ms') or 0) / 1000:.1f}s "
             f"| {' · '.join(links)} |"
         )
@@ -893,7 +902,7 @@ def _render_case(
         elapsed = command.get("elapsed_ms") or 0
         command_rows.append([
             _cell(index, css="num"),
-            _cell(label),
+            _stage_cell(label, str(command.get("purpose") or "")),
             f"<td><code>{html.escape(_command_text(argv))}</code></td>",
             _status_cell(
                 command.get("returncode"),

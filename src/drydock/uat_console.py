@@ -208,6 +208,13 @@ class StepConsole:
             self._kit = kit or text
             if self._quiet:
                 self._write(f"UAT: {text}\n")
+            elif _stage.startswith("phase "):
+                # A Refit phase names the change it makes; announce it above its steps.
+                self._close_open_line()
+                self._write("\n" + self._paint(f"== {_stage[6:]} ==", _BLUE) + "\n")
+            elif _stage.startswith("step "):
+                self._close_open_line()
+                self._write(self._paint(f"-- {_stage[5:]}", _BLUE) + "\n")
 
     # -- StepSink ---------------------------------------------------------------
 

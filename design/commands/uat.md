@@ -32,6 +32,16 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-12` · Refit steps say what they do. `refit_phases` accepts an optional phase `title` and
+step `purpose` (strings, validated in `uat_phases.py`). Each `CommandResult` carries `purpose`, kept
+in `result.json`, shown beneath the stage in the `index.html` command table and README table, and
+reloaded on resume. Steps that the lifecycle runs (`--ready`, `build`, `--check`, status
+snapshots) get a fixed purpose derived from their label (`uat.step_purpose`). A plain
+`drydock refit` with no declared purpose defaults to a reconcile sentence. The streaming console
+prints `== <phase> — <title> ==` and `-- <phase>.<n> — <purpose>` breadcrumbs. The FxRates Refit
+kit declares a title for every phase and a purpose for every step. Presentation only: no verdict,
+exit code or evidence content changes.
+
 `2026-11-12` · `--original-run` copies the selected run as a plain directory copy and re-points
 the original application's Refit passing record at the copy (`uat_original._rebind_passing_record`):
 build identity and record keep their build ID, `workspace` becomes the copied path, `.venv`

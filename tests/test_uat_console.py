@@ -404,3 +404,14 @@ def test_final_result_preserves_campaign_stop_before_later_scoring_failure(tmp_p
     assert "Last failed command: step 48" in output
     assert "error: old count expected 100" in output
     assert "Release Sea Trials: PASSED" in output
+
+
+def test_refit_phase_and_step_breadcrumbs_print_plain_titles() -> None:
+    console, stream = _console()
+    console.event("Kit: phase F03 — Route lookup, refit add, build")
+    console.event("Kit: step F03.1 — Find the Blueprint that owns GET /history")
+    console.event("Kit: refit-F03-1-oracle")
+    text = stream.getvalue()
+    assert "== F03 — Route lookup, refit add, build ==" in text
+    assert "-- F03.1 — Find the Blueprint that owns GET /history" in text
+    assert "refit-F03-1-oracle" not in text

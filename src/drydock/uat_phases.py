@@ -22,12 +22,23 @@ class PhaseStep:
     to: str = ""
     create: bool = False
     expect_exit: int = 0
+    #: Plain-English statement of what the step does, shown on the console and in the report.
+    purpose: str = ""
 
 
 @dataclass(frozen=True)
 class RefitPhase:
     id: str
     steps: tuple[PhaseStep, ...]
+    #: Plain-English name of the change the phase makes and proves.
+    title: str = ""
+
+
+def _text(raw: dict, key: str, where: str) -> str:
+    value = raw.get(key, "")
+    if not isinstance(value, str):
+        raise SpecificationError(f"{where} {key} must be a string")
+    return value.strip()
 
 
 def _argv(value: object, where: str) -> tuple[str, ...]:
@@ -56,6 +67,7 @@ def _step(raw: object, kit: Path, where: str) -> PhaseStep:
     if len(kinds) != 1:
         raise SpecificationError(f"{where} must declare exactly one of: {', '.join(_KINDS)}")
     kind = kinds[0]
+    purpose = _text(raw, "purpose", where)
     if kind == "copy":
         source = (kit / str(raw["copy"])).resolve()
         if not source.is_relative_to(kit.resolve()) or not source.is_file():
@@ -65,11 +77,12 @@ def _step(raw: object, kit: Path, where: str) -> PhaseStep:
             source=source,
             to=_target_relative(raw.get("to"), where),
             create=raw.get("create") is True,
+            purpose=purpose,
         )
     if kind == "build":
         if raw["build"] is not True:
             raise SpecificationError(f"{where} build must be true")
-        return PhaseStep(kind)
+        return PhaseStep(kind, purpose=purpose)
     argv = _argv(raw[kind], f"{where} {kind}")
     if kind == "drydock":
         if argv[0] == "uat":
@@ -77,8 +90,8 @@ def _step(raw: object, kit: Path, where: str) -> PhaseStep:
         expect = raw.get("expect_exit", 0)
         if type(expect) is not int:
             raise SpecificationError(f"{where} expect_exit must be an integer")
-        return PhaseStep(kind, argv=argv, expect_exit=expect)
-    return PhaseStep(kind, argv=argv)
+        return PhaseStep(kind, argv=argv, expect_exit=expect, purpose=purpose)
+    return PhaseStep(kind, argv=argv, purpose=purpose)
 
 
 def phases_from_config(raw: object, kit: Path, *, where: str) -> tuple[RefitPhase, ...]:
@@ -104,6 +117,7 @@ def phases_from_config(raw: object, kit: Path, *, where: str) -> tuple[RefitPhas
                     _step(s, kit, f"Refit phase {identity} step {n}")
                     for n, s in enumerate(steps, 1)
                 ),
+                _text(item, "title", f"UAT refit phase {identity}"),
             )
         )
     return tuple(phases)

@@ -87,6 +87,28 @@ class CommandResult:
     #: execution log as the command ran. The report joins model transcripts to steps with these
     #: rather than reconstructing the association from console text a child may never print.
     llm_executions: tuple[str, ...] = ()
+    #: Plain-English statement of what the step does, for the console and the report.
+    purpose: str = ""
+
+
+_LIFECYCLE_PURPOSES = (
+    ("-unstarted-check", "Confirm nothing was left to build (status --check)"),
+    ("-complete", "Confirm every story is implemented (status --check)"),
+    ("-ready", "Ask whether any story is ready to build (status --ready)"),
+    ("-build-status", "Status snapshot for the report"),
+    ("-target-status", "Status snapshot for the report"),
+    ("-workspace-status", "Status snapshot for the report"),
+)
+
+
+def step_purpose(label: str) -> str:
+    """Name what a lifecycle step does, derived from the label the lifecycle gives it."""
+    for suffix, purpose in _LIFECYCLE_PURPOSES:
+        if label.endswith(suffix):
+            return purpose
+    if re.search(r"-build-\d+$", label):
+        return "Build every story that is ready, with repair calls on failed checks"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -1081,6 +1103,7 @@ def _prior_run(case_root: Path) -> tuple[tuple[CommandResult, ...], int]:
                 llm_executions=tuple(
                     str(value) for value in item.get("llm_executions") or () if value
                 ),
+                purpose=str(item.get("purpose") or ""),
             )
         )
     try:
@@ -1400,7 +1423,11 @@ def run_fixture(
             on_event(f"{fixture.name}: {label}")
         before = len(execution_ids(llm_records))
         result = runner(argv, workspace, env, command_logs, f"{sequence:02d}-{label}")
-        result = replace(result, llm_executions=execution_ids(llm_records)[before:])
+        result = replace(
+            result,
+            llm_executions=execution_ids(llm_records)[before:],
+            purpose=result.purpose or step_purpose(label),
+        )
         commands.append(result)
         if result.returncode != 0:
             # A child that halted on a fatal provider failure recorded why; that is the cause.
@@ -1509,15 +1536,25 @@ def run_fixture(
             "app": str(app_dir.resolve()),
             "run": str(case_root.resolve()),
         }
+        if on_event:
+            on_event(f"{fixture.name}: phase {phase.id} — {phase.title or 'untitled'}")
         for number, step in enumerate(phase.steps, start=1):
             label = f"refit-{phase.id}-{number}-{step.kind}"
+            purpose = step.purpose or (
+                "Reconcile changed Blueprints and tickets into the Manifest"
+                if step.kind == "drydock" and step.argv[:1] == ("refit",)
+                else ""
+            )
+            first = len(commands)
             if on_event:
-                on_event(f"{fixture.name}: {label}")
+                on_event(f"{fixture.name}: step {phase.id}.{number} — {purpose or label}")
             if step.kind == "copy":
                 apply_copy(step, target_dir, evidence_dir / "refit_copies.jsonl", phase.id)
             elif step.kind == "drydock":
                 parts = expand(step.argv, values)
                 result = execute(parts, label, required=False)
+                if purpose:
+                    commands[first:] = [replace(c, purpose=purpose) for c in commands[first:]]
                 if parts[:2] == ("build", fixture.target):
                     lifecycle.build_passes += 1
                 if result.returncode != step.expect_exit:
@@ -1539,7 +1576,7 @@ def run_fixture(
                     command_logs,
                     f"{sequence:02d}-{label}",
                 )
-                commands.append(result)
+                commands.append(replace(result, purpose=purpose))
                 if result.returncode != 0:
                     test_failures.append(f"{fixture.name}: {label} exited {result.returncode}")
                     return False
