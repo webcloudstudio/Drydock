@@ -167,6 +167,37 @@ def passing_states(target: Path) -> list[dict]:
     return states
 
 
+def record_verified_pass(target: Path, application: Path) -> str | None:
+    """Record a fully passing ``score ac`` run as the copy's last passing commit.
+
+    Only a committed, clean application tree is recorded: the record names a commit, so
+    uncommitted edits would claim a pass for code no commit contains. Returns the recorded
+    commit, or None when nothing was recorded (no Refit record or uncommitted changes).
+    """
+    application = application.resolve()
+    matches = [
+        path
+        for path in sorted((target / "refit/builds").glob("*.json"))
+        if Path(read_state(path)["workspace"]).resolve() == application
+    ]
+    if len(matches) != 1 or not (application / ".git").exists():
+        return None
+    if build_git.git(application, "status", "--porcelain").strip():
+        return None
+    head = build_git.head(application)
+    if head is None:
+        return None
+    state = read_state(matches[0])
+    state.update(
+        last_passing_commit=head,
+        files=files(application),
+        directories=sorted(directories(application)),
+        resources={name: environment_digest(application / name) for name in (".venv", "venv")},
+    )
+    write_json_atomic(matches[0], state)
+    return head
+
+
 def projection(target: Path) -> list[str]:
     lines = []
     for state in passing_states(target):
@@ -297,13 +328,15 @@ class BuildPublication:
             and self.initial_head != self.state["last_passing_commit"]
         ):
             raise SpecificationError(
-                "Application HEAD differs from its passing baseline; preserve and reconcile operator changes"
+                "Application HEAD differs from its last passing acceptance run "
+                f"({self.state['last_passing_commit'][:12]}); commit the changes and run "
+                f"`drydock score ac` to rescore before Refit"
             )
         if self.state.get("files") is not None and self.initial != self.state["files"]:
             raise SpecificationError(
                 "Application files differ from passing baseline: "
                 + _describe_changes(self.state["files"], self.initial)
-                + "; preserve or remove these operator changes, then rerun"
+                + "; commit the changes and run `drydock score ac` to rescore before Refit"
             )
         if not self.state_path.exists():
             write_json_atomic(self.state_path, self.state)

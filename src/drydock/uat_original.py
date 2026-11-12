@@ -15,8 +15,8 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
     """Keep the original directory name; refuse replacement and nonportable Git stores.
 
     Historical evidence is archived unchanged. Active text paths and internal symlinks are
-    relocated, never Git objects or immutable Refit records. Copied build identities retain
-    their old workspace, so Build allocates a new identity rather than claiming an old pass.
+    relocated, never Git objects. The copied application keeps the original's passing
+    acceptance record, re-pointed at its new directory, so Refit patches it without a rebuild.
     """
     source = source.resolve()
     destination = kit.resolve() / "runs" / source.name
@@ -126,6 +126,7 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
             if b"\0" not in data and old in data:
                 path.write_bytes(data.replace(old, new))
                 relocated.append(str(path.relative_to(destination)))
+    rebound = _rebind_passing_record(source, destination, target)
     (destination / "original_run.json").write_text(
         json.dumps(
             {
@@ -134,6 +135,7 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
                 "target": target,
                 "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
                 "relocated_files": sorted(relocated),
+                "passing_record": rebound,
                 "note": "Run directory name identifies the source; campaign times are in result.json.",
             },
             indent=2,
@@ -142,3 +144,46 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
         encoding="utf-8",
     )
     return destination
+
+
+def _rebind_passing_record(source: Path, destination: Path, target: str) -> str | None:
+    """Re-point the original application's passing record at its copy.
+
+    The copy's tracked code, commit and store bytes are identical; only its directory and the
+    relocated virtual environment differ. The record must still describe the copy exactly,
+    so a copy whose HEAD or files differ from the recorded pass keeps no record.
+    """
+    from drydock.refit_build import environment_digest, files, read_state
+    from drydock.refit_records import write_json_atomic
+
+    old_app = str(source / "build" / target)
+    application = destination / "build" / target
+    identity = application / ".git" / "drydock-build-identity.json"
+    builds = destination / "workspace" / "targets" / target / "refit" / "builds"
+    if not identity.is_file() or not builds.is_dir():
+        return None
+    value = json.loads(identity.read_text(encoding="utf-8"))
+    record = builds / f"{value['build_id']}.json"
+    if value.get("workspace") != old_app or not record.is_file():
+        return None
+    state = read_state(record)
+    if state["workspace"] != old_app or not state["last_passing_commit"]:
+        return None
+    from drydock import build_git
+
+    if build_git.head(application) != state["last_passing_commit"]:
+        return None
+    if state.get("files") is not None and files(application) != state["files"]:
+        return None
+    if state.get("resources") is not None and state["resources"] != {
+        name: environment_digest(source / "build" / target / name) for name in state["resources"]
+    }:
+        return None
+    state["workspace"] = str(application)
+    if state.get("resources") is not None:
+        state["resources"] = {
+            name: environment_digest(application / name) for name in state["resources"]
+        }
+    write_json_atomic(record, state)
+    write_json_atomic(identity, {"build_id": value["build_id"], "workspace": str(application)})
+    return value["build_id"]

@@ -61,6 +61,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-12: Refit follows Copy → Pretest → Patch → Score without rebuilding working code.
+  `drydock uat --original-run` carries the original application's passing acceptance record to
+  the copy when its commit, files and environment still match. `drydock score ac` records a fully
+  passing, committed application as Refit's last passing commit, and Refit's refusal for changed
+  code now directs the operator to rescore with `drydock score ac`. The FxRates Refit kit no
+  longer rebuilds FxRates in F00 and no longer maintains cloned copies B/C or phase F13.
+
 - 2026-11-10: `scripts/uat_repair_loop.sh` clears the selected kit’s stored runs before each fresh attempt, including Refit kits supplied with `--original-run`; resume and explicit run selection are rejected.
 
 - Documentation: the Refit methodology plan and release test plan are merged into the `refit` Memory File (`design/commands/refit.md`), which now holds the four refit entry paths, the methodology contracts and a tracked release test inventory; FxRates_RefitTest covers all but Go, and a CsvStat_RefitTest kit is planned for Go. The two plan files are retained as deprecated `_done.md` history.

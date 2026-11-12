@@ -287,3 +287,106 @@ def test_cli_parses_original_run_without_executing_uat(flag):
 
     args = _build_parser().parse_args(["uat", "Refit", flag, "/tmp/baseline"])
     assert args.original_run == Path("/tmp/baseline")
+
+
+def _git(root, *args):
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            *args,
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def passing_original(tmp_path):
+    """An original run whose application has a recorded passing acceptance run."""
+    from drydock.refit_build import directories, environment_digest, files
+
+    source = original(tmp_path)
+    app = source / "build/Demo"
+    (app / "internal").unlink()
+    (app / ".venv/bin").mkdir(parents=True)
+    (app / ".venv/bin/activate").write_text(f"VIRTUAL_ENV={app}/.venv\n")
+    (app / ".gitignore").write_text(".venv/\n")
+    _git(app, "init", "-q")
+    _git(app, "add", "-A")
+    _git(app, "commit", "-qm", "Passing")
+    build_id = "add4d0fb-b23d-4a1c-a75e-ef857904a3a2"
+    (app / ".git/drydock-build-identity.json").write_text(
+        json.dumps({"build_id": build_id, "workspace": str(app)})
+    )
+    builds = source / "workspace/targets/Demo/refit/builds"
+    builds.mkdir(parents=True)
+    (builds / f"{build_id}.json").write_text(
+        json.dumps({
+            "schema_version": 1,
+            "build_id": build_id,
+            "workspace": str(app),
+            "applied": {"core": 1},
+            "last_passing_commit": _git(app, "rev-parse", "HEAD"),
+            "publication_operation": None,
+            "files": files(app),
+            "directories": sorted(directories(app)),
+            "resources": {".venv": environment_digest(app / ".venv"), "venv": None},
+        })
+    )
+    return source, build_id
+
+
+def test_copy_keeps_the_original_passing_record_so_refit_needs_no_rebuild(tmp_path):
+    from drydock.refit_build import environment_digest, read_state
+
+    source, build_id = passing_original(tmp_path)
+    before = digests(source)
+    copied = copy_original_run(source, tmp_path / "Refit", "Demo")
+    app = copied / "build/Demo"
+    state = read_state(copied / f"workspace/targets/Demo/refit/builds/{build_id}.json")
+    assert state["workspace"] == str(app)
+    assert state["last_passing_commit"] == _git(app, "rev-parse", "HEAD")
+    assert state["resources"][".venv"] == environment_digest(app / ".venv")
+    identity = json.loads((app / ".git/drydock-build-identity.json").read_text())
+    assert identity == {"build_id": build_id, "workspace": str(app)}
+    assert json.loads((copied / "original_run.json").read_text())["passing_record"] == build_id
+    assert digests(source) == before
+
+
+def test_copy_drops_a_passing_record_that_no_longer_matches_the_code(tmp_path):
+    from drydock.refit_build import read_state
+
+    source, build_id = passing_original(tmp_path)
+    (source / "build/Demo/program.py").write_text("print('edited after the pass')\n")
+    copied = copy_original_run(source, tmp_path / "Refit", "Demo")
+    state = read_state(copied / f"workspace/targets/Demo/refit/builds/{build_id}.json")
+    assert state["workspace"] == str(source / "build/Demo")
+    assert json.loads((copied / "original_run.json").read_text())["passing_record"] is None
+
+
+def test_a_full_acceptance_pass_records_only_a_clean_committed_tree(tmp_path):
+    from drydock.refit_build import read_state, record_verified_pass
+
+    source, build_id = passing_original(tmp_path)
+    target = source / "workspace/targets/Demo"
+    app = source / "build/Demo"
+    record = target / f"refit/builds/{build_id}.json"
+    (app / "program.py").write_text("print('changed')\n")
+    assert record_verified_pass(target, app) is None
+    before = read_state(record)["last_passing_commit"]
+    assert read_state(record)["last_passing_commit"] == before
+    _git(app, "commit", "-qam", "Operator change")
+    head = _git(app, "rev-parse", "HEAD")
+    assert record_verified_pass(target, app) == head
+    state = read_state(record)
+    assert state["last_passing_commit"] == head
+    assert state["files"]["program.py"] == hashlib.sha256(b"print('changed')\n").hexdigest()

@@ -291,6 +291,8 @@ class AcReport:
     # Reported, never gating: the criteria are missing from the board either way, and a board
     # that hides why is how an unreadable spec survives a release.
     defects: tuple[str, ...] = ()
+    # Commit recorded as the Refit copy's last passing acceptance run; empty when not recorded.
+    passing_commit: str = ""
 
     def exit_code(self) -> int:
         # A FAIL is a hard failure; UNVERIFIED is surfaced but does not fail the run, since not
@@ -675,6 +677,16 @@ def verify_acs(
     if wrote_soundings:
         soundings_path.parent.mkdir(parents=True, exist_ok=True)
         soundings_path.write_text(render_soundings(rows), encoding="utf-8", newline="\n")
+    passing_commit = ""
+    if (
+        scope_block is None
+        and verdicts
+        and not acceptance_defects
+        and all(v.status in (PASS, PREPASSED) for v in verdicts)
+    ):
+        from drydock.refit_build import record_verified_pass
+
+        passing_commit = record_verified_pass(target_dir, build_dir) or ""
     return AcReport(
         target,
         tuple(verdicts),
@@ -684,6 +696,7 @@ def verify_acs(
         scope_name=scope_block.name if scope_block else "",
         wrote_soundings=wrote_soundings,
         defects=tuple(dict.fromkeys(acceptance_defects)),
+        passing_commit=passing_commit,
     )
 
 

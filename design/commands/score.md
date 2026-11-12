@@ -26,6 +26,11 @@ stamps its verdict onto one regenerated `SCORECARD.md`, which is the project's r
 
 ### Current contract
 
+`2026-11-12` · A whole-Target `score ac` run with every verdict PASS or PREPASSED and no acceptance
+defects records the application's clean committed HEAD as its Refit `last_passing_commit` and
+prints `Recorded passing commit <sha> for Refit`. Scoped, failing, defective or uncommitted runs
+record nothing. See [refit](refit.md) Pretest.
+
 `2026-11-11` · `score ac` and its progress preview select the application copy's published
 Refit governing set by applied revisions and adopted retirements, reading exact committed
 criteria through the shared selector. Pending tickets and later source edits do not change that

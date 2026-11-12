@@ -19,6 +19,10 @@ Preserve evidence-backed diagnosis of the first Refit release runs for Ed's revi
 
 ### Current contract
 
+`2026-11-12` · Ed's process: Copy App → Pretest App (from the record) → Patch App → Score App.
+F00 is copy → `refit` → build (nothing owed) → `copied-pass`; copies B/C, git clone, store
+transfer and F13 were removed. Prior RT-010, RT-012 and RT-017 concern removed copy-B steps.
+
 The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
@@ -341,6 +345,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-12` · Process rewrite (Drydock + kit commits below), unverified: closes when a fresh run passes F00 `copied-pass` in minutes with no `build --override` and reaches F01.
 - `2026-11-12` · RT-017 fixed locally, unverified: closes when copy B block-5 completes without a managed-state violation.
 - `2026-11-12` · RT-015 kit `a480dd7` passes read-only on run 20261105.034406 evidence; RT-016 restamp (Drydock commit below). Close both on Ed's rerun: F08-5 oracle rc 0 and no `is stale` warning in build logs.
 - `2026-11-10` · RT-014: inspect prompt and adapter write-path enforcement, reproduce the published-path write, and implement a verified correction without overwriting independent changes; then Ed verifies the affected F02 stage. Audit latest-store propagation and snapshot/restore across build, clone and acceptance, including untracked SQLite and WAL, against Ed's clarified requirement.

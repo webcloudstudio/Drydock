@@ -32,6 +32,13 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-12` · `--original-run` copies the selected run as a plain directory copy and re-points
+the original application's Refit passing record at the copy (`uat_original._rebind_passing_record`):
+build identity and record keep their build ID, `workspace` becomes the copied path, `.venv`
+digests are recomputed after path relocation. The record is carried only when the source HEAD,
+tracked files and environment still match it; otherwise it is left unbound and the receipt's
+`original_run.json` `passing_record` is null. Refit then patches without a rebuild.
+
 `2026-11-12` · FxRates Refit F08 verifies pure integration against the previously published Core and
 selected ticket revisions, and requires the applied build state to remain unchanged. Identity,
 retirement and no-replay checks remain. Kit commit `a480dd7`; 28 private checks pass; live UAT

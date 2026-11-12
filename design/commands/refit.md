@@ -34,11 +34,22 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ## Guardrails
 
-- None.
+- `2026-11-12` · Refit is Copy App (UAT only) → Pretest App → Patch App → Score App. Pretest uses
+  the recorded last passing acceptance run: if the code changed since that run, Refit stops and
+  asks for `drydock score ac`; it never patches an app whose AC are not known to pass. Refit never
+  rebuilds working code to obtain a passing record. Cost when broken: days of full LLM rebuilds
+  of code that already worked, each a new failure surface unrelated to the patch.
 
 ## Details
 
 ### Current contract
+
+`2026-11-12` · **Pretest from the record.** `BuildPublication` refuses when application HEAD or
+files differ from `last_passing_commit`; the message names that commit and directs the operator
+to commit and run `drydock score ac`. A whole-Target `score ac` with every AC PASS/PREPASSED and
+no unreadable acceptance calls `refit_build.record_verified_pass`, which records HEAD, files,
+directories and environment digests only for a clean committed tree. Score App excludes
+superseded AC through the existing governing-set selection.
 
 `2026-11-11` · Measurement files remain execution-owned:
 `refit/traces/<measurement-run-id>/measurement.json`. Passing criterion execution events cite

@@ -745,7 +745,9 @@ def test_baseline_refusal_names_differing_paths(tmp_path):
     write_json_atomic(publication.state_path, publication.state)
     publication.abandon()
     (app / "stray.py").write_text("x")
-    with pytest.raises(SpecificationError, match=r"added stray\.py; preserve or remove"):
+    with pytest.raises(
+        SpecificationError, match=r"added stray\.py; commit the changes and run `drydock score ac`"
+    ):
         BuildPublication(target, app)
 
 

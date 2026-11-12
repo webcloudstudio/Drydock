@@ -2820,6 +2820,8 @@ def cmd_score_ac(target: str, step: str | None = None, full: bool = False) -> in
     if prepassed:
         counts += f"   PREPASSED {prepassed}"
     print(f"{counts}   ({len(report.verdicts)} AC)")
+    if report.passing_commit:
+        print(f"  Recorded passing commit {report.passing_commit[:12]} for Refit")
     # Above the board, not below it: these files produced no verdicts, so nothing further down
     # the report mentions them at all.
     if report.defects:
