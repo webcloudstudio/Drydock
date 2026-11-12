@@ -44,6 +44,14 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-12` · **Only a contract change reaches dependents (Ed directive; supersedes the 2026-09-22
+cascade for non-DATABASE Blueprints).** A Blueprint with `## Service Contracts` resets its owner
+plus consumers whose pinned contract changed (`service_reset_ids`). A Blueprint without one resets
+only its owner: implementing blocks, their children and reopened parent features
+(`refit.owner_reset_ids`). Dependents keep their state. The build's regression sweep re-runs earlier
+blocks' criteria after each built block, so a dependent that breaks is still reported. `DATABASE.md`
+keeps its per-operation policy.
+
 `2026-11-12` · **Run each check once per code change (Ed directive).** Before a step, a criterion
 with a recorded `execution` or `existing_behavior` result for the same build, criterion revision,
 verification environment and `last_passing_commit` is not run again (`BuildPublication.known_baselines`,

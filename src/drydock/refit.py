@@ -747,6 +747,36 @@ def _reconcile_drift(
     return resets, errors
 
 
+def owner_reset_ids(plan, rel_path: str) -> tuple[str, ...]:
+    """Blocks that implement ``rel_path``, their children and reopened parent features.
+
+    Dependents are not reset: without a declared contract nothing shows that the change reaches
+    them, and the regression sweep re-runs their criteria against the rebuilt code.
+    """
+    from drydock.build_plan import spec_name_variants
+
+    variants = spec_name_variants(rel_path)
+    reset = {
+        block.block_id
+        for block in plan.blocks
+        if set(block.fields.get("implements", ())) & variants
+    }
+    grown = True
+    while grown:
+        grown = False
+        for block in plan.blocks:
+            if block.block_id not in reset and block.parent in reset:
+                reset.add(block.block_id)
+                grown = True
+    reset |= {
+        block.block_id
+        for block in plan.blocks
+        if block.block_type == "feature"
+        and any(child.block_id in reset for child in plan.children(block.block_id))
+    }
+    return tuple(block.block_id for block in plan.blocks if block.block_id in reset)
+
+
 def reset_blueprint_consumers(
     manifest_path: Path,
     blueprint_dir: Path,
@@ -756,8 +786,9 @@ def reset_blueprint_consumers(
 ) -> list[RefitReset]:
     """Reset the Manifest blocks that consume changed Blueprint files, so build rebuilds them.
 
-    Each file resets its cascade to ``pending``: the blocks that implement or reference it, their
-    dependents and children, and reopened parent features. The file's ``applied_specs`` record and
+    A file with a declared service contract resets its owner and the consumers whose pinned
+    contract changed. A file without one resets only its owner (implementing blocks, their
+    children and reopened parent features); dependents keep their state. The file's ``applied_specs`` record and
     those stamped by reset blocks are dropped. ``DATABASE.md`` resets only the consumers of its
     changed rebuild operations when the encapsulation contract is present. ``applied_commits``
     names the commit each file was last applied at; it defaults to the file's own record.
@@ -777,9 +808,7 @@ def reset_blueprint_consumers(
             from drydock.service_contracts import service_reset_ids
 
             scoped = service_reset_ids(plan, blueprint_dir, rel_path)
-            resets_by_path[rel_path] = (
-                cascade_reset_ids(plan, [rel_path]) if scoped is None else scoped
-            )
+            resets_by_path[rel_path] = owner_reset_ids(plan, rel_path) if scoped is None else scoped
     all_ids = tuple(dict.fromkeys(item for ids in resets_by_path.values() for item in ids))
     by_id = plan.by_id()
     updates: dict[str, dict[str, str | None]] = {

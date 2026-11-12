@@ -72,6 +72,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock refit` drift no longer resets downstream stories for a Blueprint that declares no
+  service contract. Only the owning stories rebuild. A declared contract change still resets the
+  consumers whose pinned contract changed. The regression sweep still reports a dependent the
+  rebuild breaks.
+
 - Refit builds stop re-running unchanged acceptance checks. A check with a valid recorded result for
   the same code and criterion revision is reused as the pre-step baseline. Only new or revised
   checks run before the step. The publish-time recheck reuses the passing verification when no

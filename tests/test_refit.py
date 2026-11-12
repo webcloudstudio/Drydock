@@ -773,3 +773,29 @@ class TestDriftReconciliation:
             "SCORE AC",
             "SCORE RELEASE",
         ]
+
+
+def test_blueprint_without_contract_resets_owner_not_dependents(tmp_path):
+    from drydock.build_plan import parse_build_plan
+    from drydock.refit import owner_reset_ids
+
+    manifest = tmp_path / "MANIFEST.md"
+    manifest.write_text(
+        """# MANIFEST: Demo
+state: approved
+blocks: 2
+
+## story 1: History
+id: history
+implements: HISTORY.md
+state: closed/verified
+
+## story 2: Tests
+id: tests
+implements: TESTS.md
+depends: history
+state: closed/verified
+""",
+        encoding="utf-8",
+    )
+    assert owner_reset_ids(parse_build_plan(manifest), "HISTORY.md") == ("history",)
