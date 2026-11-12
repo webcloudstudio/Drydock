@@ -3347,32 +3347,57 @@ def _st_scene_text(body: str, heading: str = "Text", stops: tuple[str, ...] = _S
     return (rest[: stop.start()] if stop else rest).strip()
 
 
+def _st_written(body: str, heading: str = "Text") -> tuple[str | None, int]:
+    """Return (text, word count) for a scene's ``## Text``; text is None when absent or NA."""
+    text = _st_scene_text(body, heading)
+    if not text or text.upper() == "NA" or text.upper().startswith("NA "):
+        return None, 0
+    return text, len(re.findall(r"[A-Za-z0-9']+", text))
+
+
 def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], str]], scene_item: str) -> str:
-    """Manuscript view: each scene's ``## Text`` in story order, formatted, with a slim meta line."""
+    """Manuscript view: a scene picker on the left, one formatted page at a time on the right."""
     heading = str(item.get("text_section", "Text"))
-    parts, total, written = [], 0, 0
-    for _, m, b in scenes:
-        text = _st_scene_text(b, heading)
+    picks, pages = [], []
+    for i, (_, m, b) in enumerate(scenes):
+        text, words = _st_written(b, heading)
         sid = str(m.get("id", ""))
-        link = (f" · <a href='/?item={quote(scene_item)}&file={quote(sid)}.md' target='_blank' rel='noopener'>open</a>"
+        title = html.escape(str(m.get("title", sid)))
+        status = _status_badge(m.get("status", ""), compact=True)
+        link = (f"<a href='/?item={quote(scene_item)}&file={quote(sid)}.md' target='_blank' rel='noopener'>open record</a>"
                 if scene_item else "")
-        if text and text.upper() != "NA" and not text.upper().startswith("NA "):
-            words = len(re.findall(r"[A-Za-z0-9']+", text))
-            total += words
-            written += 1
+        if text:
             body = f"<div class='st-ms-body'>{_md(text)}</div>"
         else:
-            words = 0
             desc, _ = _st_scene_body(b)
             body = f"<p class='empty'>Not written. {html.escape(re.sub(chr(10) + '+', ' ', desc)[:300])}</p>"
-        parts.append(
-            f"<section class='st-ms-scene'><div class='st-ms-meta'>{html.escape(str(m.get('order', '')))} · "
-            f"<b>{html.escape(str(m.get('title', sid)))}</b> · {_status_badge(m.get('status', ''), compact=True)}"
-            f" · {words} words{link}</div>{body}</section>")
-    head = (f"<p class='subtle'>{written} of {len(scenes)} scenes written · {total} words. "
-            f"Shows each scene's <code>## {html.escape(heading)}</code> section in order; edit the scene record to change it.</p>")
-    return head + ("<div class='st-ms'>" + "".join(parts) + "</div>" if parts else "<p class='empty'>No scenes.</p>")
+        active = " active" if i == 0 else ""
+        picks.append(f"<button class='st-pick{active}{'' if text else ' st-pick-empty'}' onclick='stPage(this,{i})'>"
+                     f"{status} <span>{title}</span><small>{words}w</small></button>")
+        pages.append(f"<section class='st-ms-page{active}' data-page='{i}'>"
+                     f"<div class='st-ms-bar'><b>{title}</b><span>{status}</span><span>{words} words</span>"
+                     f"<span>{link}</span></div><div class='st-ms'>{body}</div></section>")
+    if not scenes:
+        return "<p class='empty'>No scenes.</p>"
+    return (f"<div class='st-text'><nav class='st-picks'>{''.join(picks)}</nav>"
+            f"<div class='st-pages'>{''.join(pages)}</div></div>")
 
+
+def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, filename: str, edited: bool) -> str:
+    """Standard thread header: N Scenes · W written · E empty · words [· filename] [EDITED]."""
+    counts = [_st_written(b, heading)[1] for _, _, b in scenes]
+    written = sum(1 for _, _, b in scenes if _st_written(b, heading)[0])
+    statuses: dict[str, int] = {}
+    for _, m, _ in scenes:
+        statuses[str(m.get("status", ""))] = statuses.get(str(m.get("status", "")), 0) + 1
+    total = max(len(scenes), 1)
+    bar = "".join(f"<span class='st-bar-seg st-bar-{html.escape(k)}' style='width:{v * 100 / total:.1f}%' "
+                  f"title='{html.escape(k)}: {v}'>{html.escape(k)} {v}</span>" for k, v in statuses.items())
+    tag = " <span class='st-edited'>EDITED</span>" if edited else ""
+    fn = f" · <code>{html.escape(filename)}</code>" if filename else ""
+    return (f"<div class='st-header'><div class='st-counts'>{len(scenes)} Scenes · {written} written · "
+            f"{len(scenes) - written} empty · {sum(counts)} words{fn}{tag}</div>"
+            f"<div class='st-bar'>{bar}</div></div>")
 
 def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
     directory = resolve_path(_st_fmt(item, "scenes_dir"))
@@ -3539,7 +3564,8 @@ def render_story_thread(item: dict[str, Any]) -> str:
         text = edited_raw if edited_raw is not None else apath.read_text(encoding="utf-8")
         if edited_raw is not None:
             sync = _st_fmt(item, "sync_cmd")
-            edited_note = ("<p class='st-stale'>Edited, not yet applied to beats. "
+            edited_note = ("<p class='st-stale'><span class='st-edited'>EDITED</span> Your edited version supersedes the "
+                           "generated summary. Click <b>Discard edits</b> to see the regenerated summary, or Apply to Beats. "
                            + (f"<button class='save-btn' onclick=\"stRun('{item_id}', "
                               f"'{html.escape(sync, quote=True)}', this)\">Apply to Beats</button> " if sync else "")
                            + f"<button class='cancel-btn' onclick=\"stDiscardStory('{item_id}', this)\">Discard edits</button></p>")
@@ -3588,13 +3614,16 @@ def render_story_thread(item: dict[str, Any]) -> str:
     )
 
     text_tab = _st_text_tab(item, scenes, scene_item)
-    tabs = [("Story", story_html), ("Text", text_tab), ("Intent", intent), ("Questions", questions),
+    sum_file = _st_fmt(item, "assembled_edited") if edited_raw is not None else _st_fmt(item, "assembled")
+    header = _st_header(scenes, str(item.get("text_section", "Text")), Path(sum_file).name if sum_file else "",
+                        edited_raw is not None)
+    tabs = [("Summary", story_html), ("Text", text_tab), ("Intent", intent), ("Questions", questions),
             ("Beats", beats), ("Reports", reports)]
     btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
                    for i, (t, _) in enumerate(tabs))
     panes = "".join(f"<div class='md-tab-pane{' active' if i == 0 else ''}' data-tab='{i}'>{c}</div>"
                     for i, (_, c) in enumerate(tabs))
-    return (f"{_render_help_note(item)}<div class='story-thread md-tabs' data-item='{item_id}'>"
+    return (f"{_render_help_note(item)}{header}<div class='story-thread md-tabs' data-item='{item_id}'>"
             f"<div class='md-tab-bar'>{btns}</div><div class='md-tab-body'>{panes}</div></div>")
 
 
@@ -4739,9 +4768,22 @@ _STYLE = """
              border-radius:4px; padding:6px 8px; resize:vertical; }
   .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
   .st-id { font-size:11px; color:#94a3b8; }
+  .st-header { margin:4px 0 10px; } .st-counts { font-size:13px; color:#334155; margin-bottom:4px; }
+  .st-bar { display:flex; height:16px; border-radius:4px; overflow:hidden; background:#e2e8f0; font-size:10px; }
+  .st-bar-seg { color:#fff; padding:0 6px; line-height:16px; white-space:nowrap; overflow:hidden; background:#64748b; }
+  .st-bar-draft { background:#d97706; } .st-bar-revised { background:#2563eb; } .st-bar-final { background:#059669; }
+  .st-bar-accepted { background:#7c3aed; } .st-bar-parked, .st-bar-rejected { background:#94a3b8; }
+  .st-edited { background:#dc2626; color:#fff; font-weight:700; font-size:11px; padding:1px 7px; border-radius:4px; letter-spacing:.05em; }
+  .st-text { display:flex; gap:16px; align-items:flex-start; }
+  .st-picks { display:flex; flex-direction:column; gap:4px; min-width:200px; max-width:240px; position:sticky; top:8px; }
+  .st-pick { display:flex; gap:6px; align-items:center; text-align:left; border:1px solid #e2e8f0; background:#fff; border-radius:6px; padding:6px 8px; cursor:pointer; font-size:13px; }
+  .st-pick span { flex:1; } .st-pick small { color:#94a3b8; } .st-pick.active { border-color:#7c3aed; background:#f5f3ff; }
+  .st-pick-empty span { color:#94a3b8; font-style:italic; }
+  .st-pages { flex:1; min-width:0; } .st-ms-page { display:none; } .st-ms-page.active { display:block; }
+  .st-ms-bar { display:flex; gap:14px; align-items:center; background:#7c3aed; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; margin-bottom:14px; }
+  .st-ms-bar a { color:#fff; text-decoration:underline; }
+  .st-ms-body blockquote blockquote { margin:10px 0 10px 28px; }
   .st-ms { max-width:760px; margin:0 auto; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; color:#1e293b; }
-  .st-ms-scene { padding:18px 0 26px; border-bottom:1px dashed #cbd5e1; }
-  .st-ms-meta { font-family:ui-sans-serif,system-ui,sans-serif; font-size:12px; color:#64748b; margin-bottom:10px; }
   .st-ms-body h1 { font-size:26px; text-align:center; letter-spacing:.06em; margin:10px 0 6px; }
   .st-ms-body h2 { font-size:18px; margin:22px 0 6px; border-bottom:1px solid #e2e8f0; }
   .st-ms-body h3 { font-size:16px; margin:16px 0 4px; text-align:center; font-style:italic; }
@@ -5507,6 +5549,11 @@ def index(request: Request = None) -> str:
       const p = document.querySelector('.fleet-popout');
       if (p) p.hidden = true;
     }});
+    function stPage(btn, index) {{
+      const t = btn.closest('.st-text');
+      t.querySelectorAll('.st-pick').forEach((b, i) => b.classList.toggle('active', i === index));
+      t.querySelectorAll('.st-ms-page').forEach((p, i) => p.classList.toggle('active', i === index));
+    }}
     function mdTab(btn, index) {{
       const t = btn.closest('.md-tabs');
       t.querySelectorAll('.md-tab-btn').forEach((b, i) => b.classList.toggle('active', i === index));
