@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/stack/postgres.md sha256=5f6680d2e3ddbdc64e7af464e81d255488a9b407a1795c60029670d526a5f25d on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/stack/postgres.md sha256=a2a61bf17952dac00beb85abb07e7a998c1a6c4195dbc79b6e33ae9db9528466 on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 ## Foundation Contract
 

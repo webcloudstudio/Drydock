@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-12: Shipped `Rigging/stack/sqlite_compact.md` and `postgres_compact.md` record their
+  current source hash, so builds no longer warn that the SQLite compact is stale and fall back to
+  the full file. A test now fails whenever a shipped compact's recorded source hash drifts.
+
 - 2026-11-12: The FxRates Refit F08 oracle accepts a pure integration when the published build
   already contains the exact Core and ticket revisions, while checking that integration preserves
   published state, criterion identities, retirements, and the no-replay behavior.

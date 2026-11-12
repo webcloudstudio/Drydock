@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/stack/sqlite.md sha256=c343f2757f0e609061f53fc53526270badcb031867a50ebaa5c9d0fdeea4dde2 on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/stack/sqlite.md sha256=05ae83b187546c0b81b8fda77cec3090f96e283c0a630729a18e125277192a81 on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 ## Foundation Contract
 

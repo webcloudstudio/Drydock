@@ -108,6 +108,10 @@ only when that sha matches the current source bytes; mtime cannot override it (c
 same-second edits leave changed bytes older than the derivative). A derivative without provenance
 keeps the mtime test. `compact` and `status` share `_is_stale`. Stabilization F23.
 
+`2026-11-12` · **Hand edits restamp.** A source edit mirrored by hand into its compact must update
+the compact's `sha256=` stamp (or regenerate). `test_shipped_compacts_record_their_current_source`
+fails on any shipped compact whose recorded hash no longer matches its source (RT-016).
+
 ### Exit codes
 
 | Code | Condition |

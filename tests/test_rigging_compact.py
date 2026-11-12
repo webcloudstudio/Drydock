@@ -531,3 +531,19 @@ def test_changed_source_older_than_its_compact_is_stale(tmp_path):
     again = compact(name, root / name, runner=changed)
     assert [i.status for i in again.items] == ["compacted"]
     assert compact_derivative_is_current(source)
+
+
+def test_shipped_compacts_record_their_current_source() -> None:
+    """A hand edit to a stack source must restamp or regenerate its compact, or builds warn stale."""
+    from drydock.rigging_compact import _sibling_source_sha, compact_derivative_is_current
+
+    rigging = Path(__file__).resolve().parents[1] / "Rigging"
+    stale = [
+        str(compact.relative_to(rigging))
+        for compact in sorted(rigging.rglob("*_compact.md"))
+        if _sibling_source_sha(compact) is not None
+        and not compact_derivative_is_current(
+            compact.with_name(compact.name.replace("_compact", ""))
+        )
+    ]
+    assert stale == []

@@ -52,6 +52,24 @@ confirm frozen scenario inputs; otherwise start fresh. Diagnosis did not change 
 published evidence. Framework/provider revision: unknown; provider codex, model gpt-5.6-luna as
 reported in prior run history. Fix: kit `a480dd7`; 28 private kit tests and Ruff pass. Outcome: unverified until Ed runs the affected stage.
 
+Re-diagnosis 2026-11-12 (no new run): the fixed `integrated_history` was executed read-only
+against this run's preserved Registry, build record and receipt (env `UAT_RUN`, `UAT_TARGET_DIR`,
+`UAT_APP=build/FxRates`): PASS, rc 0, kit `git status` count unchanged. 22 kit tests pass. RT-015
+stays `unverified` until Ed reruns F08.
+
+The receipt's 3 failed assertions are expected supersession observations, not defects: blocks 7,
+10 and 11 each show one prior History default-limit criterion RED (e.g. `c874874c` asserts 100,
+ticket sets the new limit), resolved by refit conflict review; final `score ac` 38/38 PASS.
+`acceptance_status` FAIL derives from step 95 alone.
+
+**RT-016 — stale `sqlite_compact.md`/`postgres_compact.md` provenance; Drydock Rigging; unverified.**
+Every F0x build warned `sqlite_compact.md is stale`. `760149f` regenerated both compacts from
+`f881ef8` sources; `20ee448` then added the identical shared-store paragraph to source and compact
+by hand without restamping `sha256=`, so `_is_stale` fell back to the full file. Content matched;
+no behavior link to RT-015. Fix: restamped both headers; guard
+`test_shipped_compacts_record_their_current_source` (red before, green after). Outcome: unverified
+until a rerun build shows no stale warning.
+
 ### Run 20261105.034406 (resumed 2026-11-10) — F03 published-path write
 
 Recorded failed, execution ERROR, acceptance NOT_RUN, `40-refit-F03-4-build-1` exit 1; not
@@ -307,6 +325,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-12` · RT-015 kit `a480dd7` passes read-only on run 20261105.034406 evidence; RT-016 restamp (Drydock commit below). Close both on Ed's rerun: F08-5 oracle rc 0 and no `is stale` warning in build logs.
 - `2026-11-10` · RT-014: inspect prompt and adapter write-path enforcement, reproduce the published-path write, and implement a verified correction without overwriting independent changes; then Ed verifies the affected F02 stage. Audit latest-store propagation and snapshot/restore across build, clone and acceptance, including untracked SQLite and WAL, against Ed's clarified requirement.
 - `2026-11-10` · RT-012: kit fix `ef6d458` passed private clone tests; close on a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
 - `2026-11-09` · RT-010, fixed in kit `2cb7491`, unverified: `--build-dir {run}/copies/<X>/{target}`; closes on copies B/C building and `copies-current` passing. Remove `copies/B` before resuming.
