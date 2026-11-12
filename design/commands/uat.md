@@ -32,6 +32,11 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-12` · FxRates Refit F08 verifies pure integration against the previously published Core and
+selected ticket revisions, and requires the applied build state to remain unchanged. Identity,
+retirement and no-replay checks remain. Kit commit `a480dd7`; 28 private checks pass; live UAT
+verification remains pending.
+
 `2026-11-11` · The final failure box retains the command and bounded stderr named by the
 recorded campaign error when a later scoring command also fails. It separately shows that last
 failed command and the release Sea Trials verdict. Relative evidence paths resolve under the run

@@ -32,7 +32,7 @@ The release Sea Trials passed independently. Stale `sqlite_compact.md` warnings 
 F00 builds; no link to this failure is established. Target status also reports missing terminal
 sections and Version headers for the four ticket Blueprints; their causal relevance is unproved.
 
-**RT-015 — F08 oracle demands a changed publication record for pure integration; kit source; open.**
+**RT-015 — F08 oracle demands a changed publication record for pure integration; kit source; unverified.**
 `tests/scenario.py:854` compares the raw applied Core revision to the new revision. Build A's
 passing record `ccb0fd86-1ab1-4af9-be26-8da1b60fedd3.json` retains revision 2 and all four
 selected ticket revisions. `refit_governing.equivalent_versions` computes revision 3 from those
@@ -50,7 +50,7 @@ retirement and no-replay assertions. Cover exact parents and missing/mismatched 
 in private kit tests. A compatible resume at F08 oracle requires Ed to review the kit change and
 confirm frozen scenario inputs; otherwise start fresh. Diagnosis did not change kit tests or
 published evidence. Framework/provider revision: unknown; provider codex, model gpt-5.6-luna as
-reported in prior run history. Fix: none; outcome: open.
+reported in prior run history. Fix: kit `a480dd7`; 28 private kit tests and Ruff pass. Outcome: unverified until Ed runs the affected stage.
 
 ### Run 20261105.034406 (resumed 2026-11-10) — F03 published-path write
 

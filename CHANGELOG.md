@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-12: The FxRates Refit F08 oracle accepts a pure integration when the published build
+  already contains the exact Core and ticket revisions, while checking that integration preserves
+  published state, criterion identities, retirements, and the no-replay behavior.
+
 - 2026-11-11: `drydock score ac` now scores each versioned application's adopted, committed
   criteria, excluding superseded requirements and pending tickets while retaining the original
   requirements for lagging copies. Scoped scoring and progress previews use the same selection.
