@@ -27,6 +27,12 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun 2026-11-12 ~13:40, framework `089e4b2`) — F02 final candidate refused
+
+- F01 now builds one story in 6m41s (was 3 stories, 19m35s): reuse plus owner-only reset worked.
+- RT-FINISH-01 (unverified): F02 `drydock build` exit 1 `Final candidate failed independent governing verification`. Cause: `a53d1cc` publish-time reuse still called `review()`. The reused `execution` rows at the final commit had no traces, so `filter_conflicts` found no pair and dropped the provisional retirement of `c874874c` (limit 100) by `32a91b24` (limit 200). Fix: the reused final candidate keeps the step decision and records rows carrying `measured_commit`. The fix commit is in the git log after `089e4b2`. Verify on the next run that F02 publishes with one conflict review.
+- The "Uat Stage" box is the UAT runner's blocker (`blockers.UAT_STAGE`) that records the failed build. `--override` is the unattended policy (`lifecycle._override`).
+
 ### Run 20261105.034406 (rerun started 2026-11-12 11:24 local, framework `772c5b6`) — copy-and-patch, in progress
 
 - Mode: no rebuild. `original/` holds the FxRates receipt; F00 verified carried passing record `add4d0fb` at `235cc4398d7f` (oracle 35/35, refit no-op, no frontier).

@@ -539,10 +539,21 @@ def test_same_step_ticket_order_and_permanent_retirement(tmp_path):
     assert third.ticket_id in passing_states(target)[0]["applied"]
 
 
-def test_final_unresolved_review_abandons_provisional_retirement(tmp_path):
+def test_final_unresolved_review_abandons_provisional_retirement(tmp_path, monkeypatch):
+    """A final candidate that changed after verification is re-reviewed; unresolved blocks it."""
     from drydock.refit_conflicts import published_supersessions
 
+    finish = BuildPublication.finish
+    writes = []
+
+    def changed_tree(publication):
+        if publication.pending_pass:
+            writes.append(True)
+            (publication.candidate / "NOTES.md").write_text(f"epilogue write {len(writes)}\n")
+        return finish(publication)
+
     target, app = color_setup(tmp_path)
+    monkeypatch.setattr(BuildPublication, "finish", changed_tree)
     before = passing_states(target)[0]
     green_ticket(target)
     reviews = []
@@ -814,3 +825,28 @@ def test_run_stats_summary_splits_agent_checks_and_other():
     assert run_stats.summary(150) == (
         "time: agent 1m30s (2 calls) · checks 30s (1 runs, 4 checks, 3 reused) · other 30s"
     )
+
+
+def test_unchanged_final_candidate_keeps_its_conflict_decision(tmp_path):
+    """A story-scoped build publishes through finish(); an unchanged tree reuses its review."""
+    from drydock.refit_conflicts import published_supersessions
+
+    target, app = color_setup(tmp_path)
+    green_ticket(target)
+    story = next(
+        block.block_id
+        for block in parse_build_plan(target / "MANIFEST.md").blocks
+        if block.state == "pending"
+    )
+    reviews = []
+    result = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=color_runner("green", reviews=reviews),
+        repair_attempts=0,
+        story_id=story,
+    )
+    assert result.exit_code() == 0
+    assert len(reviews) == 1, "the unchanged final candidate is not reviewed again"
+    assert len(published_supersessions(target)) == 1

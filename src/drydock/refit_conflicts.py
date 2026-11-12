@@ -62,13 +62,10 @@ def filter_conflicts(
                 trace
                 and all(
                     trace.get(name) == event.get(name)
-                    for name in (
-                        "criterion_id",
-                        "revision_sha256",
-                        "build_id",
-                        "application_commit",
-                    )
+                    for name in ("criterion_id", "revision_sha256", "build_id")
                 )
+                and trace.get("application_commit")
+                == event.get("measured_commit", event.get("application_commit"))
                 and trace.get("execution_run_id") == event.get("measured_run_id", event["run_id"])
             ):
                 result.update(_radius(trace))

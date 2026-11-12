@@ -60,7 +60,7 @@ with `reused_from` (source event id), `measured_run_id` and the source `measurem
 supersession conflict analysis keeps its traces (`refit_conflicts` matches traces by
 `measured_run_id`). New or revised criteria run before and after every step. At publish,
 `finish()` reuses the passing verification's results and gates when the candidate's files equal
-`measured_files`, and reruns only when the epilogue changed files. `drydock build` prints
+`measured_files`, and reruns only when the epilogue changed files. A reused final candidate keeps the step's conflict decisions (no second review); its `execution` rows carry `reused_from`, `measured_run_id` and `measured_commit`, and conflict radius matches traces by `measured_commit`. Proof: `test_unchanged_final_candidate_keeps_its_conflict_decision` (FxRates_RefitTest F02 2026-11-12 failed `Final candidate failed independent governing verification` because the re-review on reused results found no traces and dropped the 100→200 retirement). `drydock build` prints
 `time: agent … · checks … (runs, checks, reused) · other …` (`run_stats.py`).
 
 

@@ -378,6 +378,7 @@ class BuildPublication:
         self.baseline_manifest = None
         self.measured_files = None
         self.last_results = None
+        self.last_executions = {}
         write_json_atomic(
             self.directory / "attempt.json",
             {
@@ -628,6 +629,7 @@ class BuildPublication:
         self.import_terminal_statuses()
         self.measured_files = None
         self.last_results = None
+        self.last_executions = {}
         self.source_files = {
             str(path.relative_to(self.target)): sha256(path.read_bytes()).hexdigest()
             for path in (self.target / "blueprint").rglob("*")
@@ -822,10 +824,16 @@ class BuildPublication:
                 if reused:
                     # The measured run is the earlier execution; its traces stay its evidence.
                     row["reused_from"] = reused["event_id"]
-                    row["measured_run_id"] = reused["run_id"]
             if kind == "execution":
                 row["element_delta"] = self.delta_reference
+                carried = getattr(self, "reused_executions", {}).get(item.criterion_id)
+                if carried:
+                    row["reused_from"] = carried["event_id"]
+                    reused = carried
             if kind in {"execution", "existing_behavior"} and "reused_from" in row:
+                # Traces stay the evidence of the run that measured them.
+                row["measured_run_id"] = reused.get("measured_run_id", reused["run_id"])
+                row["measured_commit"] = reused.get("measured_commit", reused["application_commit"])
                 row["measurement_runs"] = list(reused.get("measurement_runs", ()))
             elif kind in {"execution", "existing_behavior"}:
                 from drydock.refit_measurement import read_measurements
@@ -841,6 +849,8 @@ class BuildPublication:
                 ]
             rows.append(row)
         self.append_criteria(rows)
+        if kind == "execution":
+            self.recorded_executions = {row["criterion_id"]: row for row in rows}
 
     def known_baselines(self, checks):
         """Reuse recorded results for criteria whose revision and code have not changed.
@@ -1020,6 +1030,7 @@ class BuildPublication:
         if passing:
             self.last_gates = gates
             self.last_results = tuple(results)
+            self.last_executions = dict(getattr(self, "recorded_executions", {}))
             self.measured_files = files(self.candidate)
         return passing
 
@@ -1343,8 +1354,10 @@ class BuildPublication:
         from drydock.acceptance import run_programmatic_acceptance
         from drydock.acceptance_contract import run_gate
 
-        if self.last_results is not None and files(self.candidate) == self.measured_files:
-            # Nothing changed since the passing verification: its results are this tree's.
+        reuse = self.last_results is not None and files(self.candidate) == self.measured_files
+        if reuse:
+            # Nothing changed since the passing verification: its results, traces and conflict
+            # decisions are this tree's. Record them at the final commit without re-measuring.
             results, gates = self.last_results, self.last_gates
         else:
             results = run_programmatic_acceptance(
@@ -1358,7 +1371,14 @@ class BuildPublication:
                 identity: run_gate(gate.name, gate.argv, build_dir=self.candidate)
                 for identity, gate in self.last_gates.items()
             }
-        self.review(results, self.run_id, **self.review_options)
+        if reuse:
+            self.reused_executions = self.last_executions
+            try:
+                self.record(results, self.run_id)
+            finally:
+                self.reused_executions = {}
+        else:
+            self.review(results, self.run_id, **self.review_options)
         if not self.passes(results, gates):
             self.recover_candidate()
             raise SpecificationError(
