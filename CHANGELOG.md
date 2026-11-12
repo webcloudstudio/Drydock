@@ -10,6 +10,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- `drydock build` prints a timing line after `elapsed:` that splits wall time into agent calls,
+  acceptance check runs (with counts of checks run and reused) and everything else.
+
 - `drydock uat` Refit phases explain themselves: `uat.json` phases accept a `title` and steps a
   `purpose`. The console prints each phase and step in plain English, and the run report shows
   each command's purpose beside its command line. Lifecycle steps (`status --ready`, `build`,
@@ -69,6 +72,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- Refit builds stop re-running unchanged acceptance checks. A check with a valid recorded result for
+  the same code and criterion revision is reused as the pre-step baseline. Only new or revised
+  checks run before the step. The publish-time recheck reuses the passing verification when no
+  file changed after it. Each code change is measured once.
 - 2026-11-12: Refit follows Copy → Pretest → Patch → Score without rebuilding working code.
   `drydock uat --original-run` carries the original application's passing acceptance record to
   the copy when its commit, files and environment still match. `drydock score ac` records a fully

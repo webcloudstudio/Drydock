@@ -2669,12 +2669,15 @@ def _unbuilt_foundation_failure(
 def run_programmatic_acceptance(*args, **kwargs):
     """Snapshot the store, run every criterion, roll the store back."""
     from drydock.acceptance_contract import store_snapshot
+    from drydock.run_stats import timed_checks
 
+    checks = args[0] if args else kwargs.get("checks", ())
     build_dir = kwargs.get("build_dir")
-    if build_dir is None:
-        return _run_programmatic_acceptance(*args, **kwargs)
-    with store_snapshot(Path(build_dir)):
-        return _run_programmatic_acceptance(*args, **kwargs)
+    with timed_checks(len(checks)):
+        if build_dir is None:
+            return _run_programmatic_acceptance(*args, **kwargs)
+        with store_snapshot(Path(build_dir)):
+            return _run_programmatic_acceptance(*args, **kwargs)
 
 
 def _run_programmatic_acceptance(

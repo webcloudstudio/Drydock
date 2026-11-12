@@ -3144,6 +3144,7 @@ def _build_target(
                 ),
                 observer=observe_programmatic_acceptance,
                 empty_observer=observe_empty_baseline,
+                known=_refit.known_baselines(checks) if _refit is not None else None,
             )
             if not dry_run
             else ((), {})

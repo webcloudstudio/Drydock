@@ -44,6 +44,20 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-12` · **Run each check once per code change (Ed directive).** Before a step, a criterion
+with a recorded `execution` or `existing_behavior` result for the same build, criterion revision,
+verification environment and `last_passing_commit` is not run again (`BuildPublication.known_baselines`,
+`build_baseline.observe_build_baselines(known=...)`). Its `existing_behavior` row is still written,
+with `reused_from` (source event id), `measured_run_id` and the source `measurement_runs`, so
+supersession conflict analysis keeps its traces (`refit_conflicts` matches traces by
+`measured_run_id`). New or revised criteria run before and after every step. At publish,
+`finish()` reuses the passing verification's results and gates when the candidate's files equal
+`measured_files`, and reruns only when the epilogue changed files. `drydock build` prints
+`time: agent … · checks … (runs, checks, reused) · other …` (`run_stats.py`).
+
+
+### Current contract
+
 `2026-11-12` · **Pretest from the record.** `BuildPublication` refuses when application HEAD or
 files differ from `last_passing_commit`; the message names that commit and directs the operator
 to commit and run `drydock score ac`. A whole-Target `score ac` with every AC PASS/PREPASSED and

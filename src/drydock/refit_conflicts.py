@@ -69,7 +69,7 @@ def filter_conflicts(
                         "application_commit",
                     )
                 )
-                and trace.get("execution_run_id") == event["run_id"]
+                and trace.get("execution_run_id") == event.get("measured_run_id", event["run_id"])
             ):
                 result.update(_radius(trace))
         return result

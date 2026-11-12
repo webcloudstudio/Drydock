@@ -773,3 +773,44 @@ def test_verification_replaces_a_stale_always_passes_record(tmp_path):
     merged = publication.verification(dict(fresh))
     assert {status.status for status in merged.values()} == {"VALID"}
     assert read_records(target / "refit/criteria.jsonl")[-1]["status"] == "VALID"
+
+
+def test_unchanged_criteria_reuse_their_recorded_result_and_new_ones_run(tmp_path):
+    from drydock import run_stats
+
+    target, app = setup(tmp_path)
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    other = AC.replace("AC value", "AC other").replace("Product value", "Other value")
+    intake_ticket(target, "SERVICE", "Other value\n" + other, env=verified())
+    run_stats.reset()
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    observed = [
+        row
+        for row in read_records(target / "refit/criteria.jsonl")
+        if row["kind"] == "existing_behavior"
+    ]
+    reused = [row for row in observed if "reused_from" in row]
+    measured = [row for row in observed if "reused_from" not in row]
+    assert reused and all(row["outcome"] == "PASS" for row in reused)
+    assert measured, "the new criterion still runs before the build"
+    assert {r["criterion_id"] for r in reused}.isdisjoint(r["criterion_id"] for r in measured[-1:])
+    assert run_stats.snapshot()["checks_reused"] == len(reused)
+    # One run of the new criterion before the step and one after; publish reuses the latter.
+    assert run_stats.snapshot()["check_runs"] == 2
+
+
+def test_run_stats_summary_splits_agent_checks_and_other():
+    from drydock import run_stats
+
+    run_stats.reset()
+    run_stats.add(llm_ms=90_000, llm_calls=2, check_ms=30_000, check_runs=1, checks_run=4)
+    run_stats.add(checks_reused=3)
+    assert run_stats.summary(150) == (
+        "time: agent 1m30s (2 calls) · checks 30s (1 runs, 4 checks, 3 reused) · other 30s"
+    )

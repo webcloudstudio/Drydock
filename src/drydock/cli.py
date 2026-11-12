@@ -2494,6 +2494,9 @@ def cmd_build(args: argparse.Namespace) -> int:
             print(f"    story={step.block_id}  state={step.state}")
 
     build_started = time.monotonic()
+    from drydock import run_stats
+
+    run_stats.reset()
     print(f"Build: {args.Target}")
     if debug:
         print(f"Started: {_wall_time()}")
@@ -2593,8 +2596,12 @@ def cmd_build(args: argparse.Namespace) -> int:
         f"{label}: {len(result.built())} built, {len(result.failed())} failed, "
         f"{len(result.steps) - len(result.built()) - len(result.failed())} unchanged"
     )
-    elapsed = _elapsed_text(time.monotonic() - build_started)
+    build_seconds = time.monotonic() - build_started
+    elapsed = _elapsed_text(build_seconds)
     print(f"elapsed: {elapsed}")
+    from drydock import run_stats
+
+    print(run_stats.summary(build_seconds))
     from drydock.llm import fatal_stop
 
     if result.stalled() and (stop := fatal_stop()) is not None:

@@ -377,6 +377,7 @@ class BuildPublication:
         self.environment = verification_environment(self.target)
         self.baseline_manifest = None
         self.measured_files = None
+        self.last_results = None
         write_json_atomic(
             self.directory / "attempt.json",
             {
@@ -626,6 +627,7 @@ class BuildPublication:
         )
         self.import_terminal_statuses()
         self.measured_files = None
+        self.last_results = None
         self.source_files = {
             str(path.relative_to(self.target)): sha256(path.read_bytes()).hexdigest()
             for path in (self.target / "blueprint").rglob("*")
@@ -816,9 +818,16 @@ class BuildPublication:
             }
             if kind == "existing_behavior":
                 row["is_existing_behavior"] = outcome == "PASS"
+                reused = getattr(self, "reused_baselines", {}).get(item.criterion_id)
+                if reused:
+                    # The measured run is the earlier execution; its traces stay its evidence.
+                    row["reused_from"] = reused["event_id"]
+                    row["measured_run_id"] = reused["run_id"]
             if kind == "execution":
                 row["element_delta"] = self.delta_reference
-            if kind in {"execution", "existing_behavior"}:
+            if kind in {"execution", "existing_behavior"} and "reused_from" in row:
+                row["measurement_runs"] = list(reused.get("measurement_runs", ()))
+            elif kind in {"execution", "existing_behavior"}:
                 from drydock.refit_measurement import read_measurements
 
                 row["measurement_runs"] = [
@@ -832,6 +841,49 @@ class BuildPublication:
                 ]
             rows.append(row)
         self.append_criteria(rows)
+
+    def known_baselines(self, checks):
+        """Reuse recorded results for criteria whose revision and code have not changed.
+
+        The previous build's final execution of a criterion against the last passing commit is
+        the baseline result for this build: re-running it measures the same code again. Only
+        new or revised criteria still need a pre-build run.
+        """
+        from drydock.acceptance import AcceptanceObservation
+        from drydock.run_stats import add
+
+        commit = self.state.get("last_passing_commit")
+        if not commit:
+            return {}
+        revisions = {item.criterion_id: item.revision_sha256 for item in self.criteria}
+        latest = {}
+        for row in read_records(self.target / "refit/criteria.jsonl"):
+            if (
+                row.get("kind") in {"execution", "existing_behavior"}
+                and row.get("application_commit") == commit
+                and row.get("build_id") == self.build_id
+                and row.get("environment_sha256") == self.environment
+                and row.get("revision_sha256") == revisions.get(row.get("criterion_id"))
+                and row.get("outcome") in {"PASS", "FAIL"}
+            ):
+                latest[row["criterion_id"]] = row
+        known = {
+            check.check_id: AcceptanceObservation(
+                check.check_id,
+                check.source,
+                check.intent,
+                latest[check.check_id]["outcome"] == "PASS",
+                0 if latest[check.check_id]["outcome"] == "PASS" else 1,
+                "",
+                "",
+                intent_lines=getattr(check, "intent_lines", ()),
+            )
+            for check in checks
+            if check.check_id in latest
+        }
+        self.reused_baselines = {key: latest[key] for key in known}
+        add(checks_reused=len(known))
+        return known
 
     def observe(self, results, run_id):
         if self.state["last_passing_commit"]:
@@ -967,6 +1019,7 @@ class BuildPublication:
         passing = not self.passing_defects(results, gates)
         if passing:
             self.last_gates = gates
+            self.last_results = tuple(results)
             self.measured_files = files(self.candidate)
         return passing
 
@@ -1290,17 +1343,21 @@ class BuildPublication:
         from drydock.acceptance import run_programmatic_acceptance
         from drydock.acceptance_contract import run_gate
 
-        results = run_programmatic_acceptance(
-            self.checks,
-            build_dir=self.candidate,
-            target_dir=self.target,
-            blueprint_dir=self.target / "blueprint",
-            strict_target=True,
-        )
-        gates = {
-            identity: run_gate(gate.name, gate.argv, build_dir=self.candidate)
-            for identity, gate in self.last_gates.items()
-        }
+        if self.last_results is not None and files(self.candidate) == self.measured_files:
+            # Nothing changed since the passing verification: its results are this tree's.
+            results, gates = self.last_results, self.last_gates
+        else:
+            results = run_programmatic_acceptance(
+                self.checks,
+                build_dir=self.candidate,
+                target_dir=self.target,
+                blueprint_dir=self.target / "blueprint",
+                strict_target=True,
+            )
+            gates = {
+                identity: run_gate(gate.name, gate.argv, build_dir=self.candidate)
+                for identity, gate in self.last_gates.items()
+            }
         self.review(results, self.run_id, **self.review_options)
         if not self.passes(results, gates):
             self.recover_candidate()

@@ -2394,6 +2394,9 @@ def run_prompt(
         completed_at = utc_now()
         elapsed_ms = _elapsed_ms(started_at, completed_at)
         stats = LlmStats(**{**asdict(stats), "elapsed_ms": elapsed_ms})
+        from drydock import run_stats
+
+        run_stats.add(llm_ms=elapsed_ms, llm_calls=1)
         error = (
             (
                 stderr.strip()

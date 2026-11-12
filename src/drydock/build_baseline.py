@@ -24,6 +24,7 @@ def observe_build_baselines(
     needs_verification=lambda check: True,
     observer=observe_programmatic_acceptance,
     empty_observer=observe_empty_baseline,
+    known=None,
 ):
     """Run actual baselines even when this step must provision authorized dependencies.
 
@@ -32,6 +33,8 @@ def observe_build_baselines(
     treats their missing imports as missing product rather than unavailable test tooling.
     A new Target uses a stdlib-only temporary interpreter, outside the product tree, so the
     host's packages cannot satisfy a foundation's imports or create its `.venv` prematurely.
+    ``known`` maps check ids to results already recorded for this exact code and criterion
+    revision; those checks are not run again.
     """
     if not checks:
         return (), {}
@@ -80,8 +83,12 @@ def observe_build_baselines(
         kwargs = dict(target_dir=target_dir, blueprint_dir=blueprint_dir)
         if environment is not None:
             kwargs["environment"] = environment
-        observations = observer(baseline_checks, build_dir=build_dir, strict_target=True, **kwargs)
-        by_id = {obs.check_id: obs for obs in observations}
+        known = dict(known or {})
+        to_run = tuple(check for check in baseline_checks if check.check_id not in known)
+        observations = (
+            observer(to_run, build_dir=build_dir, strict_target=True, **kwargs) if to_run else ()
+        )
+        by_id = {**known, **{obs.check_id: obs for obs in observations}}
         current = tuple(
             by_id[check.check_id]
             if check.check_id in by_id
