@@ -194,6 +194,9 @@ class AgentStore:
         # one; the canonical store stays untouched. The agent inherits both DSNs.
         root = self.build_dir / ".drydock-tests"
         root.mkdir(exist_ok=True)
+        # Hidden from `git status`: an agent that sees it as untracked clutter deletes it and
+        # the managed store beside it while "cleaning up" (RT-017).
+        (root / ".gitignore").write_text("*\n", encoding="utf-8")
         self._temporary = Path(tempfile.mkdtemp(prefix="store-", dir=root))
         test_path = self._temporary / "app.db"
         self.environment = {"DATABASE_URL": str(test_path), "DATABASE_PATH": str(test_path)}

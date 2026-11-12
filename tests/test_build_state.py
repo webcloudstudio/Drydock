@@ -234,3 +234,19 @@ def test_unreadable_managed_database_stops_and_preserves_backup(store):
         canonical.write_bytes(b"not sqlite")
     assert state.violation
     assert rows(state.backup_path) == [("existing",)]
+
+
+def test_harness_test_store_folder_is_invisible_to_git_status(store):
+    """The agent must not see Drydock's disposable store folder as untracked clutter to delete."""
+    import subprocess
+
+    build, target, _ = store
+    subprocess.run(["git", "init", "-q", str(build)], check=True)
+    with AgentStore(build, target):
+        status = subprocess.run(
+            ["git", "-C", str(build), "status", "--porcelain", "--untracked-files=all"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    assert ".drydock-tests" not in status

@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-12: `drydock build` hides its disposable `.drydock-tests/` store folder from Git, so
+  build agents no longer mistake it for untracked clutter and delete it together with the managed
+  `data/app.db` store, which stopped builds with a managed-state violation.
+
 - 2026-11-12: Shipped `Rigging/stack/sqlite_compact.md` and `postgres_compact.md` record their
   current source hash, so builds no longer warn that the SQLite compact is stale and fall back to
   the full file. A test now fails whenever a shipped compact's recorded source hash drifts.

@@ -23,6 +23,22 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (resumed 2026-11-12 13:55Z, framework `ec21d5f`) — copy B store deleted by agent
+
+Recorded failed, execution ERROR, acceptance NOT_RUN; `10-refit-F00-6-drydock` (copy B build) exit 1
+at block-5 `automated-tests`; not clean. Blocks 1-4 passed. Block-5 agent reported 47 + 35 tests
+passing, then ran `find .drydock-tests -type f -delete; ... find data -name app.db -delete`
+(raw `20261112.145128.929Z_fxrates_build_codex.raw.jsonl`), calling them "temporary harness/runtime
+artifacts". `AgentStore` found the store missing and stopped: guard worked. Snapshot and current
+`copies/B/FxRates/data/app.db` are byte-identical (empty `rates`). F08 (RT-015) not reached.
+
+**RT-017 — `.drydock-tests/` visible in `git status` invites agent cleanup of the store; Drydock +
+provider; unverified.** The prompt forbids deleting the working database (prompt lines 346, 465);
+the model violated it. `data/app.db` is excluded but `.drydock-tests/` was not, so the agent saw
+untracked harness files and swept both. Fix: `AgentStore` writes `.drydock-tests/.gitignore`;
+regression `test_harness_test_store_folder_is_invisible_to_git_status` (red then green). Residual:
+the model can still delete the store unprompted; the guard catches it. Rerun: resume `refit`.
+
 ### Run 20261105.034406 (resumed 2026-11-12) — F08 integration oracle
 
 Recorded execution PASS, acceptance FAIL, step 95 `refit-F08-5-oracle` exit 1; not clean.
@@ -325,6 +341,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-12` · RT-017 fixed locally, unverified: closes when copy B block-5 completes without a managed-state violation.
 - `2026-11-12` · RT-015 kit `a480dd7` passes read-only on run 20261105.034406 evidence; RT-016 restamp (Drydock commit below). Close both on Ed's rerun: F08-5 oracle rc 0 and no `is stale` warning in build logs.
 - `2026-11-10` · RT-014: inspect prompt and adapter write-path enforcement, reproduce the published-path write, and implement a verified correction without overwriting independent changes; then Ed verifies the affected F02 stage. Audit latest-store propagation and snapshot/restore across build, clone and acceptance, including untracked SQLite and WAL, against Ed's clarified requirement.
 - `2026-11-10` · RT-012: kit fix `ef6d458` passed private clone tests; close on a clean affected-stage UAT. RT-013: establish why diagnosis lacks the resolved build directory and avoid unsupported provisioning claims.
