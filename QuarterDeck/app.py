@@ -3355,6 +3355,26 @@ def _st_written(body: str, heading: str = "Text") -> tuple[str | None, int]:
     return text, len(re.findall(r"[A-Za-z0-9']+", text))
 
 
+def _st_workflow(item: dict[str, Any]) -> list[tuple[str, str]]:
+    """Ordered (status, label) pairs from ``workflow:`` config; empty when not configured."""
+    out = []
+    for w in item.get("workflow") or []:
+        if isinstance(w, dict) and w.get("status"):
+            out.append((str(w["status"]), str(w.get("label") or w["status"])))
+    return out
+
+
+def _st_status_select(item_id: str, sid: str, current: str, workflow: list[tuple[str, str]]) -> str:
+    """Status picker for one scene; posts the new state through the configured ``status_cmd``."""
+    opts = [(st, lb) for st, lb in workflow]
+    if current not in {st for st, _ in opts}:
+        opts.insert(0, (current, current or "(none)"))
+    options = "".join(f"<option value='{html.escape(st, quote=True)}'{' selected' if st == current else ''}>"
+                      f"{html.escape(lb)}</option>" for st, lb in opts)
+    return (f"<select class='st-status-sel' onchange=\"stSetStatus('{item_id}', "
+            f"'{html.escape(sid, quote=True)}', this)\">{options}</select>")
+
+
 def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], str]], scene_item: str) -> str:
     """Manuscript view: a scene picker on the left, one formatted page at a time on the right."""
     heading = str(item.get("text_section", "Text"))
@@ -3364,6 +3384,11 @@ def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], 
         sid = str(m.get("id", ""))
         title = html.escape(str(m.get("title", sid)))
         status = _status_badge(m.get("status", ""), compact=True)
+        workflow = _st_workflow(item)
+        labels = dict(workflow)
+        cur = str(m.get("status", ""))
+        bar_status = (_st_status_select(html.escape(item["id"]), sid, cur, workflow)
+                      if workflow and _st_fmt(item, "status_cmd") else html.escape(labels.get(cur, cur)))
         link = (f"<a href='/?item={quote(scene_item)}&file={quote(sid)}.md' target='_blank' rel='noopener'>open record</a>"
                 if scene_item else "")
         if text:
@@ -3372,10 +3397,10 @@ def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], 
             desc, _ = _st_scene_body(b)
             body = f"<p class='empty'>Not written. {html.escape(re.sub(chr(10) + '+', ' ', desc)[:300])}</p>"
         active = " active" if i == 0 else ""
-        picks.append(f"<button class='st-pick{active}{'' if text else ' st-pick-empty'}' onclick='stPage(this,{i})'>"
+        picks.append(f"<button class='st-pick{active}{'' if text else ' st-pick-empty'}' data-id='{html.escape(sid, quote=True)}' onclick='stPage(this,{i})'>"
                      f"{status} <span>{title}</span><small>{words}w</small></button>")
         pages.append(f"<section class='st-ms-page{active}' data-page='{i}'>"
-                     f"<div class='st-ms-bar'><b>{title}</b><span>{status}</span><span>{words} words</span>"
+                     f"<div class='st-ms-bar'><b>{title}</b><span>{bar_status}</span><span>{words} words</span>"
                      f"<span>{link}</span></div><div class='st-ms'>{body}</div></section>")
     if not scenes:
         return "<p class='empty'>No scenes.</p>"
@@ -3383,7 +3408,8 @@ def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], 
             f"<div class='st-pages'>{''.join(pages)}</div></div>")
 
 
-def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, filename: str, edited: bool) -> str:
+def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, filename: str, edited: bool,
+               labels: dict[str, str] | None = None) -> str:
     """Standard thread header: N Scenes · W written · E empty · words [· filename] [EDITED]."""
     counts = [_st_written(b, heading)[1] for _, _, b in scenes]
     written = sum(1 for _, _, b in scenes if _st_written(b, heading)[0])
@@ -3392,7 +3418,7 @@ def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, fil
         statuses[str(m.get("status", ""))] = statuses.get(str(m.get("status", "")), 0) + 1
     total = max(len(scenes), 1)
     bar = "".join(f"<span class='st-bar-seg st-bar-{html.escape(k)}' style='width:{v * 100 / total:.1f}%' "
-                  f"title='{html.escape(k)}: {v}'>{html.escape(k)} {v}</span>" for k, v in statuses.items())
+                  f"title='{html.escape(k)}: {v}'>{html.escape((labels or {}).get(k, k))} {v}</span>" for k, v in statuses.items())
     tag = " <span class='st-edited'>EDITED</span>" if edited else ""
     fn = f" · <code>{html.escape(filename)}</code>" if filename else ""
     return (f"<div class='st-header'><div class='st-counts'>{len(scenes)} Scenes · {written} written · "
@@ -3616,7 +3642,7 @@ def render_story_thread(item: dict[str, Any]) -> str:
     text_tab = _st_text_tab(item, scenes, scene_item)
     sum_file = _st_fmt(item, "assembled_edited") if edited_raw is not None else _st_fmt(item, "assembled")
     header = _st_header(scenes, str(item.get("text_section", "Text")), Path(sum_file).name if sum_file else "",
-                        edited_raw is not None)
+                        edited_raw is not None, dict(_st_workflow(item)))
     tabs = [("Summary", story_html), ("Text", text_tab), ("Intent", intent), ("Questions", questions),
             ("Beats", beats), ("Reports", reports)]
     btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
@@ -3648,7 +3674,8 @@ def _st_run(item: dict[str, Any], cmd: str) -> str:
     import subprocess
 
     allowed = {_st_fmt(item, k) for k in ("refresh_cmd", "build_cmd", "sync_cmd")} - {""}
-    if cmd not in allowed and not cmd.startswith(_st_fmt(item, "reorder_cmd").split("{")[0] or "\0"):
+    prefixes = [_st_fmt(item, k).split("{")[0] for k in ("reorder_cmd", "status_cmd") if _st_fmt(item, k)]
+    if cmd not in allowed and not any(cmd.startswith(p) for p in prefixes):
         raise HTTPException(status_code=400, detail="Command not configured for this item")
     cwd = resolve_path(str(item.get("cwd", "..")))
     long_run = cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}
@@ -4115,6 +4142,29 @@ def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> 
             if not tmpl:
                 raise HTTPException(status_code=400, detail="reorder_cmd not configured")
             out.append(_st_run(item, tmpl.replace("{id}", update.id).replace("{order}", str(update.order))))
+        if _st_fmt(item, "refresh_cmd"):
+            out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
+        return {"ok": True, "output": "\n".join(out)}
+
+
+class StoryStatus(BaseModel):
+    id: str
+    status: str
+
+
+@app.post("/api/story/{item_id}/status")
+def api_story_status(item_id: str, update: StoryStatus, request: Request = None) -> dict[str, Any]:
+    """Move one scene to a workflow state via the configured ``status_cmd``."""
+    with _request_context(request):
+        item = _story_item(item_id)
+        tmpl = _st_fmt(item, "status_cmd")
+        if not tmpl:
+            raise HTTPException(status_code=400, detail="status_cmd not configured")
+        if update.status not in {st for st, _ in _st_workflow(item)}:
+            raise HTTPException(status_code=400, detail=f"Status {update.status!r} not in workflow")
+        if not any(str(m.get("id")) == update.id for _, m, _ in _st_scenes(item)):
+            raise HTTPException(status_code=404, detail=f"No scene {update.id}")
+        out = [_st_run(item, tmpl.replace("{id}", update.id).replace("{status}", update.status))]
         if _st_fmt(item, "refresh_cmd"):
             out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
         return {"ok": True, "output": "\n".join(out)}
@@ -4782,6 +4832,8 @@ _STYLE = """
   .st-pages { flex:1; min-width:0; } .st-ms-page { display:none; } .st-ms-page.active { display:block; }
   .st-ms-bar { display:flex; gap:14px; align-items:center; background:#7c3aed; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; margin-bottom:14px; }
   .st-ms-bar a { color:#fff; text-decoration:underline; }
+  .st-status-sel { font-size:12px; border-radius:4px; border:0; padding:2px 4px; }
+  .st-bar-done { background:#0f766e; }
   .st-ms-body blockquote blockquote { margin:10px 0 10px 28px; }
   .st-ms { max-width:760px; margin:0 auto; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; color:#1e293b; }
   .st-ms-body h1 { font-size:26px; text-align:center; letter-spacing:.06em; margin:10px 0 6px; }
@@ -5549,6 +5601,11 @@ def index(request: Request = None) -> str:
       const p = document.querySelector('.fleet-popout');
       if (p) p.hidden = true;
     }});
+    async function stSetStatus(itemId, sceneId, sel) {{
+      sel.disabled = true;
+      await _stPost(itemId, 'status', {{id: sceneId, status: sel.value}}, sel);
+      const b = contentEl.querySelector(`.st-pick[data-id="${{sceneId}}"]`); if (b) b.click();
+    }}
     function stPage(btn, index) {{
       const t = btn.closest('.st-text');
       t.querySelectorAll('.st-pick').forEach((b, i) => b.classList.toggle('active', i === index));

@@ -2703,3 +2703,13 @@ def test_story_thread_text_section_extraction_and_beat_edit_preserve_text():
     scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld.\n\n## Text\n\nPROSE\n"
     new = quarterdeck.st_replace_scene_body(scene, "New.", "2026-11-11")
     assert "New." in new and "Old." not in new and "## Text\n\nPROSE" in new
+
+
+def test_story_thread_workflow_status_select():
+    quarterdeck = _load_quarterdeck()
+    item = {"workflow": [{"status": "draft", "label": "Draft"}, {"status": "revised", "label": "2nd Draft"}]}
+    wf = quarterdeck._st_workflow(item)
+    assert wf == [("draft", "Draft"), ("revised", "2nd Draft")]
+    sel = quarterdeck._st_status_select("t", "S_0010_x", "revised", wf)
+    assert "value='revised' selected" in sel and "2nd Draft" in sel
+    assert "value='parked' selected" in quarterdeck._st_status_select("t", "S", "parked", wf)
