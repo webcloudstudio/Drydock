@@ -3308,7 +3308,7 @@ def render_ticket_detail(item: dict[str, Any], ticket_id: str) -> str:
 # ── Type registry ───────────────────────────────────────────────────────────────
 
 
-# ── Story thread (tabbed: Intent / Questions / Beats / Story / Reports) ─────────────────
+# ── Story thread (tabbed: Story / Intent / Questions / Beats / Reports) ─────────────────
 
 _ST_TAG_COLORS = ("character", "cast", "location", "timeline", "lore", "lines")
 
@@ -3437,7 +3437,7 @@ def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str 
         f"<div class='st-beat' data-id='{sid}'>"
         f"<div class='st-line' onclick=\"stBeatOpen(this)\">"
         f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
-        f"<span><span class='fm-badge fm-v-{status}'>{status}</span></span>"
+        f"<span>{_status_badge(meta.get('status', ''), compact=True)}</span>"
         f"<span class='st-cell-tags'>{''.join(tags)}</span>"
         f"<span class='st-cell-tags'>{''.join(locs)}</span>"
         f"<span class='st-sum'><span class='st-ttl'>{html.escape(str(meta.get('title', '')))}</span> "
@@ -3476,7 +3476,7 @@ def render_story_thread(item: dict[str, Any]) -> str:
         beats_parts.append(_st_beat_row(item_id, m, b, scene_item))
     beats = (
         f"<p class='subtle'>{len(scenes)} beats. Click a line to edit order or description; "
-        "order changes re-key the scene.</p><div class='st-beats'><div class='st-line st-head'><span>Year</span><span>Status</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
+        "order changes re-key the scene.</p><div class='st-beats'><div class='st-line st-head'><span>Year</span><span title='Status'>St</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
         + ("".join(beats_parts) or "<p class='empty'>No scenes.</p>") + "</div>"
     )
 
@@ -3545,7 +3545,7 @@ def render_story_thread(item: dict[str, Any]) -> str:
         + ("".join(rep_parts) or "<p class='empty'>No reports for this thread yet.</p>")
     )
 
-    tabs = [("Intent", intent), ("Questions", questions), ("Beats", beats), ("Story", story_html), ("Reports", reports)]
+    tabs = [("Story", story_html), ("Intent", intent), ("Questions", questions), ("Beats", beats), ("Reports", reports)]
     btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
                    for i, (t, _) in enumerate(tabs))
     panes = "".join(f"<div class='md-tab-pane{' active' if i == 0 else ''}' data-tab='{i}'>{c}</div>"
@@ -4673,7 +4673,7 @@ _STYLE = """
   .st-band { margin:18px 0 8px; color:#334155; border-bottom:1px solid #e2e8f0; padding-bottom:4px; }
   .st-beats { border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; }
   .st-beat { border-top:1px solid #f1f5f9; } .st-beat:first-child { border-top:none; }
-  .st-line { display:grid; grid-template-columns:48px 78px minmax(140px,22%) minmax(110px,14%) 1fr; gap:10px;
+  .st-line { display:grid; grid-template-columns:48px 28px minmax(140px,22%) minmax(110px,14%) 1fr; gap:10px;
              align-items:start; padding:5px 10px; cursor:pointer; font-size:13px; line-height:1.45; }
   .st-line:hover { background:#f8fafc; } .st-line .fm-badge { margin:0; }
   .st-head { cursor:default; font-size:11.5px; font-weight:600; color:#64748b; text-transform:uppercase;
