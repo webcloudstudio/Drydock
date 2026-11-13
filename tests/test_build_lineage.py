@@ -182,3 +182,30 @@ def test_application_failure_preserves_pending_lineage_and_stops(tmp_path, monke
     with pytest.raises(SpecificationError, match="Interrupted build checkpoint needs inspection"):
         BuildLineage("Demo", target, app).prepare()
     assert not (target / "BUILD_LINEAGE.jsonl").exists()
+
+
+def test_wal_store_sidecars_stay_hidden_from_git_status(tmp_path):
+    """FxRates_RefitTest F05: visible WAL sidecars made `git status` show `?? data/`; the
+    agent then deleted the managed store as clutter."""
+    import sqlite3
+
+    exclude = tmp_path / ".git" / "info" / "exclude"
+    build_git.prepare(tmp_path)
+    # An existing repository with an older Drydock block still receives new patterns.
+    authored = "authored-only\n"
+    old = exclude.read_text(encoding="utf-8").replace("*.db-wal\n", "")
+    exclude.write_text(authored + old.split(authored, 1)[-1], encoding="utf-8")
+    build_git.prepare(tmp_path)
+    text = exclude.read_text(encoding="utf-8")
+    assert text.startswith(authored)
+    assert text.count("# Drydock build checkpoint exclusions") == 1
+    store = tmp_path / "data" / "app.db"
+    store.parent.mkdir()
+    with sqlite3.connect(store) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE rates(x)")
+    reader = sqlite3.connect(store.as_uri() + "?mode=ro", uri=True)
+    reader.execute("SELECT * FROM rates").fetchall()
+    assert any(store.parent.glob("app.db-*"))
+    assert build_git.git(tmp_path, "status", "--porcelain", "--untracked-files=all").strip() == ""
+    reader.close()

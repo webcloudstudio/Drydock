@@ -27,6 +27,12 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun 2026-11-13 ~09:48 local, framework `10e9e27`) — F05 managed store deleted by agent
+
+- Recorded: stopped at `52-refit-F05-3-build-1` exit 1, `feature-ecb-load-command-refit-001` closed/failed `managed-state violation`. F00–F04 passed; F09 fix (RT-OWED-01) not reached. Not clean.
+- RT-STORE-01 (Drydock, unverified, fix in the commit recording this entry): the candidate's managed store `data/app.db` is a WAL store (`persistence/sqlite.py:67`). Opening it, even `?mode=ro`, creates `app.db-wal`/`app.db-shm`. The build ignore contract (`Rigging/gitignore`, copied to `.git/info/exclude`) ignored `*.db` but not sidecars, so `git status` showed `?? data/`. Codex (`20261113.150005.727Z_fxrates_build_codex.raw.jsonl`), after passing 50 tests and 35/35, ran `find data` then `unlink data/app.db data/app.db-shm data/app.db-wal` to tidy the tree. `AgentStore.__exit__` correctly found the store missing. Published `build/FxRates/data/app.db` and the retained snapshot are identical (empty `rates`); no data lost. Same class as RT-017 (`.drydock-tests/` hidden). Fix: sidecar patterns in `Rigging/gitignore`; `build_git.prepare` now refreshes the Drydock block so existing repositories (the published FxRates tree already had the old block) receive it. Test `test_wal_store_sidecars_stay_hidden_from_git_status` (red before, green after). Rerun: resume F05 build or fresh run.
+- Algorithm location (Ed asked 2026-11-13): the store contract is recorded in [build](../../../commands/build.md) (AgentStore entries 2026-10-26, 2026-11-12) and [stabilization](../../../topics/stabilization.md) line 33: canonical store snapshotted before each call, agent tests on a disposable copy via `DATABASE_URL`/`DATABASE_PATH`, canonical fingerprint + logical compare after; change or loss fails closed with the snapshot retained.
+
 ### Run 20261105.034406 (rerun 2026-11-12 20:00–21:13 local, framework `4e926c4`, kit `4dd5551`) — F09 edit never built
 
 - Recorded: status failed, execution PASS, acceptance FAIL, release PASSED; not clean. Terminal: `102-refit-F09-4-oracle` exit 1 `FAIL: not existing behavior`. F00–F08 all passed (6 builds, 62 min).

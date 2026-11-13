@@ -21,6 +21,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-13: `drydock build` and Refit candidates ignore SQLite WAL, SHM and journal sidecars
+  in the build Git ignore contract, and `.git/info/exclude` in existing build and candidate
+  repositories now receives contract updates. A visible sidecar exposed `data/` in `git status`,
+  and a build agent deleted the managed store as untracked clutter, failing the step with a
+  managed-state violation.
+
 - 2026-11-12: `drydock refit` reopens the owning story when a Blueprint is edited directly after
   its tickets were integrated. Integration removes the Blueprint's applied record from the
   Manifest, so the edit was recorded as a revision but reset nothing: `refit` printed

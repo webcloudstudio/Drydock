@@ -378,6 +378,8 @@ The disputed-criterion banner is asserted to match the persisted recovery.
 with its `path=` provenance instead of `Missing context`; an authored Blueprint or Target file of the
 same name wins; absent files stay missing; sources are read only (FxRates `20261026.011843`).
 
+`2026-11-13` · **SQLite sidecars hidden from Git.** `Rigging/gitignore` ignores `*.db-wal`, `*.db-shm`, `*-journal` and sqlite variants; `build_git.prepare` rewrites its trailing Drydock block in `.git/info/exclude` on every call so existing build and candidate repositories receive contract additions. A visible WAL sidecar made `git status` show `?? data/` and an agent deleted the managed store as clutter (FxRates_RefitTest RT-STORE-01). Regression `test_wal_store_sidecars_stay_hidden_from_git_status`.
+
 `2026-11-12` · **Harness folder hidden from Git.** `AgentStore` writes `.drydock-tests/.gitignore`
 (`*`) so the disposable store folder never appears in `git status`. A FxRates copy-B agent saw it
 as untracked clutter and deleted it plus `data/app.db`, which the managed-state guard correctly

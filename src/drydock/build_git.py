@@ -42,16 +42,19 @@ def prepare(root: Path) -> None:
         exclude = root / exclude
     marker = "# Drydock build checkpoint exclusions"
     current = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-    if marker not in current:
+    # The Drydock block is owned here and always ends the file; refresh it so an existing
+    # repository receives later contract additions (e.g. SQLite sidecars).
+    authored = current.split("\n" + marker + "\n", 1)[0] if marker in current else current
+    wanted = (
+        authored
+        + "\n"
+        + marker
+        + "\n"
+        + (get_rigging_root() / "gitignore").read_text(encoding="utf-8")
+    )
+    if wanted != current:
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text(
-            current
-            + "\n"
-            + marker
-            + "\n"
-            + (get_rigging_root() / "gitignore").read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
+        exclude.write_text(wanted, encoding="utf-8")
 
 
 def head(root: Path) -> str | None:

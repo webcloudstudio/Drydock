@@ -63,6 +63,16 @@ data/*.pid
 *.db
 *.sqlite3
 *.sqlite3-journal
+# SQLite sidecars: any open of a WAL store creates them. Visible, they invite an agent to
+# "clean up" the data directory and delete the managed store with them.
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
 
 # --- Generated Output ---
 usage_report*.html
