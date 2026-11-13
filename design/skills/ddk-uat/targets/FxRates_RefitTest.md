@@ -27,10 +27,18 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun 2026-11-12 16:56 local, framework `4e37604`) — F03 limit oracle failed
+
+- Recorded: status failed, execution PASS, acceptance FAIL (28/29), release PASSED; not clean. Terminal: `43-refit-F03-5-oracle` exit 1 `limit measurement does not match passing execution`.
+- RT-FINISH-01 now passes on affected stage: F02 build exit 0. Outcome `fixed`.
+- RT-LIMIT-01 (open, kit source): F03 publish reused the step's execution (`a53d1cc` contract). The final `execution` row for criterion `bec221ab` sits at publish commit `b25a8e4e` with `reused_from`, `measured_run_id f47a51fa` and `measured_commit 7705afff`. Its envelope `refit/traces/e8ca961c…/measurement.json` records `application_commit 7705afff`, which is correct. `tests/scenario.py:626` (`limit_pass`) compares the envelope with `execution["application_commit"]` and ignores `measured_commit`/`measured_run_id`. Repair (proposed): compare with `execution.get("measured_commit", execution["application_commit"])` and `execution.get("measured_run_id", execution["run_id"])`. Rerun: resume F03 oracle or fresh run.
+- RT-REPAIR-F02 (open, undetermined): F02 build needed a repair call after check `c874874c-c77f-5efe-81d8-ac351ff500f6` FAIL (2 agent calls). Cause unread.
+- Timing: each build spends about 4m in "other" against 1m–2m agent time (F01 4m23s, F02 4m03s, F03 4m16s). Not diagnosed.
+
 ### Run 20261105.034406 (rerun 2026-11-12 ~13:40, framework `089e4b2`) — F02 final candidate refused
 
 - F01 now builds one story in 6m41s (was 3 stories, 19m35s): reuse plus owner-only reset worked.
-- RT-FINISH-01 (unverified): F02 `drydock build` exit 1 `Final candidate failed independent governing verification`. Cause: `a53d1cc` publish-time reuse still called `review()`. The reused `execution` rows at the final commit had no traces, so `filter_conflicts` found no pair and dropped the provisional retirement of `c874874c` (limit 100) by `32a91b24` (limit 200). Fix: the reused final candidate keeps the step decision and records rows carrying `measured_commit`. The fix commit is in the git log after `089e4b2`. Verify on the next run that F02 publishes with one conflict review.
+- RT-FINISH-01 (fixed, proved by F02 build exit 0 in the 16:56 rerun): F02 `drydock build` exit 1 `Final candidate failed independent governing verification`. Cause: `a53d1cc` publish-time reuse still called `review()`. The reused `execution` rows at the final commit had no traces, so `filter_conflicts` found no pair and dropped the provisional retirement of `c874874c` (limit 100) by `32a91b24` (limit 200). Fix: the reused final candidate keeps the step decision and records rows carrying `measured_commit`. The fix commit is in the git log after `089e4b2`. Verify on the next run that F02 publishes with one conflict review.
 - The "Uat Stage" box is the UAT runner's blocker (`blockers.UAT_STAGE`) that records the failed build. `--override` is the unattended policy (`lifecycle._override`).
 
 ### Run 20261105.034406 (rerun started 2026-11-12 11:24 local, framework `772c5b6`) — copy-and-patch, in progress
