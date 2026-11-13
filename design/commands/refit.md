@@ -44,6 +44,20 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-12` · **Refit shows owed work, not only Build.** `drydock refit` reopens every closed
+story whose Blueprint has a later recorded revision than a passing build satisfies
+(`refit._reopen_owed_revisions`, printed as `[reset:drift]`). It uses the rule Build already
+applied at start (`refit_build.owed_block_updates`, shared by `BuildPublication.reconcile_manifest`).
+Pure integration stays satisfied, so it reopens nothing. Refused (held) edits stay closed.
+The Manifest is shared by all copies, so Refit reopens only what every passing copy owes. A copy
+that only lags another is still caught up by its own build. Reason:
+integration drops the Core's `applied_specs` record, so the file-hash drift check cannot see a
+later direct edit of that Core. Before this, `refit` reported `1 revised, 0 reset`, `status --ready`
+said nothing was buildable and the edit was never built or measured (FxRates_RefitTest F09
+2026-11-12, `FAIL: not existing behavior`; F10 has the same shape). Proof:
+`test_refit_reopens_story_for_direct_edit_after_integration` and
+`test_refit_reopens_story_after_integration_with_pending_direct_edit`.
+
 `2026-11-12` · **Only a contract change reaches dependents (Ed directive; supersedes the 2026-09-22
 cascade for non-DATABASE Blueprints).** A Blueprint with `## Service Contracts` resets its owner
 plus consumers whose pinned contract changed (`service_reset_ids`). A Blueprint without one resets

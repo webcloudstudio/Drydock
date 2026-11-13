@@ -21,6 +21,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-12: `drydock refit` reopens the owning story when a Blueprint is edited directly after
+  its tickets were integrated. Integration removes the Blueprint's applied record from the
+  Manifest, so the edit was recorded as a revision but reset nothing: `refit` printed
+  `1 revised, 0 reset`, `drydock status --ready` reported no work and the new acceptance criterion
+  was never built or checked. Refit now applies the rule Build used at start (a recorded revision
+  newer than the passing build satisfies) and prints the story as `[reset:drift]`.
+
 - 2026-11-12: `drydock build` hides its disposable `.drydock-tests/` store folder from Git, so
   build agents no longer mistake it for untracked clutter and delete it together with the managed
   `data/app.db` store, which stopped builds with a managed-state violation.

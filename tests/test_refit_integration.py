@@ -479,3 +479,100 @@ def test_cli_integration_does_not_checkpoint_unselected_inbox_files(tmp_path, mo
     assert unselected.read_text() == "Unselected operator request.\n"
     assert not git(target, "ls-files", "--", "blueprint/changes/operator.md")
     assert "?? blueprint/changes/" in git(target, "status", "--short")
+
+
+def story_state(target):
+    from drydock.build_plan import parse_build_plan
+
+    return parse_build_plan(target / "MANIFEST.md").by_id()["product"].state
+
+
+def test_refit_reopens_story_for_direct_edit_after_integration(tmp_path):
+    """FxRates_RefitTest F09: a direct edit of an integrated Core must be visible before build."""
+    from test_refit_build import AC, runner, setup
+
+    from drydock.build_run import build_target
+    from drydock.refit_build import passing_states
+
+    target, app = setup(tmp_path)
+    ticket = intake_ticket(target, "SERVICE", "Keep value\n" + AC, env=verified())
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    integrate_tickets(target, "SERVICE", [ticket.ticket_id])
+    no_model = lambda *a, **k: pytest.fail("refit used a model")  # noqa: E731
+
+    # Neighbor: pure integration is already built, so nothing reopens.
+    assert refit_target(target, runner=no_model).resets == []
+    assert story_state(target).startswith("closed/")
+
+    path = target / "blueprint/SERVICE.md"
+    path.write_text(
+        path.read_text()
+        + AC.replace("AC value", "AC same").replace("Product value", "Already true")
+    )
+    result = refit_target(target, runner=no_model)
+    assert result.exit_code() == 0
+    assert [(reset.path, reset.reset_ids) for reset in result.resets] == [
+        ("SERVICE.md", ("product",))
+    ]
+    assert story_state(target) == "pending"
+
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(True)
+        return runner()(*args, **kwargs)
+
+    assert (
+        build_target("Demo", target, build_dir=app, runner=run, repair_attempts=0).exit_code() == 0
+    )
+    registry = Registry.load(target)
+    core = registry.latest(ticket.core_id)
+    added = next(row for row in core["criteria"] if row["local_id"] == "same")
+    state = passing_states(target)[0]
+    assert state["applied"][ticket.core_id] == core["revision"]
+    rows = read_records(target / "refit/criteria.jsonl")
+    assert any(
+        row["kind"] == "existing_behavior"
+        and row["criterion_id"] == added["criterion_id"]
+        and row["is_existing_behavior"] is True
+        for row in rows
+    )
+    assert any(
+        row["kind"] == "execution"
+        and row["outcome"] == "PASS"
+        and row["criterion_id"] == added["criterion_id"]
+        and row["build_id"] == state["build_id"]
+        for row in rows
+    )
+    assert refit_target(target, runner=no_model).resets == []
+
+
+def test_refit_reopens_story_after_integration_with_pending_direct_edit(tmp_path):
+    """FxRates_RefitTest F10: a refused edit rolled in by integration is owed, and Refit says so."""
+    from test_refit_build import AC, runner, setup
+
+    from drydock.build_run import build_target
+
+    target, app = setup(tmp_path)
+    ticket = intake_ticket(target, "SERVICE", "Keep value\n" + AC, env=verified())
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    path = target / "blueprint/SERVICE.md"
+    path.write_text(
+        path.read_text()
+        + AC.replace("AC value", "AC same").replace("Product value", "Already true")
+    )
+    no_model = lambda *a, **k: pytest.fail("refit used a model")  # noqa: E731
+    # The edit is refused while the ticket is active; the story stays closed.
+    assert refit_target(target, runner=no_model).exit_code() == 1
+    assert story_state(target).startswith("closed/")
+    integrate_tickets(target, "SERVICE", [ticket.ticket_id])
+    result = refit_target(target, runner=no_model)
+    assert result.exit_code() == 0
+    assert [reset.reset_ids for reset in result.resets] == [("product",)]
+    assert story_state(target) == "pending"

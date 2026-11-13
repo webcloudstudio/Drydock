@@ -747,6 +747,49 @@ def _reconcile_drift(
     return resets, errors
 
 
+def _reopen_owed_revisions(
+    target_dir: Path, manifest_path: Path, *, held: Mapping[str, str]
+) -> list[RefitReset]:
+    """Reopen closed stories whose Blueprint revision no passing copy has built.
+
+    Drift detection compares a Blueprint with its ``applied_specs`` record. Integration drops
+    that record, so a later direct edit of an integrated Core has nothing to compare with. The
+    recorded revisions still show it: the Core's latest revision is newer than the passing build
+    satisfies. Build applies the same rule (``refit_build.owed_block_updates``); doing it here
+    makes the work visible to ``drydock status`` before a build starts.
+    """
+    from drydock.refit_build import owed_block_updates, passing_states
+
+    if not manifest_path.is_file() or not (target_dir / "refit/builds").is_dir():
+        return []
+    registry = Registry.load(target_dir)
+    # The Manifest is shared by every copy. Reopen only what all of them owe; a copy that merely
+    # lags behind another is caught up by its own build.
+    per_copy = [
+        owed_block_updates(target_dir, registry, state, skip=tuple(held))
+        for state in passing_states(target_dir)
+    ]
+    if not per_copy or not all(per_copy):
+        return []
+    shared = set.intersection(*(set(owed) for owed in per_copy))
+    updates = {block_id: fields for block_id, fields in per_copy[0].items() if block_id in shared}
+    if not updates:
+        return []
+    by_id = parse_build_plan(manifest_path).by_id()
+    by_path: dict[str, list[str]] = {}
+    for block_id in updates:
+        block = by_id[block_id]
+        if block.block_type in {"story", "spike"}:
+            names = block.fields.get("implements", ())
+            names = (names,) if isinstance(names, str) else tuple(names)
+            by_path.setdefault(names[0], []).append(block_id)
+    batch_set_block_fields(manifest_path, updates)
+    return [
+        RefitReset(path=path, foundational=False, reset_ids=tuple(ids))
+        for path, ids in by_path.items()
+    ]
+
+
 def owner_reset_ids(plan, rel_path: str) -> tuple[str, ...]:
     """Blocks that implement ``rel_path``, their children and reopened parent features.
 
@@ -1100,6 +1143,7 @@ def _conform_tickets(
     )
     create_ticket_migration_records(blueprint_dir, dict.fromkeys(database_tickets))
     resets, drift_errors = _reconcile_drift(manifest_path, blueprint_dir, held=held)
+    resets.extend(_reopen_owed_revisions(target_dir, manifest_path, held=held))
     _attach_change_context(manifest_path, changes_dir, resets)
 
     return RefitResult(

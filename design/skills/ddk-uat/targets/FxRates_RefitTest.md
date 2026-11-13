@@ -27,6 +27,17 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun 2026-11-12 20:00–21:13 local, framework `4e926c4`, kit `4dd5551`) — F09 edit never built
+
+- Recorded: status failed, execution PASS, acceptance FAIL, release PASSED; not clean. Terminal: `102-refit-F09-4-oracle` exit 1 `FAIL: not existing behavior`. F00–F08 all passed (6 builds, 62 min).
+- RT-OWED-01 (Drydock, unverified, fix in the commit recording this entry): F08 integration removed `FEATURE-API-History.md` from Manifest `applied_specs` (Target commit `a2d53d2`). The F09 direct edit became Core revision 4, but drift detection compares against that record, so `refit` printed `1 revised, 0 reset` and `status --ready` exit 1. The runner skipped the build, so the new 404 criterion has no `existing_behavior` or `execution` row. Only `drydock build` knew the work was owed (`reconcile_manifest`). Reproduction on a copy of the run's `refit/` and `MANIFEST.md`: build rule reports `api-history` owed (satisfied 3, latest 4); `_reopen_owed_revisions` resets it. Fix: Refit applies the same rule to work every passing copy owes. Tests: the two `test_refit_reopens_story_*` cases in `tests/test_refit_integration.py` (red before, green after; the first runs the whole F09 flow through build). F10 has the same shape (integration with a pending direct edit, then refit, then build) and is covered by the second test. Rerun: resume at F09 `refit` or fresh run.
+- RT-LIMIT-01: `43-refit-F03-5-oracle` exit 0. Outcome `fixed`.
+- RT-015: `92-refit-F08-5-oracle` exit 0. Outcome `fixed`.
+- RT-016: no `is stale` warning in any build stream. Outcome `fixed`.
+- RT-REPAIR-F02 recurred (open, undetermined): F02 build call 2 was `kind=repair(1/6)`. F03 used 3 calls. Cause unread. The second calls in F06 and F07 are the supersession conflict review, which is expected.
+- Not reached: F10, F11, F12, F14. Static reading only: F11/F12 will now also show `persistence-foundation` pending after a `DATABASE.md` edit at refit time (Build already reopened it at start). The `storage-only` oracle allows that story.
+- Timing: "other" is 4m34s–6m01s per build against 1m23s–2m43s agent time. Not diagnosed.
+
 ### Run 20261105.034406 (rerun 2026-11-12 16:56 local, framework `4e37604`) — F03 limit oracle failed
 
 - Recorded: status failed, execution PASS, acceptance FAIL (28/29), release PASSED; not clean. Terminal: `43-refit-F03-5-oracle` exit 1 `limit measurement does not match passing execution`.

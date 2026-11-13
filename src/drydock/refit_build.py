@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import shutil
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -247,6 +248,53 @@ def projection(target: Path) -> list[str]:
     return lines
 
 
+def owed_block_updates(
+    target: Path, registry: Registry, state: Mapping, *, skip=()
+) -> dict[str, dict]:
+    """Manifest updates reopening closed stories whose Blueprint revision one copy still owes.
+
+    A story is owed when a Blueprint it implements has a later revision than this copy's passing
+    state satisfies (pure integration counts as satisfied), or consumes a changed contract.
+    Refit and Build share this rule, so status shows the work before a build starts. ``skip``
+    names Blueprint files whose stories stay closed (edits Refit refused).
+    """
+    from drydock.build_plan import parse_build_plan
+    from drydock.refit_governing import equivalent_versions
+    from drydock.service_contracts import consumer_owed
+
+    plan = parse_build_plan(target / "MANIFEST.md")
+    satisfied = equivalent_versions(registry, state["applied"])
+    updates: dict[str, dict] = {}
+    for block in plan.blocks:
+        if block.block_type not in {"story", "spike"}:
+            continue
+        names = block.fields.get("implements", ())
+        if isinstance(names, str):
+            names = (names,)
+        if set(names) & set(skip):
+            continue
+        identities = [registry.id_at_path("blueprint/" + name) for name in names]
+        owed = any(
+            identity and satisfied.get(identity) != registry.latest(identity)["revision"]
+            for identity in identities
+        )
+        owed = owed or any(
+            identity
+            and consumer_owed(
+                target, registry, identity, satisfied, state.get("consumed_contracts", {})
+            )
+            for identity in identities
+        )
+        if owed and block.state.startswith("closed/"):
+            updates[block.block_id] = {"state": "pending", "finding": None}
+            for child in plan.blocks:
+                if child.parent == block.block_id and child.block_type == "ac":
+                    updates[child.block_id] = {"state": "pending"}
+            if block.parent:
+                updates[block.parent] = {"state": "pending"}
+    return updates
+
+
 def _describe_changes(before: dict, after: dict, limit: int = 10) -> str:
     """Name added, changed and removed paths between two file-digest maps."""
     rows = [
@@ -423,45 +471,9 @@ class BuildPublication:
 
     def reconcile_manifest(self):
         """Project this copy's owed revisions into the existing scheduler, including clones."""
-        from drydock.build_plan import parse_build_plan
         from drydock.manifest_edit import batch_set_block_fields
 
-        plan = parse_build_plan(self.target / "MANIFEST.md")
-        from drydock.refit_governing import equivalent_versions
-
-        satisfied = equivalent_versions(self.registry, self.state["applied"])
-        updates = {}
-        from drydock.service_contracts import consumer_owed
-
-        for block in plan.blocks:
-            if block.block_type not in {"story", "spike"}:
-                continue
-            names = block.fields.get("implements", ())
-            if isinstance(names, str):
-                names = (names,)
-            identities = [self.registry.id_at_path("blueprint/" + name) for name in names]
-            owed = any(
-                identity and satisfied.get(identity) != self.registry.latest(identity)["revision"]
-                for identity in identities
-            )
-            owed = owed or any(
-                identity
-                and consumer_owed(
-                    self.target,
-                    self.registry,
-                    identity,
-                    satisfied,
-                    self.state.get("consumed_contracts", {}),
-                )
-                for identity in identities
-            )
-            if owed and block.state.startswith("closed/"):
-                updates[block.block_id] = {"state": "pending", "finding": None}
-                for child in plan.blocks:
-                    if child.parent == block.block_id and child.block_type == "ac":
-                        updates[child.block_id] = {"state": "pending"}
-                if block.parent:
-                    updates[block.parent] = {"state": "pending"}
+        updates = owed_block_updates(self.target, self.registry, self.state)
         if updates:
             batch_set_block_fields(self.target / "MANIFEST.md", updates)
 

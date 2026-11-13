@@ -885,9 +885,7 @@ def normalize_build_relevant_spec(text: str) -> str:
 
 def build_relevant_text_sha256(text: str) -> str:
     """Hash normalized spec text in the newline form Plan writes to disk."""
-    normalized = normalize_build_relevant_spec(
-        authored_bytes(text.encode("utf-8")).decode("utf-8")
-    )
+    normalized = normalize_build_relevant_spec(authored_bytes(text.encode("utf-8")).decode("utf-8"))
     if normalized and not normalized.endswith("\n"):
         normalized += "\n"
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
