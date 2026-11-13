@@ -42,6 +42,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 import threading
 import time
@@ -3886,6 +3887,35 @@ _Q_WRITE_LOCK = threading.Lock()
 _TS_WRITE_LOCK = threading.Lock()
 
 
+_GIT_SAVE_LOCK = threading.Lock()
+
+
+def _git_save(path: Path) -> None:
+    """Commit a configured project file without including other staged changes."""
+    if not require_config().get("project", {}).get("git_autosave", False):
+        return
+    path = path.resolve()
+    with _GIT_SAVE_LOCK:
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", str(path.parent), *args],
+                                  text=True, capture_output=True, check=True)
+        try:
+            root = Path(git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
+            rel = str(path.relative_to(root))
+            # Ignored runtime data is deliberately outside version control.
+            ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", rel])
+            tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", rel],
+                                     capture_output=True)
+            if ignored.returncode == 0 and tracked.returncode != 0:
+                return
+            if not git("status", "--porcelain", "--", rel).stdout:
+                return
+            git("add", "-A", "--", rel)
+            git("commit", "--only", "-m", f"Save QuarterDeck edit: {rel}", "--", rel)
+        except (subprocess.CalledProcessError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"File saved but Git save failed: {exc}") from exc
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` via a same-directory temp file and ``os.replace``."""
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
@@ -3896,6 +3926,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, path)
+        _git_save(path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -4067,6 +4098,7 @@ def api_set_source(item_id: str, update: SourceUpdate, request: Request = None) 
             raise HTTPException(status_code=400, detail=f"Item {item_id!r} is not editable")
         path = resolve_write_path(item["path"])
         path.write_text(update.content, encoding="utf-8")
+        _git_save(path)
         return {"ok": True, "item_id": item_id}
 
 
@@ -4085,6 +4117,7 @@ def api_toggle_task(item_id: str, update: TaskToggle, request: Request = None) -
         path = resolve_write_path(item["path"])
         raw = path.read_text(encoding="utf-8")
         path.write_text(toggle_task_line(raw, update.line, update.text, update.checked), encoding="utf-8")
+        _git_save(path)
         return {"ok": True, "item_id": item_id}
 
 
@@ -4121,6 +4154,7 @@ def api_story_section(item_id: str, update: StorySection, request: Request = Non
         path = resolve_write_path(item["path"])
         path.write_text(st_replace_section(path.read_text(encoding="utf-8"), update.heading, update.content),
                         encoding="utf-8")
+        _git_save(path)
         return {"ok": True}
 
 
@@ -4136,6 +4170,7 @@ def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> 
         new = st_replace_scene_body(raw, update.description, date.today().isoformat())
         if new != raw:
             path.write_text(new, encoding="utf-8")
+            _git_save(path)
         out = []
         if int(meta.get("order") or 0) != update.order:
             tmpl = _st_fmt(item, "reorder_cmd")
@@ -4183,6 +4218,7 @@ def api_story_text(item_id: str, update: StoryText, request: Request = None) -> 
             path.write_text(update.content.rstrip() + "\n", encoding="utf-8")
         elif path.exists():
             path.unlink()
+        _git_save(path)
         return {"ok": True}
 
 
