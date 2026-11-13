@@ -74,6 +74,17 @@ An environment without both dependency files is refused; a new foundation withou
 or lock can proceed. Go/non-Python builds without Python dependency inputs do not invoke uv.
 The adapter pins the owned `.venv`, ignoring parent activation and environment-location overrides.
 
+`2026-11-13` · Supersedes "no environment is copied or relocated" for Refit candidates only: a
+candidate `.venv` is a symlink to the application's real `.venv` when `pyproject.toml` and `uv.lock`
+are byte-identical and the application environment has no editable install
+(`target_environment.share_python_environment`). `synchronize_python_environment` treats a current
+shared link as synchronized and never syncs through it; diverged inputs replace the link with an
+own `uv sync`. Any other symlinked `.venv` is still refused. An agent that mutates the shared
+environment is caught at publish by the application environment digest (fails closed).
+`refit_build.environment_digest` hashes path, size and mtime (one `lstat` per entry), not content.
+Reason: per-candidate sync and `rmtree` plus content digests were ~70% of Refit build time on
+`/mnt/c` (FxRates_RefitTest RT-PERF-01). Proof: `tests/test_target_environment.py`.
+
 Target Git evidence checkpoints (`target_git.commit_evidence_paths`, used by Build publication,
 Refit transactions and Refit checkpoints) are non-fatal: a failure prints `warning: Target Git
 checkpoint skipped; build continues: <cause>` and the next checkpoint commits outstanding paths.

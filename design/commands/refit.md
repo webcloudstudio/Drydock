@@ -44,6 +44,13 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-13` · **`refit integrate` resolves Refit's own blocker.** The stop gate admits
+`drydock refit integrate <Target> <Core> --ticket <ID>` as owner of a `BLOCKERS.md` owned by
+`refit <Target>` with only decision blockers; success settles the file. Plain `refit`, other
+owners and environmental blockers keep the gate. Before this the prescribed command was refused by
+the blocker that prescribed it (FxRates_RefitTest F10 2026-11-13). Proof:
+`tests/test_process_stop.py::test_refit_integrate_runs_past_the_refit_decision_it_resolves`.
+
 `2026-11-12` · **Refit shows owed work, not only Build.** `drydock refit` reopens every closed
 story whose Blueprint has a later recorded revision than a passing build satisfies
 (`refit._reopen_owed_revisions`, printed as `[reset:drift]`). It uses the rule Build already

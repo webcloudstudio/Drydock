@@ -128,3 +128,72 @@ def test_provision_failure_names_the_build_directory(tmp_path):
 
     assert result.interpreter is None
     assert str(tmp_path) in result.detail
+
+
+def _locked_pair(tmp_path):
+    from drydock import target_environment
+
+    application, candidate = tmp_path / "application", tmp_path / "candidate"
+    for root in (application, candidate):
+        root.mkdir()
+        seed_python_project(root, "Demo")
+        (root / "uv.lock").write_text("lock-1\n", encoding="utf-8")
+    interpreter = application / ".venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch()
+    return target_environment, application, candidate
+
+
+def test_a_candidate_shares_the_application_environment_without_uv(tmp_path, monkeypatch):
+    """FxRates_RefitTest: each Refit step rebuilt and deleted an identical `.venv` on /mnt/c."""
+    from drydock.target_environment import share_python_environment
+
+    target_environment, application, candidate = _locked_pair(tmp_path)
+    monkeypatch.setattr(
+        target_environment.subprocess, "run", lambda *a, **k: pytest.fail("uv sync ran")
+    )
+
+    assert share_python_environment(candidate, application)
+    assert (candidate / ".venv").resolve() == (application / ".venv").resolve()
+    assert locked_python_environment(candidate)
+    assert synchronize_python_environment(candidate)  # current: never syncs through the link
+
+
+def test_diverged_inputs_replace_the_link_with_an_own_environment(tmp_path, monkeypatch):
+    from drydock.target_environment import share_python_environment
+
+    target_environment, application, candidate = _locked_pair(tmp_path)
+    assert share_python_environment(candidate, application)
+    (candidate / "uv.lock").write_text("lock-2\n", encoding="utf-8")
+    monkeypatch.setattr(target_environment.shutil, "which", lambda name: "/uv")
+
+    def sync(argv, **kwargs):
+        assert not (candidate / ".venv").is_symlink()
+        (candidate / ".venv/bin").mkdir(parents=True)
+        (candidate / ".venv/bin/python").touch()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(target_environment.subprocess, "run", sync)
+    assert synchronize_python_environment(candidate)
+    assert not (candidate / ".venv").is_symlink()
+    assert (application / ".venv/bin/python").is_file()
+
+
+@pytest.mark.parametrize("case", ["inputs", "editable", "missing"])
+def test_environment_is_not_shared_when_it_would_be_wrong(tmp_path, case):
+    from drydock.target_environment import share_python_environment
+
+    _, application, candidate = _locked_pair(tmp_path)
+    if case == "inputs":
+        (candidate / "uv.lock").write_text("lock-2\n", encoding="utf-8")
+    elif case == "editable":
+        record = application / ".venv/lib/python3.12/site-packages/demo-0.1.dist-info"
+        record.mkdir(parents=True)
+        (record / "direct_url.json").write_text(
+            '{"url": "file:///app", "dir_info": {"editable": true}}', encoding="utf-8"
+        )
+    else:
+        (application / ".venv/bin/python").unlink()
+
+    assert not share_python_environment(candidate, application)
+    assert not (candidate / ".venv").exists()

@@ -21,6 +21,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock refit integrate` is no longer refused by the Refit blocker that prescribes it; it runs
+  as that blocker's owner and settles it on success.
 - 2026-11-13: `drydock build` and Refit candidates ignore SQLite WAL, SHM and journal sidecars
   in the build Git ignore contract, and `.git/info/exclude` in existing build and candidate
   repositories now receives contract updates. A visible sidecar exposed `data/` in `git status`,
@@ -85,6 +87,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- Refit candidates share the application's `.venv` through a symlink when `pyproject.toml` and
+  `uv.lock` match and no editable install exists, instead of running `uv sync` into a new
+  environment and deleting it per build; diverged dependency inputs still get an own environment.
+  The environment digest uses file metadata instead of content. On a WSL `/mnt/c` Target this
+  removes most of the 4–6 minutes of non-agent, non-check time per Refit build.
 - `drydock refit` drift no longer resets downstream stories for a Blueprint that declares no
   service contract. Only the owning stories rebuild. A declared contract change still resets the
   consumers whose pinned contract changed. The regression sweep still reports a dependent the

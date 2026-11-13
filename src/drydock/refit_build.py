@@ -25,7 +25,11 @@ from drydock.errors import SpecificationError
 from drydock.refit_governing import governing_versions, load_governing, select_governing
 from drydock.refit_records import read_records, write_json_atomic
 from drydock.specification_lineage import Registry
-from drydock.target_environment import locked_python_environment, synchronize_python_environment
+from drydock.target_environment import (
+    locked_python_environment,
+    share_python_environment,
+    synchronize_python_environment,
+)
 
 # Dependency/tool state is prepared by its language owner, never published as product output.
 _EXCLUDED = {
@@ -83,20 +87,35 @@ def directories(root):
 
 
 def environment_digest(root):
+    """Identity of disposable tool state: each entry's path, size and modification time.
+
+    Environments are reproduced, never edited, so metadata detects every rebuild or operator
+    change without reading the files; a content read costs ~19 s per `.venv` on a WSL ``/mnt/c``
+    Target. A shared candidate environment digests the application environment it links to.
+    """
     if not root.exists():
         return None
+    root = root.resolve()
     digest = sha256()
-    for directory, dirs, names in os.walk(root):
-        dirs[:] = sorted(name for name in dirs if name not in {"__pycache__", ".cache"})
-        for name in sorted([*dirs, *names]):
-            if name.endswith((".pyc", ".pyo")):
+    pending = [""]
+    while pending:
+        relative = pending.pop()
+        # One lstat per entry: the directory listing supplies the type, which matters on 9P.
+        with os.scandir(root / relative if relative else root) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name)
+        for entry in entries:
+            name = entry.name
+            if name.endswith((".pyc", ".pyo")) or name in {"__pycache__", ".cache"}:
                 continue
-            path = Path(directory) / name
-            digest.update(str(path.relative_to(root)).encode() + b"\0")
-            if path.is_symlink():
-                digest.update(b"link:" + os.readlink(path).encode())
-            elif path.is_file():
-                digest.update(path.read_bytes())
+            path = f"{relative}/{name}" if relative else name
+            digest.update(path.encode() + b"\0")
+            if entry.is_symlink():
+                digest.update(b"link:" + os.readlink(entry.path).encode())
+            elif entry.is_dir(follow_symlinks=False):
+                pending.append(path)
+            else:
+                stat = entry.stat(follow_symlinks=False)
+                digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
             digest.update(b"\0")
     return digest.hexdigest()
 
@@ -398,11 +417,13 @@ class BuildPublication:
             dest = self.candidate / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.application / name, dest)
-        # Environments are disposable and path-specific; reproduce them from owned inputs.
-        synchronize_python_environment(
-            self.candidate,
-            required=any(value is not None for value in self.initial_resources.values()),
-        )
+        # Environments are disposable; share the application's when the inputs match, otherwise
+        # reproduce one from the candidate's own inputs.
+        if not share_python_environment(self.candidate, self.application):
+            synchronize_python_environment(
+                self.candidate,
+                required=any(value is not None for value in self.initial_resources.values()),
+            )
         if (self.application / ".git").is_dir():
             shutil.copytree(
                 self.application / ".git",
@@ -1084,7 +1105,8 @@ class BuildPublication:
                 path.unlink()
             elif path.exists():
                 shutil.rmtree(path)
-        synchronize_python_environment(self.candidate)
+        if not share_python_environment(self.candidate, self.application):
+            synchronize_python_environment(self.candidate)
 
     def publish(self):
         if build_git.git(self.application, "diff", "--cached", "--name-only").strip():

@@ -5709,6 +5709,16 @@ def _process_stop_gate(args: argparse.Namespace) -> bool | int:
         _admit_owner(target_dir, blockers)
         return True
     if (
+        args.command == "refit"
+        and getattr(args, "refit_integrate", None)
+        and blockers.owner == f"refit {target_dir.name}"
+        and not blockers.environmental()
+    ):
+        # Refit's decision blockers prescribe ``refit integrate``; it resolves them, so it runs
+        # as their owner and success settles the file.
+        _admit_owner(target_dir, blockers)
+        return True
+    if (
         args.command == "plan"
         and getattr(args, "override", False)
         and blockers.owner_verb == "analyze"

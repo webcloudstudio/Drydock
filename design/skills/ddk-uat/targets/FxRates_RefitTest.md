@@ -27,6 +27,16 @@ The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
 
+### Run 20261105.034406 (rerun 2026-11-13 11:39–12:53 local, framework `1a0aee9`, codex/gpt-5.6-luna) — F10 integrate refused by its own blocker
+
+Recorded `failed`; not clean. Terminal: `108-refit-F10-3-oracle` exit 1. F01–F09 passed.
+
+- RT-INTEG-01 (Drydock, unverified, fix in the commit recording this entry): F10-2 `drydock refit` correctly blocked (direct Load edit with the active validator ticket) and wrote `BLOCKERS.md` owned by `refit FxRates`, prescribing `drydock refit integrate <Target> FEATURE-ECB-Load-Command.md --ticket <ID>`. F10-3 ran exactly that and the CLI stop gate (`cli._process_stop_gate`) refused it: integrate is not the owner identity, the decision had no Commander Resolution, and no terminal → `refit refused: FxRates is blocked`. A self-deadlock: the prescribed resolution was gated by the blocker it resolves. 110–112 `score` exit 1 are consequences (same blocker). Fix: `refit integrate` is admitted as owner of Refit's own decision blockers (not environmental ones, not other owners); a successful integration settles the file via `_settle_owner_run`. Tests `test_refit_integrate_runs_past_the_refit_decision_it_resolves` (red before, green after) and `test_plain_refit_and_other_owners_stay_refused`. Rerun: resume at F10 or fresh run.
+- RT-PERF-01 (Drydock, unverified, same commit): each Refit build took 6.5–8.5 min, of which agent 1–2 min, checks <1.3 min, "other" 4.3–6.4 min. Live sample: build process 2.7% CPU, waiting in `p9_client_rpc` (WSL `/mnt/c`), 447 MB read. Causes: (a) every candidate ran `uv sync` into a new 1,361-file `.venv` and `cleanup` `rmtree`d it (F09: 2m20s after `build complete`); (b) `environment_digest` read every `.venv` byte (18.8 s each, ~6–8 calls per build). Git is not material: `git status` 0.15–0.2 s on both trees. Fix: candidate `.venv` is a symlink to the application's when `pyproject.toml`/`uv.lock` match and no editable install exists; diverged inputs replace the link with an own sync; digest is stat-based via `scandir` (~14–19 s on this tree, still 9P-bound). Tests in `tests/test_target_environment.py`. Verify: rerun "other" time per build.
+- RT-STORE-01: F05 build exit 0, no store unlink. Outcome `fixed`.
+- RT-OWED-01: F09 build ran and `105-refit-F09-5-oracle` passed. Outcome `fixed`.
+- RT-REPAIR-F02: F02 one initial call; second call is the conflict review. Outcome `fixed`.
+
 ### Run 20261105.034406 (rerun 2026-11-13 ~09:48 local, framework `10e9e27`) — F05 managed store deleted by agent
 
 - Recorded: stopped at `52-refit-F05-3-build-1` exit 1, `feature-ecb-load-command-refit-001` closed/failed `managed-state violation`. F00–F04 passed; F09 fix (RT-OWED-01) not reached. Not clean.
