@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 from datetime import datetime
 
 import pytest
@@ -415,3 +416,48 @@ def test_refit_phase_and_step_breadcrumbs_print_plain_titles() -> None:
     assert "== F03 — Route lookup, refit add, build ==" in text
     assert "-- F03.1 — Find the Blueprint that owns GET /history" in text
     assert "refit-F03-1-oracle" not in text
+
+
+def test_failed_refit_step_names_its_phase_title_and_purpose(tmp_path) -> None:
+    """RT-REPORT-01: the failure box says what the failing kit step was checking."""
+    from drydock.uat import CommandResult, UATResult
+    from drydock.uat_console import render_result
+
+    kit = tmp_path / "Kit"
+    run = kit / "runs" / "r1"
+    run.mkdir(parents=True)
+    (kit / "uat.json").write_text(
+        json.dumps({
+            "refit_phases": [
+                {
+                    "id": "F00",
+                    "title": "Copied run: confirm the passing build needs no rebuild",
+                    "steps": [
+                        {"purpose": "a"},
+                        {"purpose": "b"},
+                        {"purpose": "c"},
+                        {"purpose": "Check the copy carries the original passing record"},
+                    ],
+                }
+            ]
+        }),
+        encoding="utf-8",
+    )
+    result = UATResult(
+        fixture="Kit",
+        target="Demo",
+        run_id="r1",
+        status="failed",
+        elapsed_ms=1,
+        build_passes=0,
+        output_dir=str(run),
+        score_exit_codes={},
+        usage={},
+        error="Kit: refit-F00-4-oracle exited 1",
+        commands=(
+            CommandResult(("python3", "scenario.py"), 1, 1, "", "", "08-refit-F00-4-oracle"),
+        ),
+    )
+    output = render_result(result)
+    assert "Phase F00: Copied run: confirm the passing build needs no rebuild" in output
+    assert "Step 4 checks: Check the copy carries the original passing record" in output

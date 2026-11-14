@@ -6,6 +6,7 @@ status views, condenses plan progress, and highlights failures independently of 
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import sys
@@ -47,6 +48,29 @@ def _command_diagnostic(command, output_dir):
         return []
 
 
+def _step_context(label, output_dir):
+    """Kit phase title and step purpose for a ``NN-refit-<Phase>-<step>-<kind>`` label."""
+    match = re.match(r"^\d+-refit-([^-]+)-(\d+)-", label)
+    if not match:
+        return []
+    try:
+        kit = json.loads(
+            (Path(output_dir).resolve().parent.parent / "uat.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return []
+    phase_id, number = match.group(1), int(match.group(2))
+    for phase in kit.get("refit_phases") or []:
+        if phase.get("id") != phase_id:
+            continue
+        lines = [f"Phase {phase_id}: {phase.get('title', '')}"]
+        steps = phase.get("steps") or []
+        if 1 <= number <= len(steps) and steps[number - 1].get("purpose"):
+            lines.append(f"Step {number} checks: {steps[number - 1]['purpose']}")
+        return lines
+    return []
+
+
 def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
     """Final recorded verdict, after checkpointing; failed probes are not run verdicts."""
     from drydock.uat import result_blockers
@@ -83,6 +107,9 @@ def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
             if result.error
             else None
         )
+        stop = cause or failed
+        if stop is not None:
+            details.extend(_step_context(stop.label, result.output_dir))
         if cause is not None and cause is not failed:
             details.append(
                 f"Campaign stopped: {format_label(cause.label)} (exit {cause.returncode})"
@@ -90,7 +117,10 @@ def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
             details.append(format_argv(cause.argv))
             details.extend(_command_diagnostic(cause, result.output_dir))
         if release_verdict := getattr(result, "release_verdict", ""):
-            details.append(f"Release Sea Trials: {release_verdict} (separate from campaign)")
+            details.append(
+                f"Release Sea Trials: {release_verdict} (scores the final application only; "
+                "it does not override the failed campaign step)"
+            )
         if failed:
             details.append(
                 f"Last failed command: {format_label(failed.label)} (exit {failed.returncode})"

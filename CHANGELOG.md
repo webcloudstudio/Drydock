@@ -21,6 +21,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock uat --original-run` no longer silently drops the original's passing Refit record when
+  the environment digest algorithm has changed since the original run. Environment digests are now
+  versioned (`stat1:`); a digest of another version is recomputed instead of compared. A record
+  that fails any carry check (HEAD, files, environment) now refuses the copy with the check named
+  and removes the partial copy, instead of continuing into a guaranteed F00 failure.
+- The `drydock uat` failure box names the stopping Refit step's phase title and purpose, and labels
+  the release Sea Trials verdict as not overriding the failed step.
 - `drydock refit integrate` is no longer refused by the Refit blocker that prescribes it; it runs
   as that blocker's owner and settles it on success.
 - 2026-11-13: `drydock build` and Refit candidates ignore SQLite WAL, SHM and journal sidecars

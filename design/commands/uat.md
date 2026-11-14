@@ -46,8 +46,13 @@ exit code or evidence content changes.
 the original application's Refit passing record at the copy (`uat_original._rebind_passing_record`):
 build identity and record keep their build ID, `workspace` becomes the copied path, `.venv`
 digests are recomputed after path relocation. The record is carried only when the source HEAD,
-tracked files and environment still match it; otherwise it is left unbound and the receipt's
-`original_run.json` `passing_record` is null. Refit then patches without a rebuild.
+tracked files and environment still match it. `2026-11-13` · A present record that fails any check
+refuses the copy with the failing check named and removes the partial copy (RT-REBIND-01); only an
+original with no build identity or `refit/builds/` carries none (`passing_record` null).
+Environment digests are versioned (`stat1:<hex>`); a recorded digest of another version is not
+comparable and is recomputed rather than compared. Refit then patches without a rebuild.
+`2026-11-13` · The failure box names the stopping step's phase title and step purpose from
+`uat.json` and states that the release Sea Trials verdict does not override the failed step.
 
 `2026-11-12` · FxRates Refit F08 verifies pure integration against the previously published Core and
 selected ticket revisions, and requires the applied build state to remain unchanged. Identity,

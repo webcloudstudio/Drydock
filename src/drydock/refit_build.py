@@ -86,8 +86,11 @@ def directories(root):
     return result
 
 
+ENVIRONMENT_DIGEST_VERSION = "stat1"
+
+
 def environment_digest(root):
-    """Identity of disposable tool state: each entry's path, size and modification time.
+    """Versioned identity of disposable tool state: each entry's path, size and modification time.
 
     Environments are reproduced, never edited, so metadata detects every rebuild or operator
     change without reading the files; a content read costs ~19 s per `.venv` on a WSL ``/mnt/c``
@@ -117,7 +120,21 @@ def environment_digest(root):
                 stat = entry.stat(follow_symlinks=False)
                 digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
             digest.update(b"\0")
-    return digest.hexdigest()
+    return f"{ENVIRONMENT_DIGEST_VERSION}:{digest.hexdigest()}"
+
+
+def resources_changed(recorded, current):
+    """True when a comparable recorded environment digest differs from the current one.
+
+    A digest written by another ``environment_digest`` version is not comparable; the next
+    recorded pass replaces it.
+    """
+    prefix = f"{ENVIRONMENT_DIGEST_VERSION}:"
+    return any(
+        current.get(name) != digest
+        for name, digest in recorded.items()
+        if digest is None or digest.startswith(prefix)
+    )
 
 
 def _git_path(root: Path, name: str) -> Path:
@@ -383,9 +400,8 @@ class BuildPublication:
         self.initial_resources = {
             name: environment_digest(self.application / name) for name in (".venv", "venv")
         }
-        if (
-            self.state.get("resources") is not None
-            and self.state["resources"] != self.initial_resources
+        if self.state.get("resources") is not None and resources_changed(
+            self.state["resources"], self.initial_resources
         ):
             raise SpecificationError(
                 "Application dependency environment changed since its passing baseline"

@@ -362,15 +362,36 @@ def test_copy_keeps_the_original_passing_record_so_refit_needs_no_rebuild(tmp_pa
     assert digests(source) == before
 
 
-def test_copy_drops_a_passing_record_that_no_longer_matches_the_code(tmp_path):
-    from drydock.refit_build import read_state
+def test_copy_refuses_a_passing_record_that_no_longer_matches_the_code(tmp_path):
+    source, _ = passing_original(tmp_path)
+    (source / "build/Demo/program.py").write_text("print('edited after the pass')\n")
+    with pytest.raises(SpecificationError, match="application files differ"):
+        copy_original_run(source, tmp_path / "Refit", "Demo")
+
+
+def test_copy_carries_a_record_whose_environment_digest_predates_the_current_version(tmp_path):
+    """RT-REBIND-01: a digest from an older algorithm is recomputed, not compared."""
+    from drydock.refit_build import environment_digest, read_state
 
     source, build_id = passing_original(tmp_path)
-    (source / "build/Demo/program.py").write_text("print('edited after the pass')\n")
+    path = source / f"workspace/targets/Demo/refit/builds/{build_id}.json"
+    record = json.loads(path.read_text())
+    record["resources"][".venv"] = (
+        "c7b69ad2b256dbdde0cf97dd337220fee228c16ca611532074a8f982d43c2ed0"
+    )
+    path.write_text(json.dumps(record))
     copied = copy_original_run(source, tmp_path / "Refit", "Demo")
+    app = copied / "build/Demo"
     state = read_state(copied / f"workspace/targets/Demo/refit/builds/{build_id}.json")
-    assert state["workspace"] == str(source / "build/Demo")
-    assert json.loads((copied / "original_run.json").read_text())["passing_record"] is None
+    assert state["workspace"] == str(app)
+    assert state["resources"][".venv"] == environment_digest(app / ".venv")
+
+
+def test_copy_refuses_when_the_original_environment_changed_after_the_pass(tmp_path):
+    source, _ = passing_original(tmp_path)
+    (source / "build/Demo/.venv/bin/extra").write_text("added later\n")
+    with pytest.raises(SpecificationError, match="original .venv changed"):
+        copy_original_run(source, tmp_path / "Refit", "Demo")
 
 
 def test_a_full_acceptance_pass_records_only_a_clean_committed_tree(tmp_path):
@@ -390,3 +411,14 @@ def test_a_full_acceptance_pass_records_only_a_clean_committed_tree(tmp_path):
     state = read_state(record)
     assert state["last_passing_commit"] == head
     assert state["files"]["program.py"] == hashlib.sha256(b"print('changed')\n").hexdigest()
+
+
+def test_environment_digest_of_another_version_is_not_a_change():
+    from drydock.refit_build import environment_digest, resources_changed
+
+    assert environment_digest  # imported for version prefix parity
+    assert not resources_changed(
+        {".venv": "c7b69ad2", "venv": None}, {".venv": "stat1:x", "venv": None}
+    )
+    assert resources_changed({".venv": "stat1:a", "venv": None}, {".venv": "stat1:b", "venv": None})
+    assert resources_changed({".venv": None}, {".venv": "stat1:new"})

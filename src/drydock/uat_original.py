@@ -126,7 +126,11 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
             if b"\0" not in data and old in data:
                 path.write_bytes(data.replace(old, new))
                 relocated.append(str(path.relative_to(destination)))
-    rebound = _rebind_passing_record(source, destination, target)
+    try:
+        rebound = _rebind_passing_record(source, destination, target)
+    except SpecificationError:
+        shutil.rmtree(destination)  # this call's own copy; a rerun starts clean
+        raise
     (destination / "original_run.json").write_text(
         json.dumps(
             {
@@ -151,9 +155,24 @@ def _rebind_passing_record(source: Path, destination: Path, target: str) -> str 
 
     The copy's tracked code, commit and store bytes are identical; only its directory and the
     relocated virtual environment differ. The record must still describe the copy exactly,
-    so a copy whose HEAD or files differ from the recorded pass keeps no record.
+    so a recorded pass that does not describe the copy is refused, naming the check. An
+    original with no recorded pass carries none.
+    A resource digest written by another digest version cannot be compared and is
+    recomputed; its absence of comparison is recorded by the caller as unverified.
     """
-    from drydock.refit_build import environment_digest, files, read_state
+    from drydock.refit_build import (
+        ENVIRONMENT_DIGEST_VERSION,
+        environment_digest,
+        files,
+        read_state,
+    )
+
+    def refuse(reason: str) -> SpecificationError:
+        return SpecificationError(
+            f"Original run's passing record cannot be carried to the copy: {reason}. "
+            "The partial copy was removed."
+        )
+
     from drydock.refit_records import write_json_atomic
 
     old_app = str(source / "build" / target)
@@ -161,24 +180,32 @@ def _rebind_passing_record(source: Path, destination: Path, target: str) -> str 
     identity = application / ".git" / "drydock-build-identity.json"
     builds = destination / "workspace" / "targets" / target / "refit" / "builds"
     if not identity.is_file() or not builds.is_dir():
-        return None
+        return None  # no recorded pass to carry; the kit builds the copy itself
     value = json.loads(identity.read_text(encoding="utf-8"))
     record = builds / f"{value['build_id']}.json"
-    if value.get("workspace") != old_app or not record.is_file():
-        return None
+    if value.get("workspace") != old_app:
+        raise refuse(f"build identity names {value.get('workspace')}, not {old_app}")
+    if not record.is_file():
+        raise refuse(f"build record {record.name} is missing")
     state = read_state(record)
-    if state["workspace"] != old_app or not state["last_passing_commit"]:
-        return None
+    if state["workspace"] != old_app:
+        raise refuse(f"build record names {state['workspace']}, not {old_app}")
+    if not state["last_passing_commit"]:
+        raise refuse("build record has no passing commit")
     from drydock import build_git
 
-    if build_git.head(application) != state["last_passing_commit"]:
-        return None
+    if (head := build_git.head(application)) != state["last_passing_commit"]:
+        raise refuse(
+            f"application HEAD {head} is not passing commit {state['last_passing_commit']}"
+        )
     if state.get("files") is not None and files(application) != state["files"]:
-        return None
-    if state.get("resources") is not None and state["resources"] != {
-        name: environment_digest(source / "build" / target / name) for name in state["resources"]
-    }:
-        return None
+        raise refuse("application files differ from the passing record")
+    prefix = f"{ENVIRONMENT_DIGEST_VERSION}:"
+    for name, recorded in (state.get("resources") or {}).items():
+        if recorded is None or not recorded.startswith(prefix):
+            continue  # absent, or another digest version: not comparable, recomputed below
+        if environment_digest(source / "build" / target / name) != recorded:
+            raise refuse(f"original {name} changed after the passing record")
     state["workspace"] = str(application)
     if state.get("resources") is not None:
         state["resources"] = {
