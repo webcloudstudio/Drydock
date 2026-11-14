@@ -516,3 +516,98 @@ def test_consumed_signature_publication_recovers_once(tmp_path, phase):
     second = BuildPublication(target, app)
     assert second.state == state
     second.close()
+
+
+def test_inbox_routes_request_by_committed_provider_not_word_overlap(tmp_path):
+    from drydock.refit import _match_source_ticket
+
+    target = prepared(tmp_path)
+    home = target / "blueprint/SCREEN-HOME.md"
+    other = target / "blueprint/DATABASE.md"
+    other.write_text(other.read_text() + "\nfilter home dashboard prefix ascending\n" * 5)
+    sync(target)
+    request = target / "blueprint/changes/request.md"
+    text = "Change GET /home/7: add prefix filter.\n\n=== AC x ===\nclient.get('/other')\n=== END AC x ===\n"
+    assert _match_source_ticket(request, text, home.parent) == "SCREEN-HOME.md"
+
+
+def test_inbox_does_not_choose_ambiguous_or_unlisted_owners(tmp_path):
+    from drydock.refit import _match_source_ticket
+
+    target = prepared(tmp_path)
+    database = target / "blueprint/DATABASE.md"
+    database.write_text("# Other\n\n| Provides | GET /home/{id} |\n" + GOOD_AC)
+    sync(target)
+    request = target / "blueprint/changes/request.md"
+    assert _match_source_ticket(request, "Change GET /home/7", database.parent) is None
+    assert _match_source_ticket(request, "Change home dashboard", database.parent) is None
+    assert (
+        _match_source_ticket(request, "Amends: DATABASE.md\n\nChange data", database.parent)
+        == "DATABASE.md"
+    )
+
+
+def test_inbox_routes_and_registers_new_request_to_provider(tmp_path):
+    from test_refit import FakeRun, _make_response
+
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import refit_target
+
+    target = prepared(tmp_path)
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    (changes / "incoming.md").write_text("Change GET /home/7: add a filter.\n\n" + GOOD_AC)
+    filename = "TICKET-001-Incoming.md"
+    rows = f"## story 3: Filter\nid: ticket-001-filter\nimplements: changes/{filename}\nstate: pending\n"
+
+    def runner(*args, **kwargs):
+        return FakeRun(text=_make_response(filename, (changes / filename).read_text(), rows))
+
+    result = refit_target(target, runner=runner, env=verified())
+    assert result.exit_code() == 0, result
+    ticket = changes / filename
+    assert parse_normalized_ticket(ticket).amends == "SCREEN-HOME.md"
+    registry = Registry.load(target)
+    assert registry.requests[-1]["core_id"] == registry.id_at_path("blueprint/SCREEN-HOME.md")
+
+
+def test_inbox_ambiguous_provider_stops_before_ticket_registration(tmp_path):
+    from drydock.refit import refit_target
+
+    target = prepared(tmp_path)
+    database = target / "blueprint/DATABASE.md"
+    database.write_text("# Other\n\n| Provides | GET /home/{id} |\n" + GOOD_AC)
+    sync(target)
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    (changes / "incoming.md").write_text("Change GET /home/7.\n\n" + GOOD_AC)
+    result = refit_target(
+        target, runner=lambda *a, **k: pytest.fail("unexpected model"), env=verified()
+    )
+    assert result.exit_code() == 1
+    assert "ownership catalog" in result.drift_errors[0]
+    assert not list(changes.glob("TICKET-*.md"))
+    assert not Registry.load(target).requests
+
+
+def test_first_refit_bootstraps_catalog_before_routing_inbox(tmp_path):
+    from test_refit import FakeRun, _make_response
+
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import refit_target
+
+    target = make_target(tmp_path)
+    home = target / "blueprint/SCREEN-HOME.md"
+    home.write_text("# Home\n\n| Provides | GET /home/{id} |\n" + GOOD_AC)
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    (changes / "incoming.md").write_text("Change GET /home/7.\n\n" + GOOD_AC)
+    filename = "TICKET-001-Incoming.md"
+    rows = f"## story 3: Filter\nid: ticket-001-filter\nimplements: changes/{filename}\nstate: pending\n"
+
+    def runner(*args, **kwargs):
+        return FakeRun(text=_make_response(filename, (changes / filename).read_text(), rows))
+
+    result = refit_target(target, runner=runner, env=verified())
+    assert result.exit_code() == 0, result
+    assert parse_normalized_ticket(changes / filename).amends == "SCREEN-HOME.md"

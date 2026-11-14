@@ -44,6 +44,8 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-14` · Inbox ownership uses the committed Core catalog: named Cores and declared interfaces identify owners; unknown or ambiguous matches stop before ticket registration. Blueprint word overlap never grants ownership. Explicit `Amends` remains an operator selection. First Refit bootstraps Manifest-owned Cores before inbox routing. Verification: `tests/test_refit_routing.py` inbox regressions; live UAT remains unverified.
+
 `2026-11-14` · A direct Core revision and a ticket first registered in the same Refit are
 processed together. An already-active ticket still holds the direct edit. If conformance fails,
 Refit reports its restored Manifest and ticket changes as rolled back; committed input revisions

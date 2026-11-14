@@ -60,7 +60,7 @@ from drydock.prompt_assembly import (
 )
 from drydock.prompts import load_prompt
 from drydock.refit_records import READY_TO_BUILD
-from drydock.refit_routing import header_values
+from drydock.refit_routing import _route_matches, header_values, ownership_catalog
 from drydock.refit_ticket import refresh_readiness
 from drydock.refit_transaction import RefitEnv, recover_operations, target_lock
 from drydock.specification_lineage import (
@@ -159,48 +159,42 @@ def _parse_amends(ticket_text: str) -> str | None:
 
 
 def _match_source_ticket(ticket_path: Path, ticket_text: str, blueprint_dir: Path) -> str | None:
-    """Return the one Blueprint a raw ticket can deterministically amend."""
+    """Resolve an inbox request from committed ownership, never Blueprint word overlap."""
     front_matter = split_front_matter(ticket_text)
     explicit = front_matter.fields.get("amends") or _parse_amends(ticket_text)
     if explicit:
         return explicit if (blueprint_dir / explicit.split("#", 1)[0]).is_file() else None
-    haystack = " ".join((ticket_path.stem, *front_matter.fields.values(), ticket_text))
-    named = [
-        path.name
-        for path in blueprint_dir.glob("*.md")
-        if path.stem.casefold() in haystack.casefold()
-    ]
-    if len(named) == 1:
-        return named[0]
-    operation_ids = set(re.findall(r"\b[A-Z][A-Z0-9-]*-\d{3}\b", haystack))
-    database = blueprint_dir / "DATABASE.md"
-    if (
-        operation_ids
-        and database.is_file()
-        and "## Access Patterns" in database.read_text(encoding="utf-8")
-    ):
-        if operation_ids & set(
-            parse_database_contract(database.read_text(encoding="utf-8")).by_id()
-        ):
-            return "DATABASE.md#Access-Patterns"
-    # Textual matching is intentionally conservative: an exact title token match
-    # is useful for raw tickets, while a tie remains a Commander-visible blocker.
-    source_words = {
-        word.casefold()
-        for word in re.findall(r"[A-Za-z][A-Za-z0-9-]{3,}", haystack)
-        if word.casefold() not in {"change", "feature", "ticket", "blueprint", "please"}
-    }
-    scored = []
-    for path in blueprint_dir.glob("*.md"):
-        words = set(re.findall(r"[A-Za-z][A-Za-z0-9-]{3,}", path.read_text(encoding="utf-8")))
-        score = len(source_words & {word.casefold() for word in words})
-        if score:
-            scored.append((score, path.name))
-    if not scored:
-        return None
-    best = max(score for score, _ in scored)
-    candidates = [name for score, name in scored if score == best]
-    return candidates[0] if best >= 2 and len(candidates) == 1 else None
+
+    # Acceptance code can call dependent interfaces. Only the request prose selects its owner.
+    prose = re.sub(r"(?ms)^=== AC .*?^=== END AC .*?$", "", ticket_text)
+    catalog = ownership_catalog(blueprint_dir.parent)
+    matches: set[str] = set()
+    for row in catalog.values():
+        name = Path(row["path"]).name
+        stem = Path(name).stem
+        if re.search(rf"(?<![\w-]){re.escape(stem)}(?:\.md)?(?![\w-])", prose, re.I):
+            matches.add(name)
+        for interface in row["provides"]:
+            if re.match(r"^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+", interface, re.I):
+                continue
+            if re.search(rf"(?<![\w-]){re.escape(interface)}(?![\w-])", prose, re.I):
+                matches.add(name)
+    routes = re.findall(
+        r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s`'\"<>),;:]+)",
+        prose,
+        re.I,
+    )
+    for method, path in routes:
+        query = f"{method.upper()} {path.rstrip('.')}"
+        owners = {
+            Path(row["path"]).name
+            for row in catalog.values()
+            if any(_route_matches(query, value) for value in (*row["provides"], *row["routes"]))
+        }
+        if len(owners) != 1:
+            return None
+        matches.update(owners)
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def _database_ticket_fields(blueprint_dir: Path, amends: str, text: str) -> tuple[str, str | None]:
@@ -240,7 +234,7 @@ def _normalize_source_tickets(
             continue
         amends = _match_source_ticket(path, text, blueprint_dir)
         if not amends:
-            error = f"{path.name}: cannot match ticket to one Blueprint"
+            error = f"{path.name}: cannot resolve a unique Blueprint from the ownership catalog"
             errors.append(error)
             items.append(RefitItem(ticket=path, status="failed", error=error))
             continue
@@ -922,6 +916,10 @@ def _refit_target(
 
     env = env or RefitEnv()
     changes_dir.mkdir(parents=True, exist_ok=True)
+    # A first Refit must establish the Manifest-owned catalog before routing inbox requests.
+    # Explicitly addressed tickets can still bootstrap a Core without a Manifest.
+    if not prior_registry.revisions and manifest_path.is_file():
+        sync_registry(target_dir, env)
     normalized_items, normalization_errors = _normalize_source_tickets(changes_dir, blueprint_dir)
     comment_items, _commented_blueprints = _normalize_blueprint_comments(blueprint_dir, changes_dir)
     normalized_items.extend(comment_items)

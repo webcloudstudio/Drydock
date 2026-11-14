@@ -21,6 +21,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-14: `drydock refit` routes freeform inbox requests through committed Core ownership declarations instead of Blueprint word overlap. Unknown or ambiguous owners stop intake without registering a guessed ticket.
+
 - 2026-11-14: `drydock refit` processes a direct Blueprint revision alongside a ticket first registered in
   the same invocation while retaining the guard for previously active tickets. On failure its
   output identifies restored conformance and Manifest resets as rolled back and reports retained
