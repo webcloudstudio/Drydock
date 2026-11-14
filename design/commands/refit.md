@@ -44,6 +44,21 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-14` · **A reopened story keeps its block.** A story with build evidence (`evidence:`) that
+Refit sets back to pending stays in its block number. Only never-built pending stories are
+regrouped (`plan_graph.group_blocks` with `preserve_existing`, `PlannedStory.built`). Before this a
+wholly reopened block was renumbered after the ticket blocks and left a gap, and the Manifest no
+longer parsed (FxRates_RefitTest F12 2026-11-14: blocks 5 and 6 moved to 12 and 13). Proof:
+`tests/test_plan_graph.py::test_reopened_blocks_keep_their_numbers`.
+
+`2026-11-14` · **Refit never leaves a Manifest that does not parse.** After its writes
+`refit_target` parses `MANIFEST.md` (`refit.manifest_problem`). On failure it restores the
+Refit-owned files and reruns once. A second failure restores again, writes an `invalid manifest`
+environmental blocker owned by `refit <Target>` and exits 1. Proof: `tests/test_refit.py`
+(`test_invalid_manifest_is_restored_and_refit_reruns_once`,
+`test_manifest_invalid_twice_restores_it_and_blocks`). Unproved: the rerun re-derives a DATABASE
+contract reset (only a direct Blueprint edit is tested; see Actions).
+
 `2026-11-13` · **A DATABASE contract change resets every declared caller.** When a `rebuild`
 operation's caller contract changes, `refit._database_reset_ids` resets the stories whose single
 Blueprint cites it in `## Database Interface` *or* names its repository operation (`rates.upsert`)
@@ -628,6 +643,9 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-11-14` · The block-number fix and the invalid-Manifest rerun are unverified live. Closes
+  when a FxRates_RefitTest run passes a DATABASE contract change. Also prove with a test that the
+  rerun re-derives a DATABASE contract reset.
 - `2026-11-13` · Planning accepts a Blueprint that consumes a repository operation (`Consumes: rates.upsert`) with no `## Database Interface` section (`parse_database_interface` returns `()` for an absent section). Refit now reads both. Decide whether plan validation should require the section. Evidence: FxRates_RefitTest 20261105.034406 `FEATURE-ECB-Loader.md:13`.
 Test plan omissions, each open until a case passes or Ed drops it:
 

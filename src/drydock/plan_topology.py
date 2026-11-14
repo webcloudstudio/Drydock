@@ -432,6 +432,7 @@ def stories_from_manifest(blocks: Sequence[object]) -> tuple[PlannedStory, ...]:
                 stack=_node_list(node, "stack"),
                 state=str(getattr(node, "state", "pending")),
                 block=int(getattr(node, "block", 0) or 0),
+                built=bool(getattr(node, "fields", {}).get("evidence")),
                 fields={
                     key: ", ".join(value) if isinstance(value, tuple) else str(value)
                     for key, value in getattr(node, "fields", {}).items()

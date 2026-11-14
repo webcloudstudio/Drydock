@@ -21,6 +21,17 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock refit` keeps a reopened story in its block. A story that was built before and is set
+  back to pending no longer gets a new block number, so a wholly reopened block cannot leave a
+  gap that makes `MANIFEST.md` unreadable. `drydock refit` now parses the Manifest it wrote. If
+  it does not parse, Refit restores its files and reruns once. A second failure restores them,
+  writes an `invalid manifest` blocker and exits 1.
+
+- Blockers print in one format: `A BLOCKER WAS FOUND`, then `Command:`, `Time:`, `Description:`
+  and `Repair:`. A `drydock uat` build stage that finds nothing to build reports the output of
+  `drydock status --check` instead of pointing at DECISIONS.json. After a halted Refit build
+  step the UAT driver runs no further command.
+
 - `drydock uat` ends the run when a Refit campaign check fails. The run no longer goes on to
   final `test` and `score`, so it can't print a passing release verdict beside the failed step.
   The kit checkpoint gets 30 minutes for `git add`/`git commit` (60 seconds left large runs

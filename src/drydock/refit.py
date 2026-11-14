@@ -1265,39 +1265,100 @@ def refit_target(
         setup_target(target_dir)
         commit_target(target_dir, "Initialize project workspace", quiet=True)
     env = env or RefitEnv()
+    manifest_path = target_dir / "MANIFEST.md"
+    changes_dir = managed_ticket_directory(target_dir)
     with target_lock(target_dir):
         recover_operations(target_dir, env)
-        try:
-            result = _refit_target(
-                target_dir,
-                log_dir=log_dir,
-                runner=runner,
-                on_text=on_text,
-                model=model,
-                llm_provider=llm_provider,
-                env=env,
-            )
-        except Exception as exc:
-            _write_unincorporated_notification(target_dir, [str(exc)])
-            with contextlib.suppress(SpecificationError):
-                commit_refit_paths(target_dir)
-            raise
-        errors = result.drift_errors or result.failed()
-        if not errors and (target_dir / "MANIFEST.md").is_file():
-            from drydock.manifest_edit import optimize_build_blocks
-
-            manifest_path = target_dir / "MANIFEST.md"
-            before = manifest_path.read_bytes()
+        for attempt in (1, 2):
+            snapshot = _snapshot_refit_files(target_dir, changes_dir)
             try:
-                optimize_build_blocks(manifest_path, pending_only=True)
+                result = _refit_target(
+                    target_dir,
+                    log_dir=log_dir,
+                    runner=runner,
+                    on_text=on_text,
+                    model=model,
+                    llm_provider=llm_provider,
+                    env=env,
+                )
             except Exception as exc:
-                manifest_path.write_bytes(before)
                 _write_unincorporated_notification(target_dir, [str(exc)])
                 with contextlib.suppress(SpecificationError):
                     commit_refit_paths(target_dir)
                 raise
+            errors = result.drift_errors or result.failed()
+            if not errors and manifest_path.is_file():
+                from drydock.manifest_edit import optimize_build_blocks
+
+                before = manifest_path.read_bytes()
+                try:
+                    optimize_build_blocks(manifest_path, pending_only=True)
+                except Exception as exc:
+                    manifest_path.write_bytes(before)
+                    _write_unincorporated_notification(target_dir, [str(exc)])
+                    with contextlib.suppress(SpecificationError):
+                        commit_refit_paths(target_dir)
+                    raise
+            problem = manifest_problem(manifest_path)
+            if problem is None:
+                break
+            # Refit never leaves a Manifest Drydock cannot read. The inputs are committed and the
+            # resets are re-derived from them, so one rerun from the restored files is safe.
+            _restore_refit_files(snapshot, target_dir, changes_dir)
+            if attempt == 2:
+                _write_invalid_manifest_blocker(target_dir, problem)
+                with contextlib.suppress(SpecificationError):
+                    commit_refit_paths(target_dir)
+                raise SpecificationError(
+                    f"drydock refit wrote an invalid MANIFEST.md twice and restored it: {problem}"
+                )
+            if on_text is not None:
+                on_text(f"  [retry] MANIFEST.md was invalid ({problem}); restored, rerunning\n")
         commit_refit_paths(target_dir)
     return result
+
+
+def manifest_problem(manifest_path: Path) -> str | None:
+    """Why Drydock cannot read ``manifest_path``, or ``None`` when it parses (or is absent)."""
+    if not manifest_path.is_file():
+        return None
+    try:
+        parse_build_plan(manifest_path)
+    except Exception as exc:
+        return " ".join(str(exc).split())
+    return None
+
+
+def _write_invalid_manifest_blocker(target_dir: Path, problem: str) -> None:
+    from drydock.blockers import (
+        INVALID_MANIFEST,
+        Blockers,
+        environmental_blocker,
+        now_utc,
+        summary_for,
+        write_blockers,
+    )
+
+    target = target_dir.name
+    declared = now_utc()
+    write_blockers(
+        target_dir,
+        Blockers(
+            summary=summary_for(INVALID_MANIFEST),
+            target=target,
+            source=f"drydock refit {target}",
+            owner=f"refit {target}",
+            declared=declared,
+            blockers=(
+                environmental_blocker(
+                    INVALID_MANIFEST,
+                    f"drydock refit produced a MANIFEST.md that does not parse, twice. {problem} "
+                    "The previous MANIFEST.md was restored.",
+                    declared=declared,
+                ),
+            ),
+        ),
+    )
 
 
 def version_preflight(target_dir: Path, env: RefitEnv | None = None) -> None:

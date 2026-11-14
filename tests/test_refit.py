@@ -600,6 +600,41 @@ class TestDriftReconciliation:
         assert result.exit_code() == 0
         assert (target / "MANIFEST.md").read_text(encoding="utf-8") == original
 
+    def test_invalid_manifest_is_restored_and_refit_reruns_once(self, tmp_path, monkeypatch):
+        import drydock.refit as refit_module
+
+        monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+        target = _make_drift_target(tmp_path, screen_content="screen changed\n")
+        answers = iter(["block numbers are not contiguous", None])
+        monkeypatch.setattr(refit_module, "manifest_problem", lambda path: next(answers))
+
+        result = refit_target(target, runner=_fake_runner(""))
+
+        assert result.exit_code() == 0
+        assert len(result.resets) == 1
+        assert next(answers, "spent") == "spent"
+
+    def test_manifest_invalid_twice_restores_it_and_blocks(self, tmp_path, monkeypatch):
+        import pytest
+
+        import drydock.refit as refit_module
+        from drydock.blockers import INVALID_MANIFEST, read_blockers
+        from drydock.errors import SpecificationError
+
+        monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+        target = _make_drift_target(tmp_path, screen_content="screen changed\n")
+        original = (target / "MANIFEST.md").read_text(encoding="utf-8")
+        monkeypatch.setattr(refit_module, "manifest_problem", lambda path: "not contiguous")
+
+        with pytest.raises(SpecificationError, match="invalid MANIFEST.md twice"):
+            refit_target(target, runner=_fake_runner(""))
+
+        assert (target / "MANIFEST.md").read_text(encoding="utf-8") == original
+        blockers = read_blockers(target)
+        assert blockers.blockers[0].blocker_class == INVALID_MANIFEST
+        assert blockers.source == "drydock refit MyProject"
+        assert "not contiguous" in blockers.blockers[0].error
+
     def test_ordinary_drift_resets_cascade_without_ticket(self, tmp_path, monkeypatch):
         from drydock.build_plan import parse_build_plan
 

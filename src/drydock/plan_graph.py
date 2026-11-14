@@ -106,6 +106,8 @@ class PlannedStory:
     fields: Mapping[str, str] = field(default_factory=dict)
     #: Existing build lifecycle; initial declarations default to untouched work.
     state: str = "pending"
+    #: The story has build evidence: it ran before, so a reset reopens it in its own block.
+    built: bool = False
 
     @property
     def is_feature(self) -> bool:
@@ -522,9 +524,11 @@ def group_blocks(
     Assembled token cost bounds independent ready work. The number of acceptance criteria
     a block owes is not a reason to split it.
 
-    ``preserve_existing`` retains every block containing non-pending work as an indivisible
-    dependency barrier. Only wholly pending blocks are regrouped; new numbers follow the
-    retained numbers already scheduled and fill any unused numbers before them. The graph remains whole so prerequisites still constrain grouping.
+    ``preserve_existing`` retains every block containing non-pending or previously built work
+    as an indivisible dependency barrier: a reopened story keeps its block. Only blocks of
+    never-built pending stories are regrouped; new numbers follow the retained numbers already
+    scheduled and fill any unused numbers before them. The graph remains whole so prerequisites
+    still constrain grouping.
     """
     if block_size_fn is None:
 
@@ -541,8 +545,12 @@ def group_blocks(
     stamped: list[PlannedStory] = []
     # A started block is an execution/evidence unit. Freeze the entire group, including any
     # still-pending members, rather than moving work out from under a resumable build.
+    # A reopened story is the same graph node with a new status: it keeps its block too, so a
+    # wholly reopened block never moves and leaves a gap. Only never-built stories are regrouped.
     frozen_numbers = {
-        story.block for story in ordered if preserve_existing and story.state != "pending"
+        story.block
+        for story in ordered
+        if preserve_existing and (story.state != "pending" or story.built)
     } - {0}
     frozen = {story.story_id: story.block for story in ordered if story.block in frozen_numbers}
     next_number = 1

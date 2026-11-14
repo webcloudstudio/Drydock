@@ -1568,9 +1568,10 @@ def run_fixture(
                     )
             elif step.kind == "build":
                 build_until_no_work_remains(f"refit-{phase.id}-{number}")
-                capture_status(f"after-refit-{phase.id}-{number}")
-                if degraded:
+                # A blocker stops the driver: no further command runs, status snapshots included.
+                if degraded or stopped() is not None:
                     return False
+                capture_status(f"after-refit-{phase.id}-{number}")
             else:
                 sequence += 1
                 result = runner(

@@ -314,7 +314,7 @@ def test_a_fatal_command_ends_with_the_blocker_error(
     rc, out, err = run_cli("plan", "TestTarget")
 
     assert rc == 1 and "Earlier progress" in out
-    assert "BLOCKED: TestTarget" in err
+    assert "A BLOCKER WAS FOUND" in err
     assert "plan generation stalled" not in err and "generic failure" not in err
     assert err.rstrip().endswith(f"Error: TestTarget: provider rate limit: {USAGE_LIMIT}")
     assert read_blockers(target_dir).execution == "quota"
@@ -411,7 +411,7 @@ def test_status_dashboard_ends_with_the_banner_and_its_recovery(
     rc, out, _ = run_cli("status", "TestTarget")
 
     assert rc == 0
-    tail = out[out.index("BLOCKED: TestTarget") :]
+    tail = out[out.index("A BLOCKER WAS FOUND") :]
     assert "build TestTarget" in tail and "Provider usage limit" in tail
     assert "Wait for the provider limit to reset" in tail
 
@@ -528,7 +528,7 @@ def test_a_refusal_shows_the_error_once_without_internal_metadata(
     assert "owner:" not in err and "Owner rerun" not in err and "Attempts:" not in err
     assert "execution:" not in err and "auto-continue" not in err
     assert err.count(USAGE_LIMIT) == 1
-    assert "Rerun after resolving the error: drydock build TestTarget" in err
+    assert "Command: drydock build TestTarget" in err and "Repair: " in err
     assert "Commander Resolution" not in err
     assert path.is_file()
 

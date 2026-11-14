@@ -4582,7 +4582,9 @@ def _apply_computed_schedule(
             )
         return [defect.rendered() for defect in computation.fatal]
     frozen_numbers = {
-        story.block for story in declared if preserve_existing and story.state != "pending"
+        story.block
+        for story in declared
+        if preserve_existing and (story.state != "pending" or story.built)
     } - {0}
     computed_ids = {
         story.story_id for story in computation.stories if story.block not in frozen_numbers

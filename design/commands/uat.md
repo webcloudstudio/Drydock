@@ -32,6 +32,15 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **A blocker stops the driver, and the blocker is the error message.** After a
+halted Refit build step the driver runs no further command, status snapshots included
+(`uat.run_refit_phase`). Every blocker prints as `A BLOCKER WAS FOUND` with `Command:`, `Time:`,
+`Description:` and `Repair:` (`blockers.render_banner`). `BLOCKERS.md` keeps its parsed layout. A
+build stage that finds nothing to build reports what `drydock status --check` printed instead of
+naming DECISIONS.json (`lifecycle.py`). Before this an unreadable Manifest was reported as
+unanswered decisions (FxRates_RefitTest F12 2026-11-14). Proof:
+`tests/test_uat.py::test_a_blocker_in_a_refit_build_stops_the_driver`, `tests/test_process_stop.py`.
+
 `2026-11-13` · **A failed campaign check ends the run.** When a Refit phase oracle exits non-zero,
 the run records the failure and stops. It skips the remaining phases, final `test` and all three
 `score` commands, and leaves `release_verdict` empty, so a release record from an earlier run

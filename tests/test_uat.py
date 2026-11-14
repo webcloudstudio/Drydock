@@ -479,6 +479,51 @@ def test_discover_fixture_rejects_the_retired_updates_lane(tmp_path: Path) -> No
         discover_fixtures(tmp_path)
 
 
+def test_a_blocker_in_a_refit_build_stops_the_driver(tmp_path: Path) -> None:
+    """After a refit build halts, no further command runs: no status snapshot, test or score."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root)
+    labels: list[str] = []
+    refitted = False
+    ready_calls = 0
+
+    def fake_runner(argv, cwd, env, output_dir, label):
+        nonlocal refitted, ready_calls
+        del env
+        parts = tuple(argv[3:])
+        labels.append(label)
+        returncode = 0
+        if parts[:2] == ("refit", "ReadingList"):
+            refitted = True
+        if parts[:2] == ("status", "ReadingList") and "--ready" in parts:
+            ready_calls += 1
+            returncode = 0 if ready_calls == 1 else 1
+        if refitted and parts[:2] == ("status", "ReadingList") and "--check" in parts:
+            returncode = 2
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stdout = output_dir / f"{label}.stdout.log"
+        stderr = output_dir / f"{label}.stderr.log"
+        stdout.write_text("BLOCKED: MANIFEST.md could not be parsed\n", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        return CommandResult(tuple(argv), returncode, 10, str(stdout), str(stderr), label, str(cwd))
+
+    _, results = run_uat(
+        tmp_path,
+        selected=None,
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=fake_runner,
+        now=datetime(2026, 8, 7, tzinfo=UTC),
+    )
+
+    assert results[0].status != "passed"
+    halt = next(index for index, label in enumerate(labels) if "refit-P1-2" in label)
+    after = [label for label in labels[halt:] if "refit-P1-2" not in label]
+    assert not any("after-refit-P1-2" in label for label in labels)
+    assert not any("score-" in label or label.endswith("-test") for label in after)
+
+
 def test_run_uat_builds_initial_and_updated_sources_and_gates_on_the_release_verdict(
     tmp_path: Path,
 ) -> None:
@@ -1450,7 +1495,7 @@ def test_build_blocker_retains_child_error_and_explains_the_stop(tmp_path: Path)
     assert blockers is not None
     banner = render_banner(blockers)
     assert error in banner and error in result.error
-    assert "Why blocked" in banner and "before acceptance tests and scoring" in banner
+    assert "Description: " in banner and "before acceptance tests and scoring" in banner
     assert "10-initial-build-1.stderr.log" in banner
     assert "10-initial-build-1.stdout.log" in banner
     assert "Commander Resolution" not in banner
@@ -1532,7 +1577,7 @@ def test_a_provider_block_ends_optional_steps_and_the_kit_sweep(tmp_path, failed
     assert not (fixtures_root / "Beta" / "runs").exists()
     target_dir = Path(results[0].output_dir) / "workspace" / "targets" / "Alpha"
     assert read_blockers(target_dir).execution == "quota"
-    assert "BLOCKED: Alpha" in render_stop(results[0])
+    assert "A BLOCKER WAS FOUND" in render_stop(results[0])
     assert render_stop(results[0]).splitlines()[-1] == f"Error: {results[0].error}"
 
 
@@ -2301,7 +2346,7 @@ def test_an_unbuildable_manifest_stops_the_run_before_the_first_build_pass(
     )
     stop = read_blockers(target_dir)
     assert stop is not None
-    assert "DECISIONS.json" in stop.halt()[1]
+    assert "drydock status ReadingList --check exited" in stop.halt()[1]
 
 
 def test_a_complete_target_still_passes_with_an_empty_frontier_at_pass_zero(

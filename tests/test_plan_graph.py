@@ -55,6 +55,33 @@ def test_regrouping_preserves_started_blocks_and_chains_pending_work(state):
     assert [s.block for s in result.stories] == [7, 8, 9, 10]
 
 
+def test_reopened_blocks_keep_their_numbers():
+    """FxRates_RefitTest F12: blocks 2 and 3 were wholly reopened and moved past block 5."""
+    declared = [
+        story("base", block=1, state="closed/verified", built=True),
+        story("tests", block=2, state="pending", built=True, depends=("base", "t2")),
+        story("grader", block=3, state="pending", built=True, depends=("tests",)),
+        story("t1", block=4, state="closed/verified", built=True, depends=("base",)),
+        story("t2", block=5, state="closed/verified", built=True, depends=("t1",)),
+        story("new", block=6, depends=("t2",)),
+    ]
+    result = compute_plan(
+        declared,
+        preserve_existing=True,
+        min_savings=1,
+        block_size_fn=lambda members: 100 + 50 * len(members),
+    )
+    assert not result.fatal
+    assert {s.story_id: s.block for s in result.stories} == {
+        "base": 1,
+        "tests": 2,
+        "grader": 3,
+        "t1": 4,
+        "t2": 5,
+        "new": 6,
+    }
+
+
 def test_regrouping_does_not_cross_started_work():
     declared = [
         story("original", block=1, state="closed/verified"),

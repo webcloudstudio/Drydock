@@ -118,6 +118,20 @@ class Halt(Protocol):
     ) -> None: ...
 
 
+def _command_said(command: CommandResult, limit: int = 2000) -> str:
+    """The command's own output, stdout first: the cause as the command reported it."""
+    for value in (command.stdout_path, command.stderr_path):
+        if not value:
+            continue
+        try:
+            text = Path(value).read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if text:
+            return text[:limit]
+    return ""
+
+
 def build_failure_detail(command: CommandResult, target: str) -> str:
     """Preserve a failed build's diagnostics and their evidence locations in its blocker."""
     lines = [f"drydock build {target} exited {command.returncode}."]
@@ -327,11 +341,12 @@ class Lifecycle:
                 if checked.returncode == 2
                 else "no buildable frontier before the first build pass"
             )
+            # The blocker is the error message: report what status said, not a guessed cause.
+            said = _command_said(checked)
             self._halt(
                 stage,
-                f"The build stage found {reason}. Answer the blocking DECISIONS.json records "
-                "parking the Manifest's stories, then rerun; a score taken over a build that never "
-                "ran grades an empty tree, not the product.",
+                f"Nothing was built: drydock status {self.target} --check exited "
+                f"{checked.returncode} ({reason})." + (f"\n{said}" if said else ""),
                 summary=f"{stage}: {reason}",
             )
             return HALTED
