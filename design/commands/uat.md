@@ -32,6 +32,21 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-13` · **A failed campaign check ends the run.** When a Refit phase oracle exits non-zero,
+the run records the failure and stops. It skips the remaining phases, final `test` and all three
+`score` commands, and leaves `release_verdict` empty, so a release record from an earlier run
+cannot read as this run's verdict. Before this the run went on to `score release PASSED 10/10`
+and printed that beside the failure (FxRates_RefitTest F12, 2026-11-13). Proof:
+`tests/test_uat_phases.py::test_failed_oracle_ends_the_run_without_final_test_or_scoring`.
+
+`2026-11-13` · **The kit checkpoint survives a large run and never fails silently.** `git add` and
+`git commit` in `uat_git.checkpoint_kit_repository` have a 30-minute limit. The 60-second limit
+killed `git add` on a 9-minute `/mnt/c` commit and left `index.lock`. A timed-out git removes the
+lock only if it created it. A failed checkpoint prints `WARNING: UAT kit not committed: <cause>` to
+stderr. It used to be swallowed, which left a run's evidence uncommitted with no message. Proof:
+`tests/test_uat_git.py::test_failed_checkpoint_is_reported_not_silent`,
+`test_timed_out_stage_removes_only_its_own_lock`.
+
 `2026-11-12` · Refit steps say what they do. `refit_phases` accepts an optional phase `title` and
 step `purpose` (strings, validated in `uat_phases.py`). Each `CommandResult` carries `purpose`, kept
 in `result.json`, shown beneath the stage in the `index.html` command table and README table, and

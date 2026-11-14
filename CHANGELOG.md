@@ -21,6 +21,17 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock uat` ends the run when a Refit campaign check fails. The run no longer goes on to
+  final `test` and `score`, so it can't print a passing release verdict beside the failed step.
+  The kit checkpoint gets 30 minutes for `git add`/`git commit` (60 seconds left large runs
+  uncommitted behind a stale `index.lock`). A failed checkpoint now prints a warning instead of
+  failing silently.
+
+- `drydock refit` resets the callers of a changed `rebuild` DATABASE operation when they declare
+  the call only in the Blueprint header `Consumes` row (e.g. `rates.upsert`), not just when they
+  cite it in `## Database Interface`. Before this, a contract change rebuilt the DATABASE owner
+  but left its callers built against the old contract.
+
 - `drydock uat --original-run` no longer silently drops the original's passing Refit record when
   the environment digest algorithm has changed since the original run. Environment digests are now
   versioned (`stat1:`); a digest of another version is recomputed instead of compared. A record

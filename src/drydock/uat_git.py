@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,10 +12,16 @@ from pathlib import Path
 from drydock.errors import SpecificationError
 
 _TIMEOUT = 60
+# Staging and committing a finished run's tree over a WSL ``/mnt/c`` mount takes minutes; a
+# 60-second limit killed ``git add`` mid-write and left ``index.lock`` behind (FxRates_RefitTest
+# 20261105.034406, 2026-11-13).
+_STAGE_TIMEOUT = 1800
 PARKED_STORE = ".git-run-parked"
 
 
-def _run(kit_root: Path, *args: str) -> tuple[int, str]:
+def _run(kit_root: Path, *args: str, timeout: int = _TIMEOUT) -> tuple[int, str]:
+    lock = kit_root / ".git" / "index.lock"
+    held = lock.exists()
     try:
         completed = subprocess.run(
             ["git", *args],
@@ -24,8 +31,13 @@ def _run(kit_root: Path, *args: str) -> tuple[int, str]:
             encoding="utf-8",
             errors="replace",
             check=False,
-            timeout=_TIMEOUT,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as exc:
+        # A killed git leaves its own lock; one that existed before belongs to someone else.
+        if not held:
+            lock.unlink(missing_ok=True)
+        return 1, str(exc)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     output = completed.stdout if completed.stdout.strip() else completed.stderr
@@ -104,7 +116,7 @@ def checkpoint_kit_repository(kit_root: Path, message: str = "Complete drydock u
     ensure_kit_repository(kit_root)
     _remove_run_gitlinks(kit_root)
     with _parked_run_stores(kit_root):
-        code, output = _run(kit_root, "add", "--all")
+        code, output = _run(kit_root, "add", "--all", timeout=_STAGE_TIMEOUT)
     if code != 0:
         raise SpecificationError(f"Cannot stage UAT kit {kit_root}: {output or 'git failed'}")
     code, output = _run(kit_root, "diff", "--cached", "--quiet")
@@ -112,7 +124,7 @@ def checkpoint_kit_repository(kit_root: Path, message: str = "Complete drydock u
         return None
     if code != 1:
         raise SpecificationError(f"Cannot inspect UAT kit {kit_root}: {output or 'git failed'}")
-    code, output = _run(kit_root, "commit", "-m", message)
+    code, output = _run(kit_root, "commit", "-m", message, timeout=_STAGE_TIMEOUT)
     if code != 0:
         raise SpecificationError(f"Cannot commit UAT kit {kit_root}: {output or 'git failed'}")
     code, output = _run(kit_root, "rev-parse", "--short", "HEAD")
@@ -133,5 +145,7 @@ def checkpoint_kit_repositories(kit_roots: Sequence[Path]) -> None:
     for kit_root in kit_roots:
         try:
             checkpoint_kit_repository(kit_root)
-        except (OSError, SpecificationError):
-            pass  # A failed checkpoint must not replace or obscure the UAT result.
+        except (OSError, SpecificationError) as exc:
+            # A failed checkpoint must not replace the UAT result, but the run's evidence is then
+            # uncommitted, which the operator has to know.
+            print(f"WARNING: UAT kit not committed: {exc}", file=sys.stderr, flush=True)

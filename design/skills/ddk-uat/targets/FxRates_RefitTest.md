@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V1 |
+| Version | 2026-11-13 V2 |
 | Description | Refit release kit diagnosis: F00 baseline, F01 History delta and F02 Load intake. |
 | Target | FxRates (kit FxRates_RefitTest; the copied Target keeps its name) |
 | Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/FxRates_RefitTest |
@@ -26,6 +26,15 @@ transfer and F13 were removed. Prior RT-010, RT-012 and RT-017 concern removed c
 The kit is governed by its `README.md` and `uat.json`, and Refit behavior by
 [refit](../../../commands/refit.md) and [uat](../../../commands/uat.md). F00 must establish a
 passing baseline before any change. Generated Target names say FxRates, the kit name is distinct.
+
+### Run 20261105.034406 (fresh copy 2026-11-13 20:18–21:14 local, framework `bc44a6d`, codex/gpt-5.6-luna) — F12 contract change reset no caller
+
+Recorded `failed`, execution PASS, acceptance FAIL. Terminal: `132-refit-F12-3-oracle` exit 1. Not clean. F00–F11 passed, so RT-REBIND-01, RT-INTEG-01, RT-STORE-01, RT-OWED-01 and RT-LIMIT-01 each passed their affected stage in this run.
+
+- RT-DBCALLER-01 (Drydock, root cause, unverified, fix in the commit recording this entry): F12-1 changed `rates.upsert` (FEATURE-ECB-003) to `Compatibility | rebuild` and added Output `id`. The edit is correct (`workspace/targets/FxRates/blueprint/DATABASE.md:75-101`). F12-2 `refit` printed only `[reset:foundational] DATABASE.md: 1 blocks -> pending (persistence-foundation)`. The fingerprint change was detected (the owner was reset), but `refit._database_reset_ids` finds callers only from `## Database Interface` sections. `FEATURE-ECB-Loader.md` has none and declares the call in its header `| Consumes | rates.upsert |` (line 13). Only `FEATURE-API-History.md` has the section in this Target. So no caller was seeded, and the oracle (Manifest `pending` stories implementing the `load_ecb_file` owner) found none. Reproduction: `_database_reset_ids` on Target commit `2686807` plus the F12 DATABASE.md returns `('persistence-foundation',)` at HEAD. With the fix it returns persistence-foundation, ecb-loader, fetch-command, load-command, refit_001, automated-tests and full-verification, and does not reset the History or Health owners. Fix: header `Consumes` names of rebuilding operations' repository operations also seed callers. Tests `tests/test_refit_database_consumers.py` (one red before, both green after). This settles the refit.md "uncertain frozen expectation" for F12. Latent: planning does not require the section (refit.md Actions). Rerun: resume at F12 (the edit step re-applies it) or fresh run.
+- RT-STOP-01 (Drydock reporting, unverified, same commit): after the oracle failed, `run_refit_phase` returned False and the runner still ran `133-test` and `134–136 score`, so the run ended with `score release PASSED 10/10` and the box line `Release Sea Trials: PASSED`. Ed's direction (2026-11-13): stop or repair, never continue. Fix: a failed campaign check raises an internal stop. Final test and scoring are skipped and `release_verdict` stays empty. Test `test_failed_oracle_ends_the_run_without_final_test_or_scoring` (replaces the old "still scores" test).
+- RT-CKPT-01 (Drydock, independent, unverified, same commit): the kit repo had 867 uncommitted run files and an empty `.git/index.lock` from 21:20. `checkpoint_kit_repository` ran `git add --all` with a 60 s limit. Git was killed and left the lock, and `checkpoint_kit_repositories` swallowed the error. Reproduced: the same call failed with `timed out after 60 seconds`. With the limit raised, the commit took 9 min 12 s (kit `5113d2a`, which also carries the oracle wording change below). Fix: 30-minute stage/commit limit, a timed-out git removes only its own lock, and a failure prints `WARNING: UAT kit not committed`. Tests in `tests/test_uat_git.py`.
+- Kit wording (not a rule change): `contract-owed` and `storage-only` failure messages now name the story and the operation in plain English. The checks are unchanged.
 
 ### Run 20261105.034406 (fresh copy 2026-11-13 14:36 local, framework `9b23ea2`, codex/gpt-5.6-luna) — F00 copy lost its passing record
 
@@ -404,6 +413,7 @@ commit: 33d193b. Outcome: unverified until F00 passes in a rerun.
 
 ## Actions
 
+- `2026-11-13` · RT-DBCALLER-01, RT-STOP-01, RT-CKPT-01 fixed locally, unverified. RT-DBCALLER-01 closes when F12-3 `contract-owed` passes and the F12 build completes. RT-STOP-01 closes when a failed campaign step ends the run with no score lines. RT-CKPT-01 closes when the next run's kit commit lands with no warning.
 - `2026-11-12` · Process rewrite (Drydock + kit commits below), unverified: closes when a fresh run passes F00 `copied-pass` in minutes with no `build --override` and reaches F01.
 - `2026-11-12` · RT-017 fixed locally, unverified: closes when copy B block-5 completes without a managed-state violation.
 - `2026-11-12` · RT-015 kit `a480dd7` passes read-only on run 20261105.034406 evidence; RT-016 restamp (Drydock commit below). Close both on Ed's rerun: F08-5 oracle rc 0 and no `is stale` warning in build logs.

@@ -60,6 +60,7 @@ from drydock.prompt_assembly import (
 )
 from drydock.prompts import load_prompt
 from drydock.refit_records import READY_TO_BUILD
+from drydock.refit_routing import header_values
 from drydock.refit_ticket import refresh_readiness
 from drydock.refit_transaction import RefitEnv, recover_operations, target_lock
 from drydock.specification_lineage import (
@@ -644,13 +645,20 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
     if "## Access Patterns" not in text:
         return None
     contract = parse_database_contract(text, source=str(database_path))
-    interfaces = {
-        path.name: parse_database_interface(path.read_text(encoding="utf-8"), source=path.name)
+    callers = {
+        path.name: path.read_text(encoding="utf-8")
         for path in blueprint_dir.glob("*.md")
         if path.name not in {"DATABASE.md", "DATABASE_compact.md"}
         and not path.name.endswith("_compact.md")
     }
+    interfaces = {
+        name: parse_database_interface(text, source=name) for name, text in callers.items()
+    }
     validate_database_interfaces(contract, interfaces)
+    # A Blueprint declares the operations it calls in its ``## Database Interface`` or in its
+    # header ``Consumes`` row by repository operation name (``rates.upsert``). Either one makes
+    # it a caller: a Loader that names ``rates.upsert`` only in its header calls it all the same.
+    consumed = {name: set(header_values(text, "Consumes")) for name, text in callers.items()}
     patterns = contract.by_id()
     staged = staged_operation_ids(blueprint_dir)
     unknown = set(staged) - set(patterns)
@@ -682,12 +690,19 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
         for identifier in active
         if identifier in patterns and patterns[identifier].compatibility == "rebuild"
     }
+    rebuilding_operations = {
+        operation for identifier in rebuilding for operation in patterns[identifier].operations
+    }
+    calling = {
+        blueprint
+        for blueprint, uses in interfaces.items()
+        if any(use.identifier in rebuilding for use in uses)
+        or consumed[blueprint] & rebuilding_operations
+    }
     consumer_seeds = {
         block.block_id
         for block in plan.blocks
-        for blueprint, uses in interfaces.items()
-        if block.fields.get("implements", ()) == (blueprint,)
-        and any(use.identifier in rebuilding for use in uses)
+        if len(block.fields.get("implements", ())) == 1 and block.fields["implements"][0] in calling
     }
     # Rebuild the persistence owner for private edits, data changes, and rebuild
     # changes without treating it as a broad dependency seed.  An ``unchanged``

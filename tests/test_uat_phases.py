@@ -156,7 +156,7 @@ def test_phase_steps_run_in_order_and_expand_arguments(tmp_path):
     )
 
 
-def test_failed_oracle_fails_the_run_stops_phases_and_still_scores(tmp_path):
+def test_failed_oracle_ends_the_run_without_final_test_or_scoring(tmp_path):
     step = {"oracle": ["sh", "o.sh"]}
     kit = _kit(tmp_path, [{"id": "A", "steps": [step]}, {"id": "B", "steps": [step]}])
 
@@ -164,8 +164,12 @@ def test_failed_oracle_fails_the_run_stops_phases_and_still_scores(tmp_path):
 
     labels = [label for label, _, _ in seen]
     assert result.status == "failed"
+    assert result.acceptance_status == "FAIL"
+    assert result.error.endswith("refit-A-1-oracle exited 1")
+    assert result.release_verdict == ""
     assert not any("refit-B" in label for label in labels)
-    assert any("score-release" in label for label in labels)
+    assert not any("score-" in label for label in labels)
+    assert not any(label.endswith("-test") for label in labels)
 
 
 def test_expected_refusal_passes_and_unexpected_exit_stops(tmp_path):

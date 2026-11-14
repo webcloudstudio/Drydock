@@ -44,6 +44,17 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-13` · **A DATABASE contract change resets every declared caller.** When a `rebuild`
+operation's caller contract changes, `refit._database_reset_ids` resets the stories whose single
+Blueprint cites it in `## Database Interface` *or* names its repository operation (`rates.upsert`)
+in the header `Consumes` row, plus their dependency closure and the DATABASE owner. Callers of
+unchanged operations keep their state. Before this only `## Database Interface` counted, and
+planned FxRates Blueprints declare their calls only in `Consumes`, so F12 reset the DATABASE owner
+alone (FxRates_RefitTest 20261105.034406, 2026-11-13). Proof:
+`tests/test_refit_database_consumers.py`. Open: planning does not require a
+`## Database Interface` section on a Blueprint whose `Consumes` names a repository operation
+(see Actions).
+
 `2026-11-13` · **`refit integrate` resolves Refit's own blocker.** The stop gate admits
 `drydock refit integrate <Target> <Core> --ticket <ID>` as owner of a `BLOCKERS.md` owned by
 `refit <Target>` with only decision blockers; success settles the file. Plain `refit`, other
@@ -617,6 +628,7 @@ Future work carried from notes:
 
 ## Actions
 
+- `2026-11-13` · Planning accepts a Blueprint that consumes a repository operation (`Consumes: rates.upsert`) with no `## Database Interface` section (`parse_database_interface` returns `()` for an absent section). Refit now reads both. Decide whether plan validation should require the section. Evidence: FxRates_RefitTest 20261105.034406 `FEATURE-ECB-Loader.md:13`.
 Test plan omissions, each open until a case passes or Ed drops it:
 
 - `2026-11-02` · Claim 6, model summary of a new Core version: no implementation found by search.

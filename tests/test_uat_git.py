@@ -149,3 +149,37 @@ def test_kit_report_digests_ignore_retained_run_repositories(tmp_path, monkeypat
 
     sums = kit / "SHA256SUMS"
     assert not sums.exists() or "/.git/" not in sums.read_text(encoding="utf-8")
+
+
+def test_failed_checkpoint_is_reported_not_silent(tmp_path, monkeypatch, capsys):
+    _identity(monkeypatch)
+    locked = tmp_path / "Locked"
+    locked.mkdir()
+    _git(locked, "init", "-q")
+    (locked / ".git" / "index.lock").write_text("", encoding="utf-8")
+
+    checkpoint_kit_repositories((locked,))
+
+    assert "WARNING: UAT kit not committed" in capsys.readouterr().err
+    # Someone else's lock is never removed.
+    assert (locked / ".git" / "index.lock").exists()
+
+
+def test_timed_out_stage_removes_only_its_own_lock(tmp_path, monkeypatch):
+    import drydock.uat_git as uat_git
+
+    kit = tmp_path / "Kit"
+    kit.mkdir()
+    _git(kit, "init", "-q")
+    lock = kit / ".git" / "index.lock"
+
+    def killed(*args, **kwargs):
+        lock.write_text("", encoding="utf-8")
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(uat_git.subprocess, "run", killed)
+
+    code, output = uat_git._run(kit, "add", "--all", timeout=1)
+
+    assert code == 1 and "timed out" in output
+    assert not lock.exists()

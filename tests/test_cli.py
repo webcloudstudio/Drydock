@@ -500,7 +500,7 @@ class TestHelpAndVersion:
         )
 
     @pytest.mark.parametrize("report_exit", [0, 1])
-    def test_uat_git_lock_does_not_change_report_status_or_print_error(
+    def test_uat_git_lock_does_not_change_report_status_and_is_reported(
         self, tmp_path, monkeypatch, report_exit
     ):
         import drydock.cli as cli_module
@@ -516,7 +516,8 @@ class TestHelpAndVersion:
 
         assert rc == report_exit
         assert "index.lock" not in out
-        assert err == ""
+        # The failed kit commit is reported, never silent; it does not change the exit code.
+        assert err.startswith("WARNING: UAT kit not committed")
 
     def test_uat_usage_exit_still_commits_selected_kit(self, tmp_path, monkeypatch):
         monkeypatch.setenv("GIT_AUTHOR_NAME", "Drydock Test")

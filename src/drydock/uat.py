@@ -1316,6 +1316,10 @@ class _StepBoundReached(Exception):
     """Internal signal that ``to_step`` was reached; not a failure, never escapes this module."""
 
 
+class _CampaignStopped(Exception):
+    """Internal signal that a campaign check failed; the run ends without final scoring."""
+
+
 def run_fixture(
     fixture: UATFixture,
     case_root: Path,
@@ -1638,6 +1642,7 @@ def run_fixture(
     degraded: list[str] = []
     test_failures: list[str] = []
     test_skipped = False
+    campaign_stopped = False
     try:
         if start <= stage_index("init"):
             lifecycle.init()
@@ -1675,6 +1680,11 @@ def run_fixture(
             for phase in fixture.refit_phases:
                 if not run_refit_phase(phase):
                     break
+        # A failed campaign check is the run's verdict. Final testing and scoring would grade
+        # the application the failed step left behind and print a passing release over it, so
+        # the run ends here.
+        if test_failures:
+            raise _CampaignStopped(test_failures[0])
 
         # Every stage below observes the finished application. The stop condition is read once,
         # here, rather than tested again inside each of them: a halt is a property of the run,
@@ -1698,6 +1708,9 @@ def run_fixture(
         # every run gets: whatever scores and verdicts didn't get a chance to run read out as
         # they normally would (NOT_RUN, missing, etc.) rather than a manufactured status.
         pass
+    except _CampaignStopped:
+        # The failure is already in ``test_failures``; it becomes the run's error below.
+        campaign_stopped = True
     except DrydockError as exc:
         status = "failed"
         error = str(exc)
@@ -1708,7 +1721,10 @@ def run_fixture(
     # asks whether the product passed its governed acceptance. A product failure is not an
     # infrastructure error — but an infrastructure error must still stop the run reading as a
     # pass, which a single status derived from the final command's exit code would allow.
-    release_verdict = _release_verdict(workspace / "targets" / fixture.target)
+    # A stopped campaign never scored; a release record on disk belongs to an earlier run.
+    release_verdict = (
+        "" if campaign_stopped else _release_verdict(workspace / "targets" / fixture.target)
+    )
     # Decisions this run recorded — including any Drydock made on the author's behalf —
     # become an input to the next run of this project.
     capture_decisions(fixture, workspace, case_root)
