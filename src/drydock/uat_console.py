@@ -242,6 +242,9 @@ class StepConsole:
                 # A Refit phase names the change it makes; announce it above its steps.
                 self._close_open_line()
                 self._write("\n" + self._paint(f"== {_stage[6:]} ==", _BLUE) + "\n")
+            elif _stage.startswith("copying "):
+                self._close_open_line()
+                self._write(self._paint(f"-- Copying {_stage[8:]} ...", _BLUE) + "\n")
             elif _stage.startswith("step "):
                 self._close_open_line()
                 self._write(self._paint(f"-- {_stage[5:]}", _BLUE) + "\n")

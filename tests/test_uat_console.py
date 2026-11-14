@@ -461,3 +461,11 @@ def test_failed_refit_step_names_its_phase_title_and_purpose(tmp_path) -> None:
     output = render_result(result)
     assert "Phase F00: Copied run: confirm the passing build needs no rebuild" in output
     assert "Step 4 checks: Check the copy carries the original passing record" in output
+
+
+def test_copying_the_original_run_is_announced():
+    import io
+
+    buffer = io.StringIO()
+    StepConsole(buffer, quiet=False).event("FxRates_RefitTest: copying original run /runs/a")
+    assert "Copying original run /runs/a ..." in buffer.getvalue()
