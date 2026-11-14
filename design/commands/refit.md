@@ -44,6 +44,12 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-14` · A direct Core revision and a ticket first registered in the same Refit are
+processed together. An already-active ticket still holds the direct edit. If conformance fails,
+Refit reports its restored Manifest and ticket changes as rolled back; committed input revisions
+remain reported. Proof: `tests/test_refit_intake.py::test_simultaneous_direct_edit_and_new_ticket_are_both_planned`
+and `tests/test_refit.py::test_failed_conformance_reports_restored_manifest`. Live UAT remains unverified.
+
 `2026-11-14` · **A reopened story keeps its block.** A story with build evidence (`evidence:`) that
 Refit sets back to pending stays in its block number. Only never-built pending stories are
 regrouped (`plan_graph.group_blocks` with `preserve_existing`, `PlannedStory.built`). Before this a

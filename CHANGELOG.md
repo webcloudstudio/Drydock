@@ -21,6 +21,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-14: `drydock refit` processes a direct Blueprint revision alongside a ticket first registered in
+  the same invocation while retaining the guard for previously active tickets. On failure its
+  output identifies restored conformance and Manifest resets as rolled back and reports retained
+  input revisions separately.
+
 - `drydock refit` keeps a reopened story in its block. A story that was built before and is set
   back to pending no longer gets a new block number, so a wholly reopened block cannot leave a
   gap that makes `MANIFEST.md` unreadable. `drydock refit` now parses the Manifest it wrote. If

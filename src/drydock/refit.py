@@ -126,6 +126,7 @@ class RefitResult:
     drift_errors: list[str] = field(default_factory=list)
     #: Target-relative source path and new revision for each recorded authored change.
     revisions: list[tuple[str, int]] = field(default_factory=list)
+    rolled_back: bool = False
 
     def proposed(self) -> list[RefitItem]:
         return [i for i in self.items if i.status == "proposed"]
@@ -914,6 +915,7 @@ def _refit_target(
         raise SpecificationError(f"Target directory not found: {target_dir}")
 
     blueprint_dir = blueprint_dir_for(target_dir)
+    prior_registry = Registry.load(target_dir)
     import_ticket_inbox(target_dir)
     changes_dir = managed_ticket_directory(target_dir)
     manifest_path = target_dir / "MANIFEST.md"
@@ -938,7 +940,14 @@ def _refit_target(
         else ()
     ):
         core_id = registry.id_at_path(f"{blueprint_dir.name}/{spec.rel_path}")
-        if core_id and registry.active_tickets(core_id):
+        revised_now = any(
+            path == f"{blueprint_dir.name}/{spec.rel_path}" for path, _ in synced.revised
+        )
+        if (
+            core_id
+            and registry.active_tickets(core_id)
+            and (prior_registry.active_tickets(core_id) or not revised_now)
+        ):
             held.setdefault(spec.rel_path, attached_refusal(spec.rel_path))
 
     tickets = []
@@ -1002,6 +1011,9 @@ def _refit_target(
     if errors:
         _restore_refit_files(snapshot, target_dir, changes_dir)
         _write_unincorporated_notification(target_dir, errors)
+        from dataclasses import replace
+
+        outcome = replace(outcome, rolled_back=True)
     return outcome
 
 

@@ -994,7 +994,8 @@ def cmd_refit(args: argparse.Namespace) -> int:
     def report(item: RefitItem) -> None:
         name = item.ticket.name
         if item.status == "conformed":
-            print(f"  [conformed]       {name}  {item.execution_id}")
+            tag = "rolled back" if result.rolled_back else "conformed"
+            print(f"  [{tag}]       {name}  {item.execution_id}")
         elif item.status == "skipped-no-amends":
             print(f"  [skipped]         {name}: {item.error}")
         elif item.status == "proposed":
@@ -1020,7 +1021,10 @@ def cmd_refit(args: argparse.Namespace) -> int:
     for reset in result.resets:
         tag = "foundational" if reset.foundational else "drift"
         blocks = ", ".join(reset.reset_ids)
-        print(f"  [reset:{tag}]  {reset.path}: {len(reset.reset_ids)} blocks -> pending ({blocks})")
+        action = "rolled back" if result.rolled_back else "pending"
+        print(
+            f"  [reset:{tag}]  {reset.path}: {len(reset.reset_ids)} blocks -> {action} ({blocks})"
+        )
 
     for error in result.drift_errors:
         print(f"  [blocked]         {error}")
@@ -1028,7 +1032,7 @@ def cmd_refit(args: argparse.Namespace) -> int:
     # A conform or a reset re-authors the specification the build was made against. The refit
     # claims no rung of its own, so it voids by hand: everything above the plan was verified
     # against a Target that no longer exists.
-    if result.conformed() or result.resets:
+    if result.revisions or (not result.rolled_back and (result.conformed() or result.resets)):
         from drydock.project_status import void_above
 
         void_above(target_dir, "PLAN REPAIRED")
@@ -1038,12 +1042,12 @@ def cmd_refit(args: argparse.Namespace) -> int:
 
     print()
     print(
-        f"RESULT: {len(result.conformed())} conformed, "
+        f"RESULT: {0 if result.rolled_back else len(result.conformed())} conformed, "
         f"{len(result.skipped())} skipped, "
         f"{len(result.failed())} failed, "
         f"{len(result.proposed())} proposed, "
         f"{len(result.revisions)} revised, "
-        f"{len(result.resets)} reset, "
+        f"{0 if result.rolled_back else len(result.resets)} reset, "
         f"{len(result.drift_errors)} blocked"
     )
     return result.exit_code()

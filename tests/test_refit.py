@@ -834,3 +834,52 @@ state: closed/verified
         encoding="utf-8",
     )
     assert owner_reset_ids(parse_build_plan(manifest), "HISTORY.md") == ("history",)
+
+
+def test_failed_conformance_reports_restored_manifest(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    target = _make_drift_target(
+        tmp_path,
+        screen_content="screen changed\n",
+        tickets={"incoming.md": "---\namends: DATABASE.md\n---\n\nChange database.\n\n" + AC},
+    )
+    before = (target / "MANIFEST.md").read_bytes()
+    result = refit_target(target, runner=_fake_runner(""), env=VERIFIED)
+    assert result.exit_code() == 1
+    assert result.rolled_back
+    assert result.resets
+    assert (target / "MANIFEST.md").read_bytes() == before
+
+
+def test_cli_reports_rolled_back_work_and_retained_revision(tmp_path, monkeypatch, capsys):
+    import argparse
+
+    from drydock import cli
+    from drydock.refit import RefitItem, RefitReset
+
+    target = tmp_path / "targets/widget"
+    target.mkdir(parents=True)
+    monkeypatch.setattr("drydock.config.require_target_dir", lambda _: target)
+    monkeypatch.setattr("drydock.config.get_workspace", lambda: tmp_path)
+    monkeypatch.setattr("drydock.config.get_model", lambda _: "model")
+    monkeypatch.setattr("drydock.config.get_llm_provider", lambda _: "fake")
+    monkeypatch.setattr(
+        "drydock.refit.refit_target",
+        lambda *a, **k: RefitResult(
+            target_dir=target,
+            items=[RefitItem(target / "ticket.md", "conformed", "id")],
+            resets=[RefitReset("SCREEN.md", False, ("home",))],
+            drift_errors=["blocked"],
+            revisions=[("blueprint/SCREEN.md", 2)],
+            rolled_back=True,
+        ),
+    )
+    voided = []
+    monkeypatch.setattr("drydock.project_status.void_above", lambda *a: voided.append(a))
+    assert cli.cmd_refit(argparse.Namespace(Target="widget", sources=False, relineage=False)) == 1
+    out = capsys.readouterr().out
+    assert "[rolled back]" in out
+    assert "blocks -> rolled back" in out
+    assert "0 conformed" in out and "0 reset" in out
+    assert "[revision]" in out and "[blocked]" in out
+    assert voided == [(target, "PLAN REPAIRED")]

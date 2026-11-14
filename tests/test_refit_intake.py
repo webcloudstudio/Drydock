@@ -480,3 +480,34 @@ def test_external_inbox_changes_are_new_inputs_and_snapshot_tampering_stops(targ
     with pytest.raises(SpecificationError, match="changed after capture"):
         import_ticket_inbox(target)
     assert "Second" in source.read_text()
+
+
+def test_simultaneous_direct_edit_and_new_ticket_are_both_planned(target):
+    import hashlib
+
+    from test_refit import _make_response
+
+    refit_target(target, runner=lambda *a, **k: pytest.fail("no model"))
+    manifest = target / "MANIFEST.md"
+    core = target / "blueprint/SCREEN-HOME.md"
+    digest = hashlib.sha256(core.read_bytes()).hexdigest()
+    manifest.write_text(
+        manifest.read_text().replace(
+            "state: approved\n",
+            "state: approved\napplied_specs: |\n"
+            f"  SCREEN-HOME.md sha256={digest} commit=- applied_by=home applied_at=2026-10-01\n",
+        )
+    )
+    _edit(target)
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    (changes / "incoming.md").write_text(
+        "---\nsummary: Change home\namends: SCREEN-HOME.md\n---\n\nChange home.\n\n" + GOOD_AC
+    )
+    rows = "## story 2: Change home\nid: ticket-001-change-home\nimplements: changes/TICKET-001-Incoming.md\nstate: pending\n"
+    response = _make_response("TICKET-001-Incoming.md", ticket(), rows)
+    result = refit_target(target, runner=lambda *a, **k: FakeRun(text=response), env=verified())
+    assert result.exit_code() == 0, result.drift_errors
+    assert result.revisions == [("blueprint/SCREEN-HOME.md", 2)]
+    assert result.conformed()
+    assert DrydockManifest.load(manifest, compatibility=True).node("home").state == "pending"
