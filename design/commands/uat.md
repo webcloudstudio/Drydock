@@ -32,6 +32,16 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **FxRates_RefitTest is one pass (Ed directive).** Copy, write every change, one
+`drydock refit`, one build with repair, one test call, then integrate and final scoring. Phase F01
+writes four changes on four Blueprints: a direct History edit (default limit 100), a `refit add`
+ticket on Load (read-only validator), a plain-text request in the change inbox (currencies prefix
+filter) and a storage-only `DATABASE.md` index. Phase F02 integrates the validator ticket and
+checks nothing is owed. The kit trusts exit codes: record checks, per-phase probes, the
+100/200/50/25 supersession chain, the PROPOSED phases, the DATABASE contract change and the refused
+schema change are gone. Pass means verdict PASSED, one build, under 10 minutes. Earlier entries
+that name F00–F14 describe the retired 14-phase kit. Kit commit `c23ecac`. Unverified: see Actions.
+
 `2026-11-14` · **A blocker stops the driver, and the blocker is the error message.** After a
 halted Refit build step the driver runs no further command, status snapshots included
 (`uat.run_refit_phase`). Every blocker prints as `A BLOCKER WAS FOUND` with `Command:`, `Time:`,
@@ -422,6 +432,10 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-11-14` · The one-pass FxRates_RefitTest kit (`c23ecac`) is unverified. The currencies
+  prefix criterion is new and has never been built. Closes when Ed's run reports PASSED with one
+  build under 10 minutes. If over, find the build's "other" time (2m20s of a 2m29s build with no
+  agent call, log `20261114.124513.942Z_uat_codex.log` F11.4) in `build_run.py`.
 - `2026-11-11` · FxRates_RefitTest `20261105.034406`: local repairs select adopted criteria
   during scoring, follow execution-linked F03 measurement paths and preserve the stopping
   diagnostic in the final box. The run actually contains the limit measurements; the checker

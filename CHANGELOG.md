@@ -116,6 +116,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- The FxRates Refit UAT kit runs in one pass: it writes a Blueprint edit, a ticket, a plain-text
+  request and a database edit, then runs one `drydock refit`, one build and one test, then
+  `refit integrate`. It replaces 14 phases with 7 builds and 25 check calls. The kit now trusts
+  command exit codes instead of re-checking Drydock's records after every step.
+
 - Refit candidates share the application's `.venv` through a symlink when `pyproject.toml` and
   `uv.lock` match and no editable install exists, instead of running `uv sync` into a new
   environment and deleting it per build; diverged dependency inputs still get an own environment.
