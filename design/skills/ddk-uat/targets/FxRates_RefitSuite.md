@@ -166,7 +166,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   `_split_ticket_text`/render accept an empty list). Test: R09 SOURCE_PROSE + this AC yields
   DATABASE (0 blocks) and Rates (1 block); neighbor R04 two-feature split unchanged; a block
   naming only DATABASE still goes to DATABASE. Rerun: resume `refit` at R09 after the fix.
-- Outcome `open`.
+- Fix (2026-11-15, Ed authorized, commit below): `_split_source_text` drops `DATABASE.md` when it ties with one other owner; `test_inbox_schema_ac_seeding_the_store_goes_to_behavior_owner`. Run-workspace repro now splits DATABASE 0 / Rates 1. Outcome `unverified`; closes on R09 refit exit 0 with two tickets.
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
@@ -197,7 +197,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-05 fix unverified (not reached: run stopped at R09, RS-07/RS-08): closes when R10 refit exits 0 and `integrated` oracle passes.
 - `2026-11-15` · RS-06: *Closed 2026-11-15* (run 20261105.034406 on 7c8c59b, step 24 exit 0).
 - `2026-11-15` · RS-07 open: refit routes a column change to Rates only; closes on a two-ticket R09 refit and a green R09 build.
-- `2026-11-15` · RS-09 open: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
+- `2026-11-15` · RS-09 fix unverified: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes

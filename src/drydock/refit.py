@@ -237,6 +237,9 @@ def _split_source_text(
                 )
             }
         candidates = named & set(owners)
+        # Seeding through the store is a dependency; the AC proves the behavior owner (RS-09).
+        if len(candidates) == 2 and "DATABASE.md" in candidates:
+            candidates.discard("DATABASE.md")
         if len(candidates) != 1:
             return None
         assigned[next(iter(candidates))].append(block.group(0))

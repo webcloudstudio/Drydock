@@ -697,3 +697,22 @@ def test_inbox_behavior_only_request_does_not_route_to_database(tmp_path):
     items, errors = _normalize_source_tickets(changes, target / "blueprint")
     assert not errors
     assert [parse_normalized_ticket(i.ticket).amends for i in items] == ["SCREEN-HOME.md"]
+
+
+def test_inbox_schema_ac_seeding_the_store_goes_to_behavior_owner(tmp_path):
+    """RS-09: an AC that names DATABASE.md (store seed) and one behavior owner proves behavior."""
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    text = SCHEMA_REQUEST.replace(
+        "client.get('/home/7?include=source')",
+        "seed = '/other/3'\nclient.get('/home/7?include=source')",
+    )
+    (changes / "source.md").write_text(text)
+    items, errors = _normalize_source_tickets(changes, target / "blueprint")
+    assert not errors
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    assert set(tickets) == {"DATABASE.md", "SCREEN-HOME.md"}
+    assert "=== AC home ===" in tickets["SCREEN-HOME.md"].read_text()
+    assert "=== AC home ===" not in tickets["DATABASE.md"].read_text()
