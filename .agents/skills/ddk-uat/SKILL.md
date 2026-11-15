@@ -1,6 +1,6 @@
 ---
 name: ddk-uat
-description: Available only from /mnt/c/Users/barlo/projects/drydock. Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
+description: Available only from /home/barlo/projects/drydock. Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
 metadata:
   version: "1.8.0"
 ---
@@ -28,7 +28,7 @@ file, run this check in the invocation's current working directory. Do not chang
 before the check or retry from another directory to bypass a rejection.
 
 ```bash
-ddk_uat_root=/mnt/c/Users/barlo/projects/drydock
+ddk_uat_root=/home/barlo/projects/drydock
 if [ "$(pwd -P)" != "$ddk_uat_root" ]; then
     printf 'ERROR: /ddk-uat requires %s as the working directory.\n' "$ddk_uat_root" >&2
     exit 2

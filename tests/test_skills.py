@@ -49,7 +49,7 @@ def _uat_preflight():
 
 @pytest.mark.parametrize("workspace", ["root", "child", "other", "parent"])
 def test_uat_preflight_rejects_every_directory_except_exact_root(tmp_path, workspace):
-    root = Path("/mnt/c/Users/barlo/projects/drydock")
+    root = Path("/home/barlo/projects/drydock")
     directories = {
         "root": root,
         "child": root / "design",
@@ -71,7 +71,7 @@ def test_uat_preflight_rejects_every_directory_except_exact_root(tmp_path, works
 
 def test_uat_preflight_requires_agents_file(tmp_path):
     # Relocate only the expected root to exercise a missing contract without touching AGENTS.md.
-    preflight = _uat_preflight().replace("/mnt/c/Users/barlo/projects/drydock", str(tmp_path))
+    preflight = _uat_preflight().replace("/home/barlo/projects/drydock", str(tmp_path))
     result = subprocess.run(
         ["bash", "-c", preflight],
         cwd=tmp_path,
