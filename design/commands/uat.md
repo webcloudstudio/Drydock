@@ -32,6 +32,9 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **Oracles use the driver's Python.** Refit-phase oracle steps get
+`dirname(sys.executable)` first on `PATH`, so `python3` resolves to the driver's interpreter.
+
 `2026-11-14` · **A moved original run still copies.** `copy_original_run` reads the run
 directory the build identity records. When it ends in the same `<kit>/runs/<run>` as the current
 source, both paths are relocated and the passing record is rebound. Any other recorded path is

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -150,6 +152,8 @@ def test_phase_steps_run_in_order_and_expand_arguments(tmp_path):
     assert refit < oracle < final
     assert seen[oracle][1] == ("sh", f"{kit.resolve()}/oracles/f01.sh")
     assert seen[oracle][2]["UAT_TARGET"] == "Demo"
+    # `python3` in an oracle is the driver's own Python, venv activated or not.
+    assert seen[oracle][2]["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
     assert (
         "drydock_blueprint_id"
         in next(Path(result.output_dir).rglob("blueprint/CORE.md")).read_text()

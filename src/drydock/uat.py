@@ -1574,10 +1574,17 @@ def run_fixture(
                 capture_status(f"after-refit-{phase.id}-{number}")
             else:
                 sequence += 1
+                # Oracles run with the driver's Python first on PATH, so `python3` there
+                # imports the same drydock the driver runs, venv activated or not.
+                path = env.get("PATH") or os.environ.get("PATH", "")
                 result = runner(
                     expand(step.argv, values),
                     app_dir,
-                    {**env, **{f"UAT_{k.upper()}": v for k, v in values.items()}},
+                    {
+                        **env,
+                        "PATH": os.pathsep.join([str(Path(sys.executable).parent), path]),
+                        **{f"UAT_{k.upper()}": v for k, v in values.items()},
+                    },
                     command_logs,
                     f"{sequence:02d}-{label}",
                 )
