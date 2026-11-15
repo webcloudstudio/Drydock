@@ -32,6 +32,11 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **A moved original run still copies.** `copy_original_run` reads the run
+directory the build identity records. When it ends in the same `<kit>/runs/<run>` as the current
+source, both paths are relocated and the passing record is rebound. Any other recorded path is
+still refused (`uat_original._recorded_source`).
+
 `2026-11-14` · **FxRates_RefitTest is one pass (Ed directive).** Copy, write every change, one
 `drydock refit`, one build with repair, one test call, then integrate and final scoring. Phase F01
 writes four changes on four Blueprints: a direct History edit (default limit 100), a `refit add`
