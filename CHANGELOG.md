@@ -21,6 +21,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-14: `drydock uat --original-run` accepts an original run whose whole tree was moved (for example from `/mnt/c` to `/home`). The recorded `<kit>/runs/<run>` location is relocated with the current one, so the passing record still carries to the copy.
 - 2026-11-14: `drydock refit` routes freeform inbox requests through committed Core ownership declarations instead of Blueprint word overlap. Unknown or ambiguous owners stop intake without registering a guessed ticket.
 
 - 2026-11-14: `drydock refit` processes a direct Blueprint revision alongside a ticket first registered in
