@@ -69,6 +69,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 
 - [FxRates](ddk-uat/targets/FxRates.md) — grader provisioning, init source fidelity and managed-state alert.
 - [FxRates_RefitTest](ddk-uat/targets/FxRates_RefitTest.md) — Refit release kit; tracer overhead at F00.
+- [FxRates_RefitSuite](ddk-uat/targets/FxRates_RefitSuite.md) — Refit suite kit; R04 multi-owner request refused.
 
 - [CommonMark](ddk-uat/targets/CommonMark.md) — Stage 1 artifact-envelope diagnosis.
 - [LayersTesting](ddk-uat/targets/LayersTesting.md) — database-failure criteria versus the acceptance store lifecycle.
