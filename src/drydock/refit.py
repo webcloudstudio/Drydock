@@ -158,33 +158,24 @@ def _parse_amends(ticket_text: str) -> str | None:
     return None
 
 
-def _match_source_ticket(ticket_path: Path, ticket_text: str, blueprint_dir: Path) -> str | None:
-    """Resolve an inbox request from committed ownership, never Blueprint word overlap."""
-    front_matter = split_front_matter(ticket_text)
-    explicit = front_matter.fields.get("amends") or _parse_amends(ticket_text)
-    if explicit:
-        return explicit if (blueprint_dir / explicit.split("#", 1)[0]).is_file() else None
+_AC_BLOCK_RE = re.compile(r"(?ms)^=== AC (?P<id>\S+) ===$.*?^=== END AC (?P=id) ===$\n?")
+_ROUTE_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s`'\"<>),;:?]+)", re.I)
 
-    # Acceptance code can call dependent interfaces. Only the request prose selects its owner.
-    prose = re.sub(r"(?ms)^=== AC .*?^=== END AC .*?$", "", ticket_text)
-    catalog = ownership_catalog(blueprint_dir.parent)
+
+def _named_owners(text: str, catalog: dict) -> set[str] | None:
+    """Owners a text names by Core, interface or route; ``None`` when a route is ambiguous."""
     matches: set[str] = set()
     for row in catalog.values():
         name = Path(row["path"]).name
         stem = Path(name).stem
-        if re.search(rf"(?<![\w-]){re.escape(stem)}(?:\.md)?(?![\w-])", prose, re.I):
+        if re.search(rf"(?<![\w-]){re.escape(stem)}(?:\.md)?(?![\w-])", text, re.I):
             matches.add(name)
         for interface in row["provides"]:
             if re.match(r"^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+", interface, re.I):
                 continue
-            if re.search(rf"(?<![\w-]){re.escape(interface)}(?![\w-])", prose, re.I):
+            if re.search(rf"(?<![\w-]){re.escape(interface)}(?![\w-])", text, re.I):
                 matches.add(name)
-    routes = re.findall(
-        r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s`'\"<>),;:]+)",
-        prose,
-        re.I,
-    )
-    for method, path in routes:
+    for method, path in _ROUTE_RE.findall(text):
         query = f"{method.upper()} {path.rstrip('.')}"
         owners = {
             Path(row["path"]).name
@@ -194,7 +185,66 @@ def _match_source_ticket(ticket_path: Path, ticket_text: str, blueprint_dir: Pat
         if len(owners) != 1:
             return None
         matches.update(owners)
-    return next(iter(matches)) if len(matches) == 1 else None
+    return matches
+
+
+def _resolve_source_owners(ticket_text: str, blueprint_dir: Path) -> list[str] | None:
+    """Every committed owner a free-form request names; ``None`` when unknown or ambiguous."""
+    front_matter = split_front_matter(ticket_text)
+    explicit = front_matter.fields.get("amends") or _parse_amends(ticket_text)
+    if explicit:
+        return [explicit] if (blueprint_dir / explicit.split("#", 1)[0]).is_file() else None
+    # Acceptance code can call dependent interfaces. Only the request prose selects its owners.
+    prose = _AC_BLOCK_RE.sub("", ticket_text)
+    owners = _named_owners(prose, ownership_catalog(blueprint_dir.parent))
+    return sorted(owners) if owners else None
+
+
+def _match_source_ticket(ticket_path: Path, ticket_text: str, blueprint_dir: Path) -> str | None:
+    """Resolve an inbox request to a single committed owner, never Blueprint word overlap."""
+    owners = _resolve_source_owners(ticket_text, blueprint_dir)
+    return owners[0] if owners and len(owners) == 1 else None
+
+
+def _split_source_text(
+    text: str, owners: list[str], blueprint_dir: Path
+) -> dict[str, list[str]] | None:
+    """Assign each acceptance block to the one owner it names; ``None`` when one is unassignable."""
+    catalog = ownership_catalog(blueprint_dir.parent)
+    assigned: dict[str, list[str]] = {owner: [] for owner in owners}
+    for block in _AC_BLOCK_RE.finditer(text):
+        named = _named_owners(block.group(0), catalog) or set()
+        # Acceptance code usually calls a bare URL literal; match it by path among the owners.
+        for literal in re.findall(r"[\"'](/[^\"'\s]*)", block.group(0)):
+            named |= {
+                Path(row["path"]).name
+                for row in catalog.values()
+                if any(
+                    _route_matches(literal, value) for value in (*row["provides"], *row["routes"])
+                )
+            }
+        candidates = named & set(owners)
+        if len(candidates) != 1:
+            return None
+        assigned[next(iter(candidates))].append(block.group(0))
+    return assigned
+
+
+def _split_ticket_text(
+    text: str, owner: str, blocks: list[str], siblings: list[tuple[str, str]], source: str
+) -> str:
+    """Full request prose, one owner's acceptance blocks and an explicit scope instruction."""
+    prose = _AC_BLOCK_RE.sub("", text).rstrip()
+    others = "; ".join(f"{ticket} ({amends})" for ticket, amends in siblings)
+    scope = (
+        f"## Split Scope\n\n"
+        f"Request `{source}` names {len(siblings) + 1} owning Blueprints and is split into one "
+        f"ticket per owner. This ticket implements only the part of the request owned by "
+        f"`{owner}`; the full request prose is kept for context. Sibling tickets: {others}. "
+        f"When a sibling is in the same build, the combined request is implemented across them; "
+        f"do not implement a sibling's part here."
+    )
+    return "\n\n".join([prose, scope, *(block.rstrip() for block in blocks)]) + "\n"
 
 
 def _database_ticket_fields(blueprint_dir: Path, amends: str, text: str) -> tuple[str, str | None]:
@@ -232,35 +282,53 @@ def _normalize_source_tickets(
         source_ref = f"{path.name}#{hashlib.sha256(text.encode()).hexdigest()[:12]}"
         if source_ref in existing_refs:
             continue
-        amends = _match_source_ticket(path, text, blueprint_dir)
-        if not amends:
-            error = f"{path.name}: cannot resolve a unique Blueprint from the ownership catalog"
+        if any(ref.startswith(f"{source_ref}@") for ref in existing_refs):
+            continue
+        owners = _resolve_source_owners(text, blueprint_dir)
+        assigned = _split_source_text(text, owners, blueprint_dir) if owners else None
+        if not owners or (len(owners) > 1 and assigned is None):
+            reason = (
+                "cannot resolve a unique Blueprint from the ownership catalog"
+                if not owners
+                else "cannot assign each acceptance block to exactly one owning Blueprint"
+            )
+            error = f"{path.name}: {reason}"
             errors.append(error)
             items.append(RefitItem(ticket=path, status="failed", error=error))
             continue
-        ticket_id = next_ticket_id(changes_dir)
-        destination = changes_dir / f"{ticket_id}-{ticket_slug(path.stem)}.md"
-        kind, compatibility = _database_ticket_fields(blueprint_dir, amends, text)
+        first = int(next_ticket_id(changes_dir).split("-")[1])
+        ids = {owner: f"TICKET-{first + offset:03d}" for offset, owner in enumerate(owners)}
+        rendered: list[tuple[Path, str]] = []
         try:
-            destination.write_text(
-                render_normalized_ticket(
-                    path,
-                    text,
-                    ticket_id=ticket_id,
-                    amends=amends,
-                    kind=kind,
-                    compatibility=compatibility,
-                    source_ref=source_ref,
-                ),
-                encoding="utf-8",
-                newline="\n",
-            )
+            for owner in owners:
+                ticket_id = ids[owner]
+                body, ref, slug = text, source_ref, path.stem
+                if len(owners) > 1:
+                    siblings = [(ids[o], o) for o in owners if o != owner]
+                    body = _split_ticket_text(text, owner, assigned[owner], siblings, source_ref)
+                    ref = f"{source_ref}@{owner}"
+                    slug = f"{path.stem} {Path(owner).stem}"
+                kind, compatibility = _database_ticket_fields(blueprint_dir, owner, body)
+                rendered.append((
+                    changes_dir / f"{ticket_id}-{ticket_slug(slug)}.md",
+                    render_normalized_ticket(
+                        path,
+                        body,
+                        ticket_id=ticket_id,
+                        amends=owner,
+                        kind=kind,
+                        compatibility=compatibility,
+                        source_ref=ref,
+                    ),
+                ))
         except SpecificationError as exc:
             error = f"{path.name}: {exc}"
             errors.append(error)
             items.append(RefitItem(ticket=path, status="failed", error=error))
             continue
-        items.append(RefitItem(ticket=destination, status="conformed"))
+        for destination, content in rendered:
+            destination.write_text(content, encoding="utf-8", newline="\n")
+            items.append(RefitItem(ticket=destination, status="conformed"))
     return items, errors
 
 

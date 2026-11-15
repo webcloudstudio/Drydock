@@ -8,6 +8,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Changed
+
+- `drydock refit` splits a free-form inbox request that names several owning Blueprints into one normalized ticket per owner. Each keeps the full prose plus a `## Split Scope` instruction and only its own AC blocks; `drydock_source_ref` gains an `@<owner>` suffix for provenance. An AC block that cannot be attributed to exactly one owner stops the request. Previously any multi-owner request was refused.
+
 ### Added
 
 - `uat/FxRates_RefitSuite`: a Refit kit with one phase per path (Blueprint edit, ticket, plain text

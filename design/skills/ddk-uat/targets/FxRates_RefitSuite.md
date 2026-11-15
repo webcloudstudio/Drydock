@@ -23,7 +23,7 @@ Inbox routing follows `design/commands/refit.md` (2026-11-14): committed ownersh
 or ambiguous owners stop before ticket registration. Kit phase R04 expects one plain request that
 touches two Blueprints to yield one ticket per owner. Those two contracts conflict.
 
-### RS-01 — R04 multi-owner request refused (open)
+### RS-01 — R04 multi-owner request refused (unverified)
 
 - Run `20261105.034406` (resumed from `refit`, original run `uat/FxRates/runs/20261105.034406`),
   Drydock `000de9d`, codex `gpt-5.6-luna`. Step 35 `refit-R04-2-drydock` exit 1.
@@ -36,6 +36,7 @@ touches two Blueprints to yield one ticket per owner. Those two contracts confli
 - Owner: undecided. Either Drydock lacks multi-owner splitting (kit R04, R05 imply: one owner per
   resolved route, refuse only none/ambiguous route) or the kit asserts behavior the refit contract
   refuses. Ed decides.
+- Fix: Ed decided 2026-11-14 that free-form multi-owner requests split one ticket per owner with partitioned AC; implemented in `src/drydock/refit.py` (commit below). Outcome `unverified` until a clean R04 rerun.
 - Not reproduced on a copy (sandbox denied the scratch run). Cause established by code reading.
 
 ## Decisions
@@ -44,15 +45,11 @@ touches two Blueprints to yield one ticket per owner. Those two contracts confli
 
 ## Questions
 
-- `2026-11-14` · RS-01: should one raw request whose routes each resolve to a unique, distinct
-  owner be split into one normalized ticket per owner (kit R04), or refused (refit memory line 47)?
-  Closes with Ed's choice.
+- None.
 
 ## Actions
 
-- `2026-11-14` · RS-01: after Ed's decision, either implement per-owner splitting in
-  `_normalize_source_tickets` with a `tests/test_refit_routing.py` regression (two owners → two
-  tickets, same AC blocks partitioned by route), or change kit R04. Closes on a clean R04 rerun.
+- `2026-11-14` · RS-01: rerun FxRates_RefitSuite from R04; closes when R04 schedules Rates and Convert tickets and passes.
 
 ## Working Notes
 

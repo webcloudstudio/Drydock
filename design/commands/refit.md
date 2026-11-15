@@ -44,6 +44,8 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-11-14` · **A free-form request with several owners is split.** When a raw inbox request (no `Amends`, not a normalized ticket or Blueprint edit) names routes, Cores or interfaces of several distinct committed owners, Refit writes one normalized ticket per owner (`_normalize_source_tickets`). Each ticket keeps the full request prose, adds a `## Split Scope` instruction naming its owner and sibling tickets, and carries only the AC blocks attributed to that owner by named route, Core, interface or URL literal. No AC is duplicated, so build order cannot make one owner's AC race another's implementation. An AC block naming no owner or several stops the request before registration. Provenance: `drydock_source_ref: <file>#<sha12>@<owner>`, shared prefix across siblings. A single owner keeps the 1:1 path; unknown or ambiguous routes still stop. Proof: `tests/test_refit_routing.py::test_inbox_splits_free_form_request_one_ticket_per_owner`, `::test_inbox_split_stops_when_an_ac_names_no_single_owner`. Live UAT (FxRates_RefitSuite R04) unverified.
+
 `2026-11-14` · Inbox ownership uses the committed Core catalog: named Cores and declared interfaces identify owners; unknown or ambiguous matches stop before ticket registration. Blueprint word overlap never grants ownership. Explicit `Amends` remains an operator selection. First Refit bootstraps Manifest-owned Cores before inbox routing. Verification: `tests/test_refit_routing.py` inbox regressions; live UAT remains unverified.
 
 `2026-11-14` · A direct Core revision and a ticket first registered in the same Refit are

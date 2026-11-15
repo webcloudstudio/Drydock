@@ -611,3 +611,57 @@ def test_first_refit_bootstraps_catalog_before_routing_inbox(tmp_path):
     result = refit_target(target, runner=runner, env=verified())
     assert result.exit_code() == 0, result
     assert parse_normalized_ticket(changes / filename).amends == "SCREEN-HOME.md"
+
+
+SPLIT_REQUEST = (
+    "# Strict filter\n\nBoth GET /home/7 and GET /other/3 accept `strict=true`.\n\n"
+    "=== AC home ===\nIntent: home\nclient.get('/home/7?strict=true')\n=== END AC home ===\n\n"
+    "=== AC other ===\nIntent: other\nurl = '/other/3?x=1'\n=== END AC other ===\n"
+)
+
+
+def _two_owner_target(tmp_path):
+    target = prepared(tmp_path)
+    database = target / "blueprint/DATABASE.md"
+    database.write_text("# Other\n\n| Provides | GET /other/{id} |\n" + GOOD_AC)
+    sync(target)
+    changes = target / "blueprint/changes"
+    changes.mkdir(exist_ok=True)
+    return target, changes
+
+
+def test_inbox_splits_free_form_request_one_ticket_per_owner(tmp_path):
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "strict.md").write_text(SPLIT_REQUEST)
+    items, errors = _normalize_source_tickets(changes, target / "blueprint")
+    assert not errors
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    assert set(tickets) == {"DATABASE.md", "SCREEN-HOME.md"}
+    home = tickets["SCREEN-HOME.md"].read_text()
+    other = tickets["DATABASE.md"].read_text()
+    assert "=== AC home ===" in home and "=== AC other ===" not in home
+    assert "=== AC other ===" in other and "=== AC home ===" not in other
+    assert "GET /other/3" in home and "## Split Scope" in home
+    home_id = parse_normalized_ticket(tickets["SCREEN-HOME.md"]).ticket_id
+    assert home_id in other
+    refs = {
+        parse_normalized_ticket(t).drydock_fields["drydock_source_ref"] for t in tickets.values()
+    }
+    assert {ref.split("@")[1] for ref in refs} == {"DATABASE.md", "SCREEN-HOME.md"}
+    assert len({ref.split("@")[0] for ref in refs}) == 1
+    again, _ = _normalize_source_tickets(changes, target / "blueprint")
+    assert not again
+
+
+def test_inbox_split_stops_when_an_ac_names_no_single_owner(tmp_path):
+    from drydock.refit import _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    text = SPLIT_REQUEST.replace("url = '/other/3?x=1'", "assert True")
+    (changes / "strict.md").write_text(text)
+    items, errors = _normalize_source_tickets(changes, target / "blueprint")
+    assert "exactly one owning Blueprint" in errors[0]
+    assert not list(changes.glob("TICKET-*.md"))
