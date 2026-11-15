@@ -43,22 +43,24 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - 2026-11-15 run `20261105.034406` resume on `72e5c4a`: R04 refit conformed TICKET-002 (Convert)
   and TICKET-003 (Rates), step 36 `PASS scheduled exactly`, step 44 `PASS R04`. Outcome `fixed`.
 
-### RS-02 — R07 "unresolvable conflict" resolved as supersession (open, owner: kit vs contract)
+### RS-02 — R07 contradictory tickets split into two Build Steps (open, Drydock)
 
-- Same run, Drydock `72e5c4a`, codex `gpt-5.6-luna`. Step 71 `refit-R07-3-drydock` exit 0,
-  kit expects 1 (`uat.json` R07, README row R07). Terminal error of the run.
-- Mechanism (proved from step 71 stdout + `refit_conflicts.py:93-150`): `r07_change` adds blue
-  (request …e01) then orange (…e02) to Health-Stats; each gets its own ordinal. Build scheduled
-  them as block-12 (blue, 5/5 PASS, becomes baseline) then block-13 (orange: blue check
-  `d610d611` FAIL, orange `9997450b` PASS). Filter admits the pair (same Core, later ordinal,
-  prior pass on baseline), review returned incompatible, blue's AC superseded by orange's AC, story closed. Identical
-  shape to R06, which the kit expects to supersede.
-- R07 workspace was restored (isolated phase), so its conflict-review artifacts are not preserved;
-  the verdict is inferred from the closed story. The R06 review (`logs/20261115.053428.803Z_refit-conflict-review_codex.output.txt`) shows the same path.
-- Disposition: Drydock behavior matches the written contract; the kit asserts an outcome the
-  contract does not produce. Kit defect unless Ed decides tickets in one refit batch carry no
-  precedence (Drydock contract change).
-- `unresolved` oracle never ran. Fix: none.
+- Run `20261105.034406`, Drydock `72e5c4a`, codex `gpt-5.6-luna`. Step 71 `refit-R07-3-drydock`
+  exit 0, kit expects 1. Terminal error.
+- Intent (Ed 2026-11-15, `../patents/patent_refit.md` §4, §6): tickets queued in one refit build
+  in one Build Step. Conflict detection needs a criterion that passed on existing software and
+  then fails, so AC that conflict inside one step cannot supersede each other. The step keeps
+  repairing and fails. Kit R07 is correct.
+- Proved mechanism: `refit_ticket._append_story` (`src/drydock/refit_ticket.py:192-207`) chains
+  each ticket's story onto the previous ticket's story (`depends`) and assigns
+  `block = max + 1`. Blue went to block-12, orange to block-13 (step 71 stdout). Blue passed in
+  block-12, became baseline, then failed in block-13 while orange passed. The Stage 4 filter
+  admitted the pair, the review returned incompatible, and blue's AC was superseded.
+- Proposed: a pending (unbuilt) earlier ticket on the same Core shares the new ticket's block
+  instead of becoming a `depends` parent; built tickets remain parents. The ordinal keeps
+  chronological order inside the step (patent §4). Test: two `refit add` calls on one Core leave
+  both stories in one block; a ticket added after the first is built still gets a later block.
+  A neighbor R06 test still supersedes. Rerun boundary: resume from R07.
 
 ### RS-03 — Validator applies Core rules to REFIT ticket Blueprints (open, Drydock)
 
@@ -83,12 +85,12 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 ## Questions
 
-- `2026-11-15` · RS-02: two tickets queued before one `refit` carry contradictory AC on one Core. Should the later ticket's AC supersede the earlier ticket's AC by ordinal (current contract, kit R07 wrong), or must that AC conflict stay unresolved (Drydock change)? Tickets themselves are never superseded.
+- None.
 
 ## Actions
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
-- `2026-11-15` · RS-02: Ed decides kit rewrite vs batch-no-precedence contract; closes when R07 passes.
+- `2026-11-15` · RS-02: group pending same-Core tickets into one block; closes when R07 build exits 1 and `unresolved` passes.
 - `2026-11-15` · RS-03: implement validator exemption for REFIT ticket files; closes on warning-free status after refit add.
 - `2026-11-15` · RS-04: drop `(None)` suffix; closes on R05 output without it.
 
