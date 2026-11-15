@@ -63,6 +63,11 @@ _STREAM_STATUS_PREFIXES = (
 )
 
 
+def _logs_hint(execution_id: str | None) -> str:
+    """Point at logs only when an LLM execution exists to look up."""
+    return f"  see logs/ ({execution_id})" if execution_id else ""
+
+
 def _stream_stdout(text: str) -> None:
     """Write streamed text to stdout while keeping status messages readable.
 
@@ -875,7 +880,7 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
         elif item.status == "no-surface":
             print(f"  [no-surface] {src} {routing}: {item.error}")
         else:
-            print(f"  [failed]     {src} {routing}: {item.error}  see logs/ ({item.execution_id})")
+            print(f"  [failed]     {src} {routing}: {item.error}{_logs_hint(item.execution_id)}")
 
     print(f"Compacting: {label}")
     result = compact(
@@ -1001,7 +1006,7 @@ def cmd_refit(args: argparse.Namespace) -> int:
         elif item.status == "proposed":
             print(f"  [proposed]        {name}: {item.error}")
         else:
-            print(f"  [failed]          {name}: {item.error}  see logs/ ({item.execution_id})")
+            print(f"  [failed]          {name}: {item.error}{_logs_hint(item.execution_id)}")
 
     print(f"Refitting: {args.Target}")
     result = refit_target(

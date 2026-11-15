@@ -196,6 +196,22 @@ def _append_story(
         if parse_ticket_name(path.name)[1] < number  # type: ignore[index]
         and _story_ids_implementing(manifest, path.name)
     ]
+    # Unbuilt earlier tickets share this ticket's Build Step (ordinal keeps their order), so
+    # contradictory AC queued together cannot pass one at a time and supersede each other.
+    # Only built work is a dependency gate.
+    chain = list(earlier)
+    siblings = []
+
+    def unstarted(path: Path) -> bool:
+        blocks = {node.block for node in _story_ids_implementing(manifest, path.name)}
+        return all(
+            node.state == "pending"
+            for node in manifest.blocks
+            if node.block_type == "story" and node.block in blocks
+        )
+
+    while earlier and unstarted(earlier[-1]):
+        siblings.extend(_story_ids_implementing(manifest, earlier.pop().name))
     parents = _story_ids_implementing(manifest, earlier[-1].name) if earlier else owners
     references = _reference_dependencies(
         target_dir, (blueprint_dir / filename).read_text(encoding="utf-8")
@@ -204,12 +220,16 @@ def _append_story(
     template = owners[-1]
     stories = [node for node in manifest.blocks if node.block_type == "story"]
     phase = max([node.phase for node in parents] + [1])
-    block = max([node.block for node in stories], default=0) + 1
+    block = (
+        min(node.block for node in siblings)
+        if siblings
+        else max([node.block for node in stories], default=0) + 1
+    )
     context = tuple(
         dict.fromkeys([
             *_as_tuple(template.fields.get("context")),
             blueprint,
-            *(p.name for p in earlier),
+            *(p.name for p in chain),
         ])
     )
     inherited = {key: template.fields[key] for key in _INHERITED_FIELDS if template.fields.get(key)}

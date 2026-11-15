@@ -501,6 +501,11 @@ def _partition_key(story: PlannedStory) -> tuple[int, str, str]:
     return (story.phase, story.story_type, _work_kind(story))
 
 
+def _ticket_core(story: PlannedStory) -> str | None:
+    match = re.match(r"^(.+)_refit_\d{3}\.md$", story.implements or "")
+    return match.group(1) if match else None
+
+
 def group_blocks(
     ordered: Sequence[PlannedStory],
     *,
@@ -609,6 +614,25 @@ def group_blocks(
                 and _partition_key(known[sid]) == key
                 and all(dep in completed or dep not in known for dep in known[sid].depends)
             ]
+            # Queued REFIT tickets on one Core build in one step regardless of savings: their
+            # AC are judged together, so contradictory ones cannot supersede each other.
+            cores = {_ticket_core(story) for story in current} - {None}
+            forced = sorted(
+                (c for c in candidates if _ticket_core(c) in cores),
+                key=lambda story: declaration[story.story_id],
+            )
+            if forced:
+                candidate = forced[0]
+                combined = max(0, block_size_fn((*current, candidate)))
+                if limit_tokens and combined > limit_tokens:
+                    raise ValueError(
+                        f"{candidate.story_id}: tickets queued on one Blueprint cost about "
+                        f"{combined:,} tokens against the {limit_tokens:,}-token absolute limit"
+                    )
+                current.append(candidate)
+                current_ids.add(candidate.story_id)
+                current_size = combined
+                continue
             ranked: list[tuple[int, int, int, PlannedStory, int]] = []
             for candidate in candidates:
                 combined = max(0, block_size_fn((*current, candidate)))

@@ -3017,10 +3017,11 @@ class TestRefit:
         plan = DrydockManifest.load(path, compatibility=True)
         assert plan.node("home").state == "closed/verified"
         assert plan.node("home").block == 1
+        # Unbuilt tickets on one Blueprint share one Build Step.
         assert [plan.node(f"screen-home-refit-{number:03d}").block for number in (1, 2, 3)] == [
             2,
-            3,
-            4,
+            2,
+            2,
         ]
 
 

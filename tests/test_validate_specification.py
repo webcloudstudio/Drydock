@@ -391,3 +391,21 @@ Blocks resolve before inlines.
         )
         result = self._validate(target_dir, code)
         assert "Acceptance snippets" not in [f.section for f in result.failures()]
+
+
+class TestRefitTicketFiles:
+    """A REFIT ticket amends a Core; Core terminal-section and Version rules do not apply."""
+
+    def test_ticket_file_gets_no_core_section_warnings(self, tmp_target_root):
+        target_dir = _init(tmp_target_root)
+        blueprint = target_dir / "blueprint"
+        (blueprint / "FEATURE-API-Health_refit_001.md").write_text(
+            "# REFIT: FEATURE-API-Health 001 — Verbose\n\n- Add verbose.\n", encoding="utf-8"
+        )
+        (blueprint / "FEATURE-API-Bare.md").write_text("# Feature: Bare\n", encoding="utf-8")
+
+        messages = [f.message for f in validate_specification("TestProject", target_dir).findings]
+
+        assert not [m for m in messages if "_refit_001.md missing" in m]
+        assert any("FEATURE-API-Bare.md missing ## Guardrails" in m for m in messages)
+        assert any("FEATURE-API-Bare.md missing | Version |" in m for m in messages)

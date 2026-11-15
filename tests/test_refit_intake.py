@@ -69,11 +69,12 @@ def test_equal_timestamps_keep_stable_per_core_order(target):
     assert [r["ticket_id"] for r in requests] == [item.ticket_id for item in results]
 
 
-def test_second_ticket_retains_its_actual_prerequisite(target):
+def test_second_unbuilt_ticket_shares_the_first_tickets_prerequisite_and_block(target):
     first = intake_ticket(target, "SCREEN-HOME", ticket("One"), env=verified())
     second = intake_ticket(target, "SCREEN-HOME", ticket("Two"), env=verified())
     nodes = DrydockManifest.load(target / "MANIFEST.md", compatibility=True).by_id()
-    assert nodes[second.story_id].fields["depends"] == (first.story_id,)
+    assert nodes[second.story_id].fields["depends"] == nodes[first.story_id].fields["depends"]
+    assert nodes[second.story_id].block == nodes[first.story_id].block
 
 
 def test_same_request_core_payload_is_idempotent(target):

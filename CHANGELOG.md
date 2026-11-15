@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock refit add` and Refit block optimization place unbuilt tickets on one Blueprint in one Build Step; only a ticket whose block has started is a dependency gate for later tickets. Contradictory AC queued together therefore cannot supersede one another, and the build fails instead of retiring the earlier criterion. Previously each successive ticket got its own block.
+- `drydock status`/`validate` no longer apply Core terminal-section and `| Version |` checks to `<Blueprint>_refit_<NNN>.md` ticket files.
+- `drydock refit` and `rigging compact` failure lines omit `see logs/ (None)` when no LLM execution ran.
+
 - `drydock refit` splits a free-form inbox request that names several owning Blueprints into one normalized ticket per owner. Each keeps the full prose plus a `## Split Scope` instruction and only its own AC blocks; `drydock_source_ref` gains an `@<owner>` suffix for provenance. An AC block that cannot be attributed to exactly one owner stops the request. Previously any multi-owner request was refused.
 
 ### Added

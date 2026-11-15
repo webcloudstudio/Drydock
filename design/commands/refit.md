@@ -558,9 +558,20 @@ type, kind, stack, context, and rules, adds the Blueprint and earlier tickets to
 screen, or behavior to the owning Blueprint, asks one question when ownership is unclear, and calls
 `refit add`. `drydock init` syncs it into the workspace.
 
+`2026-11-15` · **Queued tickets on one Core build in one Build Step (Ed directive; patent §4,
+§6; supersedes the 2026-10-26 successive-ticket rule).** `refit_ticket._append_story` gives a new
+ticket the block and prerequisites of the unbuilt earlier tickets on its Core, and depends only on
+the nearest ticket whose block has started. `plan_graph.group_blocks` always merges unbuilt
+`<Core>_refit_<NNN>.md` stories of one Core, regardless of `block_min_savings` or the target size;
+exceeding the absolute limit raises. Ordinals keep their order. Conflicting AC inside one step
+never passed on existing software, so Stage 4 cannot supersede either; the step repairs and fails.
+*Broken:* FxRates_RefitSuite R07 2026-11-15 built blue and orange in blocks 12 and 13, so orange
+superseded blue and the build exited 0. Proof: `test_queued_tickets_share_one_build_step_and_preserve_built_work`,
+`test_ticket_after_a_built_ticket_gets_a_later_build_step`.
+
 `2026-10-26` · **Refit preserves dependency gates when optimizing pending work.** Shared files
-count once and compact context is preferred. Successive tickets depend on one another and therefore
-occupy separate new blocks; only independent ready tickets can share one. A legacy block with any
+count once and compact context is preferred. A ticket after a built ticket depends on it and
+occupies a new block. A legacy block with any
 non-pending story is frozen, including its pending members. Optimization failure rolls back the
 transaction, including a newly added ticket. This uses the same dependency-frontier grouping as Plan.
 

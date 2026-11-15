@@ -301,6 +301,7 @@ def test_stage_one_request_to_committed_revision_to_pending_work(target):
     assert second.path != added.path
     assert second.request_id != added.request_id
     node = DrydockManifest.load(target / "MANIFEST.md", compatibility=True).node(second.story_id)
-    assert node.fields["depends"] == (added.story_id,)
+    # The first ticket is unbuilt, so the later one shares its prerequisite and Build Step.
+    assert node.fields["depends"] == ("home",)
     version_preflight(target)
     assert not git(target, "status", "--short", "--", "blueprint", "refit", "MANIFEST.md")

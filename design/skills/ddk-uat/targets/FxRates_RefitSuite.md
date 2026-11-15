@@ -61,6 +61,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   chronological order inside the step (patent §4). Test: two `refit add` calls on one Core leave
   both stories in one block; a ticket added after the first is built still gets a later block.
   A neighbor R06 test still supersedes. Rerun boundary: resume from R07.
+- Fix (2026-11-15, commit below): `refit_ticket._append_story` joins unbuilt same-Core tickets;
+  `plan_graph.group_blocks` force-merges them. Outcome `unverified`.
 
 ### RS-03 — Validator applies Core rules to REFIT ticket Blueprints (open, Drydock)
 
@@ -71,6 +73,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Proposed: skip `_refit_\d{3}\.md` in Terminal sections and Typed headings checks (or apply a
   ticket template check). Test: validator on a temp blueprint with a ticket file emits no such
   warning; a Core missing Guardrails still warns.
+- Fix (2026-11-15): `_REFIT_TICKET_RE` exemption; `TestRefitTicketFiles`. Outcome `unverified`.
 
 ### RS-04 — Refit failure line prints `(None)` (open, Drydock, reporting)
 
@@ -78,6 +81,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   `item.execution_id` when routing failed before any LLM call.
 - Proposed: omit the `see logs/ (...)` suffix when `execution_id` is None. CLI test on an
   unresolved-owner request.
+- Fix (2026-11-15): `cli._logs_hint`; `tests/test_cli_logs_hint.py`. Outcome `unverified`.
 
 ## Decisions
 
@@ -90,9 +94,9 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 ## Actions
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
-- `2026-11-15` · RS-02: group pending same-Core tickets into one block; closes when R07 build exits 1 and `unresolved` passes.
-- `2026-11-15` · RS-03: implement validator exemption for REFIT ticket files; closes on warning-free status after refit add.
-- `2026-11-15` · RS-04: drop `(None)` suffix; closes on R05 output without it.
+- `2026-11-15` · RS-02 fix unverified: closes when R07 build exits 1 and `unresolved` passes.
+- `2026-11-15` · RS-03 fix unverified: closes on warning-free status after refit add.
+- `2026-11-15` · RS-04 fix unverified: closes on R05 output without it.
 
 ## Working Notes
 
