@@ -558,7 +558,7 @@ type, kind, stack, context, and rules, adds the Blueprint and earlier tickets to
 screen, or behavior to the owning Blueprint, asks one question when ownership is unclear, and calls
 `refit add`. `drydock init` syncs it into the workspace.
 
-`2026-11-15` · **Queued tickets on one Core build in one Build Step (Ed directive; patent §4,
+`2026-11-15` · **Queued tickets on one Core build in one Build Step (Ed directive; `/home/barlo/projects/patents/patent_refit.md` §4,
 §6; supersedes the 2026-10-26 successive-ticket rule).** `refit_ticket._append_story` gives a new
 ticket the block and prerequisites of the unbuilt earlier tickets on its Core, and depends only on
 the nearest ticket whose block has started. `plan_graph.group_blocks` always merges unbuilt

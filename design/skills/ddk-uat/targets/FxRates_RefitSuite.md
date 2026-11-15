@@ -47,7 +47,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 - Run `20261105.034406`, Drydock `72e5c4a`, codex `gpt-5.6-luna`. Step 71 `refit-R07-3-drydock`
   exit 0, kit expects 1. Terminal error.
-- Intent (Ed 2026-11-15, `../patents/patent_refit.md` §4, §6): tickets queued in one refit build
+- Intent (Ed 2026-11-15, `/home/barlo/projects/patents/patent_refit.md` §4, §6): tickets queued in one refit build
   in one Build Step. Conflict detection needs a criterion that passed on existing software and
   then fails, so AC that conflict inside one step cannot supersede each other. The step keeps
   repairing and fails. Kit R07 is correct.
