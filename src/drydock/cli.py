@@ -1020,6 +1020,9 @@ def cmd_refit(args: argparse.Namespace) -> int:
     for item in result.items:
         report(item)
 
+    for path, tickets in result.integrated:
+        print(f"  [integrated]      {path} <- {', '.join(tickets)} (LOGICAL_DELETE)")
+
     for path, revision in result.revisions:
         print(f"  [revision]        {path}: revision {revision}")
 

@@ -317,18 +317,36 @@ def test_direct_edit_is_a_committed_revision_with_pending_work_and_no_ticket(tar
     assert not git(target, "status", "--short", "--", "blueprint", "refit", "MANIFEST.md")
 
 
-def test_direct_edit_with_active_ticket_stops_and_records_nothing(target):
-    intake_ticket(target, "SCREEN-HOME", ticket(), env=verified())
+def test_direct_edit_with_active_ticket_integrates_it_into_the_core(target):
+    added = intake_ticket(target, "SCREEN-HOME", ticket("Fold me"), env=verified())
     path = _edit(target)
-    edited = path.read_bytes()
     result = refit_target(target, runner=lambda *a, **k: pytest.fail("no model"), env=verified())
-    assert result.exit_code() == 1
-    assert "Selected-ticket integration requires explicit selection" in result.drift_errors[0]
-    assert result.revisions == []
-    assert path.read_bytes() == edited
-    blueprint_id = read_managed(edited)["drydock_blueprint_id"]
-    assert Registry.load(target).latest(blueprint_id)["revision"] == 1
-    assert "BLOCKERS.md" in git(target, "ls-files")
+    assert result.exit_code() == 0, result.drift_errors
+    assert result.integrated == [("blueprint/SCREEN-HOME.md", ("SCREEN-HOME_refit_001.md",))]
+    text = path.read_text(encoding="utf-8")
+    assert "Edited." in text
+    request = Registry.load(target).request_for_ticket(added.ticket_id)
+    heading = (
+        f"## Integrated ticket SCREEN-HOME_refit_001 ({added.ticket_id}, "
+        f"created {request['received_at']})"
+    )
+    assert heading in text
+    assert "Integrated into this Blueprint by a direct edit at " in text
+    assert "=== AC integrated-" in text
+    registry = Registry.load(target)
+    assert added.ticket_id in registry.integrated
+    assert registry.integrated[added.ticket_id]["reason"] == "direct Core edit"
+    assert not registry.active_tickets(added.core_id)
+    nodes = DrydockManifest.load(target / "MANIFEST.md", compatibility=True).by_id()
+    assert nodes[added.story_id].state == "closed/implemented"
+    assert not git(target, "status", "--short", "--", "blueprint", "refit", "MANIFEST.md")
+
+
+def test_ticket_without_direct_edit_stays_active(target):
+    added = intake_ticket(target, "SCREEN-HOME", ticket("Keep me"), env=verified())
+    result = refit_target(target, runner=lambda *a, **k: pytest.fail("no model"), env=verified())
+    assert result.integrated == []
+    assert Registry.load(target).active_tickets(added.core_id)
 
 
 def test_refit_commits_leave_unrelated_operator_work_untouched(target):

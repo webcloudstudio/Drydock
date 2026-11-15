@@ -550,8 +550,8 @@ def test_refit_reopens_story_for_direct_edit_after_integration(tmp_path):
     assert refit_target(target, runner=no_model).resets == []
 
 
-def test_refit_reopens_story_after_integration_with_pending_direct_edit(tmp_path):
-    """FxRates_RefitTest F10: a refused edit rolled in by integration is owed, and Refit says so."""
+def test_refit_integrates_built_ticket_into_direct_edit_and_reopens_story(tmp_path):
+    """FxRates_RefitSuite RS-05: a direct edit rolls in the built ticket and reopens the Core."""
     from test_refit_build import AC, runner, setup
 
     from drydock.build_run import build_target
@@ -568,11 +568,10 @@ def test_refit_reopens_story_after_integration_with_pending_direct_edit(tmp_path
         + AC.replace("AC value", "AC same").replace("Product value", "Already true")
     )
     no_model = lambda *a, **k: pytest.fail("refit used a model")  # noqa: E731
-    # The edit is refused while the ticket is active; the story stays closed.
-    assert refit_target(target, runner=no_model).exit_code() == 1
-    assert story_state(target).startswith("closed/")
-    integrate_tickets(target, "SERVICE", [ticket.ticket_id])
     result = refit_target(target, runner=no_model)
-    assert result.exit_code() == 0
+    assert result.exit_code() == 0, result.drift_errors
+    assert result.integrated == [("blueprint/SERVICE.md", ("SERVICE_refit_001.md",))]
+    assert ticket.ticket_id in Registry.load(target).integrated
     assert [reset.reset_ids for reset in result.resets] == [("product",)]
     assert story_state(target) == "pending"
+    assert "## Integrated ticket SERVICE_refit_001" in path.read_text()

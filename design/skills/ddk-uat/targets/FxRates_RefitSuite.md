@@ -87,7 +87,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Fix (2026-11-15): `cli._logs_hint`; `tests/test_cli_logs_hint.py`. Outcome `unverified`.
 - 2026-11-15 run on `f5d0de7`: step 46 blocked line has no `(None)`. Outcome `fixed`.
 
-### RS-05 — R10 edits a Core that still has an active ticket (open, kit source)
+### RS-05 — R10 direct edit on a Core with an active ticket (open, Drydock)
 
 - Run `20261105.034406` resume on `f5d0de7`, codex `gpt-5.6-luna`. Step 96 `refit-R10-2-drydock`
   exit 1, expected 0. Terminal error.
@@ -96,12 +96,14 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   (`registry.active_tickets`), the transaction rolls back TICKET-005 (History inbox) too, and
   refit reports `1 blocked`. This conforms to `refit.md` I7 ("Direct edit while a ticket is
   active: refused, then integration") and "Direct edit with active tickets" failure rule.
-- Drydock behaved per contract. The kit asserts a direct edit on an attached Core succeeds.
-- Proposed (kit): R10's direct edit targets a Core with no active ticket. History has none
-  (R01 was a direct edit, TICKET-005 rolled back): edit History directly (`order`) and route the
-  lower-case codes change through the inbox to Convert, or move a Convert integrate ahead of R10.
-  `live_r10` assertions stay unchanged. Rerun boundary: resume from R10.
-- Outcome `open`.
+- Ed 2026-11-15: the contract changes instead of the kit. A direct edit rolls in the Core's
+  active tickets (appended with dated heading and builder note, LOGICAL_DELETE, ticket stories
+  `closed/implemented`), then build proceeds. Owner reclassified to Drydock. See `refit.md`
+  "Direct edit with active tickets".
+- Kit: R10 keeps its Convert edit and adds oracle `scenario.py integrated FEATURE-API-Convert.md`
+  after the refit step.
+- Fix (2026-11-15, commit below): `refit._absorb_direct_edits`. Outcome `unverified`; closes when
+  `refit-R10-2-drydock` exits 0, the `integrated` oracle passes and `PASS R10`. Resume from R10.
 
 ## Decisions
 
@@ -115,7 +117,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
 - `2026-11-15` · RS-02, RS-03, RS-04: *Closed 2026-11-15* (run 20261105.034406 on f5d0de7).
-- `2026-11-15` · RS-05: kit R10 edits Convert with TICKET-002 active; closes when R10 targets an unattached Core and step `refit-R10-2-drydock` exits 0.
+- `2026-11-15` · RS-05 fix unverified: closes when R10 refit exits 0 and `integrated` oracle passes.
 
 ## Working Notes
 

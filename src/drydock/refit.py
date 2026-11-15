@@ -59,7 +59,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompts import load_prompt
-from drydock.refit_records import READY_TO_BUILD
+from drydock.refit_records import READY_TO_BUILD, authored_sha256
 from drydock.refit_routing import _route_matches, header_values, ownership_catalog
 from drydock.refit_ticket import refresh_readiness
 from drydock.refit_transaction import RefitEnv, recover_operations, target_lock
@@ -127,6 +127,8 @@ class RefitResult:
     #: Target-relative source path and new revision for each recorded authored change.
     revisions: list[tuple[str, int]] = field(default_factory=list)
     rolled_back: bool = False
+    #: Directly edited Core path and the ticket files rolled into it (LOGICAL_DELETE).
+    integrated: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
 
     def proposed(self) -> list[RefitItem]:
         return [i for i in self.items if i.status == "proposed"]
@@ -958,6 +960,39 @@ def reset_blueprint_consumers(
     ]
 
 
+def _absorb_direct_edits(
+    target_dir: Path, manifest_path: Path, env: RefitEnv
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Fold active tickets into each directly edited Core before anything else reads it.
+
+    The direct edit wins: every active ticket on that Core is appended under a dated heading with
+    instructions for the builder and set to LOGICAL_DELETE through ``integrate_tickets_locked``.
+    Their ticket stories close as ``closed/implemented``; the Core's reopened story builds the
+    appended text. Returns ``(core path, ticket file names)`` per integrated Core.
+    """
+    from drydock.manifest_edit import close_ticket_stories
+    from drydock.refit_integration import integrate_tickets_locked
+
+    registry = Registry.load(target_dir)
+    absorbed: list[tuple[str, tuple[str, ...]]] = []
+    for core_id, rel_path in sorted(registry.paths.items(), key=lambda item: item[1]):
+        latest = registry.latest(core_id)
+        path = target_dir / rel_path
+        if latest is None or latest.get("role") != "core" or not path.is_file():
+            continue
+        if authored_sha256(path.read_bytes()) == latest["source_sha256"]:
+            continue
+        active = [request["ticket_id"] for request in registry.active_tickets(core_id)]
+        if not active:
+            continue
+        names = tuple(Path(registry.paths[ticket]).name for ticket in active)
+        integrate_tickets_locked(target_dir, core_id, active, env=env, reason="direct Core edit")
+        close_ticket_stories(manifest_path, set(names))
+        absorbed.append((rel_path, names))
+        registry = Registry.load(target_dir)
+    return absorbed
+
+
 def _refit_target(
     target_dir: Path,
     *,
@@ -988,6 +1023,7 @@ def _refit_target(
     # Explicitly addressed tickets can still bootstrap a Core without a Manifest.
     if not prior_registry.revisions and manifest_path.is_file():
         sync_registry(target_dir, env)
+    integrations = _absorb_direct_edits(target_dir, manifest_path, env)
     normalized_items, normalization_errors = _normalize_source_tickets(changes_dir, blueprint_dir)
     comment_items, _commented_blueprints = _normalize_blueprint_comments(blueprint_dir, changes_dir)
     normalized_items.extend(comment_items)
@@ -1080,6 +1116,10 @@ def _refit_target(
         from dataclasses import replace
 
         outcome = replace(outcome, rolled_back=True)
+    if integrations:
+        from dataclasses import replace
+
+        outcome = replace(outcome, integrated=integrations)
     return outcome
 
 

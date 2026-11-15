@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-07 V9 |
+| Version | 2026-11-15 V10 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -224,7 +224,7 @@ stay private. `KIT Fnn` = authored in that phase, not yet run.
 | I4 | Unconformed ticket via stdin: PROPOSED, no story | F04 | C10 | KIT F04 |
 | I5 | Same ticket revised with acceptance: READY, built | F05 | C10, C11 | KIT F05 |
 | I6 | `refit route` exact match / vague query, read-only | F03 | P01, P02, M07 | KIT F03 |
-| I7 | Direct edit while a ticket is active: refused, then integration | F10 | E03 | KIT F10 |
+| I7 | Direct edit while a ticket is active: tickets rolled in (LOGICAL_DELETE), Core rebuilt | F10 | E03 | KIT F10, RefitSuite R10 |
 | I8 | One request across two Cores, retry idempotent | Priv | P08, E01 | PRIV (verify) |
 | **Supersession** |||||
 | S1 | 100 retired by 200 (freeform ticket) | F02 | F04 | LIVE (same run) |
@@ -507,9 +507,18 @@ do not exist, and Build still advances `applied_specs` under its existing rule.
   is corruption and history is untouched. After the source commit, the commit is preserved.
   A stdin retry reuses an interrupted intake until a readiness verdict is recorded; afterward an
   identical invocation with no ID is a new request.
-- **Direct edit with active tickets.** Refit, plan and build stop with an actionable message and
-  record nothing until stage 5 selection exists. Derived `blueprint-diff` and `blueprint-comment`
-  tickets do not count as attached work.
+- **Direct edit with active tickets** (Ed, 2026-11-15). `drydock refit` rolls every active
+  ticket on the edited Core into it before anything else reads the Core
+  (`refit._absorb_direct_edits` → `refit_integration.integrate_tickets_locked`, reason
+  `direct Core edit`). Each ticket is appended under
+  `## Integrated ticket <stem> (<id>, created <received_at>)` with a builder note, its lifecycle
+  becomes LOGICAL_DELETE, and its Manifest story becomes `closed/implemented`
+  (`manifest_edit.close_ticket_stories`), built or not. The Core story reopens through the owed
+  revision rule and builds the appended text. Result line `[integrated]`. Derived
+  `blueprint-diff` and `blueprint-comment` tickets do not count as attached work. The former
+  refusal (`attached_refusal`) remains only as a guard for a ticket and an edit recorded in the
+  same sync. Proof: `test_refit_intake.py::test_direct_edit_with_active_ticket_integrates_it_into_the_core`,
+  `test_refit_integration.py::test_refit_integrates_built_ticket_into_direct_edit_and_reopens_story`.
 - **Proof.** `tests/test_refit_records.py`, `tests/test_refit_intake.py` and
   `tests/test_refit_recovery.py` use real temporary Git Targets, fake runners and crash injection.
 

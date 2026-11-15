@@ -645,6 +645,32 @@ def reset_failed_states(path: Path) -> int:
     return count
 
 
+def close_ticket_stories(path: Path, ticket_names: set[str]) -> list[str]:
+    """Close every story or spike implementing an integrated ticket file; return their ids.
+
+    A ticket rolled into its Core by a direct edit is built through the Core's own story, so its
+    ticket story must never build again, whether or not it was already built.
+    """
+    if not path.is_file() or not ticket_names:
+        return []
+    doc = split_manifest(path)
+    closed = []
+    for block in doc.blocks:
+        if block.block_type not in _STEP_TYPES:
+            continue
+        implements = _scan_field(block.lines, "implements") or ""
+        names = {Path(item.strip().split("#", 1)[0]).name for item in implements.split(",")}
+        if not names & ticket_names:
+            continue
+        if (_scan_field(block.lines, "state") or "pending") != "closed/implemented":
+            _set_field_line(block, "state", "closed/implemented")
+            _set_field_line(block, "finding", None)
+            closed.append(block.block_id)
+    if closed:
+        write_manifest(doc)
+    return closed
+
+
 def reset_all_blocks(doc: ManifestDoc) -> int:
     """Turn every feature/story/spike and its ACs back into pending work.
 
