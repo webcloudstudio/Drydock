@@ -51,7 +51,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   (request …e01) then orange (…e02) to Health-Stats; each gets its own ordinal. Build scheduled
   them as block-12 (blue, 5/5 PASS, becomes baseline) then block-13 (orange: blue check
   `d610d611` FAIL, orange `9997450b` PASS). Filter admits the pair (same Core, later ordinal,
-  prior pass on baseline), review returned incompatible, blue retired, story closed. Identical
+  prior pass on baseline), review returned incompatible, blue's AC superseded by orange's AC, story closed. Identical
   shape to R06, which the kit expects to supersede.
 - R07 workspace was restored (isolated phase), so its conflict-review artifacts are not preserved;
   the verdict is inferred from the closed story. The R06 review (`logs/20261115.053428.803Z_refit-conflict-review_codex.output.txt`) shows the same path.
@@ -83,7 +83,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 ## Questions
 
-- `2026-11-15` · RS-02: should two tickets on one Core queued before one `refit` supersede by ordinal (current contract, kit wrong) or be an unresolvable conflict (Drydock change)?
+- `2026-11-15` · RS-02: two tickets queued before one `refit` carry contradictory AC on one Core. Should the later ticket's AC supersede the earlier ticket's AC by ordinal (current contract, kit R07 wrong), or must that AC conflict stay unresolved (Drydock change)? Tickets themselves are never superseded.
 
 ## Actions
 
