@@ -32,6 +32,13 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **Isolated Refit phases.** A phase with `"isolated": true` runs inside
+`uat_phases.isolated_state`: the Target (`<workspace>/targets/<T>`) and the application
+(`<build_root>/<T>`) are copied to `<case>/isolated/<phase>` and restored when the phase ends,
+whatever its outcome. `build: true` is refused in an isolated phase because a stopped lifecycle
+build ends the run; use `{"drydock": ["build", ...], "expect_exit": N}`. Proof:
+`tests/test_uat_phases.py::test_an_isolated_phase_leaves_nothing_for_the_next_phase`.
+
 `2026-11-14` · **Oracles use the driver's Python.** Refit-phase oracle steps get
 `dirname(sys.executable)` first on `PATH`, so `python3` resolves to the driver's interpreter.
 

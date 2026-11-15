@@ -49,7 +49,13 @@ from drydock.llm_usage import executed_models, normalize_tokens, read_records
 from drydock.metadata import METADATA_NAME, parse_metadata
 from drydock.story_guidance import StoryGuidance, guidance_from_config, write_guidance
 from drydock.uat_console import StepSink
-from drydock.uat_phases import RefitPhase, apply_copy, expand, phases_from_config
+from drydock.uat_phases import (
+    RefitPhase,
+    apply_copy,
+    expand,
+    isolated_state,
+    phases_from_config,
+)
 from drydock.uat_report import build_case_kit, local_run_window, write_kit_index
 
 LATEST_RUN_FILENAME = "LATEST_RUN"
@@ -1686,8 +1692,16 @@ def run_fixture(
         # as ``failed``, destroying the degraded verdict this stage exists to preserve.
         if start <= stage_index("refit") and not degraded:
             for phase in fixture.refit_phases:
-                if not run_refit_phase(phase):
-                    break
+                if not phase.isolated:
+                    if not run_refit_phase(phase):
+                        break
+                    continue
+                with isolated_state(
+                    (workspace / "targets" / fixture.target, build_root / fixture.target),
+                    case_root / "isolated" / phase.id,
+                ):
+                    if not run_refit_phase(phase):
+                        break
         # A failed campaign check is the run's verdict. Final testing and scoring would grade
         # the application the failed step left behind and print a passing release over it, so
         # the run ends here.

@@ -11,7 +11,7 @@ import pytest
 from drydock.errors import SpecificationError
 from drydock.refit_records import authored_bytes, read_managed
 from drydock.uat import CommandResult, run_uat
-from drydock.uat_phases import PhaseStep, apply_copy, phases_from_config
+from drydock.uat_phases import PhaseStep, apply_copy, isolated_state, phases_from_config
 
 
 def _kit(root: Path, phases: list[dict]) -> Path:
@@ -32,7 +32,7 @@ def _kit(root: Path, phases: list[dict]) -> Path:
     return kit
 
 
-def _run(tmp_path: Path, kit: Path, *, failing: tuple[str, ...] = ()):
+def _run(tmp_path: Path, kit: Path, *, failing: tuple[str, ...] = (), effect=None):
     seen: list[tuple[str, tuple[str, ...], dict]] = []
 
     def runner(argv, cwd, env, output_dir, label):
@@ -44,6 +44,8 @@ def _run(tmp_path: Path, kit: Path, *, failing: tuple[str, ...] = ()):
                 "---\ndrydock_blueprint_id: abc\ntitle: old\n---\nold\n", encoding="utf-8"
             )
         seen.append((label, tuple(argv), dict(env)))
+        if effect is not None:
+            effect(label, env)
         stdout = output_dir / f"{label}.out"
         stderr = output_dir / f"{label}.err"
         stdout.write_text("", encoding="utf-8")
@@ -119,6 +121,8 @@ def test_copy_refuses_a_missing_destination_unless_declared_new(tmp_path):
         [{"id": "A", "steps": [{"copy": "missing.md", "to": "blueprint/x.md"}]}],
         [{"id": "A", "steps": [{"copy": "ok.md", "to": "../x.md"}]}],
         [{"id": "A", "steps": [{"copy": "ok.md", "to": ".git/config"}]}],
+        [{"id": "A", "isolated": "yes", "steps": [{"drydock": ["refit", "Demo"]}]}],
+        [{"id": "A", "isolated": True, "steps": [{"build": True}]}],
     ],
 )
 def test_invalid_phases_are_rejected_before_the_run(tmp_path, phases):
@@ -223,3 +227,39 @@ def test_every_recorded_step_carries_a_plain_purpose(tmp_path):
     assert purposes["refit-F01-3-oracle"] == "Probe the HTTP limit"
     payload = json.loads(Path(result.output_dir, "result.json").read_text())
     assert any(c.get("purpose") == "Probe the HTTP limit" for c in payload["commands"])
+
+
+def test_isolated_state_restores_every_root_after_a_failure(tmp_path):
+    target, app = tmp_path / "target", tmp_path / "app"
+    for root in (target, app):
+        root.mkdir()
+        (root / "kept.txt").write_text("before\n", encoding="utf-8")
+    with pytest.raises(RuntimeError), isolated_state((target, app), tmp_path / "saved"):
+        (target / "kept.txt").write_text("after\n", encoding="utf-8")
+        (app / "BLOCKERS.md").write_text("stuck\n", encoding="utf-8")
+        raise RuntimeError("expected failure")
+    assert (target / "kept.txt").read_text(encoding="utf-8") == "before\n"
+    assert not (app / "BLOCKERS.md").exists()
+    assert not (tmp_path / "saved").exists()
+
+
+def test_an_isolated_phase_leaves_nothing_for_the_next_phase(tmp_path):
+    refuse = {"drydock": ["refit", "{target}"], "expect_exit": 1}
+    probe = {"oracle": ["sh", "probe.sh"]}
+    kit = _kit(
+        tmp_path,
+        [{"id": "A", "isolated": True, "steps": [refuse]}, {"id": "B", "steps": [probe]}],
+    )
+    leftover: list[bool] = []
+
+    def effect(label, env):
+        marker = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / "Demo" / "stuck.md"
+        if "refit-A-1-drydock" in label:
+            marker.write_text("stuck\n", encoding="utf-8")
+        if "refit-B-1-oracle" in label:
+            leftover.append(marker.exists())
+
+    result, _ = _run(tmp_path, kit, failing=("refit-A-1-drydock",), effect=effect)
+
+    assert leftover == [False]
+    assert result.status != "failed" or "refit-A" not in result.error

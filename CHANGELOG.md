@@ -10,6 +10,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- `drydock uat` Refit phases accept `"isolated": true`. The runner snapshots the Target and the
+  built application before the phase and restores both when it ends, pass or fail, so a phase
+  that proves an expected failure (`expect_exit`) leaves nothing for later phases. An isolated
+  phase may not use `build: true`; it builds with a `drydock build` step and a declared exit code.
+
 - `drydock build` prints a timing line after `elapsed:` that splits wall time into agent calls,
   acceptance check runs (with counts of checks run and reused) and everything else.
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+import shutil
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +34,9 @@ class RefitPhase:
     steps: tuple[PhaseStep, ...]
     #: Plain-English name of the change the phase makes and proves.
     title: str = ""
+    #: Run against a snapshot: the Target and application are restored when the phase ends, so a
+    #: phase that proves an expected failure leaves nothing behind for the phases after it.
+    isolated: bool = False
 
 
 def _text(raw: dict, key: str, where: str) -> str:
@@ -110,17 +115,46 @@ def phases_from_config(raw: object, kit: Path, *, where: str) -> tuple[RefitPhas
         if not isinstance(steps, list) or not steps:
             raise SpecificationError(f"UAT refit phase {identity} has no steps: {where}")
         seen.add(identity)
+        isolated = item.get("isolated", False)
+        if type(isolated) is not bool:
+            raise SpecificationError(f"UAT refit phase {identity} isolated must be a boolean")
+        parsed = tuple(
+            _step(s, kit, f"Refit phase {identity} step {n}") for n, s in enumerate(steps, 1)
+        )
+        if isolated and any(step.kind == "build" for step in parsed):
+            # A lifecycle build that stops ends the whole run. An isolated phase expects failure,
+            # so it builds with a plain drydock step whose exit code it declares.
+            raise SpecificationError(
+                f"UAT refit phase {identity} is isolated: use a drydock build step with "
+                "expect_exit instead of build: true"
+            )
         phases.append(
             RefitPhase(
-                identity,
-                tuple(
-                    _step(s, kit, f"Refit phase {identity} step {n}")
-                    for n, s in enumerate(steps, 1)
-                ),
-                _text(item, "title", f"UAT refit phase {identity}"),
+                identity, parsed, _text(item, "title", f"UAT refit phase {identity}"), isolated
             )
         )
     return tuple(phases)
+
+
+@contextmanager
+def isolated_state(roots: Sequence[Path], saved: Path) -> Generator[None]:
+    """Snapshot each existing root, then restore every one of them however the phase ends."""
+    if saved.exists():
+        shutil.rmtree(saved)
+    copies = []
+    for number, root in enumerate(roots):
+        if root.exists():
+            copy = saved / str(number)
+            shutil.copytree(root, copy, symlinks=True)
+            copies.append((root, copy))
+    try:
+        yield
+    finally:
+        for root, copy in copies:
+            if root.exists():
+                shutil.rmtree(root)
+            shutil.move(copy, root)
+        shutil.rmtree(saved, ignore_errors=True)
 
 
 def expand(argv: tuple[str, ...], values: Mapping[str, str]) -> tuple[str, ...]:
