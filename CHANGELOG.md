@@ -43,6 +43,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock refit` schedules the `DATABASE.md` ticket of a split schema-change request. That ticket carries no acceptance block, so it now takes the readiness verdict of its sibling that does, instead of being parked as `proposed: no acceptance criteria`. The behavior story now depends on the `DATABASE.md` story, so the schema change builds first.
 - `drydock refit` no longer refuses a schema-change request whose acceptance block seeds the store and calls the behavior route. A block that names `DATABASE.md` and exactly one other owner is assigned to that owner, and the `DATABASE.md` ticket carries no acceptance block. Previously the split stopped with `cannot assign each acceptance block to exactly one owning Blueprint`.
 - 2026-11-14: `drydock uat` oracle steps run with the driver's Python directory first on `PATH`, so a kit's `python3` imports the same drydock without an activated virtual environment.
 - 2026-11-14: `drydock uat --original-run` accepts an original run whose whole tree was moved (for example from `/mnt/c` to `/home`). The recorded `<kit>/runs/<run>` location is relocated with the current one, so the passing record still carries to the copy.

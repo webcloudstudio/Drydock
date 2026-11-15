@@ -336,6 +336,32 @@ def _default_verifier(check: ProgrammaticAcceptance, target_dir: Path) -> str | 
     return status.status if status else None
 
 
+def _split_sibling_with_criteria(path: Path) -> Path | None:
+    """The split sibling of ``path`` from the same request that carries acceptance blocks."""
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.specification_lineage import parse_criteria
+
+    own = parse_normalized_ticket(path)
+    ref = own.drydock_fields.get("drydock_source_ref", "") if own else ""
+    if "@" not in ref:
+        return None
+    prefix = ref.split("@", 1)[0]
+    for other in sorted(path.parent.glob("TICKET-*.md")):
+        if other == path:
+            continue
+        normalized = parse_normalized_ticket(other)
+        other_ref = normalized.drydock_fields.get("drydock_source_ref", "") if normalized else ""
+        if other_ref.split("@", 1)[0] != prefix or "@" not in other_ref:
+            continue
+        text = authored_bytes(other.read_bytes()).decode("utf-8")
+        try:
+            if parse_criteria(text, source=other.name):
+                return other
+        except ValueError:
+            continue
+    return None
+
+
 def verify_ticket(
     path: Path, target_dir: Path, env: RefitEnv, *, criterion_events: list | None = None
 ) -> tuple[str, str]:
@@ -369,7 +395,13 @@ def verify_ticket(
     except ValueError as exc:
         return PROPOSED, f"malformed acceptance criteria: {exc}"
     if not checks:
-        return PROPOSED, "no acceptance criteria"
+        sibling = _split_sibling_with_criteria(path)
+        if sibling is None:
+            return PROPOSED, "no acceptance criteria"
+        # A split owner with no AC block of its own (DATABASE.md under a schema change) is proved
+        # by the sibling whose AC exercises it; both share that verdict (RS-10).
+        state, reason = verify_ticket(sibling, target_dir, env)
+        return state, f"acceptance carried by split sibling {sibling.name}: {reason}"
     recorded = read_acceptance_status(target_dir / "evidence")
     verifier = env.verifier or _default_verifier
     for check in checks:

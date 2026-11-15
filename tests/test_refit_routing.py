@@ -716,3 +716,57 @@ def test_inbox_schema_ac_seeding_the_store_goes_to_behavior_owner(tmp_path):
     assert set(tickets) == {"DATABASE.md", "SCREEN-HOME.md"}
     assert "=== AC home ===" in tickets["SCREEN-HOME.md"].read_text()
     assert "=== AC home ===" not in tickets["DATABASE.md"].read_text()
+
+
+def test_split_database_ticket_without_ac_shares_sibling_readiness(tmp_path):
+    """RS-10: the AC-less DATABASE split ticket is gated by its sibling's criteria, not parked."""
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _normalize_source_tickets
+    from drydock.refit_ticket import verify_ticket
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    env = verified()
+    db_state, db_reason = verify_ticket(tickets["DATABASE.md"], target, env)
+    home_state, _ = verify_ticket(tickets["SCREEN-HOME.md"], target, env)
+    assert db_state == home_state
+    assert "split sibling" in db_reason and "no acceptance criteria" not in db_reason
+
+
+def test_unsplit_ticket_without_ac_stays_proposed(tmp_path):
+    from drydock.refit import _normalize_source_tickets
+    from drydock.refit_ticket import PROPOSED, verify_ticket
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "plain.md").write_text("# Plain\n\nChange GET /home/7 wording.\n")
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    assert verify_ticket(items[0].ticket, target, verified()) == (
+        PROPOSED,
+        "no acceptance criteria",
+    )
+
+
+def test_behavior_split_story_depends_on_database_sibling_story(tmp_path):
+    """RS-10: the behavior story is scheduled after the DATABASE split sibling's story."""
+    from types import SimpleNamespace
+
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _database_sibling_stories, _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+
+    def story(block_id, ticket):
+        return SimpleNamespace(
+            block_type="story", block_id=block_id, fields={"implements": f"changes/{ticket.name}"}
+        )
+
+    db, home = story("db", tickets["DATABASE.md"]), story("home", tickets["SCREEN-HOME.md"])
+    graph = SimpleNamespace(blocks=[db, home])
+    manifest = target / "MANIFEST.md"
+    assert _database_sibling_stories(graph, home, manifest) == [db]
+    assert _database_sibling_stories(graph, db, manifest) == []

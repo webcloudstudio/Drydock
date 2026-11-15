@@ -611,6 +611,34 @@ def _schedule_model_row(
     )
 
 
+def _database_sibling_stories(graph, node, manifest_path: Path) -> list:
+    """Stories of a ``DATABASE.md`` split sibling, so the behavior story builds after the schema."""
+    implements = str(node.fields.get("implements", "")).strip()
+    ticket = manifest_path.parent / "blueprint" / implements
+    if not implements.startswith("changes/") or not ticket.is_file():
+        return []
+    own = parse_normalized_ticket(ticket)
+    ref = own.drydock_fields.get("drydock_source_ref", "") if own else ""
+    if "@" not in ref or own.amends.split("#", 1)[0] == "DATABASE.md":
+        return []
+    prefix = ref.split("@", 1)[0]
+    siblings = set()
+    for other in ticket.parent.glob("TICKET-*.md"):
+        normalized = parse_normalized_ticket(other)
+        if (
+            normalized is not None
+            and normalized.drydock_fields.get("drydock_source_ref") == f"{prefix}@DATABASE.md"
+        ):
+            siblings.add(f"changes/{other.name}")
+    return [
+        story
+        for story in graph.blocks
+        if story.block_type == "story"
+        and story.block_id != node.block_id
+        and str(story.fields.get("implements", "")).strip() in siblings
+    ]
+
+
 def _patch_computed_manifest(
     manifest_path: Path, graph, blocks: Sequence[str], *, amends: str, acceptance: bool
 ) -> None:
@@ -644,7 +672,12 @@ def _patch_computed_manifest(
             block += 1
             number += 1
         scheduled = _schedule_model_row(
-            graph, node, owners=owners, block=block, number=number, acceptance=acceptance
+            graph,
+            node,
+            owners=[*_database_sibling_stories(graph, node, manifest_path), *owners],
+            block=block,
+            number=number,
+            acceptance=acceptance,
         )
         if existing:
             graph.replace(node.block_id, scheduled, preserve_verified=True)

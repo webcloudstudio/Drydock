@@ -168,6 +168,24 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   naming only DATABASE still goes to DATABASE. Rerun: resume `refit` at R09 after the fix.
 - Fix (2026-11-15, Ed authorized, commit below): `_split_source_text` drops `DATABASE.md` when it ties with one other owner; `test_inbox_schema_ac_seeding_the_store_goes_to_behavior_owner`. Run-workspace repro now splits DATABASE 0 / Rates 1. Outcome `unverified`; closes on R09 refit exit 0 with two tickets.
 
+### RS-10 — R09 DATABASE split ticket parked `proposed` (unverified, Drydock refit; consequence of RS-09 fix)
+
+- Run `20261105.034406` (resumed from `refit`), Drydock `bd31cdd`, codex `gpt-5.6-luna`. Step 85 refit
+  exit 0: `[proposed] TICKET-004-Uat-Rates-Source-DATABASE.md: no acceptance criteria`,
+  `[conformed] TICKET-005-...-FEATURE-API-Rates.md`. Step 86 oracle exit 1: `FAIL: refit did not
+  schedule ['DATABASE.md']`. RS-09 routing held (two tickets, AC on Rates).
+- Cause (proved): `refit_ticket.verify_ticket` returns PROPOSED for any ticket with no criteria; the
+  RS-09 split deliberately gives the DATABASE sibling none, so it never became READY or scheduled.
+  Latent second defect: the Rates ticket story depended only on Rates owner stories, so it could
+  build before the DATABASE story that adds the column.
+- Fix (2026-11-15, Ed authorized, commit below): an AC-less split ticket takes the readiness verdict
+  of its sibling carrying criteria (`_split_sibling_with_criteria`); `_patch_computed_manifest`
+  makes a behavior split story depend on its `DATABASE.md` sibling's story
+  (`_database_sibling_stories`). Tests: `test_split_database_ticket_without_ac_shares_sibling_readiness`,
+  `test_unsplit_ticket_without_ac_stays_proposed`, `test_behavior_split_story_depends_on_database_sibling_story`.
+  Outcome `unverified`; closes on step 86 PASS and a green R09 build.
+- Residual: dependency needs the DATABASE row patched before the Rates row (ticket order 004<005 holds).
+
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
 - Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
@@ -198,6 +216,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-06: *Closed 2026-11-15* (run 20261105.034406 on 7c8c59b, step 24 exit 0).
 - `2026-11-15` · RS-07 open: refit routes a column change to Rates only; closes on a two-ticket R09 refit and a green R09 build.
 - `2026-11-15` · RS-09 fix unverified: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
+- `2026-11-15` · RS-09 run on bd31cdd: refit exit 0, two tickets; closes with RS-10 on step 86 PASS.
+- `2026-11-15` · RS-10 fix unverified: closes on step 86 PASS and a green R09 build.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes
