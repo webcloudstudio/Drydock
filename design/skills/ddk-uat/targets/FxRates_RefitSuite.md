@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-15 V2 |
+| Version | 2026-11-15 V3 |
 | Description | FxRates Refit suite kit: one phase per Refit path (reset, supersede, conflict, ownership). |
 | Target | FxRates (kit FxRates_RefitSuite; the copied Target keeps its name) |
 | Evidence root | /home/barlo/projects/drydock/uat/FxRates_RefitSuite |
@@ -63,6 +63,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   A neighbor R06 test still supersedes. Rerun boundary: resume from R07.
 - Fix (2026-11-15, commit below): `refit_ticket._append_story` joins unbuilt same-Core tickets;
   `plan_graph.group_blocks` force-merges them. Outcome `unverified`.
+- 2026-11-15 run `20261105.034406` resume on `f5d0de7`: blue and orange shared block-12, step 71
+  exit 1 (orange AC failed, blue kept), step 72 `PASS ... nothing was published`. Outcome `fixed`.
 
 ### RS-03 — Validator applies Core rules to REFIT ticket Blueprints (open, Drydock)
 
@@ -74,6 +76,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   ticket template check). Test: validator on a temp blueprint with a ticket file emits no such
   warning; a Core missing Guardrails still warns.
 - Fix (2026-11-15): `_REFIT_TICKET_RE` exemption; `TestRefitTicketFiles`. Outcome `unverified`.
+- 2026-11-15 run on `f5d0de7`: every target status reports `0 errors · 0 warnings`. Outcome `fixed`.
 
 ### RS-04 — Refit failure line prints `(None)` (open, Drydock, reporting)
 
@@ -82,6 +85,23 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Proposed: omit the `see logs/ (...)` suffix when `execution_id` is None. CLI test on an
   unresolved-owner request.
 - Fix (2026-11-15): `cli._logs_hint`; `tests/test_cli_logs_hint.py`. Outcome `unverified`.
+- 2026-11-15 run on `f5d0de7`: step 46 blocked line has no `(None)`. Outcome `fixed`.
+
+### RS-05 — R10 edits a Core that still has an active ticket (open, kit source)
+
+- Run `20261105.034406` resume on `f5d0de7`, codex `gpt-5.6-luna`. Step 96 `refit-R10-2-drydock`
+  exit 1, expected 0. Terminal error.
+- R10 edits `FEATURE-API-Convert.md` directly. TICKET-002 (Convert, from R04's split) is still
+  active: R11 integrates later. `specification_lineage.py:421-427` refuses the edit
+  (`registry.active_tickets`), the transaction rolls back TICKET-005 (History inbox) too, and
+  refit reports `1 blocked`. This conforms to `refit.md` I7 ("Direct edit while a ticket is
+  active: refused, then integration") and "Direct edit with active tickets" failure rule.
+- Drydock behaved per contract. The kit asserts a direct edit on an attached Core succeeds.
+- Proposed (kit): R10's direct edit targets a Core with no active ticket. History has none
+  (R01 was a direct edit, TICKET-005 rolled back): edit History directly (`order`) and route the
+  lower-case codes change through the inbox to Convert, or move a Convert integrate ahead of R10.
+  `live_r10` assertions stay unchanged. Rerun boundary: resume from R10.
+- Outcome `open`.
 
 ## Decisions
 
@@ -94,9 +114,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 ## Actions
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
-- `2026-11-15` · RS-02 fix unverified: closes when R07 build exits 1 and `unresolved` passes.
-- `2026-11-15` · RS-03 fix unverified: closes on warning-free status after refit add.
-- `2026-11-15` · RS-04 fix unverified: closes on R05 output without it.
+- `2026-11-15` · RS-02, RS-03, RS-04: *Closed 2026-11-15* (run 20261105.034406 on f5d0de7).
+- `2026-11-15` · RS-05: kit R10 edits Convert with TICKET-002 active; closes when R10 targets an unattached Core and step `refit-R10-2-drydock` exits 0.
 
 ## Working Notes
 
