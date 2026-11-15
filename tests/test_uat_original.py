@@ -362,6 +362,23 @@ def test_copy_keeps_the_original_passing_record_so_refit_needs_no_rebuild(tmp_pa
     assert digests(source) == before
 
 
+def test_copy_carries_a_record_after_the_whole_tree_moved(tmp_path):
+    """A run recorded under /mnt/c and read from /home keeps its passing record."""
+    import shutil
+
+    from drydock.refit_build import read_state
+
+    source, build_id = passing_original(tmp_path / "old")
+    moved = tmp_path / "new" / source.relative_to(tmp_path / "old")
+    moved.parent.mkdir(parents=True)
+    shutil.move(source, moved)
+    copied = copy_original_run(moved, tmp_path / "Refit", "Demo")
+    app = copied / "build/Demo"
+    state = read_state(copied / f"workspace/targets/Demo/refit/builds/{build_id}.json")
+    assert state["workspace"] == str(app)
+    assert str(tmp_path / "old") not in (app / ".venv/bin/activate").read_text()
+
+
 def test_copy_refuses_a_passing_record_that_no_longer_matches_the_code(tmp_path):
     source, _ = passing_original(tmp_path)
     (source / "build/Demo/program.py").write_text("print('edited after the pass')\n")

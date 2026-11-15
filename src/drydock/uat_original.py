@@ -100,7 +100,8 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
     if old_usage.exists():
         old_usage.rename(archive / "llm.jsonl")
     relocated: list[str] = []
-    old = str(source).encode()
+    recorded = _recorded_source(source, target)
+    olds = sorted({str(source).encode(), str(recorded).encode()}, key=len, reverse=True)
     new = str(destination).encode()
     for directory, folders, files in os.walk(destination, followlinks=False):
         folders[:] = [
@@ -123,11 +124,14 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
             ):
                 continue
             data = path.read_bytes()
-            if b"\0" not in data and old in data:
-                path.write_bytes(data.replace(old, new))
-                relocated.append(str(path.relative_to(destination)))
+            if b"\0" in data or not any(old in data for old in olds):
+                continue
+            for old in olds:
+                data = data.replace(old, new)
+            path.write_bytes(data)
+            relocated.append(str(path.relative_to(destination)))
     try:
-        rebound = _rebind_passing_record(source, destination, target)
+        rebound = _rebind_passing_record(recorded, destination, target, source)
     except SpecificationError:
         shutil.rmtree(destination)  # this call's own copy; a rerun starts clean
         raise
@@ -150,8 +154,27 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
     return destination
 
 
-def _rebind_passing_record(source: Path, destination: Path, target: str) -> str | None:
+def _recorded_source(source: Path, target: str) -> Path:
+    """Return the run directory the original recorded, which differs from ``source`` when the
+    whole tree moved (for example /mnt/c to /home). Only a path ending in the same
+    ``<kit>/runs/<run>`` is accepted; anything else is left for the rebind check to refuse."""
+    identity = source / "build" / target / ".git" / "drydock-build-identity.json"
+    if not identity.is_file():
+        return source
+    workspace = json.loads(identity.read_text(encoding="utf-8")).get("workspace") or ""
+    run = Path(workspace).parent.parent
+    if Path(workspace).parts[-2:] == ("build", target) and run.parts[-3:] == source.parts[-3:]:
+        return run
+    return source
+
+
+def _rebind_passing_record(
+    recorded: Path, destination: Path, target: str, source: Path | None = None
+) -> str | None:
     """Re-point the original application's passing record at its copy.
+
+    ``recorded`` is the run directory the record names. ``source`` is where the run is now
+    and defaults to ``recorded``; it differs only when the whole tree was moved.
 
     The copy's tracked code, commit and store bytes are identical; only its directory and the
     relocated virtual environment differ. The record must still describe the copy exactly,
@@ -175,7 +198,8 @@ def _rebind_passing_record(source: Path, destination: Path, target: str) -> str 
 
     from drydock.refit_records import write_json_atomic
 
-    old_app = str(source / "build" / target)
+    source = source or recorded
+    old_app = str(recorded / "build" / target)
     application = destination / "build" / target
     identity = application / ".git" / "drydock-build-identity.json"
     builds = destination / "workspace" / "targets" / target / "refit" / "builds"
@@ -201,10 +225,10 @@ def _rebind_passing_record(source: Path, destination: Path, target: str) -> str 
     if state.get("files") is not None and files(application) != state["files"]:
         raise refuse("application files differ from the passing record")
     prefix = f"{ENVIRONMENT_DIGEST_VERSION}:"
-    for name, recorded in (state.get("resources") or {}).items():
-        if recorded is None or not recorded.startswith(prefix):
+    for name, digest in (state.get("resources") or {}).items():
+        if digest is None or not digest.startswith(prefix):
             continue  # absent, or another digest version: not comparable, recomputed below
-        if environment_digest(source / "build" / target / name) != recorded:
+        if environment_digest(source / "build" / target / name) != digest:
             raise refuse(f"original {name} changed after the passing record")
     state["workspace"] = str(application)
     if state.get("resources") is not None:
