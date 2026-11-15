@@ -143,6 +143,30 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   Manifest has a DATABASE owner, and a table/column change splits a `DATABASE.md` ticket from the
   API ticket. Test: routing unit with SOURCE_PROSE yields two tickets; neighbor R03 single-owner
   request stays one. Rerun: fresh run after the kit oracle is settled.
+- Fix (2026-11-15, Ed authorized): `1a2ec48` `refit._resolve_source_owners` adds `DATABASE.md` when
+  prose changes a column/table/index; kit `c9ad7fb` makes `DATABASE.md` required in the step-86
+  oracle. Outcome `unverified`; closes on a two-ticket R09 refit and green R09 build.
+
+- 2026-11-15 run `20261105.034406` on `1a2ec48`: step 85 refit exit 1 before any ticket; see RS-09.
+  Outcome stays `unverified` (two-ticket routing never reached the build).
+
+### RS-09 — R09 split refused: one AC block names both DATABASE.md and Rates (open, Drydock refit; regression of RS-07 fix)
+
+- Run `20261105.034406` (resumed from `refit`), Drydock `1a2ec48`, codex `gpt-5.6-luna`. Step 85
+  `refit-R09-2-drydock` exit 1: `uat-rates-source.md: cannot assign each acceptance block to exactly
+  one owning Blueprint`. No LLM call. Steps 1-84 (R01-R08) passed; R10 not reached.
+- Cause (proved, read-only repro on the run workspace): `_resolve_source_owners` now returns
+  `['DATABASE.md', 'FEATURE-API-Rates.md']`. `_split_source_text` gives the single AC block
+  `_named_owners` = `{DATABASE.md}` (`persistence.testing`/`db.rates` seed) plus Rates via the
+  `/rates/2097-05-05` literal; candidates = 2 → `None` → refused (`src/drydock/refit.py:240`).
+- Contract: a schema change needs a DATABASE ticket and the behavior ticket; acceptance proves
+  behavior. Seeding through the store is a dependency, not ownership.
+- Proposed: in `_split_source_text`, when candidates contain `DATABASE.md` and exactly one other
+  owner, assign the block to the other owner; DATABASE ticket may carry zero AC blocks (verify
+  `_split_ticket_text`/render accept an empty list). Test: R09 SOURCE_PROSE + this AC yields
+  DATABASE (0 blocks) and Rates (1 block); neighbor R04 two-feature split unchanged; a block
+  naming only DATABASE still goes to DATABASE. Rerun: resume `refit` at R09 after the fix.
+- Outcome `open`.
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
@@ -173,6 +197,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-05 fix unverified (not reached: run stopped at R09, RS-07/RS-08): closes when R10 refit exits 0 and `integrated` oracle passes.
 - `2026-11-15` · RS-06: *Closed 2026-11-15* (run 20261105.034406 on 7c8c59b, step 24 exit 0).
 - `2026-11-15` · RS-07 open: refit routes a column change to Rates only; closes on a two-ticket R09 refit and a green R09 build.
+- `2026-11-15` · RS-09 open: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes
