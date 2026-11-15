@@ -161,6 +161,11 @@ def _parse_amends(ticket_text: str) -> str | None:
 
 
 _AC_BLOCK_RE = re.compile(r"(?ms)^=== AC (?P<id>\S+) ===$.*?^=== END AC (?P=id) ===$\n?")
+_SCHEMA_CHANGE_RE = re.compile(
+    r"\b(?:add|drop|remove|rename|alter|change|widen|narrow)\b[^.\n]{0,80}?"
+    r"\b(?:columns?|tables?|index(?:es)?)\b",
+    re.I,
+)
 _ROUTE_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s`'\"<>),;:?]+)", re.I)
 
 
@@ -198,7 +203,13 @@ def _resolve_source_owners(ticket_text: str, blueprint_dir: Path) -> list[str] |
         return [explicit] if (blueprint_dir / explicit.split("#", 1)[0]).is_file() else None
     # Acceptance code can call dependent interfaces. Only the request prose selects its owners.
     prose = _AC_BLOCK_RE.sub("", ticket_text)
-    owners = _named_owners(prose, ownership_catalog(blueprint_dir.parent))
+    catalog = ownership_catalog(blueprint_dir.parent)
+    owners = _named_owners(prose, catalog)
+    # A stored-schema change belongs to the DATABASE owner as well as the Core whose behavior
+    # changes; no other block can alter generated schema or the managed store (RS-07).
+    if owners is not None and _SCHEMA_CHANGE_RE.search(prose):
+        if any(Path(row["path"]).name == "DATABASE.md" for row in catalog.values()):
+            owners.add("DATABASE.md")
     return sorted(owners) if owners else None
 
 

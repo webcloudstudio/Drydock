@@ -10,6 +10,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock refit` inbox routing: a free-form request that changes a stored column, table or index now also produces a `DATABASE.md` ticket beside the behavior owner's ticket. Previously the schema change was folded into the API ticket, whose build could not alter generated schema or the managed store and failed with a managed-state violation.
 - `drydock refit` prompt (`prompts/refit.md` 20261115 V1): the model now writes `## Amended Sections` for an `amending` ticket, listing existing parent headings, and must not raise `REFIT_ERROR` when the input ticket lacks that section. Previously inbox tickets could be refused as `missing-information`.
 
 - `drydock refit` no longer refuses a direct edit to a Blueprint that has active tickets. It integrates those tickets into the edited Blueprint: each is appended under `## Integrated ticket <stem> (<id>, created <timestamp>)` with an instruction to build it as part of the Blueprint, its lifecycle becomes LOGICAL_DELETE, its Manifest story becomes `closed/implemented`, and the Blueprint's story reopens. Refit reports `[integrated] <Core> <- <tickets>`. Explicit `drydock refit integrate` uses the same dated heading and note.

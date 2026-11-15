@@ -665,3 +665,35 @@ def test_inbox_split_stops_when_an_ac_names_no_single_owner(tmp_path):
     items, errors = _normalize_source_tickets(changes, target / "blueprint")
     assert "exactly one owning Blueprint" in errors[0]
     assert not list(changes.glob("TICKET-*.md"))
+
+
+SCHEMA_REQUEST = (
+    "# Source\n\nAdd a `source` column to the rates table. GET /home/7 accepts `include=source`.\n\n"
+    "=== AC home ===\nIntent: home\nclient.get('/home/7?include=source')\n=== END AC home ===\n"
+)
+
+
+def test_inbox_schema_change_also_routes_to_database_owner(tmp_path):
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, errors = _normalize_source_tickets(changes, target / "blueprint")
+    assert not errors
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    assert set(tickets) == {"DATABASE.md", "SCREEN-HOME.md"}
+    assert "=== AC home ===" in tickets["SCREEN-HOME.md"].read_text()
+    assert "=== AC home ===" not in tickets["DATABASE.md"].read_text()
+
+
+def test_inbox_behavior_only_request_does_not_route_to_database(tmp_path):
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    text = SCHEMA_REQUEST.replace("Add a `source` column to the rates table. ", "")
+    (changes / "source.md").write_text(text)
+    items, errors = _normalize_source_tickets(changes, target / "blueprint")
+    assert not errors
+    assert [parse_normalized_ticket(i.ticket).amends for i in items] == ["SCREEN-HOME.md"]

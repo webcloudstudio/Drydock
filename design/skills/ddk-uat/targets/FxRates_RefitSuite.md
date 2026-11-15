@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-15 V4 |
+| Version | 2026-11-15 V5 |
 | Description | FxRates Refit suite kit: one phase per Refit path (reset, supersede, conflict, ownership). |
 | Target | FxRates (kit FxRates_RefitSuite; the copied Target keeps its name) |
 | Evidence root | /home/barlo/projects/drydock/uat/FxRates_RefitSuite |
@@ -105,7 +105,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Fix (2026-11-15, commit below): `refit._absorb_direct_edits`. Outcome `unverified`; closes when
   `refit-R10-2-drydock` exits 0, the `integrated` oracle passes and `PASS R10`. Resume from R10.
 
-### RS-06 — R03 refit model refuses: `## Amended Sections` treated as an input (unverified, Drydock prompt)
+### RS-06 — R03 refit model refuses: `## Amended Sections` treated as an input (fixed, Drydock prompt)
 
 - Run `20261105.034406` (fresh, `refitsuite.sh`), Drydock `1cf16cd`, codex `gpt-5.6-luna`. Step 24
   `refit-R03-2-drydock` exit 1, expected 0. Terminal. LLM `20261115.175021.639Z-887c01e1` rc=0,
@@ -122,6 +122,41 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   heading and the no-error rule; neighbor `validate_amended_sections` rejects a non-existent heading.
   Rerun: fresh run (R03 is early).
 - Fix (2026-11-15, commit below): `prompts/refit.md` template carries `## Amended Sections`, model-derived, never an error when absent; `TestRefitAmendedSectionsContract`. Outcome `unverified`; closes on a clean R03 refit.
+- 2026-11-15 run `20261105.034406` on `7c8c59b`: step 24 exit 0. Outcome `fixed`.
+
+### RS-07 — R09 schema change routed to the Rates Core only (open, Drydock refit routing)
+
+- Run `20261105.034406` (resumed from `refit`), Drydock `7c8c59b`, codex `gpt-5.6-luna`. Step 85
+  refit exit 0 wrote one ticket `TICKET-004-Uat-Rates-Source.md`: `Amends FEATURE-API-Rates.md`,
+  `Depends On ... DATABASE.md`, Guardrails carry the kit's `source TEXT NOT NULL DEFAULT 'ECB'`
+  column. No `DATABASE.md` ticket. Step 86 kit oracle `scheduled` PASS (`['FEATURE-API-Rates.md']`).
+- Consequence: the Rates block cannot add a column. `schema.sql`/`persistence/schema.py` are
+  generated from `DATABASE.md`, and init only creates missing tables. Repair agent
+  `20261115.194804.535Z-d4478c9e` hand-edited both, hit `store differs from schema.sql;
+  initialization changed nothing: rates: store has (date, currency, rate, id), schema.sql declares
+  (date, currency, rate, source, id)`, then proved its work on a private temp store.
+- Contract: `design/commands/refit.md` Methodology — `DATABASE.md` is a Core; multi-Core requests
+  split per Core. Undetermined: whether the inbox ownership catalog offers `DATABASE.md` at all.
+- Kit conflict: step 86 expects only Rates scheduled. A `DATABASE.md` ticket fails that oracle
+  unless `scheduled` excludes DATABASE. Ed decides the kit side.
+- Proposed: inbox routing (`refit_ticket` / `prompts/refit.md` catalog) lists `DATABASE.md` when the
+  Manifest has a DATABASE owner, and a table/column change splits a `DATABASE.md` ticket from the
+  API ticket. Test: routing unit with SOURCE_PROSE yields two tickets; neighbor R03 single-owner
+  request stays one. Rerun: fresh run after the kit oracle is settled.
+
+### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
+
+- Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
+  `3147cf9f` (`KeyError: 'sources'`). Attempt 1 (`...194804.535Z-d4478c9e`) reported 56 passed,
+  but `AgentStore.__exit__` (`src/drydock/build_state.py:226`) flagged canonical `data/app.db`.
+  block-12 lists `data/app.db` and `data/app.db-wal` as changed.
+- "changed or could not be verified" is the default diagnosis: the logical compare never proved a
+  schema/data difference (unstable or raised). Retained snapshot equals the pre-build store.
+- No transcript command names `data/app.db`. All pytest/init calls inherited the disposable
+  `DATABASE_URL`. Writer undetermined. Missing: the candidate's `data/app.db*` at exit (candidate
+  deleted) and which compare branch fired.
+- No verified repair. Discriminating check: on violation, retain canonical `-wal`/`-shm` and log the
+  compare branch/exception. Possibly a consequence of RS-07; not proved.
 
 ## Decisions
 
@@ -135,8 +170,10 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
 - `2026-11-15` · RS-02, RS-03, RS-04: *Closed 2026-11-15* (run 20261105.034406 on f5d0de7).
-- `2026-11-15` · RS-05 fix unverified (not reached: run stopped at R03, RS-06): closes when R10 refit exits 0 and `integrated` oracle passes.
-- `2026-11-15` · RS-06 fix unverified; closes on a clean R03 refit.
+- `2026-11-15` · RS-05 fix unverified (not reached: run stopped at R09, RS-07/RS-08): closes when R10 refit exits 0 and `integrated` oracle passes.
+- `2026-11-15` · RS-06: *Closed 2026-11-15* (run 20261105.034406 on 7c8c59b, step 24 exit 0).
+- `2026-11-15` · RS-07 open: refit routes a column change to Rates only; closes on a two-ticket R09 refit and a green R09 build.
+- `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes
 
