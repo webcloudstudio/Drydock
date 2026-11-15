@@ -1,7 +1,7 @@
 ---
 name: refit
 description: Conform a change ticket to the Drydock typed spec format and generate manifest rows.
-version: 20261031 V2
+version: 20261115 V1
 intent: Read the change ticket and parent spec; normalize the ticket header; generate manifest stories with inherited dependencies.
 command: drydock refit
 output: TICKET_PATH, MANIFEST_ROWS
@@ -72,6 +72,8 @@ Every change ticket must begin with a typed header. Use the values from the job 
 
 Directly below the header table, emit the scope sentence exactly as `BLUEPRINTS_CONTRACT.md` specifies for the declared scope. An `additive` ticket supersedes nothing. An `amending` ticket supersedes only the sections it lists under `## Amended Sections`, and every listed section must exist as a heading in the parent spec.
 
+You write `## Amended Sections` yourself; the input ticket does not supply it. For an `amending` ticket, place it first in the ticket body and list, one `- ` bullet each, the exact existing headings of the parent spec that the change alters. Omit the section for an `additive` ticket. Its absence from the input ticket is never a `REFIT_ERROR`.
+
 ---
 
 ## Ticket body
@@ -79,6 +81,10 @@ Directly below the header table, emit the scope sentence exactly as `BLUEPRINTS_
 After the header, organize the ticket content into these sections:
 
 ```markdown
+## Amended Sections
+
+- {Existing parent heading this change alters (amending scope only)}
+
 ## Summary
 
 {One paragraph describing what this change does and why.}

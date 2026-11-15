@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- `drydock refit` prompt (`prompts/refit.md` 20261115 V1): the model now writes `## Amended Sections` for an `amending` ticket, listing existing parent headings, and must not raise `REFIT_ERROR` when the input ticket lacks that section. Previously inbox tickets could be refused as `missing-information`.
+
 - `drydock refit` no longer refuses a direct edit to a Blueprint that has active tickets. It integrates those tickets into the edited Blueprint: each is appended under `## Integrated ticket <stem> (<id>, created <timestamp>)` with an instruction to build it as part of the Blueprint, its lifecycle becomes LOGICAL_DELETE, its Manifest story becomes `closed/implemented`, and the Blueprint's story reopens. Refit reports `[integrated] <Core> <- <tickets>`. Explicit `drydock refit integrate` uses the same dated heading and note.
 - `drydock refit add` and Refit block optimization place unbuilt tickets on one Blueprint in one Build Step; only a ticket whose block has started is a dependency gate for later tickets. Contradictory AC queued together therefore cannot supersede one another, and the build fails instead of retiring the earlier criterion. Previously each successive ticket got its own block.
 - `drydock status`/`validate` no longer apply Core terminal-section and `| Version |` checks to `<Blueprint>_refit_<NNN>.md` ticket files.

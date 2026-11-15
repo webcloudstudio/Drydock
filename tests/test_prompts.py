@@ -275,3 +275,23 @@ def test_planning_checks_structured_cli_output_as_state():
     assert "Exit zero alone proves only that the command ran" in body
     assert "compare parsed field values with the fixture paths" in body
     assert "Print captured output for diagnosis, never assert on it" not in body
+
+
+class TestRefitAmendedSectionsContract:
+    """RS-06: the model writes Amended Sections; its absence in input is not an error."""
+
+    def test_template_asks_model_to_emit_amended_sections(self):
+        body = load_prompt("refit").body
+        template = body.split("## Ticket body", 1)[1].split("## Manifest rows", 1)[0]
+        assert "## Amended Sections" in template
+        assert "never a `REFIT_ERROR`" in body
+        assert "the input ticket does not supply it" in body
+
+    def test_amended_section_must_exist_in_parent(self):
+        from drydock.change_ticket import validate_amended_sections
+        from drydock.errors import SpecificationError
+
+        parent = "# FEATURE: X\n\n## Behavior\n\ntext\n"
+        validate_amended_sections(["Behavior"], amends="X.md", parent_text=parent)
+        with pytest.raises(SpecificationError):
+            validate_amended_sections(["Invented"], amends="X.md", parent_text=parent)
