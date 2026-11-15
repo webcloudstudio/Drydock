@@ -10,6 +10,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- `uat/FxRates_RefitSuite`: a Refit kit with one phase per path (Blueprint edit, ticket, plain text
+  with one, two and no owners, supersede, unresolvable conflict, storage-only and caller-visible
+  database change, a three-change batch, integrate, no change). Each phase checks the exact set
+  of Blueprints the refit reset.
+
 - `drydock uat` Refit phases accept `"isolated": true`. The runner snapshots the Target and the
   built application before the phase and restores both when it ends, pass or fail, so a phase
   that proves an expected failure (`expect_exit`) leaves nothing for later phases. An isolated

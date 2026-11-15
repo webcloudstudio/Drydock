@@ -32,6 +32,15 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-14` · **FxRates_RefitSuite kit.** A second Refit kit, one phase per path: R01 Blueprint
+edit, R02 ticket, R03/R04 plain text with one and two owners, R05 no owner (isolated, refit exits
+1), R06 supersede (A then B, published SUPERSEDED), R07 unresolvable conflict (isolated, build
+exits 1), R08/R09 database storage-only and caller-visible, R10 three minor changes in one build,
+R11 integrate, R12 no change. After each refit `scenario.py scheduled` asserts the exact set of
+reset Core Blueprints (tickets resolve through `_refit_NNN` or `drydock_amends`). Response changes
+are opt-in query parameters so the exact 35-check grader holds. Kit commit `2ebddff`. Unverified:
+see Actions.
+
 `2026-11-14` · **Isolated Refit phases.** A phase with `"isolated": true` runs inside
 `uat_phases.isolated_state`: the Target (`<workspace>/targets/<T>`) and the application
 (`<build_root>/<T>`) are copied to `<case>/isolated/<phase>` and restored when the phase ends,
@@ -447,6 +456,7 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-11-14` · FxRates_RefitSuite has never run (kit `2ebddff`). Closes on a run that passes R01–R12, or on diagnosis of the first failing phase. Expected-to-vary assumptions: R08/R09 reset sets, R05 refit exit 1, R07 build exit 1.
 - `2026-11-14` · The one-pass FxRates_RefitTest kit (`c23ecac`) is unverified. The currencies
   prefix criterion is new and has never been built. Closes when Ed's run reports PASSED with one
   build under 10 minutes. If over, find the build's "other" time (2m20s of a 2m29s build with no
