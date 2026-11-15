@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-15 V3 |
+| Version | 2026-11-15 V4 |
 | Description | FxRates Refit suite kit: one phase per Refit path (reset, supersede, conflict, ownership). |
 | Target | FxRates (kit FxRates_RefitSuite; the copied Target keeps its name) |
 | Evidence root | /home/barlo/projects/drydock/uat/FxRates_RefitSuite |
@@ -105,6 +105,24 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Fix (2026-11-15, commit below): `refit._absorb_direct_edits`. Outcome `unverified`; closes when
   `refit-R10-2-drydock` exits 0, the `integrated` oracle passes and `PASS R10`. Resume from R10.
 
+### RS-06 — R03 refit model refuses: `## Amended Sections` treated as an input (open, Drydock prompt)
+
+- Run `20261105.034406` (fresh, `refitsuite.sh`), Drydock `1cf16cd`, codex `gpt-5.6-luna`. Step 24
+  `refit-R03-2-drydock` exit 1, expected 0. Terminal. LLM `20261115.175021.639Z-887c01e1` rc=0,
+  output only `REFIT_ERROR.txt` (missing-information: no `## Amended Sections`).
+- Proved contract gap: `prompts/refit.md:73` says an `amending` ticket "supersedes only the sections
+  it lists under `## Amended Sections`", but the ticket body template (`prompts/refit.md` "Ticket
+  body") never asks the model to emit that section, and inbox tickets
+  (`refit_ticket`) never carry one. Code accepts an empty list (`change_ticket.py:158`), so only the
+  prompt makes it look required. The model read it as a missing input.
+- Prompt unchanged since before R03 passed earlier; outcome is model variance on an ambiguous rule.
+- Proposed: add `## Amended Sections` to the body template for `amending` scope — the model derives
+  it, listing exact existing parent headings the change alters — and state that its absence from the
+  input ticket is never a REFIT_ERROR. Test: prompt-contract test asserting the template carries the
+  heading and the no-error rule; neighbor `validate_amended_sections` rejects a non-existent heading.
+  Rerun: fresh run (R03 is early).
+- Outcome `open`.
+
 ## Decisions
 
 - None.
@@ -117,7 +135,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
 - `2026-11-15` · RS-02, RS-03, RS-04: *Closed 2026-11-15* (run 20261105.034406 on f5d0de7).
-- `2026-11-15` · RS-05 fix unverified: closes when R10 refit exits 0 and `integrated` oracle passes.
+- `2026-11-15` · RS-05 fix unverified (not reached: run stopped at R03, RS-06): closes when R10 refit exits 0 and `integrated` oracle passes.
+- `2026-11-15` · RS-06 open: prompt fix in `prompts/refit.md`; closes on a clean R03 refit.
 
 ## Working Notes
 
