@@ -22,6 +22,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- QuarterDeck `story_thread` supports optional project-owned story-card commands for exact text, separators, independent ordering, adding or adopting cards, removing cards, and managing cross-story membership. Shared cards appear in each active story.
+
 - `uat/FxRates_RefitSuite`: a Refit kit with one phase per path (Blueprint edit, ticket, plain text
   with one, two and no owners, supersede, unresolvable conflict, storage-only and caller-visible
   database change, a three-change batch, integrate, no change). Each phase checks the exact set

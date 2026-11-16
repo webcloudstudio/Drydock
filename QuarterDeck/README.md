@@ -234,6 +234,12 @@ Each type maps to one Python renderer in the `TYPES` registry in `app.py`. **Add
 
 ## Page Types
 
+### `story_thread`
+
+`story_thread` reads a story page and scene records from `scenes_dir`. A scene is visible in its primary story and in every `additional_stories` membership except those listed in `excluded_stories`; `story_fragments[STORY].order` or `story_orders[STORY]` controls that story's independent order without re-keying the record.
+
+Set `story_cards_cmd` to a project-owned executable to enable story-card controls. QuarterDeck invokes it as `<command> <action> <STORY>`, with a JSON payload on standard input. Supported actions are `update`, `add`, `adopt`, `remove`, `share`, and `unshare`. The command returns a JSON object containing `changed`, a list of project-root-relative paths for optional Git autosave. The project command owns all story and card state; QuarterDeck only renders fields and forwards the user's edits. The controls edit story text and its separator independently of the background description, assign existing character and cast IDs, allow a story-specific order, create or adopt a card, and add or remove a card in another story. In an UNPLACED thread, the destination selector uses “Place in story” to move the card into the selected story. Projects configure their own `build_cmd` and `sync_cmd` for deterministic regeneration and author edits.
+
 ### `markdown`
 
 Renders a markdown file as HTML (tables, fenced code, sane lists). YAML frontmatter and a leading

@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import shlex
@@ -46,7 +47,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import logging
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -1147,6 +1147,7 @@ def _render_directory_table(
         cells = [_directory_cell(meta, body, col, stem) for col in columns]
         group = _directory_cell(meta, body, filter_key, stem) if filter_key else ""
         rows.append((_directory_cell(meta, body, sort_key, stem), cells, name, group))
+
     def _sort_key(row: tuple[str, list[str], str, str]) -> tuple[bool, int, float, str, str]:
         value = row[0]
         try:
@@ -3426,15 +3427,24 @@ def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, fil
             f"{len(scenes) - written} empty · {sum(counts)} words{fn}{tag}</div>"
             f"<div class='st-bar'>{bar}</div></div>")
 
+
 def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
     directory = resolve_path(_st_fmt(item, "scenes_dir"))
     story = str(item.get("story", ""))
     out = []
     for path in directory.glob("*.md"):
         meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
-        if meta and str(meta.get("story")) == story:
-            out.append((path, meta, body))
-    return sorted(out, key=lambda t: int(t[1].get("order") or 0))
+        if not meta or story in (meta.get("excluded_stories") or []):
+            continue
+        extra = meta.get("additional_stories") or {}
+        if str(meta.get("story")) != story and story not in extra:
+            continue
+        meta = dict(meta)
+        fragment = (meta.get("story_fragments") or {}).get(story) or {}
+        meta["order"] = fragment.get("order", (meta.get("story_orders") or {}).get(
+            story, meta.get("order") if meta.get("story") == story else extra[story]))
+        out.append((path, meta, body))
+    return sorted(out, key=lambda t: (int(t[1].get("order") or 0), str(t[1].get("id") or "")))
 
 
 _ST_ENTITY_RE = re.compile(r'<a href="([a-z_]+):([A-Za-z0-9_]+)">(.*?)</a>')
@@ -3512,7 +3522,9 @@ def _st_section_editor(item_id: str, heading: str, content: str, checklist: bool
     )
 
 
-def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str = "") -> str:
+def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str = "",
+                 story: str = "", card_mode: bool = False,
+                 story_options: list[tuple[str, str]] | None = None) -> str:
     """Aligned grid row: Year | Status | Tags | Location | Summary. Click to expand the editor."""
     sid = html.escape(str(meta.get("id", "")), quote=True)
     desc, _ = _st_scene_body(body)
@@ -3523,10 +3535,56 @@ def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str 
         for t in targets if isinstance(targets, list) else [targets]:
             chip = f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>"
             (locs if ltype == "location" else tags).append(chip)
-    status = html.escape(str(meta.get("status", "")))
     order = html.escape(str(meta.get("order", "")))
     link = (f"<a href='/?item={quote(scene_item)}&file={quote(str(meta.get('id', '')))}.md' target='_blank' "
             f"rel='noopener'>Link</a>") if scene_item else ""
+    fragment = (meta.get("story_fragments") or {}).get(story) or {}
+    if fragment and not card_mode:
+        flat = re.sub(r"\s+", " ", str(fragment.get("text", ""))).strip()
+        return (f"<div class='st-beat' data-id='{sid}'><div class='st-line'>"
+                f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
+                f"<span>{_status_badge(meta.get('status', ''), compact=True)}</span>"
+                f"<span class='st-cell-tags'>{''.join(tags)}</span><span class='st-cell-tags'>{''.join(locs)}</span>"
+                f"<span class='st-sum'><span class='st-ttl'>{html.escape(str(meta.get('title', sid)))}</span> "
+                f"<span class='st-dsc'>{html.escape(flat)}</span> "
+                "<small>Story text saved; import this story to edit and regenerate it.</small></span></div></div>")
+    story_fields = ""
+    if card_mode:
+        fragment_text = str(fragment.get("text", ""))
+        flat = re.sub(r"\s+", " ", fragment_text).strip()
+        text = html.escape(fragment_text)
+        after = str(fragment.get("after", ""))
+        choices = [("\n\n", "Paragraph break"), ("\n", "New line"), (" ", "Space"), ("", "None")]
+        if after not in {value for value, _ in choices}:
+            choices.append((after, "Existing separator"))
+        options = "".join(f"<option value='{html.escape(json.dumps(value), quote=True)}'"
+                          f"{' selected' if value == after else ''}>{label}</option>" for value, label in choices)
+        memberships = {str(meta.get("story", "")), *(meta.get("additional_stories") or {}).keys()}
+        memberships.difference_update(meta.get("excluded_stories") or [])
+        membership_text = html.escape(", ".join(sorted(m for m in memberships if m)))
+        links = meta.get("links") or {}
+        char_links, cast_links = links.get("character") or [], links.get("cast") or []
+        characters = html.escape(", ".join(char_links if isinstance(char_links, list) else [str(char_links)]), quote=True)
+        casts = html.escape(", ".join(cast_links if isinstance(cast_links, list) else [str(cast_links)]), quote=True)
+        if story_options:
+            choices = "".join(f"<option value='{html.escape(code, quote=True)}'>{html.escape(label)}</option>"
+                              for code, label in story_options if code != story)
+            destination = f"<select class='st-share-story'><option value=''>Select story</option>{choices}</select>"
+        else:
+            destination = "<input class='st-share-story' placeholder='TEAMRED'>"
+        share_label = "Place in story" if story == "UNPLACED" else "Add to story"
+        unshare = ("" if story == "UNPLACED" else
+                   f"<button onclick=\"stUnshareBeat('{item_id}', this)\">Remove from that story</button>")
+        story_fields = (f"<p>Stories: {membership_text}</p>"
+                        f"<label>Characters (IDs, comma-separated) <input class='st-characters' value='{characters}'></label>"
+                        f"<label>Cast (IDs, comma-separated) <input class='st-casts' value='{casts}'></label>"
+                        f"<label>Story text<textarea class='st-frag' rows='4'>{text}</textarea></label>"
+                        f"<label>After this beat <select class='st-after'>{options}</select></label>"
+                        f"<div><label>Destination story {destination}</label> "
+                        f"<label>Order there <input class='st-share-order' type='number' min='0' max='9999'></label> "
+                        f"<button onclick=\"stShareBeat('{item_id}', this)\">{share_label}</button> {unshare}</div>")
+    remove = (f"<button class='cancel-btn' onclick=\"stRemoveBeat('{item_id}', this)\">"
+              "Remove from story</button>" if card_mode else "")
     return (
         f"<div class='st-beat' data-id='{sid}'>"
         f"<div class='st-line' onclick=\"stBeatOpen(this)\">"
@@ -3539,8 +3597,8 @@ def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str 
         f"<div class='st-beat-edit' style='display:none'>"
         f"<div class='st-beat-head'><input class='st-order' type='number' step='1' value='{order}' title='order'>"
         f"<code class='st-id'>[{sid}]</code>{link}</div>"
-        f"<textarea class='st-desc' rows='4'>{html.escape(desc)}</textarea>"
-        f"<div class='st-beat-foot'><span></span><span>"
+        f"{story_fields}<label>Background / description<textarea class='st-desc' rows='4'>{html.escape(desc)}</textarea></label>"
+        f"<div class='st-beat-foot'><span>{remove}</span><span>"
         f"<button class='save-btn' onclick=\"stSaveBeat('{item_id}', this)\">Save</button>"
         f"<button class='cancel-btn' onclick=\"stBeatOpen(this)\">Cancel</button></span></div></div></div>"
     )
@@ -3561,16 +3619,32 @@ def render_story_thread(item: dict[str, Any]) -> str:
 
     scenes = _st_scenes(item)
     scene_item = str((item.get("entity_items") or {}).get("scene", ""))
+    card_mode = bool(_st_fmt(item, "story_cards_cmd"))
+    story_options = [(str(entry.get("story")), str(entry.get("label") or entry.get("story")))
+                     for entry in items() if entry.get("type") == "story_thread" and entry.get("story") != "UNPLACED"] if card_mode else []
     beats_parts, band = [], None
     for _, m, b in scenes:
         bnd = int(m.get("order") or 0) // 1000
         if bnd != band:
             band = bnd
             beats_parts.append(f"<h3 class='st-band'>{ {0: 'Prologue / Unplaced', 9: 'Conclusion'}.get(bnd, f'Act {bnd}') }</h3>")
-        beats_parts.append(_st_beat_row(item_id, m, b, scene_item))
+        beats_parts.append(_st_beat_row(item_id, m, b, scene_item, str(item.get("story", "")), card_mode, story_options))
+    add_card = (f"<details><summary>Add a beat</summary><div class='st-add'>"
+                "<label>Title <input class='st-add-title'></label> "
+                "<label>Existing card ID (optional) <input class='st-add-id'></label> "
+                "<label>Order <input class='st-add-order' type='number' min='0' max='9999'></label>"
+                "<label>Characters (IDs, comma-separated) <input class='st-add-characters'></label>"
+                "<label>Cast (IDs, comma-separated) <input class='st-add-casts'></label>"
+                "<label>Story text<textarea class='st-add-text' rows='3'></textarea></label>"
+                f"<button class='save-btn' onclick=\"stAddBeat('{item_id}', this)\">Add beat</button></div></details>"
+                if card_mode else "")
+    guidance = (("Click a card to edit it or place it in another story. Removed cards remain in the corpus."
+                 if item.get("story") == "UNPLACED" else
+                 "Click a card to edit its story text, background, separator, or order. "
+                 "Removing a beat parks its text in Unplaced while preserving other story memberships.") if card_mode else
+                "Click a line to edit order or description; order changes re-key the scene.")
     beats = (
-        f"<p class='subtle'>{len(scenes)} beats. Click a line to edit order or description; "
-        "order changes re-key the scene.</p><div class='st-beats'><div class='st-line st-head'><span>Year</span><span title='Status'>St</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
+        f"<p class='subtle'>{len(scenes)} beats. {guidance}</p>{add_card}<div class='st-beats'><div class='st-line st-head'><span>Year</span><span title='Status'>St</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
         + ("".join(beats_parts) or "<p class='empty'>No scenes.</p>") + "</div>"
     )
 
@@ -3680,9 +3754,12 @@ def _st_run(item: dict[str, Any], cmd: str) -> str:
         raise HTTPException(status_code=400, detail="Command not configured for this item")
     cwd = resolve_path(str(item.get("cwd", "..")))
     long_run = cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}
-    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=1800 if long_run else 120)
+    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=1800 if long_run else 120,
+                       input="" if _st_fmt(item, "story_cards_cmd") and long_run else None)
     if r.returncode:
         raise HTTPException(status_code=500, detail=(r.stderr or r.stdout).strip()[-800:])
+    if _st_fmt(item, "story_cards_cmd") and cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}:
+        _st_saved_paths(r.stdout)
     return r.stdout.strip()
 
 
@@ -4130,6 +4207,36 @@ class StoryBeat(BaseModel):
     id: str
     order: int
     description: str
+    text: str | None = None
+    after: str | None = None
+    characters: list[str] | None = None
+    casts: list[str] | None = None
+
+
+class StoryCardAdd(BaseModel):
+    title: str
+    order: int
+    text: str
+    after: str = "\n\n"
+    characters: list[str] | None = None
+    casts: list[str] | None = None
+
+
+class StoryCardAdopt(BaseModel):
+    id: str
+    order: int
+    text: str
+    after: str = "\n\n"
+
+
+class StoryCardRemove(BaseModel):
+    id: str
+
+
+class StoryCardShare(BaseModel):
+    id: str
+    story: str
+    order: int
 
 
 class StoryRun(BaseModel):
@@ -4158,14 +4265,81 @@ def api_story_section(item_id: str, update: StorySection, request: Request = Non
         return {"ok": True}
 
 
+def _st_saved_paths(result: str) -> None:
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("changed"), list):
+        return
+    root = _current_project_root().resolve()
+    for entry in data["changed"]:
+        if not isinstance(entry, str):
+            raise HTTPException(status_code=500, detail="Invalid changed path")
+        path = (root / entry).resolve()
+        if root not in path.parents:
+            raise HTTPException(status_code=500, detail="Changed path outside project")
+        _git_save(path)
+
+
+def _st_card(item: dict[str, Any], action: str, payload: dict[str, Any]) -> str:
+    command = _st_fmt(item, "story_cards_cmd")
+    story = str(item.get("story", ""))
+    if not command or action not in {"update", "add", "adopt", "remove", "share", "unshare"} or not re.fullmatch(r"[A-Z][A-Z0-9_]*", story):
+        raise HTTPException(status_code=400, detail="Story card operation not configured")
+    cwd = resolve_path(str(item.get("cwd", "..")))
+    result = subprocess.run([*shlex.split(command), action, story], cwd=cwd,
+                            input=json.dumps(payload), capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip()[-800:])
+    _st_saved_paths(result.stdout)
+    return result.stdout
+
+
+@app.post("/api/story/{item_id}/card/add")
+def api_story_card_add(item_id: str, update: StoryCardAdd, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "add", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/adopt")
+def api_story_card_adopt(item_id: str, update: StoryCardAdopt, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "adopt", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/remove")
+def api_story_card_remove(item_id: str, update: StoryCardRemove, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "remove", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/share")
+def api_story_card_share(item_id: str, update: StoryCardShare, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "share", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/unshare")
+def api_story_card_unshare(item_id: str, update: StoryCardShare, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "unshare", update.model_dump(exclude={"order"}))}
+
+
 @app.post("/api/story/{item_id}/beat")
 def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> dict[str, Any]:
     with _request_context(request):
         item = _story_item(item_id)
+        if _st_fmt(item, "story_cards_cmd"):
+            if update.text is None or update.after is None:
+                raise HTTPException(status_code=400, detail="Story text and separator are required")
+            return {"ok": True, "output": _st_card(item, "update", update.model_dump())}
         hit = next(((p, m) for p, m, _ in _st_scenes(item) if str(m.get("id")) == update.id), None)
         if not hit:
             raise HTTPException(status_code=404, detail=f"No scene {update.id}")
         path, meta = hit
+        if str(meta.get("story")) != str(item.get("story")) and int(meta.get("order") or 0) != update.order:
+            raise HTTPException(status_code=400, detail="Reordering a shared card requires story-specific ordering")
         raw = path.read_text(encoding="utf-8")
         new = st_replace_scene_body(raw, update.description, date.today().isoformat())
         if new != raw:
@@ -4215,7 +4389,7 @@ def api_story_text(item_id: str, update: StoryText, request: Request = None) -> 
         path = resolve_write_path(_st_fmt(item, "assembled_edited"))
         if update.content.strip():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(update.content.rstrip() + "\n", encoding="utf-8")
+            path.write_text(update.content if _st_fmt(item, "story_cards_cmd") else update.content.rstrip() + "\n", encoding="utf-8")
         elif path.exists():
             path.unlink()
         _git_save(path)
@@ -4850,8 +5024,10 @@ _STYLE = """
   .st-tag-character { background:#dbeafe; color:#1e40af; } .st-tag-cast { background:#ede9fe; color:#5b21b6; }
   .st-tag-location { background:#dcfce7; color:#166534; } .st-tag-timeline { background:#fef3c7; color:#92400e; }
   .st-tag-lore { background:#fce7f3; color:#9d174d; } .st-notag { font-size:11.5px; color:#cbd5e1; }
-  .st-desc { width:100%; box-sizing:border-box; font:inherit; font-size:13.5px; line-height:1.45; border:1px solid #e2e8f0;
+  .st-desc, .st-frag, .st-add-text { width:100%; box-sizing:border-box; font:inherit; font-size:13.5px; line-height:1.45; border:1px solid #e2e8f0;
              border-radius:4px; padding:6px 8px; resize:vertical; }
+  .st-beat-edit label, .st-add label { display:block; margin:6px 0; }
+  .st-add { padding:8px 12px; background:#f8fafc; }
   .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
   .st-id { font-size:11px; color:#94a3b8; }
   .st-header { margin:4px 0 10px; } .st-counts { font-size:13px; color:#334155; margin-bottom:4px; }
@@ -5431,11 +5607,48 @@ def index(request: Request = None) -> str:
     }}
     function stSaveBeat(itemId, btn) {{
       const c = btn.closest('.st-beat');
-      _stPost(itemId, 'beat', {{id: c.dataset.id, order: +c.querySelector('.st-order').value,
-        description: c.querySelector('.st-desc').value}}, btn);
+      const payload = {{id: c.dataset.id, order: +c.querySelector('.st-order').value,
+        description: c.querySelector('.st-desc').value}};
+      if (c.querySelector('.st-frag')) {{
+        payload.text = c.querySelector('.st-frag').value;
+        payload.characters = c.querySelector('.st-characters').value.split(',').map(x => x.trim()).filter(Boolean);
+        payload.casts = c.querySelector('.st-casts').value.split(',').map(x => x.trim()).filter(Boolean);
+        try {{ payload.after = JSON.parse(c.querySelector('.st-after').value); }}
+        catch (_) {{ alert('Separator must be a JSON string, such as "\\n\\n".'); return; }}
+      }}
+      _stPost(itemId, 'beat', payload, btn);
+    }}
+    function stAddBeat(itemId, btn) {{
+      const c = btn.closest('.st-add');
+      const existing = c.querySelector('.st-add-id').value.trim();
+      if (!c.querySelector('.st-add-order').value) {{ alert('Enter the beat order.'); return; }}
+      const payload = {{order: +c.querySelector('.st-add-order').value,
+        text: c.querySelector('.st-add-text').value, after: '\\n\\n'}};
+      if (existing) payload.id = existing;
+      else {{
+        payload.title = c.querySelector('.st-add-title').value;
+        payload.characters = c.querySelector('.st-add-characters').value.split(',').map(x => x.trim()).filter(Boolean);
+        payload.casts = c.querySelector('.st-add-casts').value.split(',').map(x => x.trim()).filter(Boolean);
+      }}
+      _stPost(itemId, existing ? 'card/adopt' : 'card/add', payload, btn);
+    }}
+    function stRemoveBeat(itemId, btn) {{
+      _stPost(itemId, 'card/remove', {{id: btn.closest('.st-beat').dataset.id}}, btn);
+    }}
+    function stShareBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      if (!c.querySelector('.st-share-order').value) {{ alert('Enter the order in the other story.'); return; }}
+      _stPost(itemId, 'card/share', {{id: c.dataset.id,
+        story: c.querySelector('.st-share-story').value.trim().toUpperCase(),
+        order: +c.querySelector('.st-share-order').value}}, btn);
+    }}
+    function stUnshareBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      _stPost(itemId, 'card/unshare', {{id: c.dataset.id,
+        story: c.querySelector('.st-share-story').value.trim().toUpperCase(), order: 0}}, btn);
     }}
     function stRun(itemId, cmd, btn) {{
-      if (btn) {{ btn.disabled = true; btn.textContent = 'Running (LLM, may take minutes)...'; }}
+      if (btn) {{ btn.disabled = true; btn.textContent = 'Running...'; }}
       _stPost(itemId, 'run', {{cmd}}, contentEl.querySelector('.story-thread .md-tab-btn.active'));
     }}
     function stStoryEdit(btn, on) {{
