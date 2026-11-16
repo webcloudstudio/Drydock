@@ -183,8 +183,27 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   makes a behavior split story depend on its `DATABASE.md` sibling's story
   (`_database_sibling_stories`). Tests: `test_split_database_ticket_without_ac_shares_sibling_readiness`,
   `test_unsplit_ticket_without_ac_stays_proposed`, `test_behavior_split_story_depends_on_database_sibling_story`.
-  Outcome `unverified`; closes on step 86 PASS and a green R09 build.
+  Outcome: step 86 PASS observed on `2d0ca0e`; dependency ordering superseded by RS-11 fold.
 - Residual: dependency needs the DATABASE row patched before the Rates row (ticket order 004<005 holds).
+
+### RS-11 — R09 build refused: AC-less DATABASE split story (unverified, Drydock refit; consequence of RS-09/RS-10 fixes)
+
+- Run `20261105.034406` (resumed from `refit`), Drydock `2d0ca0e`, codex `gpt-5.6-luna`. Steps 85-87 exit 0
+  (RS-10 closed its oracle: `PASS scheduled exactly ['DATABASE.md', 'FEATURE-API-Rates.md']`). Step 88
+  `refit-R09-4-build-1` exit 1 before any LLM call: `plan verify` — story `ticket-004-record-rate-source`
+  implements `changes/TICKET-004-Uat-Rates-Source-DATABASE.md`, which declares no Programmatic Acceptance criterion.
+- Why a Blueprint has no AC (proved): the kit source `uat-rates-source.md` carries one AC block. RS-09 assigns
+  it to the Rates sibling, so the DATABASE ticket is AC-less by construction. RS-10 then scheduled that
+  ticket as its own story. `plan_verify.stories_without_criteria` refuses any story whose Blueprints carry
+  no criterion, and `DrydockManifest` allows one owning story per Blueprint, so adding `DATABASE.md` to the story
+  is not an option. Not a kit or model defect.
+- Fix (2026-11-15, Ed authorized, commit below): `refit._fold_database_split_stories` merges the pending
+  AC-less DATABASE split story into the sibling story (implements both tickets, instructions schema-first,
+  dependents redirected); replaces `_database_sibling_stories`. Tests:
+  `test_acless_database_split_story_folds_into_behavior_story`, neighbor
+  `test_database_split_story_with_its_own_ac_stays_separate`. Replay on the run workspace not performed
+  (denied). Note the oracle at step 86 still sees both amended Blueprints scheduled. Outcome `unverified`;
+  closes on a green R09 build. Rerun: resume `refit` at R09.
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 

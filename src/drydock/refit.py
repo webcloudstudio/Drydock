@@ -611,32 +611,108 @@ def _schedule_model_row(
     )
 
 
-def _database_sibling_stories(graph, node, manifest_path: Path) -> list:
-    """Stories of a ``DATABASE.md`` split sibling, so the behavior story builds after the schema."""
-    implements = str(node.fields.get("implements", "")).strip()
-    ticket = manifest_path.parent / "blueprint" / implements
-    if not implements.startswith("changes/") or not ticket.is_file():
-        return []
-    own = parse_normalized_ticket(ticket)
+def _names(value) -> tuple[str, ...]:
+    items = value if isinstance(value, tuple) else str(value or "").split(",")
+    return tuple(name.strip() for name in (str(item) for item in items) if name.strip())
+
+
+def _acless_database_split(ticket: Path) -> str:
+    """The split prefix of an AC-less ``DATABASE.md`` split ticket, else ``""``."""
+    from drydock.specification_lineage import parse_criteria
+
+    own = parse_normalized_ticket(ticket) if ticket.is_file() else None
     ref = own.drydock_fields.get("drydock_source_ref", "") if own else ""
-    if "@" not in ref or own.amends.split("#", 1)[0] == "DATABASE.md":
-        return []
-    prefix = ref.split("@", 1)[0]
-    siblings = set()
-    for other in ticket.parent.glob("TICKET-*.md"):
-        normalized = parse_normalized_ticket(other)
-        if (
-            normalized is not None
-            and normalized.drydock_fields.get("drydock_source_ref") == f"{prefix}@DATABASE.md"
-        ):
-            siblings.add(f"changes/{other.name}")
-    return [
-        story
-        for story in graph.blocks
-        if story.block_type == "story"
-        and story.block_id != node.block_id
-        and str(story.fields.get("implements", "")).strip() in siblings
-    ]
+    if not ref.endswith("@DATABASE.md") or own.amends.split("#", 1)[0] != "DATABASE.md":
+        return ""
+    try:
+        if parse_criteria(ticket.read_text(encoding="utf-8"), source=ticket.name):
+            return ""
+    except ValueError:
+        return ""
+    return ref.split("@", 1)[0]
+
+
+def _split_prefix(ticket: Path) -> str:
+    own = parse_normalized_ticket(ticket) if ticket.is_file() else None
+    ref = own.drydock_fields.get("drydock_source_ref", "") if own else ""
+    return ref.split("@", 1)[0] if "@" in ref else ""
+
+
+def _fold_database_split_stories(graph, manifest_path: Path) -> None:
+    """Merge each AC-less ``DATABASE.md`` split story into its behavior sibling's story.
+
+    The RS-09 split gives the DATABASE ticket no AC block, but every story closes on at least
+    one criterion (``plan verify``) and each Blueprint has exactly one owning story. One story
+    therefore implements both tickets: it applies the schema change and closes on the sibling's
+    behavior AC (RS-11).
+    """
+    from drydock.manifest import DrydockManifest
+
+    blueprint = manifest_path.parent / "blueprint"
+    for story in [node for node in graph.blocks if node.block_type == "story"]:
+        names = _names(story.fields.get("implements"))
+        if story.state != "pending" or len(names) != 1 or not names[0].startswith("changes/"):
+            continue
+        prefix = _acless_database_split(blueprint / names[0])
+        if not prefix:
+            continue
+        partner = next(
+            (
+                other
+                for other in graph.blocks
+                if other.block_type == "story"
+                and other.block_id != story.block_id
+                and other.state == "pending"
+                and any(
+                    name.startswith("changes/") and _split_prefix(blueprint / name) == prefix
+                    for name in _names(other.fields.get("implements"))
+                )
+            ),
+            None,
+        )
+        if partner is None:
+            continue
+        fields = {
+            key: value
+            for key, value in partner.fields.items()
+            if key not in {"id", "state", "depends", "parent"}
+        }
+        fields["implements"] = tuple(dict.fromkeys([*names, *_names(partner.fields["implements"])]))
+        fields["context"] = ", ".join(
+            dict.fromkeys([
+                *_names(story.fields.get("context")),
+                *_names(partner.fields.get("context")),
+            ])
+        )
+        schema = str(story.fields.get("instructions", "")).strip()
+        behavior = str(partner.fields.get("instructions", "")).strip()
+        fields["instructions"] = "\n".join(part for part in (schema, behavior) if part)
+        drop = {story.block_id, partner.block_id}
+        depends = [d for d in [*story.depends, *partner.depends] if d not in drop]
+        for node in graph.blocks:
+            if story.block_id in node.depends and node.block_id != partner.block_id:
+                node.depends = tuple(
+                    dict.fromkeys(
+                        partner.block_id if d == story.block_id else d for d in node.depends
+                    )
+                )
+                node.fields["depends"] = node.depends
+                node.dirty = True
+        partner_id = partner.block_id
+        graph.replace(
+            partner_id,
+            DrydockManifest.create_node(
+                "story",
+                partner_id,
+                partner.name,
+                number=partner.number,
+                state=partner.state,
+                depends=tuple(dict.fromkeys(depends)),
+                **fields,
+            ),
+        )
+        story.depends = tuple(d for d in story.depends if d != partner_id)
+        graph.remove(story.block_id)
 
 
 def _patch_computed_manifest(
@@ -674,7 +750,7 @@ def _patch_computed_manifest(
         scheduled = _schedule_model_row(
             graph,
             node,
-            owners=[*_database_sibling_stories(graph, node, manifest_path), *owners],
+            owners=owners,
             block=block,
             number=number,
             acceptance=acceptance,
@@ -683,6 +759,7 @@ def _patch_computed_manifest(
             graph.replace(node.block_id, scheduled, preserve_verified=True)
         else:
             graph.add(scheduled)
+    _fold_database_split_stories(graph, manifest_path)
     graph.set_metadata(
         blocks=str(len({node.block for node in graph.blocks if node.block_type == "story"} - {0}))
     )

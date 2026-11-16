@@ -748,25 +748,60 @@ def test_unsplit_ticket_without_ac_stays_proposed(tmp_path):
     )
 
 
-def test_behavior_split_story_depends_on_database_sibling_story(tmp_path):
-    """RS-10: the behavior story is scheduled after the DATABASE split sibling's story."""
-    from types import SimpleNamespace
+def _split_manifest(target, db_ticket, home_ticket):
+    from drydock.manifest import DrydockManifest
 
+    def row(n, block_id, ticket, depends=""):
+        return (
+            f"## story {n}: {block_id}\nid: {block_id}\nsummary: {block_id}\n"
+            f"implements: changes/{ticket.name}\ncontext: ARCHITECTURE.md\n"
+            f"depends: {depends}\ninstructions: |\n  do {block_id}\nstate: pending\n"
+        )
+
+    text = (
+        "# MANIFEST: Demo\n\n" + row(1, "db", db_ticket) + "\n" + row(2, "home", home_ticket, "db")
+    )
+    path = target / "MANIFEST.md"
+    path.write_text(text)
+    return DrydockManifest.parse(text, source=path, compatibility=True), path
+
+
+def test_acless_database_split_story_folds_into_behavior_story(tmp_path):
+    """RS-11: the AC-less DATABASE split story merges into the sibling story carrying the AC."""
     from drydock.normalized_ticket import parse_normalized_ticket
-    from drydock.refit import _database_sibling_stories, _normalize_source_tickets
+    from drydock.plan_verify import stories_without_criteria
+    from drydock.refit import _fold_database_split_stories, _normalize_source_tickets
 
     target, changes = _two_owner_target(tmp_path)
     (changes / "source.md").write_text(SCHEMA_REQUEST)
     items, _ = _normalize_source_tickets(changes, target / "blueprint")
     tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    graph, path = _split_manifest(target, tickets["DATABASE.md"], tickets["SCREEN-HOME.md"])
+    _fold_database_split_stories(graph, path)
+    stories = [n for n in graph.blocks if n.block_type == "story"]
+    assert [n.block_id for n in stories] == ["home"]
+    home = stories[0]
+    implements = home.fields["implements"]
+    assert set(implements) == {
+        f"changes/{tickets['DATABASE.md'].name}",
+        f"changes/{tickets['SCREEN-HOME.md'].name}",
+    }
+    assert home.depends == ()
+    assert "do db" in home.fields["instructions"] and "do home" in home.fields["instructions"]
+    criteria = {name: (1 if "HOME" in name else 0) for name in implements}
+    assert not stories_without_criteria([("home", tuple(implements))], criteria)
 
-    def story(block_id, ticket):
-        return SimpleNamespace(
-            block_type="story", block_id=block_id, fields={"implements": f"changes/{ticket.name}"}
-        )
 
-    db, home = story("db", tickets["DATABASE.md"]), story("home", tickets["SCREEN-HOME.md"])
-    graph = SimpleNamespace(blocks=[db, home])
-    manifest = target / "MANIFEST.md"
-    assert _database_sibling_stories(graph, home, manifest) == [db]
-    assert _database_sibling_stories(graph, db, manifest) == []
+def test_database_split_story_with_its_own_ac_stays_separate(tmp_path):
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _fold_database_split_stories, _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    db = tickets["DATABASE.md"]
+    db.write_text(db.read_text() + "\n" + GOOD_AC)
+    graph, path = _split_manifest(target, db, tickets["SCREEN-HOME.md"])
+    _fold_database_split_stories(graph, path)
+    assert [n.block_id for n in graph.blocks if n.block_type == "story"] == ["db", "home"]
