@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-15 V5 |
+| Version | 2026-11-15 V6 |
 | Description | FxRates Refit suite kit: one phase per Refit path (reset, supersede, conflict, ownership). |
 | Target | FxRates (kit FxRates_RefitSuite; the copied Target keeps its name) |
 | Evidence root | /home/barlo/projects/drydock/uat/FxRates_RefitSuite |
@@ -204,6 +204,20 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   `test_database_split_story_with_its_own_ac_stays_separate`. Replay on the run workspace not performed
   (denied). Note the oracle at step 86 still sees both amended Blueprints scheduled. Outcome `unverified`;
   closes on a green R09 build. Rerun: resume `refit` at R09.
+
+### RS-12 — R09 refit rejects its own Manifest: fold leaves a block gap (unverified, Drydock refit; regression from RS-11 fix)
+
+- Run `20261105.034406` (resumed from `refit`, finished 2026-11-16T01:35Z), Drydock `f556f86`, codex
+  `gpt-5.6-luna`. Step 85 `refit-R09-2-drydock` exit 1 after both model calls rc=0:
+  `Invalid MANIFEST.md ... computed block numbers are not contiguous from 1, expected [1..12]`. No files changed.
+- Cause (proved, reproduced): TICKET-004 (DATABASE) row is scheduled at new block 11, TICKET-005 (Rates) at 12;
+  `_fold_database_split_stories` removes the block-11 story and keeps the merged story at 12, so `graph.save()`
+  validation sees `[1..10, 12]`. RS-11 tests used block-less Manifests and missed it.
+- The `=== ... ===` ticket and `MANIFEST_ROWS` text on stdout is the model's raw reply streamed live (`on_text`);
+  it is the proposal, not the written Manifest. The module rejected it at save.
+- Fix (2026-11-15, Ed authorized): `refit._compact_story_blocks` renumbers story blocks 1..n after the fold;
+  unchanged prefix blocks keep their numbers. Test `test_folded_database_split_leaves_contiguous_computed_blocks`
+  (failed before, passes). Outcome `unverified`; closes on step 85 exit 0 and a green R09 build. Rerun: resume `refit` at R09.
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 

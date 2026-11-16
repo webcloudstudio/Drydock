@@ -713,6 +713,17 @@ def _fold_database_split_stories(graph, manifest_path: Path) -> None:
         )
         story.depends = tuple(d for d in story.depends if d != partner_id)
         graph.remove(story.block_id)
+    _compact_story_blocks(graph)
+
+
+def _compact_story_blocks(graph) -> None:
+    """Renumber computed story blocks 1..n in order after a fold removed one (RS-12)."""
+    used = sorted({n.block for n in graph.blocks if n.block_type == "story" and n.block > 0})
+    remap = {old: new for new, old in enumerate(used, 1) if old != new}
+    for node in graph.blocks:
+        if node.block_type == "story" and node.block in remap:
+            node.fields["block"] = str(remap[node.block])
+            node.dirty = True
 
 
 def _patch_computed_manifest(

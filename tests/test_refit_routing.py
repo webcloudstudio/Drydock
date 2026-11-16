@@ -748,12 +748,13 @@ def test_unsplit_ticket_without_ac_stays_proposed(tmp_path):
     )
 
 
-def _split_manifest(target, db_ticket, home_ticket):
+def _split_manifest(target, db_ticket, home_ticket, *, blocks=False):
     from drydock.manifest import DrydockManifest
 
     def row(n, block_id, ticket, depends=""):
+        block = f"block: {n}\n" if blocks else ""
         return (
-            f"## story {n}: {block_id}\nid: {block_id}\nsummary: {block_id}\n"
+            f"## story {n}: {block_id}\nid: {block_id}\nsummary: {block_id}\n{block}"
             f"implements: changes/{ticket.name}\ncontext: ARCHITECTURE.md\n"
             f"depends: {depends}\ninstructions: |\n  do {block_id}\nstate: pending\n"
         )
@@ -790,6 +791,22 @@ def test_acless_database_split_story_folds_into_behavior_story(tmp_path):
     assert "do db" in home.fields["instructions"] and "do home" in home.fields["instructions"]
     criteria = {name: (1 if "HOME" in name else 0) for name in implements}
     assert not stories_without_criteria([("home", tuple(implements))], criteria)
+
+
+def test_folded_database_split_leaves_contiguous_computed_blocks(tmp_path):
+    """RS-12: folding away the DATABASE story's block renumbers later blocks from 1."""
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _fold_database_split_stories, _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    graph, path = _split_manifest(
+        target, tickets["DATABASE.md"], tickets["SCREEN-HOME.md"], blocks=True
+    )
+    _fold_database_split_stories(graph, path)
+    assert [(n.block_id, n.block) for n in graph.blocks if n.block_type == "story"] == [("home", 1)]
 
 
 def test_database_split_story_with_its_own_ac_stays_separate(tmp_path):

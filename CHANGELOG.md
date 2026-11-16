@@ -43,6 +43,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock refit`: folding an AC-less `DATABASE.md` split story into its behavior sibling now renumbers computed story blocks contiguously from 1. Previously the removed story left a block gap and Refit rejected its own Manifest (`computed block numbers are not contiguous from 1`) without changing files.
 - `drydock refit`: an AC-less `DATABASE.md` split ticket no longer gets its own story, which `plan verify` refused ("declares no Programmatic Acceptance criterion"). Its story is merged into the behavior sibling's story, which implements both tickets, applies the schema change, and closes on the behavior AC. Replaces the RS-10 dependency ordering.
 
 - `drydock refit` schedules the `DATABASE.md` ticket of a split schema-change request. That ticket carries no acceptance block, so it now takes the readiness verdict of its sibling that does, instead of being parked as `proposed: no acceptance criteria`. The behavior story now depends on the `DATABASE.md` story, so the schema change builds first.
