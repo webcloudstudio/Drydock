@@ -822,3 +822,46 @@ def test_database_split_story_with_its_own_ac_stays_separate(tmp_path):
     graph, path = _split_manifest(target, db, tickets["SCREEN-HOME.md"])
     _fold_database_split_stories(graph, path)
     assert [n.block_id for n in graph.blocks if n.block_type == "story"] == ["db", "home"]
+
+
+def test_folded_database_split_story_passes_the_block_scheduler(tmp_path):
+    """RS-13: the folded two-ticket story survives ``optimize_build_blocks`` (plan_graph)."""
+    from drydock.manifest import DrydockManifest
+    from drydock.manifest_edit import optimize_build_blocks
+    from drydock.normalized_ticket import parse_normalized_ticket
+    from drydock.refit import _fold_database_split_stories, _normalize_source_tickets
+
+    target, changes = _two_owner_target(tmp_path)
+    (changes / "source.md").write_text(SCHEMA_REQUEST)
+    items, _ = _normalize_source_tickets(changes, target / "blueprint")
+    tickets = {parse_normalized_ticket(i.ticket).amends: i.ticket for i in items}
+    _, path = _split_manifest(
+        target, tickets["DATABASE.md"], tickets["SCREEN-HOME.md"], blocks=True
+    )
+    text = path.read_text().replace("block: ", "type: service\nkind: capability\nphase: 1\nblock: ")
+    path.write_text(text)
+    graph = DrydockManifest.parse(text, source=path, compatibility=True)
+    _fold_database_split_stories(graph, path)
+    graph.set_metadata(blocks="1")
+    graph.save()
+    optimize_build_blocks(path, pending_only=True)
+    assert "TICKET-001-Source-DATABASE.md, changes/TICKET-002" in path.read_text()
+
+
+def test_unrelated_multi_specification_story_is_still_refused():
+    from drydock.plan_graph import folded_database_split
+
+    assert folded_database_split([
+        "changes/TICKET-004-Uat-Rates-Source-DATABASE.md",
+        "changes/TICKET-005-Uat-Rates-Source-FEATURE-API-Rates.md",
+    ])
+    assert not folded_database_split([
+        "changes/TICKET-004-Other-DATABASE.md",
+        "changes/TICKET-005-Uat-FEATURE-API-Rates.md",
+    ])
+    assert not folded_database_split(["FEATURE-A.md", "FEATURE-B.md"])
+    assert not folded_database_split([
+        "changes/TICKET-001-X-DATABASE.md",
+        "changes/TICKET-002-X-A.md",
+        "changes/TICKET-003-X-B.md",
+    ])

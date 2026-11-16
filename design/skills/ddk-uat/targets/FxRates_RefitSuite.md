@@ -219,6 +219,23 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   unchanged prefix blocks keep their numbers. Test `test_folded_database_split_leaves_contiguous_computed_blocks`
   (failed before, passes). Outcome `unverified`; closes on step 85 exit 0 and a green R09 build. Rerun: resume `refit` at R09.
 
+### RS-13 — R09 fold rejected by the block scheduler: two specifications per story (unverified, Drydock; regression from RS-11 fix)
+
+- Run `20261105.034406` (fresh, `refitsuite.sh`), Drydock `b5e8b2f`, codex `gpt-5.6-luna`. Step 85
+  `refit-R09-2-drydock` exit 1 after model rc=0: `Cannot optimize build blocks: ticket-005-record-each-rates-source:
+  implements lists 2 specifications (...TICKET-004-...-DATABASE.md, ...TICKET-005-...-FEATURE-API-Rates.md)`.
+  RS-12 held (no block-gap error).
+- Cause (proved, reproduced): the RS-11 fold makes one story implement both tickets by design, but
+  `plan_graph.verify_graph` refuses any multi-specification story; `_patch_computed_manifest` then runs
+  `optimize_build_blocks`. RS-11/RS-12 tests used legacy (untyped) Manifests, which the scheduler skips.
+- Why not passing (pattern): RS-09→RS-13 each patched one gate in isolation. The AC-less DATABASE ticket conflicts with
+  three plan invariants (criterion per story, one owner per Blueprint, one Blueprint per story). RS-13 closes the last
+  known one; build-side consumers iterate `implements` as a tuple (inspected, not live-proved).
+- Fix (2026-11-16, Ed authorized): `plan_graph.folded_database_split` exempts exactly that shape. Tests
+  `test_folded_database_split_story_passes_the_block_scheduler` (red before, green after, typed Manifest),
+  `test_unrelated_multi_specification_story_is_still_refused`. Outcome `unverified`; closes on step 85 exit 0 and a
+  green R09 build. Rerun: resume `refit` at R09.
+
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
 - Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
@@ -251,6 +268,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-09 fix unverified: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
 - `2026-11-15` · RS-09 run on bd31cdd: refit exit 0, two tickets; closes with RS-10 on step 86 PASS.
 - `2026-11-15` · RS-10 fix unverified: closes on step 86 PASS and a green R09 build.
+- `2026-11-16` · RS-13 fix unverified: closes on step 85 exit 0 and green R09 build.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes

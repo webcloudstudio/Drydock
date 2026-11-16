@@ -165,6 +165,27 @@ def specification_names(implements: str) -> tuple[str, ...]:
     return tuple(part for part in re.split(r"[,\s]+", implements.strip()) if part)
 
 
+_TICKET_NAME_RE = re.compile(r"^changes/TICKET-\d{3,}-(.+)\.md$")
+
+
+def folded_database_split(names: Sequence[str]) -> bool:
+    """True for a Refit story folding AC-less ``DATABASE.md`` split tickets into one sibling.
+
+    Refit splits a schema-plus-behavior request into ``TICKET-NNN-<slug>-DATABASE.md`` and one
+    behavior ticket ``TICKET-MMM-<slug>-<Owner>.md``; the AC-less DATABASE ticket cannot close
+    its own story, so one story implements both (``refit._fold_database_split_stories``).
+    """
+    stems = [match.group(1) for name in names if (match := _TICKET_NAME_RE.match(name))]
+    if len(names) < 2 or len(stems) != len(names):
+        return False
+    database = [stem for stem in stems if stem.endswith("-DATABASE")]
+    behavior = [stem for stem in stems if not stem.endswith("-DATABASE")]
+    if len(behavior) != 1:
+        return False
+    slugs = {stem[: -len("-DATABASE")] for stem in database}
+    return len(slugs) == 1 and behavior[0].startswith(next(iter(slugs)) + "-")
+
+
 def verify_graph(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
     """Prove a declared plan is internally consistent.
 
@@ -230,7 +251,7 @@ def verify_graph(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
                 )
             )
             continue
-        if len(names) > 1:
+        if len(names) > 1 and not folded_database_split(names):
             defects.append(
                 GraphDefect(
                     "multi-specification",

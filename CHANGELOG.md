@@ -43,6 +43,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- `drydock refit`: a schema-plus-behavior request whose AC-less `DATABASE.md` split story is folded into its behavior sibling no longer fails with `Cannot optimize build blocks: ... implements lists 2 specifications`. The block scheduler's one-specification-per-story check now admits exactly that folded shape (same-slug split tickets, one behavior ticket); other multi-specification stories are still refused.
 - `drydock refit`: folding an AC-less `DATABASE.md` split story into its behavior sibling now renumbers computed story blocks contiguously from 1. Previously the removed story left a block gap and Refit rejected its own Manifest (`computed block numbers are not contiguous from 1`) without changing files.
 - `drydock refit`: an AC-less `DATABASE.md` split ticket no longer gets its own story, which `plan verify` refused ("declares no Programmatic Acceptance criterion"). Its story is merged into the behavior sibling's story, which implements both tickets, applies the schema change, and closes on the behavior AC. Replaces the RS-10 dependency ordering.
 
