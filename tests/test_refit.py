@@ -233,32 +233,31 @@ class TestAssembleRefitPrompt:
 
 
 class TestParseRefitOutput:
-    def test_extracts_both_blocks(self):
-        ticket_content = "# CHANGE: Test\n| Version | 20260630 V1 |"
-        manifest_rows = "## story 1: Do thing\nid: ticket-001\nstate: pending"
-        text = _make_response("TICKET-001-Test.md", ticket_content, manifest_rows)
-        t, m, err = _parse_refit_output(text, "TICKET-001-Test.md")
-        assert t == ticket_content
-        assert "story 1" in m
-        assert err is None
+    def test_rows_only_reply_is_complete(self):
+        """RS-17: Plan emits Manifest rows only; no ticket block is expected."""
+        rows = "## story 1: Do thing\nid: ticket-001\nstate: pending"
+        m, err = _parse_refit_output(f"=== MANIFEST_ROWS ===\n{rows}\n=== END MANIFEST_ROWS ===\n")
+        assert m == rows and err is None
+
+    def test_a_ticket_block_in_the_reply_is_ignored(self):
+        text = _make_response("TICKET-001-Test.md", "# CHANGE: rewritten", "## story 1: X\nid: x")
+        m, err = _parse_refit_output(text)
+        assert m == "## story 1: X\nid: x" and err is None
 
     def test_error_block_sets_error(self):
         text = (
             "=== REFIT_ERROR.txt ===\n"
-            "Error type: missing-information\n"
-            "Reason:\n- No parent spec found\n"
+            "Error type: conflict\n"
+            "Reason:\n- Ticket contradicts parent\n"
             "=== END REFIT_ERROR.txt ===\n"
         )
-        t, m, err = _parse_refit_output(text, "TICKET-001-Test.md")
-        assert t is None
-        assert m is None
-        assert "missing-information" in err
+        m, err = _parse_refit_output(text)
+        assert m is None and "conflict" in err
 
-    def test_empty_output_sets_error(self):
-        t, m, err = _parse_refit_output("", "TICKET-001-Test.md")
-        assert t is None
-        assert m is None
-        assert err is not None
+    def test_reply_without_rows_sets_error(self):
+        for text in ("", _make_response("TICKET-001-Test.md", "# CHANGE: only", "")):
+            m, err = _parse_refit_output(text)
+            assert m is None and "MANIFEST_ROWS" in err
 
 
 # ---------------------------------------------------------------------------
@@ -1095,3 +1094,44 @@ def test_a_split_ticket_waits_for_an_unready_sibling(tmp_path, monkeypatch):
     assert database.name in held[0].error and "rates-source-default" in held[0].error
     Stub.readiness["id-4"] = {"state": "READY_TO_BUILD"}
     assert refit._hold_unready_split_siblings(tmp_path / "T", [feature], {})[0] == [feature]
+
+
+def test_plan_reply_with_rows_only_conforms_and_leaves_the_ticket_as_verified(
+    tmp_path, monkeypatch
+):
+    """RS-17: R04 failed when the Plan prompt demanded a ticket rewrite from absent inputs.
+
+    Plan now returns Manifest rows only; a ticket block in a reply is ignored, never written.
+    """
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    target = _make_target(
+        tmp_path,
+        tickets={"TICKET-001-Copy.md": "Amends: FEATURE-X.md\n\nAdd copy.\n\n" + AC},
+        parent_specs={"FEATURE-X.md": "# FEATURE: X\n\n## Behavior\n\nx\n"},
+    )
+    (target / "MANIFEST.md").write_text(
+        _MANIFEST_HEADER
+        + "## story 1: X\nid: x\nimplements: FEATURE-X.md\nstate: closed/verified\n",
+        encoding="utf-8",
+    )
+    rows = (
+        "## story 2: Copy\nid: ticket-001-copy\nsummary: s\nimplements: changes/TICKET-001-Copy.md\n"
+        "context: FEATURE-X.md\ndepends: x\ninstructions: |\n  add copy\nstate: pending\n"
+    )
+    seen: list[str] = []
+
+    def run(prompt, working_directory, **kwargs):
+        seen.append(_authored(_ticket(target).read_text()))
+        reply = f"=== MANIFEST_ROWS ===\n{rows}=== END MANIFEST_ROWS ===\n"
+        if len(seen) > 1:
+            return FakeRun(text=reply)
+        return FakeRun(
+            text=f"=== changes/{_ticket(target).name} ===\n# CHANGE: rewritten\n"
+            f"=== END changes/{_ticket(target).name} ===\n" + reply
+        )
+
+    result = refit_target(target, runner=run, env=VERIFIED)
+    assert result.exit_code() == 0, result.items
+    assert "rewritten" not in _ticket(target).read_text()
+    assert _authored(_ticket(target).read_text()) == seen[0]
+    assert "id: ticket-001-copy" in (target / "MANIFEST.md").read_text()

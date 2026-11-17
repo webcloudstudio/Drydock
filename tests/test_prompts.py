@@ -278,14 +278,18 @@ def test_planning_checks_structured_cli_output_as_state():
 
 
 class TestRefitAmendedSectionsContract:
-    """RS-06: the model writes Amended Sections; its absence in input is not an error."""
+    """RS-06 validator; RS-17: the Plan prompt asks for Manifest rows from inputs it supplies."""
 
-    def test_template_asks_model_to_emit_amended_sections(self):
+    def test_plan_prompt_asks_only_for_rows_from_supplied_inputs(self):
         body = load_prompt("refit").body
-        template = body.split("## Ticket body", 1)[1].split("## Manifest rows", 1)[0]
-        assert "## Amended Sections" in template
-        assert "never a `REFIT_ERROR`" in body
-        assert "the input ticket does not supply it" in body
+        contract = body.split("## Output contract", 1)[1].split("## Manifest rows", 1)[0]
+        assert "=== MANIFEST_ROWS ===" in contract
+        assert "{TICKET_PATH} ===" not in contract  # no ticket rewrite block
+        # Inputs the assembly never injects may not be named as requirements (R04 refusal).
+        for absent in ("BLUEPRINTS_CONTRACT", "MANIFEST_CONTRACT", "## Amended Sections"):
+            assert absent not in body
+        assert "never a reason to refuse" in body
+        assert "missing-information" not in body
 
     def test_amended_section_must_exist_in_parent(self):
         from drydock.change_ticket import validate_amended_sections

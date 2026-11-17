@@ -533,27 +533,19 @@ def _assemble_refit_prompt(
     )
 
 
-def _parse_refit_output(
-    text: str, ticket_filename: str, *, ticket_path: str | None = None
-) -> tuple[str | None, str | None, str | None]:
-    """Extract ticket content and MANIFEST_ROWS from LLM output.
+def _parse_refit_output(text: str) -> tuple[str | None, str | None]:
+    """Return ``(manifest_rows, error)`` from a Plan reply.
 
-    Returns (ticket_content, manifest_rows, error_message).
-    error_message is set when REFIT_ERROR.txt is present or output is malformed.
+    The ticket is a final input to Plan (RS-17): any other block a reply carries is ignored, never
+    written. A ``REFIT_ERROR.txt`` block is the model's refusal.
     """
     blocks = {m.group(1): m.group(2).strip() for m in _BLOCK_RE.finditer(text)}
-
     if "REFIT_ERROR.txt" in blocks:
-        return None, None, blocks["REFIT_ERROR.txt"]
-
-    ticket_key = ticket_path or f"changes/{ticket_filename}"
-    ticket_content = blocks.get(ticket_key)
-    manifest_rows = blocks.get("MANIFEST_ROWS")
-
-    if ticket_content is None and manifest_rows is None:
-        return None, None, "LLM output contained no recognized artifact blocks"
-
-    return ticket_content, manifest_rows, None
+        return None, blocks["REFIT_ERROR.txt"]
+    rows = blocks.get("MANIFEST_ROWS")
+    if not rows:
+        return None, "LLM output did not incorporate the ticket into MANIFEST_ROWS"
+    return rows, None
 
 
 def _split_manifest_blocks(rows_text: str) -> list[str]:
@@ -1658,18 +1650,9 @@ def _conform_tickets(
         )
         if not result.ok or not result.text.strip():
             failure = "empty output" if result.ok else "LLM execution failed"
-            ticket_content = manifest_rows = None
+            manifest_rows = None
         else:
-            ticket_content, manifest_rows, error_msg = _parse_refit_output(
-                result.text,
-                ticket_path.name,
-                ticket_path=ticket_reference(ticket_path, blueprint_dir),
-            )
-            failure = error_msg or (
-                ""
-                if manifest_rows
-                else "LLM output did not incorporate the ticket into MANIFEST_ROWS"
-            )
+            manifest_rows, failure = _parse_refit_output(result.text)
         if failure:
             items.append(
                 RefitItem(
@@ -1680,10 +1663,6 @@ def _conform_tickets(
                 )
             )
             continue
-
-        if ticket_content and parse_normalized_ticket(ticket_path) is None:
-            ticket_path.write_text(ticket_content.rstrip() + "\n", encoding="utf-8", newline="\n")
-            ticket_text = ticket_content
 
         if manifest_rows:
             reference = ticket_reference(ticket_path, blueprint_dir)
