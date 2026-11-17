@@ -634,6 +634,23 @@ committed to the Target repository.
 
 ## Decisions
 
+### DATABASE change sets, not DATABASE.md edits
+`2026-11-16` · Ed. Not implemented (RS-14). After build, `DATABASE.md` is the frozen baseline; editing it means rebuild.
+A Refit database change is a change ticket to DATABASE, `DATABASE_refit_NNN.md`, like a Core's `_refit_NNN` ticket
+(Liquibase model: one change set per feature, applied on top of the original database in one operation).
+- Each Refit Build Step that touches the database carries the change set of its feature(s); no separate DATABASE story.
+- Body: standard SQL (DDL/DML) preferred; dialect-specific raw SQL allowed when needed. Operation changes use the
+  `DATABASE.md` Access Pattern grammar. Carries its own store-level Programmatic Acceptance.
+- Step order: Drydock applies the change set to the built store, regenerates `persistence/` from baseline plus built
+  change sets in ordinal order, then the agent implements behavior; it never edits generated files. All AC run; any
+  failure rolls the whole step back; success marks the change set built.
+- Effective schema = `DATABASE.md` + built change sets in order. Folding them into `DATABASE.md` is optional, never required.
+- Two features refitted together may change one table: change sets apply in ticket-ordinal order under normal Refit
+  rules. Conflicts get no special handling ("all bets are off").
+- Supersedes the AC-less split ticket, `_fold_database_split_stories`, `_compact_story_blocks`,
+  `plan_graph.folded_database_split`, `_split_sibling_with_criteria`, and per-operation `migrations/MIGRATION-*.md`.
+- Separately (Ed, 2026-11-16): `drydock refit` stdout shows progress only, never the raw model reply.
+
 ### Three ways in, one ticket form
 `2026-09-22` · *Replaced 2026-10-31 by the approved direct-edit version path in the methodology
 plan.* A direct edit is a Core revision and creates no ticket.
