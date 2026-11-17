@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-17 V11 |
+| Version | 2026-11-17 V12 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -41,6 +41,35 @@ measured, reviewed and published conflict resolution (see Methodology).
   of code that already worked, each a new failure surface unrelated to the patch.
 
 ## Details
+
+### Lessons from FxRates_RefitSuite (2026-11-14 → 2026-11-17)
+
+Run `20261105.034406` passed R01–R12 (115 steps, execution and acceptance PASS) on `2a7157b`,
+codex `gpt-5.6-luna`, finished 2026-11-17T14:03Z. Cleanliness is not yet diagnosed. Findings
+RS-01..RS-17 are in [the Target memory](../skills/ddk-uat/targets/FxRates_RefitSuite.md).
+
+1. **Inventory every consumer before the first fix to a new artifact shape.** The AC-less
+   DATABASE split ticket (RS-09) broke three plan invariants: a criterion per story, one owning
+   story per Blueprint, one Blueprint per story. RS-10 → RS-13 found them one UAT run at a time,
+   each fix failing at the next gate.
+2. **A refit test runs the gates build runs next.** Tests asserted refit exit 0, never
+   `version_preflight`, `graph.save` or the block scheduler on refit's output (RS-12, RS-13, RS-15).
+3. **Fixtures are real.** Untyped Manifests skip the block scheduler (RS-12, RS-13). Canned model
+   replies written against the validator always agree with it (RS-16). Use typed Manifests and
+   recorded replies.
+4. **Nothing writes a ticket after readiness is decided.** RS-10 → RS-15 each added a write after
+   the verdict. Order is Write -> Verify -> Plan, and Plan emits Manifest rows only.
+5. **Drydock derives what it can validate.** The model never authors a closed grammar such as
+   `Compatibility`. It writes SQL and a store AC; Drydock derives `## Contract Changes` (RS-16).
+6. **A prompt requests only what the module consumes and names only what it injects.** RS-17
+   refused over `BLUEPRINTS_CONTRACT.md`, never supplied, for a ticket rewrite that was discarded.
+   Refusals are nondeterministic: one passing run is weak proof.
+7. **A schema change is never folded into a behavior story.** Build generates persistence only
+   from a step implementing `DATABASE.md`, so the fold (RS-11 → RS-13) was wrong in principle
+   (RS-14). Change sets replaced it.
+8. **Process.** Diagnosis ran at low effort and patched the failing gate. `/ddk-uat` prompt V14
+   now keeps a gate chain, repairs gates in order, simulates downstream consumers, replays the
+   failing step and escalates a fix-on-fix chain to Ed ([ddk-uat](../skills/ddk-uat.md)).
 
 ### Current contract
 
@@ -703,7 +732,7 @@ Future work carried from notes:
 
 ## Actions
 
-- `2026-11-16` · RS-14: per-operation `migrations/MIGRATION-*.md` records (`create_ticket_migration_records`) are superseded by change sets but still written; remove once R09 passes live. Closes on removal with tests.
+- `2026-11-16` · RS-14: per-operation `migrations/MIGRATION-*.md` records (`create_ticket_migration_records`) are superseded by change sets but still written; remove once R09 passes live. R09 passed live 2026-11-17 (run `20261105.034406`, `2a7157b`), so removal is unblocked. Closes on removal with tests.
 
 - `2026-11-14` · The block-number fix and the invalid-Manifest rerun are unverified live. Closes
   when a FxRates_RefitTest run passes a DATABASE contract change. Also prove with a test that the
