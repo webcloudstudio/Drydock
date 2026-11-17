@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-29 |
+| Version | 2026-11-17 |
 | Description | Provider-specific Reddit drafts preserving Ed's source and brevity. |
-| Modules | `docs/posts/20261029.specdrivendevelopment.md`, `docs/posts/codex.md`, `docs/posts/claudecode.md`, `docs/posts/claudeworkflows.md` |
+| Modules | `docs/posts/20261029.specdrivendevelopment.md`, `docs/posts/codex.md`, `docs/posts/claudecode.md`, `docs/posts/claudeworkflows.md`, `docs/posts/20261117.release09.md` |
 
 ## Intent
 
@@ -52,6 +52,10 @@ Ed requires general lessons, not named-project examples. Applications differ now
 The latest Codex pass preserves Ed's two-workflow overview and lesson text. Minor changes: name Codex Luna explicitly, remove the repeated low-end-model phrase in the opening, fix spelling/grammar, normalize list punctuation and heading/link spacing. The command example is unchanged. Remaining repetition is intentional pending Ed's selection: loop overview describes the method, command steps map it to CLI actions, lessons explain the observed need. Suggested larger cuts are to shorten the build-step description, keep environmental/payload examples in lessons only, and avoid re-explaining AC repair in both overview and steps. Do not delete lessons to remove repetition.
 
 Ed published the Codex post and moved it to `docs/posts/20261029.codex.md`. The ClaudeCode draft now copies that published text with one introductory sentence replaced: `I use Claude Code to build Drydock and to build software with Drydock.` Its workflow, technical detail, lessons and repository link support a standalone post with the Built with Claude Code flair under the checked moderator guidance. Preserve the published Codex file; acceptance remains unverified.
+
+### 0.9 release post
+
+`2026-11-17` · `docs/posts/20261117.release09.md` announces 0.9 as Refit: changing working software in spec driven development. Assistant draft from Ed's request; Ed edits. Structure follows the published Codex post: one-line product intro, Problem Statement (the three poor choices from `../patents/patent_refit.md` §1), Goal, Change Paths (Blueprint edit, ticket, free-form with split/route/stop, database change set), What Build Does (passing baseline via `drydock score ac`, pretest existing behavior, owed work only, SUPERSEDED via traced overlap plus LLM decision, `refit integrate`), a syntax-checked workflow block using `Rates` and `"$TICKET_ID"`, one FxRates_RefitSuite line (run `20261105.034406`, R01–R12, Codex `gpt-5.6-luna`), three lessons from `design/commands/refit.md` FxRates_RefitSuite lessons, install and links. Patent text is background only, never quoted as a claim. Unconfirmed: destination subreddit and whether Ed keeps the install line.
 
 ## Decisions
 
