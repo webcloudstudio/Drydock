@@ -703,7 +703,7 @@ def test_blueprint_repairs_verify_and_sources_never_do(repairable):
     assert "not read in full" in rejected["blueprint/OTHER.md"]
 
 
-def test_apply_repairs_the_blueprint_resets_its_consumers_and_commits(repairable, monkeypatch):
+def test_apply_repairs_the_blueprint_resets_its_owner_and_commits(repairable, monkeypatch):
     import subprocess
 
     from drydock.build_plan import parse_build_plan
@@ -731,11 +731,12 @@ def test_apply_repairs_the_blueprint_resets_its_consumers_and_commits(repairable
     assert states == {
         "foundation": "closed/verified",
         "screen-a": "pending",
-        "screen-b": "pending",
+        # Only a contract change reaches dependents (Ed, 2026-11-12); SCREEN-A has none.
+        "screen-b": "closed/verified",
         "unrelated": "closed/verified",
     }
     assert "OTHER.md" in plan.applied_specs
-    assert "Reset 2 Manifest block(s) to pending for rebuild:\n      screen-a, screen-b." in output
+    assert "Reset 1 Manifest block(s) to pending for rebuild:\n      screen-a." in output
     subject = subprocess.run(
         ["git", "log", "-1", "--format=%s"], cwd=target, capture_output=True, text=True
     ).stdout.strip()

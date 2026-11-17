@@ -13,7 +13,7 @@ import contextlib
 import json
 import os
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,7 +66,9 @@ class RefitEnv:
 
 
 @contextlib.contextmanager
-def target_lock(target_dir: Path, *, timeout: float = _LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
+def target_lock(
+    target_dir: Path, *, timeout: float = _LOCK_TIMEOUT_SECONDS
+) -> Generator[None, None, None]:
     """Hold the one Target lock that serializes identity and ordinal allocation."""
     # Inside .git the lock can never be staged by a Refit or whole-Target checkpoint.
     directory = target_dir / ".git" if (target_dir / ".git").is_dir() else refit_dir(target_dir)

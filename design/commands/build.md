@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-02 V5 |
+| Version | 2026-11-17 V6 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
 | Modules | `build.py`, `build_run.py`, `build_baseline.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
@@ -32,6 +32,16 @@ spends a bounded repair budget on model signal and hands the verdict to independ
   opening the store no longer fails resume with `Application files differ from passing baseline`.
 
 ### Current contract
+
+`2026-11-17` · **No retest of unchanged criteria (Ed, 2026-11-17; confirms 2026-11-03).** Build
+runs step → step → step. A step runs only its own criteria; an earlier block's criterion has a
+recorded result and nothing it depends on changed, so it is not re-run. Only a new criterion, or one
+whose inputs changed, runs. A change resets its owner plus dependents whose contract changed. Ed
+rules both behaviors correct and the earlier sweep/cascade wrong; no gap is recorded. The
+`build_run` regression-sweep code (`regression_checks`, `proven_green`, `_render_regression_detail`,
+regression repair feedback) is inert and remains; its sweep tests were replaced by
+`test_build_run.py::test_a_step_runs_only_its_own_criteria` and
+`test_build_recovery_scenario.py::test_partial_recovery_stall_and_resume`.
 
 `2026-11-10` · Private Refit candidates reside in a build-identity-scoped directory beside the
 published application, outside its Git worktree. The published tree still rejects concurrent

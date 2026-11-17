@@ -17,7 +17,7 @@ import sys
 import tempfile
 import tokenize
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
@@ -55,7 +55,7 @@ AC_META_RE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9 _-]*):[ \t]*(?P<value>.*?)
 
 
 @contextlib.contextmanager
-def captured_syntax_warnings() -> Iterator[list[warnings.WarningMessage]]:
+def captured_syntax_warnings() -> Generator[list[warnings.WarningMessage], None, None]:
     """Capture compile-time warnings from criterion text instead of printing them.
 
     A criterion is authored text that Drydock compiles on the operator's behalf, so a warning

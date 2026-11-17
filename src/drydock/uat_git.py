@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -72,7 +72,7 @@ def _restore_run_stores(kit_root: Path) -> None:
 
 
 @contextmanager
-def _parked_run_stores(kit_root: Path) -> Iterator[None]:
+def _parked_run_stores(kit_root: Path) -> Generator[None, None, None]:
     """Hide run repositories from the kit's Git while staging, then put them back untouched.
 
     Git records a directory holding ``.git`` as an opaque gitlink, so the kit commit would not

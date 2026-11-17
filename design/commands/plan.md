@@ -958,6 +958,13 @@ exist.
 
 ## Actions
 
+- `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
+  (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
+  `test_citation_repair_may_rewrite_a_multi_line_declaration`): the result depends on Python's
+  per-process string-hash order; `PYTHONHASHSEED=0` fails every time, seeds 3/5/6/7 pass. Possible
+  cause: set iteration order in plan citation repair (`citation_defect` itself is order-independent).
+  Not fixed (Ed: wait for recurrence). Closes on a located cause and a pinned-seed regression.
+
 - `2026-10-26` · Reliability changes for CommonMark `20261026.173709` are verified with temporary
   Targets and injected runners. Ed's fresh ten-kit release matrix must show clean planning and
   complete builds; static checks cannot prove undeclared source dependencies or model convergence.

@@ -155,9 +155,9 @@ said nothing was buildable and the edit was never built or measured (FxRates_Ref
 cascade for non-DATABASE Blueprints).** A Blueprint with `## Service Contracts` resets its owner
 plus consumers whose pinned contract changed (`service_reset_ids`). A Blueprint without one resets
 only its owner: implementing blocks, their children and reopened parent features
-(`refit.owner_reset_ids`). Dependents keep their state. The build's regression sweep re-runs earlier
-blocks' criteria after each built block, so a dependent that breaks is still reported. `DATABASE.md`
-keeps its per-operation policy.
+(`refit.owner_reset_ids`). Dependents keep their state: their recorded results stand while nothing
+they depend on changed, and Build does not re-run them (Ed, 2026-11-17; see [build](build.md)).
+`DATABASE.md` keeps its per-operation policy.
 
 `2026-11-12` · **Run each check once per code change (Ed directive).** Before a step, a criterion
 with a recorded `execution` or `existing_behavior` result for the same build, criterion revision,

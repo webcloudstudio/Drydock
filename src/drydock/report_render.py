@@ -17,7 +17,7 @@ import hashlib
 import html
 import json
 import shutil
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -572,7 +572,7 @@ _VIEWERS: dict[str, str] = {}
 
 
 @contextmanager
-def _viewers(mapping: dict[str, str]) -> Iterator[None]:
+def _viewers(mapping: dict[str, str]) -> Generator[None, None, None]:
     """Route links to generated viewers while a page renders."""
     _VIEWERS.clear()
     _VIEWERS.update(mapping)

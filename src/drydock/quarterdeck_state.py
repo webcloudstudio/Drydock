@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from html import escape
@@ -114,7 +114,7 @@ def refresh_commanders_chair(
 
 
 @contextmanager
-def commanders_chair_command(target_dir: Path, command: str) -> Iterator[None]:
+def commanders_chair_command(target_dir: Path, command: str) -> Generator[None, None, None]:
     """Publish a running notice, then write the terminal Chair state on every exit path."""
     refresh_commanders_chair(
         target_dir,

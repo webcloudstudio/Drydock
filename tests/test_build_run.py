@@ -1626,134 +1626,29 @@ def _with_guard_criterion(target_dir):
     )
 
 
-def test_a_later_block_that_breaks_an_earlier_criterion_fails_on_the_regression(tmp_path):
-    """A block grades only its own stories, so an earlier block's deliverable can be deleted
-    without anything noticing until final scoring. The sweep attributes it to the block that
-    did it, because nothing else ran in between."""
+def test_a_step_runs_only_its_own_criteria(tmp_path):
+    """Ed, 2026-11-03 / 2026-11-17: a step grades only its own stories. An earlier block's
+    criterion passed and is recorded; nothing it depends on changed, so it is not re-run."""
     target_dir, build_dir = _setup(tmp_path)
     _with_guard_criterion(target_dir)
+    lines: list[str] = []
 
-    result = build_target(
+    build_target(
         "Demo",
         target_dir,
         build_dir=build_dir,
         runner=_regression_runner(tmp_path),
         repair_attempts=0,
-    )
-
-    assert _state(target_dir, "foundation") == "closed/verified"
-    assert _state(target_dir, "service") == "closed/failed"
-    finding = _finding(target_dir, "service") or ""
-    assert "acceptance regression" in finding
-    assert "db-guard" in finding
-    detail = result.steps[-1].failure_detail
-    assert "db-guard" in detail
-    assert "earlier blocks had already proven" in detail
-
-
-def test_a_block_finished_by_an_earlier_build_is_swept_by_the_next(tmp_path):
-    """The outer loop starts a new build per pass. A criterion an earlier build proved must
-    still be swept, so a later build that breaks it fails on the regression."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-    runner = _regression_runner(tmp_path)
-    build_target("Demo", target_dir, build_dir=build_dir, runner=runner, step_id="foundation")
-    assert _state(target_dir, "foundation") == "closed/verified"
-
-    lines: list[str] = []
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=runner,
-        repair_attempts=0,
         on_text=lines.append,
     )
 
-    assert _state(target_dir, "service") == "closed/failed"
-    assert "db-guard" in (_finding(target_dir, "service") or "")
-    assert any("regression sweep: 1 prior criteria · 1 regressed" in line for line in lines)
-    # The sweep's own results are history: the criterion last ran, and missed, in service.
-    from drydock.acceptance_status import OUTCOME_FAIL, acceptance_history
+    assert _state(target_dir, "foundation") == "closed/verified"
+    assert _state(target_dir, "service") == "closed/verified"
+    assert not any("regression sweep" in line for line in lines)
+    from drydock.acceptance_status import OUTCOME_PASS, acceptance_history
 
     past = acceptance_history(target_dir)["db-guard"]
-    assert (past.last_block, past.last_outcome) == ("service", OUTCOME_FAIL)
-
-
-def test_a_non_binding_regression_does_not_fail_the_later_block(tmp_path):
-    """A re-typed expectation cannot attribute a miss to the product, so it cannot attribute a
-    regression to the block either. It is still swept and reported."""
-    target_dir, build_dir = _setup(tmp_path)
-    (target_dir / "blueprint" / "DATABASE.md").write_text(
-        "DB SPEC CONTENT\n\n"
-        "## Programmatic Acceptance\n\n"
-        "### db-guard\n"
-        "The guard file the foundation installs stays installed.\n\n"
-        "```python\n"
-        "from pathlib import Path\n"
-        'assert Path("guard.txt").exists() and "<on>" == "<on>"\n'
-        'assert Path("guard.txt").read_text().strip() + "\\r" == "on\\r"\n'
-        "```\n",
-        encoding="utf-8",
-    )
-
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=_regression_runner(tmp_path),
-        repair_attempts=0,
-    )
-
-    assert _state(target_dir, "service") != "closed/failed"
-    assert "acceptance regression" not in (_finding(target_dir, "service") or "")
-
-
-def test_the_repair_pass_restores_what_the_block_regressed(tmp_path):
-    """The point of telling the model is that it can act on it. The repair pass sees the
-    regression, restores the earlier block's deliverable, and the block closes verified."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=_regression_runner(tmp_path),
-        repair_attempts=1,
-    )
-
-    assert _state(target_dir, "service") == "closed/verified"
-    assert (build_dir / "guard.txt").read_text().strip() == "on"
-
-
-def test_a_clean_regression_sweep_says_nothing_to_the_model(tmp_path):
-    """Silence is the contract: a sweep that finds everything green must not spend prompt
-    context telling the next block about criteria it is not being asked to satisfy."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-    runner = make_runner()
-
-    def keep_guard(prompt, working_directory, **kwargs):
-        Path(working_directory).mkdir(parents=True, exist_ok=True)
-        (Path(working_directory) / "guard.txt").write_text("on\n", encoding="utf-8")
-        return make_runner()(prompt, working_directory, **kwargs)
-
-    keep_guard.calls = runner.calls  # type: ignore[attr-defined]
-    lines: list[str] = []
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=keep_guard,
-        on_text=lines.append,
-        repair_attempts=0,
-    )
-
-    assert _state(target_dir, "foundation") == "closed/verified"
-    assert _state(target_dir, "service") == "closed/verified"
-    # Reported to the operator, never to the model.
-    assert any("regression sweep: 1 prior criteria · all green" in line for line in lines)
+    assert (past.last_block, past.last_outcome) == ("foundation", OUTCOME_PASS)
 
 
 def test_the_regression_is_the_first_thing_the_repair_pass_is_told(tmp_path):
