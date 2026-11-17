@@ -32,6 +32,13 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-17` · Status gate probes (labels ending `-ready`, `-unstarted-check`, `-complete`) are
+colored by the verdict the child prints, not by exit code. `READY TO BUILD`, `BUILD COMPLETE`,
+`NOT READY`, `COMPLETE` and `INCOMPLETE` on exit 0/1 with no stderr close with a green rule
+`<heading> ── <VERDICT>   <elapsed>`. `BLOCKED` draws a yellow `BLOCKED:` box. No verdict, stderr
+output, or another exit code draws the red `STEP ERROR` box. Supersedes the 2026-10-25 yellow
+`NOT READY` box. Proof: `tests/test_uat_console.py::test_status_gate_*`.
+
 `2026-11-14` · **FxRates_RefitSuite kit.** A second Refit kit, one phase per path: R01 Blueprint
 edit, R02 ticket, R03/R04 plain text with one and two owners, R05 no owner (isolated, refit exits
 1), R06 supersede (A then B, published SUPERSEDED), R07 unresolvable conflict (isolated, build

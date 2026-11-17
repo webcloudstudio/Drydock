@@ -26,6 +26,10 @@ stamps its verdict onto one regenerated `SCORECARD.md`, which is the project's r
 
 ### Current contract
 
+`2026-11-17` · `score ac` prints no live per-check progress line; each criterion appears once, on
+the final board, followed by the non-pass detail. `preview_checks` is no longer called by the CLI
+(still used by Refit scoring tests). Proof: `test_score_ac_lists_every_verdict_with_owner`.
+
 `2026-11-12` · A whole-Target `score ac` run with every verdict PASS or PREPASSED and no acceptance
 defects records the application's clean committed HEAD as its Refit `last_passing_commit` and
 prints `Recorded passing commit <sha> for Refit`. Scoped, failing, defective or uncommitted runs

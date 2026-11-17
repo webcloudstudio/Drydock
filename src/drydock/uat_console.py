@@ -32,6 +32,16 @@ _DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
 # A framed child banner carries its own left edge; a gutter would break the frame.
 _FRAME_EDGES = frozenset("╭│╰+|")
+# `status --ready` / `status --check` probes: exit 1 is a verdict, not a failure.
+_STATUS_GATES = ("-ready", "-unstarted-check", "-complete")
+_GATE_VERDICTS = frozenset({
+    "READY TO BUILD",
+    "BUILD COMPLETE",
+    "NOT READY",
+    "COMPLETE",
+    "INCOMPLETE",
+    "BLOCKED",
+})
 
 
 def _command_diagnostic(command, output_dir):
@@ -219,6 +229,8 @@ class StepConsole:
         self._snapshot = False
         self._hidden = False
         self._blocker_dump = False
+        self._gate = False
+        self._verdict = ""
         self._plan: dict[str, str] = {}
         self._errors: list[str] = []
 
@@ -261,6 +273,8 @@ class StepConsole:
             self._plan.clear()
             self._errors.clear()
             self._blocker_dump = False
+            self._gate = label.endswith(_STATUS_GATES)
+            self._verdict = ""
             self._heading = command_heading(argv)
             if self._quiet or self._hidden:
                 return
@@ -325,6 +339,10 @@ class StepConsole:
             return
         if self._hidden:
             return
+        if self._gate and not self._verdict:
+            head = line.partition(":")[0]
+            if head in _GATE_VERDICTS:
+                self._verdict = head
         if line.startswith("Next:"):
             return
         if (line.startswith("Drydock ") and "Copyright (c)" in line) or line.startswith((
@@ -451,15 +469,20 @@ class StepConsole:
             if self._quiet:
                 return
             self._close_open_line()
-            if returncode:
+            answered = self._gate and self._verdict and not self._errors
+            if answered and self._verdict != "BLOCKED" and returncode in (0, 1):
+                # A status probe that answered "not ready" or "incomplete" succeeded.
+                right = f"{self._verdict}   {format_ms(elapsed_ms)}"
+                self._write(self._paint(self._rule(self._title(), right), _GREEN) + "\n")
+            elif returncode:
                 detail = [f"Command exited {returncode} | {format_ms(elapsed_ms)}", *self._errors]
-                ready = self._label.endswith("-ready")
+                blocked = answered and self._verdict == "BLOCKED"
                 box = console.box(
-                    f"{'NOT READY' if ready else 'STEP ERROR'}: {self._title()}",
+                    f"{'BLOCKED' if blocked else 'STEP ERROR'}: {self._title()}",
                     detail,
                     width=self._width or min(shutil.get_terminal_size((88, 24)).columns, 88),
                 )
-                tone = _YELLOW if ready else _RED
+                tone = _YELLOW if blocked else _RED
                 self._write("\n".join(self._paint(line, tone) for line in box.split("\n")) + "\n")
             elif not self._hidden:
                 self._write(

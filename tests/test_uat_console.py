@@ -244,12 +244,53 @@ def test_status_views_keep_summary_and_box_blocker_without_raw_file_dump() -> No
     assert "raw duplicated blocker" not in output
 
 
-def test_ready_failure_is_not_presented_as_a_command_error() -> None:
+@pytest.mark.parametrize(
+    ("argv", "label", "verdict"),
+    [
+        (("drydock", "status", "Toml", "--ready"), "09-initial-ready", "NOT READY"),
+        (("drydock", "status", "Toml", "--check"), "10-initial-complete", "INCOMPLETE"),
+        (("drydock", "status", "Toml", "--check"), "10-initial-unstarted-check", "INCOMPLETE"),
+    ],
+)
+def test_status_gate_verdict_exit_1_is_a_green_answer(argv, label, verdict) -> None:
+    console, stream = _console()
+    console.step(argv, label)
+    console.chunk("stdout", f"{verdict}: Toml  (23 closed/implemented)\n")
+    console.finish(1, 100)
+    output = stream.getvalue()
+    assert f"{verdict}   0.1s" in output
+    assert "STEP ERROR:" not in output and "Command exited" not in output
+
+
+def test_status_gate_blocked_keeps_a_warning_box() -> None:
     console, stream = _console()
     console.step(("drydock", "status", "Toml", "--ready"), "09-initial-ready")
+    console.chunk("stdout", "BLOCKED: Toml  (blocker-001; see BLOCKERS.md)\n")
     console.finish(1, 100)
-    assert "NOT READY:" in stream.getvalue()
-    assert "STEP ERROR:" not in stream.getvalue()
+    assert "BLOCKED: DRYDOCK STATUS TOML" in stream.getvalue()
+
+
+def test_status_gate_without_a_verdict_is_a_step_error() -> None:
+    console, stream = _console()
+    console.step(("drydock", "status", "Toml", "--check"), "10-initial-complete")
+    console.chunk("stderr", "error: Target not found\n")
+    console.finish(2, 100)
+    assert "STEP ERROR: DRYDOCK STATUS TOML" in stream.getvalue()
+
+
+def test_status_gate_verdict_rule_is_green(monkeypatch) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    stream = Terminal()
+    console = StepConsole(stream, width=60)
+    console.step(("drydock", "status", "Toml", "--ready"), "09-initial-ready")
+    console.chunk("stdout", "NOT READY: Toml  (no buildable frontier)\n")
+    console.finish(1, 100)
+    assert "\x1b[32m── DRYDOCK STATUS TOML" in stream.getvalue()
 
 
 def test_result_box_wraps_long_diagnostics_and_degrades_to_ascii() -> None:
