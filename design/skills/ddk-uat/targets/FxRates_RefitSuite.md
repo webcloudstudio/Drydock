@@ -236,6 +236,24 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   `test_unrelated_multi_specification_story_is_still_refused`. Outcome `unverified`; closes on step 85 exit 0 and a
   green R09 build. Rerun: resume `refit` at R09.
 
+### RS-14 — R09 build: refit DATABASE change never reaches generated persistence (open, Drydock refit/build design gap)
+
+- Run `20261105.034406` (fresh), Drydock `358abd0`, codex `gpt-5.6-luna`. Step 85 refit exit 0 (RS-13 held). Step 88
+  `refit-R09-4-build-1` exit 1: block-12 `ticket-005-record-each-rates-source` `persistence verification failed`,
+  `schema not applied: sqlite3.OperationalError: near "ECB": syntax error`; acceptance 0/8 (baseline 7/8).
+- Proved chain: (1) `DATABASE.md` is unchanged (no `source` column); TICKET-004's amendment exists only under `changes/`.
+  (2) `build_run.py:3232` generates persistence only when a step implements `DATABASE.md` itself; a
+  `changes/TICKET-*-DATABASE.md` story never triggers it. (3) The folded story's agent therefore hand-edited Drydock-owned
+  `schema.sql`, `persistence/schema.py`, `schema-verification.json` (output `...222718.840Z_fxrates_build_codex.output.txt`
+  lines 14-16), first failing on `FEATURE-ECB-003 does not accept source`. Its DDL broke `database_apply`. The exact
+  unquoted text was not recovered (rolled back; transcript holds no DDL).
+- Consequence: RS-11/RS-13 fold is wrong in principle, not just in gates: no Refit path amends `DATABASE.md` before build.
+  Ed (2026-11-16): the DATABASE ticket must carry Programmatic Acceptance; refit must not stream the raw reply to stdout.
+- Repair (proposed, needs Ed's decision on mechanism): DATABASE split ticket gets its own store-level AC and its own story;
+  remove fold/compact/`folded_database_split`/`_split_sibling_with_criteria`; the DATABASE ticket's story regenerates
+  persistence from `DATABASE.md` with the ticket's amended sections applied. Plus refit stdout shows progress only.
+- Outcome `open`.
+
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
 - Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
@@ -268,7 +286,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-09 fix unverified: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
 - `2026-11-15` · RS-09 run on bd31cdd: refit exit 0, two tickets; closes with RS-10 on step 86 PASS.
 - `2026-11-15` · RS-10 fix unverified: closes on step 86 PASS and a green R09 build.
-- `2026-11-16` · RS-13 fix unverified: closes on step 85 exit 0 and green R09 build.
+- `2026-11-16` · RS-14 open: refit DATABASE amendment never regenerates persistence; awaits Ed's mechanism decision.
+- `2026-11-16` · RS-13 fix verified at refit (step 85 exit 0) but superseded by RS-14: closes on step 85 exit 0 and green R09 build.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
 ## Working Notes
