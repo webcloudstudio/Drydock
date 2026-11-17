@@ -1,7 +1,7 @@
 ---
 name: refit_sources_route
 description: Decompose an imported source change into Manifest stories seated on existing Blueprints.
-version: 3
+version: 4
 intent: Route a source diff into the minimum set of new stories, each seated on an existing Blueprint with an explicit scope and ordering.
 command: drydock refit --sources
 output: routed stories
@@ -42,9 +42,8 @@ Planning decomposed the original source into stories; you decompose what changed
   separate story implementing the database Blueprint rather than folding the schema change into
   the feature that uses it. A migration buried in a display specification has no ticket
   authorizing it, and the build will not perform it.
-- **Alembic migration:** A relational persistence change that alters physical schema emits one
-  `DATABASE.md` story and one `blueprint/migrations/MIGRATION-<AccessPatternId>.md` ledger record
-  containing Alembic `upgrade`/`downgrade` snippets. Its `contract` is `unchanged` when every
+- **Schema change:** A relational persistence change that alters physical schema emits one
+  `DATABASE.md` story. Its `contract` is `unchanged` when every
   named repository-call input, output, nullability, type, and behavior remains unchanged;
   `data` when an observable input/output type or nullability changes; and `rebuild` when a call
   is removed or renamed, an input becomes required, an output field is removed, or semantics

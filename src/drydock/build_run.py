@@ -125,7 +125,6 @@ from drydock.database_changeset import effective_database, step_change_sets
 from drydock.database_contract import (
     database_operation_fingerprints,
     derived_indexes,
-    mark_migrations_built,
     parse_database_contract,
     sqlite_schema_tables,
 )
@@ -4706,11 +4705,6 @@ def _build_target(
         else:
             _refit.manifest_update(lambda path: batch_set_block_fields(path, manifest_updates))
         if status not in {"failed", "blocked"} and refit_passing:
-            database_built = any(
-                "DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps
-            )
-            if database_built:
-                mark_migrations_built(blueprint_dir)
             applied_specs = dict(parse_build_plan(manifest_path).applied_specs)
             applied_at = datetime.now(UTC).isoformat(timespec="seconds")
             changed = False

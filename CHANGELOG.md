@@ -8,6 +8,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Removed
+
+- `drydock refit` / `drydock build`: the per-operation migration ledger (`blueprint/migrations/MIGRATION-*.md`, `planned` → `built`) is gone. Refit tickets, direct `DATABASE.md` edits and source refit no longer write records, and build no longer marks them built. A schema change after build is a change set on a `DATABASE.md` ticket. Ticket records were never marked built, so a later direct `DATABASE.md` edit read them as staged and reset callers of operations it did not change; a direct edit now resets only by its operation fingerprint delta. The `DATABASE.md` template drops its `## Migrations` section, and `BLUEPRINTS_CONTRACT.md` (20261117 V46) and `refit_sources_route` (v4) no longer describe the ledger.
+
 ### Fixed
 
 - `drydock refit`: the Plan step asks the model only for Manifest story rows from the finished ticket and its parent spec. The `refit` prompt previously also demanded a full ticket rewrite, including a scope sentence copied from `BLUEPRINTS_CONTRACT.md`, a file it never supplied. That rewrite was always discarded, yet the model could refuse over it with `REFIT_ERROR missing-information` and fail the whole refit (FxRates_RefitSuite R04). A missing contract file, Manifest or story id is no longer grounds to refuse. `REFIT_ERROR` is reserved for a ticket that contradicts its parent or itself, and any ticket block in a reply is ignored.

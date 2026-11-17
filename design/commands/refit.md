@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-17 V12 |
+| Version | 2026-11-17 V13 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
 | Modules | `refit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
@@ -72,6 +72,15 @@ RS-01..RS-17 are in [the Target memory](../skills/ddk-uat/targets/FxRates_RefitS
    failing step and escalates a fix-on-fix chain to Ed ([ddk-uat](../skills/ddk-uat.md)).
 
 ### Current contract
+
+`2026-11-17` · **No migration ledger.** The per-operation `blueprint/migrations/MIGRATION-*.md`
+records are removed: no writer (Refit tickets, direct `DATABASE.md` edits, source refit) and no reader
+(`staged_operation_ids` in the reset closure, `mark_migrations_built` in build). A schema change is a
+change set on a `DATABASE.md` ticket. Ticket records were never marked built, because change-set
+stories implement the ticket rather than `DATABASE.md`, so a later direct edit would have read them as
+staged and widened its resets. A direct edit's resets come from the operation fingerprint delta alone.
+`DATABASE.md` template and `BLUEPRINTS_CONTRACT.md` (V46) no longer describe the ledger. Proof:
+`test_change_set_is_written_before_verify_and_plan_never_edits_it` asserts no `migrations/` (red before).
 
 `2026-11-15` · **A stored-schema change also routes to `DATABASE.md`.** An inbox request whose prose adds, drops, renames or alters a column, table or index (`refit._SCHEMA_CHANGE_RE`) gets a `DATABASE.md` ticket beside the behavior owner's ticket when `DATABASE.md` is in the ownership catalog. Acceptance blocks stay with the owner they name; the DATABASE ticket may carry none. No other block can change generated schema or the managed store. Proof: `tests/test_refit_routing.py::test_inbox_schema_change_also_routes_to_database_owner` and the behavior-only neighbor. Live UAT (FxRates_RefitSuite R09, RS-07) unverified.
 
@@ -648,8 +657,8 @@ committed to the Target repository.
 3. **Sync** — `sync_registry` stamps new sources, records revisions and commits owned inputs.
 4. **Verify** — `refresh_readiness` evaluates committed tickets, records verdicts and appends stories.
 5. **Conform** — each READY pending normalized ticket gets one LLM call for story rows.
-6. **Reconcile** — `applied_specs` drift resets consumer blocks, and changed `DATABASE.md` operations
-   get migration records, except for refused edits.
+6. **Reconcile** — `applied_specs` drift resets consumer blocks; a changed `DATABASE.md` operation
+   resets its declared callers by its fingerprint delta, except for refused edits.
 7. **Optimize and checkpoint** — pending work is regrouped, then Refit-owned paths are committed.
 8. **Report** — one line per ticket, revision and reset, then a `RESULT:` tally.
 
@@ -673,7 +682,7 @@ committed to the Target repository.
 
 ### DATABASE change sets, not DATABASE.md edits
 `2026-11-16` · Ed. Implemented 2026-11-16 (RS-14, see Details); live UAT unverified. The change set file stays the split
-ticket `changes/TICKET-NNN-<slug>-DATABASE.md`; per-operation `migrations/MIGRATION-*.md` records are still written (Action). After build, `DATABASE.md` is the frozen baseline; editing it means rebuild.
+ticket `changes/TICKET-NNN-<slug>-DATABASE.md`; the per-operation `migrations/MIGRATION-*.md` ledger was removed 2026-11-17. After build, `DATABASE.md` is the frozen baseline; editing it means rebuild.
 A Refit database change is a change ticket to DATABASE, `DATABASE_refit_NNN.md`, like a Core's `_refit_NNN` ticket
 (Liquibase model: one change set per feature, applied on top of the original database in one operation).
 - Each Refit Build Step that touches the database carries the change set of its feature(s); no separate DATABASE story.
@@ -731,8 +740,6 @@ Future work carried from notes:
   required at execution time.
 
 ## Actions
-
-- `2026-11-16` · RS-14: per-operation `migrations/MIGRATION-*.md` records (`create_ticket_migration_records`) are superseded by change sets but still written; remove once R09 passes live. R09 passed live 2026-11-17 (run `20261105.034406`, `2a7157b`), so removal is unblocked. Closes on removal with tests.
 
 - `2026-11-14` · The block-number fix and the invalid-Manifest rerun are unverified live. Closes
   when a FxRates_RefitTest run passes a DATABASE contract change. Also prove with a test that the

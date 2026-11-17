@@ -1,7 +1,7 @@
 ---
 name: Blueprints Contract
 description: Contract governing the layout, file types, header format, and dependency conventions for Drydock Blueprint files.
-version: 20261027 V45
+version: 20261117 V46
 ---
 
 ## Overview
@@ -1142,10 +1142,9 @@ Relational persistence needs no ORM or migration-framework selection in the Tech
 Drydock generates the persistence package from this declaration at the DATABASE build step and
 copies the engines in unchanged, so a story that implements `DATABASE.md` writes callers, not a
 repository. A Target declaring a `DATABASE.md` in a language Drydock ships no adapter for fails
-before planning rather than reaching a build with no persistence layer to write. A Blueprint
-migration ledger record lives at `blueprint/migrations/MIGRATION-<AccessPatternId>.md`; it holds
-`upgrade` and `downgrade` snippets and is `planned` until the DATABASE build story completes, then
-`built`. The declaration is generated at DATABASE. An explicit source-required Python init command
+before planning rather than reaching a build with no persistence layer to write. After build,
+`DATABASE.md` is the frozen baseline; a later schema change is a Refit change set on a `DATABASE.md`
+ticket, applied on top of it. The declaration is generated at DATABASE. An explicit source-required Python init command
 calls `persistence.initialize_database(dsn)` to create missing tables/indexes from generated
 `schema.sql`, preserves existing records, and closes the returned store. Initialization may run
 against a newly selected store; it never resets data or migrates existing tables. Do not replace

@@ -32,11 +32,9 @@ from drydock.change_ticket import parse_ticket_header
 from drydock.database_contract import (
     changed_operation_contracts,
     changed_operation_ids_since,
-    create_ticket_migration_records,
     parse_database_contract,
     parse_database_interface,
     parse_database_operation_fingerprints,
-    staged_operation_ids,
     validate_database_interfaces,
 )
 from drydock.errors import SpecificationError
@@ -385,35 +383,6 @@ def _normalize_blueprint_comments(
             )
             items.append(RefitItem(ticket=destination, status="conformed"))
     return items, commented
-
-
-def _record_database_migrations(
-    manifest_path: Path, blueprint_dir: Path, rel_paths: Sequence[str]
-) -> None:
-    """Plan migration records for directly changed access patterns, with no synthetic ticket."""
-    if "DATABASE.md" not in rel_paths or not manifest_path.is_file():
-        return
-    database = blueprint_dir / "DATABASE.md"
-    if not database.is_file():
-        return
-    text = database.read_text(encoding="utf-8")
-    if "## Access Patterns" not in text:
-        return
-    record = parse_build_plan(manifest_path).applied_specs.get("DATABASE.md")
-    prior = parse_database_operation_fingerprints(record.database_operations) if record else {}
-    changed = sorted(changed_operation_contracts(prior, text)) if prior else []
-    if not changed:
-        return
-    patterns = parse_database_contract(text).by_id()
-    create_ticket_migration_records(
-        blueprint_dir,
-        [
-            "drydock_kind: database-access-pattern\n"
-            f"drydock_compatibility: {patterns[item].compatibility if item in patterns else 'rebuild'}\n"
-            f"drydock_amends: DATABASE.md#Access-Patterns/{item}\n"
-            for item in changed
-        ],
-    )
 
 
 def _attach_change_context(
@@ -1146,18 +1115,11 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
     # it a caller: a Loader that names ``rates.upsert`` only in its header calls it all the same.
     consumed = {name: set(header_values(text, "Consumes")) for name, text in callers.items()}
     patterns = contract.by_id()
-    staged = staged_operation_ids(blueprint_dir)
-    unknown = set(staged) - set(patterns)
-    if unknown:
-        raise SpecificationError(
-            "Blueprint migration references unknown access pattern(s): "
-            + ", ".join(sorted(unknown))
-        )
     record = plan.applied_specs.get("DATABASE.md")
     prior = parse_database_operation_fingerprints(record.database_operations) if record else {}
     # A Manifest snapshot, rather than Git history, determines the public contract
-    # delta.  Old targets with no snapshot use their planned migration records and
-    # otherwise contain the database-owner change only.
+    # delta.  Old targets with no snapshot fall back to Git, and otherwise contain the
+    # database-owner change only.
     if prior:
         changed = changed_operation_contracts(prior, text)
     else:
@@ -1170,7 +1132,7 @@ def _database_reset_ids(plan, blueprint_dir: Path) -> tuple[str, ...] | None:
             if record
             else set()
         )
-    active = set(staged) | changed
+    active = set(changed)
     rebuilding = {
         identifier
         for identifier in active
@@ -1237,7 +1199,6 @@ def _reconcile_drift(
     errors = list(refusals.values())
     if not stale:
         return [], errors
-    _record_database_migrations(manifest_path, blueprint_dir, [spec.rel_path for spec in stale])
 
     resets = reset_blueprint_consumers(
         manifest_path,
@@ -1596,7 +1557,6 @@ def _conform_tickets(
             and normalized.drydock_fields["drydock_source"] in DERIVED_SOURCE_KINDS
         )
     ]
-    database_tickets: list[Path] = []
 
     for ticket_path in tickets:
         assert prompt is not None
@@ -1687,16 +1647,6 @@ def _conform_tickets(
             )
         )
 
-        if amends.split("#", 1)[0] == "DATABASE.md":
-            database_tickets.append(ticket_path)
-
-    database_tickets.extend(
-        path
-        for path in changes_dir.glob("TICKET-*.md")
-        if (normalized := parse_normalized_ticket(path)) is not None
-        and normalized.amends.split("#", 1)[0] == "DATABASE.md"
-    )
-    create_ticket_migration_records(blueprint_dir, dict.fromkeys(database_tickets))
     resets, drift_errors = _reconcile_drift(manifest_path, blueprint_dir, held=held)
     resets.extend(_reopen_owed_revisions(target_dir, manifest_path, held=held))
     _attach_change_context(manifest_path, changes_dir, resets)
@@ -1713,9 +1663,8 @@ def _conform_tickets(
 def _snapshot_refit_files(target_dir: Path, changes_dir: Path) -> dict[Path, str | None]:
     """Capture every refit-owned file so an unsuccessful transaction can be restored."""
     paths = [target_dir / "MANIFEST.md"]
-    for directory in (changes_dir, target_dir / "blueprint" / "migrations"):
-        if directory.is_dir():
-            paths.extend(path for path in directory.rglob("*") if path.is_file())
+    if changes_dir.is_dir():
+        paths.extend(path for path in changes_dir.rglob("*") if path.is_file())
     return {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in paths}
 
 
@@ -1723,11 +1672,10 @@ def _restore_refit_files(
     snapshot: Mapping[Path, str | None], target_dir: Path, changes_dir: Path
 ) -> None:
     known = set(snapshot)
-    for directory in (changes_dir, target_dir / "blueprint" / "migrations"):
-        if directory.is_dir():
-            for path in directory.rglob("*"):
-                if path.is_file() and path not in known:
-                    path.unlink()
+    if changes_dir.is_dir():
+        for path in changes_dir.rglob("*"):
+            if path.is_file() and path not in known:
+                path.unlink()
     for path, content in snapshot.items():
         if content is None:
             if path.exists():

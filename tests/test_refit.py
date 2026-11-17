@@ -1001,6 +1001,8 @@ def test_change_set_is_written_before_verify_and_plan_never_edits_it(tmp_path, m
     assert _authored(runner.calls[1][3]) == _authored(text)
     assert "source" not in (target / "blueprint/DATABASE.md").read_text().split("## `rates`")[1]
     version_preflight(target, VERIFIED)  # the drydock build gate (RS-15 failure)
+    # The change set is the only migration record; the per-operation ledger is gone.
+    assert not (target / "blueprint/migrations").exists()
 
 
 def test_change_set_without_store_ac_is_retried_with_the_refusal(tmp_path, monkeypatch):
