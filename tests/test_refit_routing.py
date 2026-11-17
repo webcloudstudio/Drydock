@@ -809,7 +809,8 @@ def test_folded_database_split_leaves_contiguous_computed_blocks(tmp_path):
     assert [(n.block_id, n.block) for n in graph.blocks if n.block_type == "story"] == [("home", 1)]
 
 
-def test_database_split_story_with_its_own_ac_stays_separate(tmp_path):
+def test_database_change_set_with_its_own_ac_still_rides_with_its_feature(tmp_path):
+    """RS-14: the change set carries its own store AC and still builds in the feature's step."""
     from drydock.normalized_ticket import parse_normalized_ticket
     from drydock.refit import _fold_database_split_stories, _normalize_source_tickets
 
@@ -821,7 +822,7 @@ def test_database_split_story_with_its_own_ac_stays_separate(tmp_path):
     db.write_text(db.read_text() + "\n" + GOOD_AC)
     graph, path = _split_manifest(target, db, tickets["SCREEN-HOME.md"])
     _fold_database_split_stories(graph, path)
-    assert [n.block_id for n in graph.blocks if n.block_type == "story"] == ["db", "home"]
+    assert [n.block_id for n in graph.blocks if n.block_type == "story"] == ["home"]
 
 
 def test_folded_database_split_story_passes_the_block_scheduler(tmp_path):

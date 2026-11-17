@@ -141,16 +141,19 @@ def render_schema_module(text: str, *, source: str = "DATABASE.md") -> str:
     return "".join(parts)
 
 
-def write_python_persistence(blueprint_dir: Path, build_dir: Path) -> tuple[Path, ...]:
+def write_python_persistence(
+    blueprint_dir: Path, build_dir: Path, *, text: str | None = None
+) -> tuple[Path, ...]:
     """Copy the shipped engines and emit the generated schema beside them.
 
     Returns every file written. A declaration with no tables writes nothing: a project without
     persistence gets no persistence package rather than an empty one.
     """
     database_path = blueprint_dir / "DATABASE.md"
-    if not database_path.is_file():
-        return ()
-    text = database_path.read_text(encoding="utf-8")
+    if text is None:
+        if not database_path.is_file():
+            return ()
+        text = database_path.read_text(encoding="utf-8")
     if not sqlite_schema_tables(text):
         return ()
     module = render_schema_module(text)

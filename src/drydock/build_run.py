@@ -21,7 +21,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -120,7 +120,8 @@ from drydock.config import (
     get_sandbox_mem_limit_mb,
     max_consecutive_stalls,
 )
-from drydock.database_apply import apply_schema, premature_artifacts
+from drydock.database_apply import DEFAULT_DSN, apply_schema, premature_artifacts
+from drydock.database_changeset import effective_database, step_change_sets
 from drydock.database_contract import (
     database_operation_fingerprints,
     derived_indexes,
@@ -2561,7 +2562,11 @@ def _generated_only(unit: object) -> bool:
 
 
 def _write_persistence(
-    blueprint_dir: Path, build_dir: Path, target_dir: Path, on_text: object
+    blueprint_dir: Path,
+    build_dir: Path,
+    target_dir: Path,
+    on_text: object,
+    change_sets: Sequence[str] = (),
 ) -> tuple[Path, ...]:
     """Emit the Target's persistence package before the DATABASE step runs.
 
@@ -2574,9 +2579,20 @@ def _write_persistence(
     database_path = blueprint_dir / "DATABASE.md"
     if not database_path.is_file():
         return ()
-    text = database_path.read_text(encoding="utf-8")
+    from drydock.database_changeset import effective_text, migrate_store
+
     try:
-        written = write_persistence_package(blueprint_dir, build_dir)
+        # Refit change sets (RS-14): DATABASE.md stays the frozen baseline. The store is migrated
+        # by the step's change sets, and the package is generated from the baseline plus every
+        # built change set plus the step's own, so no agent edits generated persistence.
+        before, _built, pending = effective_database(
+            blueprint_dir, target_dir / "MANIFEST.md", change_sets
+        )
+        text = effective_text(before, pending)
+        applied = migrate_store(build_dir / DEFAULT_DSN, before, pending) if pending else []
+        if applied:
+            _emit(on_text, "persistence: change set applied to store: " + ", ".join(applied))
+        written = write_persistence_package(blueprint_dir, build_dir, text=text)
         if not written:
             return ()
         tables = sqlite_schema_tables(text)
@@ -3229,14 +3245,20 @@ def _build_target(
             if remaining_weak:
                 _emit(on_text, "prepassed: " + ", ".join(remaining_weak))
         persistence_written: tuple[Path, ...] = ()
-        if any("DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps):
+        step_sets = step_change_sets(
+            blueprint_dir,
+            [name for step in unit.steps for name in step.fields.get("implements", ())],
+        )
+        if step_sets or any(
+            "DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps
+        ):
             # Plan writes DATABASE.md and the builder writes no persistence code, so the package
             # is generated before the step runs. A story in the same step that consumes
             # ``open_database`` is accepted against it; nothing orders stories within a step.
             # Generated after the baseline, so DATABASE.md's own criteria are red before the
             # step that delivers them and can verify it.
             persistence_written = _write_persistence(
-                blueprint_dir, resolved_build_dir, target_dir, on_text
+                blueprint_dir, resolved_build_dir, target_dir, on_text, step_sets
             )
             for written in persistence_written:
                 _emit(on_text, f"persistence: wrote {_rel(written, target_dir)}")

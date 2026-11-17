@@ -12,7 +12,11 @@ from drydock.technology_stack import declared_language
 
 
 def write_persistence_package(
-    blueprint_dir: Path, build_dir: Path, *, language: str | None = None
+    blueprint_dir: Path,
+    build_dir: Path,
+    *,
+    language: str | None = None,
+    text: str | None = None,
 ) -> tuple[Path, ...]:
     """Generate only declared persistence, using the Target's selected language.
 
@@ -21,16 +25,17 @@ def write_persistence_package(
     returned: it is Drydock's, not part of the persistence contract a planner or builder reads.
     """
     path = blueprint_dir / "DATABASE.md"
-    if not path.is_file():
-        return ()
-    text = path.read_text(encoding="utf-8")
+    if text is None:
+        if not path.is_file():
+            return ()
+        text = path.read_text(encoding="utf-8")
     if not sqlite_schema_tables(text):
         return ()
     selected = language or declared_language(blueprint_dir.parent) or "python"
     if selected == "python":
         from drydock.database_emit_python import write_python_persistence
 
-        written = write_python_persistence(blueprint_dir, build_dir)
+        written = write_python_persistence(blueprint_dir, build_dir, text=text)
     elif selected == "go":
         from drydock.database_emit_go import write_go_persistence
 

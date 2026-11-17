@@ -1360,6 +1360,32 @@ def test_command_activity_streams_to_console_but_not_result_text(tmp_path, monke
     assert result.text.strip() == "RESULT: SUCCESS"
 
 
+def test_show_text_false_keeps_activity_and_withholds_the_reply(tmp_path, monkeypatch):
+    """``drydock refit`` shows progress, never the raw reply; the result text is unchanged."""
+    events = [
+        {"type": "item.started", "item": {"type": "command_execution", "command": "rg x"}},
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": "=== MANIFEST_ROWS ==="},
+        },
+    ]
+    raw = "\n".join(json.dumps(event) for event in events) + "\n"
+
+    def fake_popen(command, **kwargs):
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            "=== MANIFEST_ROWS ==="
+        )
+        return FakePopen(command, stdout_text=raw, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    streamed: list[str] = []
+    result = run_prompt("ignored", tmp_path, llm="codex", on_text=streamed.append, show_text=False)
+    console = "".join(streamed)
+    assert "$ rg x" in console
+    assert "MANIFEST_ROWS" not in console
+    assert "MANIFEST_ROWS" in result.text
+
+
 def test_long_command_is_truncated_in_activity_line():
     from drydock.llm import _activity_from_event
 

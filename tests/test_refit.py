@@ -883,3 +883,111 @@ def test_cli_reports_rolled_back_work_and_retained_revision(tmp_path, monkeypatc
     assert "0 conformed" in out and "0 reset" in out
     assert "[revision]" in out and "[blocked]" in out
     assert voided == [(target, "PLAN REPAIRED")]
+
+
+# ---------------------------------------------------------------------------
+# DATABASE change sets (RS-14)
+# ---------------------------------------------------------------------------
+
+_DATABASE = (Path(__file__).parent / "fixtures/changeset/DATABASE.md").read_text()
+_RATES = (
+    "## `rates`\n\n| Field | Type | Notes |\n|-------|------|-------|\n"
+    "| date | TEXT NOT NULL | d |\n| currency | TEXT NOT NULL | c |\n| rate | TEXT NOT NULL | r |\n"
+    "| source | TEXT NOT NULL DEFAULT 'ECB' | s |\n| id | INTEGER PK | k |\n\n"
+    "- UNIQUE (date, currency)\n- INDEX (currency, date)\n"
+)
+_STORE_AC = (
+    "=== AC rates-source-default ===\nIntent: stored rates default to ECB.\n"
+    "from persistence.testing import db_session\nassert db_session\n"
+    "=== END AC rates-source-default ===\n"
+)
+
+
+def _db_ticket(sql: str, *, ac: str = _STORE_AC) -> str:
+    return (
+        "# CHANGE: Source\n\n| Field | Value |\n|---|---|\n| Amends | DATABASE.md |\n\n"
+        "## Summary\n\nAdd source.\n\n"
+        f"## Change Set\n\n```sql\n{sql}\n```\n\n"
+        f"## Contract Changes\n\n```markdown\n{_RATES}```\n\n"
+        f"## Programmatic Acceptance\n\n{ac or '- None.'}\n\n## Questions\n\n- None.\n"
+    )
+
+
+_DB_ROWS = (
+    "## story 2: Source\nid: ticket-001-source\nsummary: s\n"
+    "implements: changes/TICKET-001-Source.md\ncontext: DATABASE.md\ndepends: foundation\n"
+    "instructions: |\n  do it\nstate: pending\n"
+)
+
+
+def _sequence_runner(*texts: str):
+    """Replies in order; ``TICKET-001-Source.md`` is renamed to the ticket the prompt names."""
+    import re
+
+    seen: list[str] = []
+    show_text: list[bool] = []
+
+    def run(prompt, working_directory, **kwargs):
+        seen.append(prompt)
+        show_text.append(kwargs.get("show_text", True))
+        name = re.search(r"changes/(TICKET-\d+-[A-Za-z0-9-]+\.md)", prompt)
+        text = texts[min(len(seen), len(texts)) - 1]
+        return FakeRun(text=text.replace("TICKET-001-Source.md", name.group(1)) if name else text)
+
+    run.seen = seen  # type: ignore[attr-defined]
+    run.show_text = show_text  # type: ignore[attr-defined]
+    return run
+
+
+def _db_target(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    target = _make_target(
+        tmp_path,
+        tickets={"TICKET-001-Source.md": "Amends: DATABASE.md\n\nAdd a source column.\n\n" + AC},
+        parent_specs={"DATABASE.md": _DATABASE},
+    )
+    (target / "MANIFEST.md").write_text(
+        _MANIFEST_HEADER + "## story 1: Foundation\nid: foundation\nstate: closed/verified\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+GOOD_SQL = "ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';"
+
+
+def test_database_ticket_without_store_ac_is_retried_then_conformed(tmp_path, monkeypatch):
+    target = _db_target(tmp_path, monkeypatch)
+    runner = _sequence_runner(
+        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL, ac=""), _DB_ROWS),
+        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL), _DB_ROWS),
+    )
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 0, result.items
+    assert len(runner.seen) == 2
+    assert runner.show_text == [False, False]
+    assert "previous reply was refused" in runner.seen[1]
+    assert "=== AC" in runner.seen[1] and "requires at least one" in runner.seen[1]
+    ticket = next(
+        p
+        for p in (target / "blueprint/changes").glob("TICKET-*.md")
+        if "drydock_id:" in p.read_text()
+    ).read_text()
+    assert "## Change Set" in ticket and GOOD_SQL in ticket and "rates-source-default" in ticket
+    assert (
+        "source" not in (target / "blueprint/DATABASE.md").read_text().split("## `rates`")[1][:300]
+    )
+
+
+def test_database_ticket_with_broken_sql_fails_after_one_retry(tmp_path, monkeypatch):
+    target = _db_target(tmp_path, monkeypatch)
+    bad = _make_response(
+        "TICKET-001-Source.md",
+        _db_ticket("ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT ECB x;"),
+        _DB_ROWS,
+    )
+    runner = _sequence_runner(bad, bad)
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 1
+    assert len(runner.seen) == 2
+    assert "change set SQL failed" in (result.items[0].error or "")

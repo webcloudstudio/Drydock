@@ -1958,6 +1958,7 @@ def _run_streaming_process(
     timeout_seconds: float | None,
     on_text: TextCallback | None,
     on_event: EventCallback | None,
+    show_text: bool = True,
 ) -> tuple[int, str, str, bool]:
     process = subprocess.Popen(
         command,
@@ -2087,7 +2088,7 @@ def _run_streaming_process(
                     on_event,
                 )
                 text = _text_from_event(llm, provider_event)
-                if text and on_text is not None:
+                if text and on_text is not None and show_text:
                     on_text(text)
                 if on_text is not None:
                     activity = _activity_from_event(llm, provider_event)
@@ -2138,6 +2139,7 @@ def run_prompt(
     claude_resume_session_id: str | None = None,
     output_format: OutputFormat | None = None,
     environment: Mapping[str, str] | None = None,
+    show_text: bool = True,
 ) -> LlmResult:
     """Run a fully assembled prompt and persist reproducible execution evidence.
 
@@ -2341,6 +2343,7 @@ def run_prompt(
             timeout_seconds=timeout_seconds,
             on_text=on_text,
             on_event=on_event,
+            show_text=show_text,
         )
         workspace_defect = _restore_enclosing_projects(enclosing, working_directory)
         # Prune before the record is built so ``artifacts.paths()`` reflects what survives.

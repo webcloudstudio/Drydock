@@ -5494,3 +5494,63 @@ def test_governing_defects_name_the_owning_story():
         "052ef83d: verification PREBUILD_PASSES [story test-suite]",
         "gate-x: governed gate not passing",
     )
+
+
+_CHANGE_SET_TICKET = (
+    "---\ndrydock_id: TICKET-004\ndrydock_amends: DATABASE.md\n---\n\n## Summary\n\nSource.\n\n"
+    "## Change Set\n\n```sql\nALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';\n```\n\n"
+    "## Contract Changes\n\n```markdown\n## `rates`\n\n| Field | Type | Notes |\n|---|---|---|\n"
+    "| date | TEXT NOT NULL | d |\n| currency | TEXT NOT NULL | c |\n| rate | TEXT NOT NULL | r |\n"
+    "| source | TEXT NOT NULL DEFAULT 'ECB' | s |\n| id | INTEGER PK | k |\n\n"
+    "- UNIQUE (date, currency)\n- INDEX (currency, date)\n```\n"
+)
+
+
+def _change_set_target(tmp_path: Path) -> tuple[Path, Path, str]:
+    blueprint_dir = tmp_path / "blueprint"
+    (blueprint_dir / "changes").mkdir(parents=True)
+    fixture = Path(__file__).parent / "fixtures/changeset/DATABASE.md"
+    (blueprint_dir / "DATABASE.md").write_text(fixture.read_text(), encoding="utf-8")
+    name = "changes/TICKET-004-Uat-Rates-Source-DATABASE.md"
+    (blueprint_dir / name).write_text(_CHANGE_SET_TICKET, encoding="utf-8")
+    return blueprint_dir, tmp_path / "build", name
+
+
+def test_a_change_set_step_migrates_the_store_and_regenerates_persistence(tmp_path: Path):
+    """RS-14: DATABASE.md stays frozen; the step's change set migrates and regenerates."""
+    import sqlite3
+
+    from drydock.build_run import _write_persistence
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    baseline = (blueprint_dir / "DATABASE.md").read_text()
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)
+    store = build_dir / "data" / "app.db"
+    with sqlite3.connect(store) as connection:
+        connection.execute(
+            "INSERT INTO rates(date, currency, rate) VALUES ('2025-01-02','USD','1.03')"
+        )
+
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))
+
+    assert (blueprint_dir / "DATABASE.md").read_text() == baseline
+    assert "\"source\" TEXT NOT NULL DEFAULT 'ECB'" in (build_dir / "schema.sql").read_text()
+    assert "source" in (build_dir / "persistence" / "schema.py").read_text()
+    with sqlite3.connect(store) as connection:
+        assert connection.execute("SELECT rate, source FROM rates").fetchall() == [("1.03", "ECB")]
+    # A repaired or resumed step finds the store already migrated and does not re-run the SQL.
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))
+
+
+def test_a_built_change_set_stays_in_later_generated_persistence(tmp_path: Path):
+    from drydock.build_run import _write_persistence
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    (tmp_path / "MANIFEST.md").write_text(
+        "# MANIFEST: X\nstate: approved\n\n## story 1: Rates source\nid: rates-source\n"
+        f"implements: {name}, changes/TICKET-005-Uat-Rates-Source-FEATURE-API-Rates.md\n"
+        "state: closed/implemented\n",
+        encoding="utf-8",
+    )
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)
+    assert '"source"' in (build_dir / "schema.sql").read_text()

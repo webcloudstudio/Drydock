@@ -169,11 +169,11 @@ _TICKET_NAME_RE = re.compile(r"^changes/TICKET-\d{3,}-(.+)\.md$")
 
 
 def folded_database_split(names: Sequence[str]) -> bool:
-    """True for a Refit story folding AC-less ``DATABASE.md`` split tickets into one sibling.
+    """True for a Refit story carrying a ``DATABASE.md`` change set beside its feature ticket.
 
-    Refit splits a schema-plus-behavior request into ``TICKET-NNN-<slug>-DATABASE.md`` and one
-    behavior ticket ``TICKET-MMM-<slug>-<Owner>.md``; the AC-less DATABASE ticket cannot close
-    its own story, so one story implements both (``refit._fold_database_split_stories``).
+    Refit splits a schema-plus-behavior request into ``TICKET-NNN-<slug>-DATABASE.md`` (the
+    change set) and one behavior ticket ``TICKET-MMM-<slug>-<Owner>.md``; the change set is
+    applied in the feature's Build Step, so one story implements both (RS-14).
     """
     stems = [match.group(1) for name in names if (match := _TICKET_NAME_RE.match(name))]
     if len(names) < 2 or len(stems) != len(names):

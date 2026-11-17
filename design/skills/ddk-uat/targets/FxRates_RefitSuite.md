@@ -252,7 +252,11 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Repair (proposed, needs Ed's decision on mechanism): DATABASE split ticket gets its own store-level AC and its own story;
   remove fold/compact/`folded_database_split`/`_split_sibling_with_criteria`; the DATABASE ticket's story regenerates
   persistence from `DATABASE.md` with the ticket's amended sections applied. Plus refit stdout shows progress only.
-- Outcome `open`.
+- Fix (2026-11-16, Ed authorized, commit below): change sets per `refit.md` Decision "DATABASE change sets":
+  refit Conform requires and dry-runs `## Change Set` + `## Contract Changes` + store AC (one stated retry); build migrates
+  the store and generates persistence from baseline + change sets before the agent; refit stdout no longer streams the
+  reply. Outcome `unverified`; closes on step 85 exit 0 with TICKET-004 carrying `## Change Set`, step 88 build green.
+  Rerun: fresh `refitsuite.sh` (ticket format changed).
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
@@ -286,7 +290,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - `2026-11-15` · RS-09 fix unverified: DATABASE+behavior AC block ambiguity in `_split_source_text`; closes on R09 refit exit 0 with two tickets.
 - `2026-11-15` · RS-09 run on bd31cdd: refit exit 0, two tickets; closes with RS-10 on step 86 PASS.
 - `2026-11-15` · RS-10 fix unverified: closes on step 86 PASS and a green R09 build.
-- `2026-11-16` · RS-14 open: refit DATABASE amendment never regenerates persistence; awaits Ed's mechanism decision.
+- `2026-11-16` · RS-14 fix unverified: closes on fresh run with R09 refit exit 0 and R09 build green.
 - `2026-11-16` · RS-13 fix verified at refit (step 85 exit 0) but superseded by RS-14: closes on step 85 exit 0 and green R09 build.
 - `2026-11-15` · RS-08 open/undetermined: add compare-branch evidence to `AgentStore.__exit__`; closes when the writer is named.
 
