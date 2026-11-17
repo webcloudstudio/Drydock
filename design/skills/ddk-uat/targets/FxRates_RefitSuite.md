@@ -274,6 +274,13 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Fix (2026-11-17, Ed-approved): Refit is Write -> Verify -> Plan. `refit_change_set` prompt writes SQL and store AC; `database_changeset.derive_contract_changes` writes Contract Changes and `rebuild` from the dry-run delta; Plan writes only Manifest rows. Also proved: the RS-14 model contract (table only) would have failed R09 build with `'RatesGetOutput' object has no attribute 'source'`. Derived against the real run's `DATABASE.md` (read-only): FEATURE-ECB-001/002/003 gain `source`, validator clean. Commit: see Actions. Outcome: unverified.
 - R07 blue failure (step 71) is the kit's intended negative test (oracle step 72 PASS). Blue never passed on existing software, so patent §6 cannot supersede it. Reporting only: build prints full recovery advice for an expected failure.
 
+### RS-17 — R04 refit refuses: Plan prompt demands an input it never supplies (open, Drydock refit prompt)
+
+- Run `20261105.034406` rerun, step 35 `refit-R04-2-drydock` exit 1, codex/gpt-5.6-luna, execution `20261117.133417.081Z-dc32cfa0`. TICKET-003 (Rates) returned `REFIT_ERROR` `missing-information`: `BLUEPRINTS_CONTRACT.md` not in context; Manifest story ids not provided. TICKET-002 rolled back with it.
+- Cause (proved): `prompts/refit.md:73` orders the scope sentence "exactly as `BLUEPRINTS_CONTRACT.md` specifies", but that file is never injected. The same prompt passed R04 on the prior run, so the refusal is nondeterministic. The missing-ids complaint contradicts the prompt's own fallback (leave `depends:` empty).
+- Systemic: Plan receives only normalized tickets (`_refit_target` selection), and the conform reply's ticket block is written only when the ticket is *not* normalized (`refit.py:1684`). Every ticket rewrite the prompt asks for (header table, scope sentence, `## Amended Sections`, body reorganization) is discarded, yet any refusal over it fails the whole refit.
+- Proposed: Plan prompt asks for `MANIFEST_ROWS` only. The ticket is a final input. Missing contract files or Manifest ids are never a `REFIT_ERROR`. Parser requires `MANIFEST_ROWS` and drops the dead ticket write. Not implemented.
+
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
 - Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
@@ -297,6 +304,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - None.
 
 ## Actions
+
+- `2026-11-17` · RS-17 open: closes when R04 refit exits 0 with a Manifest-rows-only Plan prompt.
 
 - `2026-11-17` · RS-16 fix unverified: closes on fresh run with R09 refit printing `[change set] ... contract derived: FEATURE-ECB-001, FEATURE-ECB-002, FEATURE-ECB-003 -> rebuild`, refit exit 0, and `refit-R09-4-build-1` exit 0. Also closes RS-15 if the build gate passes.
 - `2026-11-17` · Expected next failure after R09: RS-05 (R10 direct edit on a Core with an active ticket) is still open.
