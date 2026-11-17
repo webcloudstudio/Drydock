@@ -1655,7 +1655,39 @@ def refit_target(
             if on_text is not None:
                 on_text(f"  [retry] MANIFEST.md was invalid ({problem}); restored, rerunning\n")
         commit_refit_paths(target_dir)
+        if not (result.drift_errors or result.failed() or result.rolled_back):
+            _settle_conformed_revisions(target_dir, env)
     return result
+
+
+def _settle_conformed_revisions(target_dir: Path, env: RefitEnv) -> None:
+    """Version and verify tickets the conform step rewrote, so build never meets them unready.
+
+    A ``DATABASE.md`` change set adds SQL, contract changes and its own criteria to a ticket that
+    was READY_TO_BUILD before the model call. That edit is a new revision; it is registered and
+    verified here, inside Refit, and an unverified result fails Refit with its reason (RS-15).
+    """
+    from drydock.refit_ticket import refresh_readiness
+    from drydock.specification_lineage import pending_unready_stories
+
+    synced = sync_registry(target_dir, env)
+    if not synced.revised:
+        return
+    reasons = refresh_readiness(target_dir, env)
+    unready = pending_unready_stories(target_dir)
+    if not unready:
+        return
+    registry = Registry.load(target_dir)
+    details = "; ".join(
+        f"{Path(registry.paths[ticket_id]).name}: {reason}"
+        for ticket_id, reason in reasons.items()
+        if registry.readiness.get(ticket_id, {}).get("state") != READY_TO_BUILD
+        and ticket_id not in registry.integrated
+    )
+    raise SpecificationError(
+        "Refit rewrote tickets that did not re-verify as READY_TO_BUILD "
+        f"(stories {', '.join(unready)}): {details}"
+    )
 
 
 def manifest_problem(manifest_path: Path) -> str | None:

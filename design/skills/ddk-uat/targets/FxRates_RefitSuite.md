@@ -258,6 +258,14 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   reply. Outcome `unverified`; closes on step 85 exit 0 with TICKET-004 carrying `## Change Set`, step 88 build green.
   Rerun: fresh `refitsuite.sh` (ticket format changed).
 
+### RS-15 — R09 build refused: conform rewrite left TICKET-004 PROPOSED (unverified, Drydock refit; regression from RS-14 fix)
+
+- Run `20261105.034406`, steps 85→88, codex/gpt-5.6-luna. Refit exit 0 (`2 conformed`); build step 88 exit 1: `Pending stories implement tickets that are not READY_TO_BUILD: ticket-005-record-each-rate-source`.
+- Cause (proved): Verify recorded TICKET-004 rev 1 READY_TO_BUILD (`refit/specifications.jsonl:39`) before the model call. Conform then wrote the RS-14 change set and a new AC `rates-source-default` into the ticket (commit `2acfee2`). Build preflight synced it as rev 2 → PROPOSED (`specifications.jsonl:41-42`, op `51480e88`), and `version_preflight` refused.
+- Systemic cause of the R09 loop (RS-10→RS-15): each fix added a write after the readiness verdict, and refit tests asserted only refit exit 0, never the build gate that runs next.
+- Fix: `refit._settle_conformed_revisions` syncs and re-verifies inside Refit; new test runs `version_preflight` after refit. Commit: see Actions. Outcome: unverified.
+- Independent (reporting): refit printed agent tool calls; `show_text=False` now suppresses activity lines (`llm._run_streaming_process`).
+
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
 
 - Step 88 `refit-R09-4-build-1` exit 1, terminal. Attempt 0 (`...194458.413Z-ac05d197`) failed AC
@@ -281,6 +289,8 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - None.
 
 ## Actions
+
+- `2026-11-17` · RS-15 fix unverified: closes on fresh run with R09 refit exit 0 and step `refit-R09-4-build-1` exit 0. If refit now fails with `did not re-verify`, the `rates-source-default` AC failed empty-baseline verification; diagnose that AC, not the gate.
 
 - `2026-11-14` · RS-01: *Closed 2026-11-15* (run 20261105.034406 step 44 PASS R04).
 - `2026-11-15` · RS-02, RS-03, RS-04: *Closed 2026-11-15* (run 20261105.034406 on f5d0de7).

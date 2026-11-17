@@ -996,16 +996,22 @@ def test_builder_snapshot_restore_round_trips_through_an_uncheckpointed_wal(tmp_
     snapshot = tmp_path / "snapshots" / "step.db"
     # A writer holds the store open so its rows stay in the -wal file, not the .db file.
     holder = subprocess.Popen(
-        [sys.executable, "-c",
-         "import sys\n"
-         "from persistence import open_database\n"
-         "db = open_database('data/app.db')\n"
-         "db.tickets.create(status='open', title='In WAL')\n"
-         "db.driver.connect().execute('PRAGMA wal_autocheckpoint=0')\n"
-         "print('ready', flush=True)\n"
-         "sys.stdin.readline()\n"],
-        cwd=build, env={"PYTHONPATH": str(build)},
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from persistence import open_database\n"
+            "db = open_database('data/app.db')\n"
+            "db.tickets.create(status='open', title='In WAL')\n"
+            "db.driver.connect().execute('PRAGMA wal_autocheckpoint=0')\n"
+            "print('ready', flush=True)\n"
+            "sys.stdin.readline()\n",
+        ],
+        cwd=build,
+        env={"PYTHONPATH": str(build)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
         assert holder.stdout.readline().strip() == "ready"

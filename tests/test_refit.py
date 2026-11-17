@@ -991,3 +991,16 @@ def test_database_ticket_with_broken_sql_fails_after_one_retry(tmp_path, monkeyp
     assert result.exit_code() == 1
     assert len(runner.seen) == 2
     assert "change set SQL failed" in (result.items[0].error or "")
+
+
+def test_conformed_database_change_set_stays_ready_to_build(tmp_path, monkeypatch):
+    """RS-15: the change set rewrite is versioned and re-verified inside Refit, not at build."""
+    from drydock.refit import version_preflight
+
+    target = _db_target(tmp_path, monkeypatch)
+    runner = _sequence_runner(
+        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL), _DB_ROWS)
+    )
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 0, result.items
+    version_preflight(target, VERIFIED)  # the drydock build gate; raised before RS-15

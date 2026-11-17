@@ -83,8 +83,13 @@ def test_backlink_index_resolves_inbound_links_once(tmp_path, monkeypatch):
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "scenes"
     directory.mkdir()
-    (directory / "S1.md").write_text("---\nid: S1\ntype: scene\nlinks:\n  cast: [CREW]\n---\n", encoding="utf-8")
-    (directory / "S2.md").write_text("---\nid: S2\ntype: scene\nlinks:\n  cast: CREW\n  location: [BASE]\n---\n", encoding="utf-8")
+    (directory / "S1.md").write_text(
+        "---\nid: S1\ntype: scene\nlinks:\n  cast: [CREW]\n---\n", encoding="utf-8"
+    )
+    (directory / "S2.md").write_text(
+        "---\nid: S2\ntype: scene\nlinks:\n  cast: CREW\n  location: [BASE]\n---\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
     item = {"backlinks": ["../scenes"]}
     index = quarterdeck._backlink_index(item)
@@ -96,23 +101,44 @@ def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkey
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "timeline"
     directory.mkdir()
-    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\ndate: '2016-06-23'\n---\nLater.\n", encoding="utf-8")
-    (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\ndate: '2001'\n---\nEarlier.\n", encoding="utf-8")
+    (directory / "B_EVENT.md").write_text(
+        "---\nid: B_EVENT\ndate: '2016-06-23'\n---\nLater.\n", encoding="utf-8"
+    )
+    (directory / "A_EVENT.md").write_text(
+        "---\nid: A_EVENT\ndate: '2001'\n---\nEarlier.\n", encoding="utf-8"
+    )
     monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
 
-    item = {"id": "tl", "label": "Timeline", "path": "../timeline",
-            "table": {"columns": ["id", "date", "text"], "sort": "date"}}
+    item = {
+        "id": "tl",
+        "label": "Timeline",
+        "path": "../timeline",
+        "table": {"columns": ["id", "date", "text"], "sort": "date"},
+    }
     table = quarterdeck.render_markdown_directory(item)
     assert "Select a filename" not in table
     assert "data-col='1'" in table and ">date<span class='dir-arrow'>" in table
     assert "class='dir-search'" in table and "qdSortTable(this)" in table
     assert table.index("Earlier.") < table.index("Later.")
 
-    (directory / "A_EVENT.md").write_text("---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8")
-    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\norder: 20\n---\nTwenty.\n", encoding="utf-8")
-    numeric = quarterdeck.render_markdown_directory({**item, "table": {"columns": ["id"], "sort": "order"}})
-    filtered = quarterdeck.render_markdown_directory({**item, "table": {"columns": ["id"], "filter": "id"}})
-    assert "<option value='A_EVENT'>A_EVENT</option>" in filtered and "data-group='B_EVENT'" in filtered
+    (directory / "A_EVENT.md").write_text(
+        "---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8"
+    )
+    (directory / "B_EVENT.md").write_text(
+        "---\nid: B_EVENT\norder: 20\n---\nTwenty.\n", encoding="utf-8"
+    )
+    numeric = quarterdeck.render_markdown_directory({
+        **item,
+        "table": {"columns": ["id"], "sort": "order"},
+    })
+    filtered = quarterdeck.render_markdown_directory({
+        **item,
+        "table": {"columns": ["id"], "filter": "id"},
+    })
+    assert (
+        "<option value='A_EVENT'>A_EVENT</option>" in filtered
+        and "data-group='B_EVENT'" in filtered
+    )
     assert numeric.index("B_EVENT") < numeric.index("A_EVENT")
 
     (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\n---\nLater.\n", encoding="utf-8")
@@ -126,13 +152,23 @@ def test_markdown_directory_backlinks_and_compact_status(tmp_path, monkeypatch):
     chars = tmp_path / "characters"
     cast.mkdir()
     chars.mkdir()
-    (cast / "CREW.md").write_text("---\nid: CREW\ntype: cast\nstatus: accepted\n---\nCrew.\n", encoding="utf-8")
+    (cast / "CREW.md").write_text(
+        "---\nid: CREW\ntype: cast\nstatus: accepted\n---\nCrew.\n", encoding="utf-8"
+    )
     (chars / "ANN.md").write_text(
-        "---\nid: ANN\ntype: character\nstatus: draft\nlinks:\n  cast: [CREW]\n---\nAnn.\n", encoding="utf-8"
+        "---\nid: ANN\ntype: character\nstatus: draft\nlinks:\n  cast: [CREW]\n---\nAnn.\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(quarterdeck, "resolve_path", lambda p: tmp_path / Path(p).name)
-    item = {"id": "c", "label": "Cast", "path": "cast", "frontmatter": "card", "compact_status": True,
-            "backlinks": ["characters"], "table": {"columns": ["id", "status", "backlinks.character"]}}
+    item = {
+        "id": "c",
+        "label": "Cast",
+        "path": "cast",
+        "frontmatter": "card",
+        "compact_status": True,
+        "backlinks": ["characters"],
+        "table": {"columns": ["id", "status", "backlinks.character"]},
+    }
     table = quarterdeck.render_markdown_directory(item)
     assert "<td>ANN</td>" in table and "title='accepted'>A<" in table
     card = quarterdeck.render_markdown_directory({**item, "selected_file": "CREW.md"})
@@ -2680,7 +2716,9 @@ def test_checklist_renders_task_rows_and_toggles_one_line():
 
 def test_regen_strip_renders_on_commanders_chair():
     quarterdeck = _load_quarterdeck()
-    out = quarterdeck._wrap_page({"id": "commanders_chair", "regen": "python3 bin/corpus.py dashboard"}, "<iframe></iframe>")
+    out = quarterdeck._wrap_page(
+        {"id": "commanders_chair", "regen": "python3 bin/corpus.py dashboard"}, "<iframe></iframe>"
+    )
     assert "regen-strip" in out and "python3 bin/corpus.py dashboard" in out
 
 
@@ -2688,7 +2726,9 @@ def test_story_thread_section_and_scene_body_edits_preserve_rest():
     quarterdeck = _load_quarterdeck()
     page = "---\nid: X\n---\n\nRole.\n\n## Ed's Direction\n\n- keep\n\n## Open Questions\n\n- [ ] old\n\n## Main Beats\n\nT\n"
     out = quarterdeck.st_replace_section(page, "Open Questions", "- [ ] new")
-    assert "- [ ] new" in out and "old" not in out and "- keep" in out and "## Main Beats\n\nT" in out
+    assert (
+        "- [ ] new" in out and "old" not in out and "- keep" in out and "## Main Beats\n\nT" in out
+    )
     scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld desc.\n\n## Notes\n\nOriginal.\n"
     new = quarterdeck.st_replace_scene_body(scene, "New desc.", "2026-11-10")
     assert "New desc." in new and "Old desc." not in new and "## Notes\n\nOriginal." in new
@@ -2707,7 +2747,12 @@ def test_story_thread_text_section_extraction_and_beat_edit_preserve_text():
 
 def test_story_thread_workflow_status_select():
     quarterdeck = _load_quarterdeck()
-    item = {"workflow": [{"status": "draft", "label": "Draft"}, {"status": "revised", "label": "2nd Draft"}]}
+    item = {
+        "workflow": [
+            {"status": "draft", "label": "Draft"},
+            {"status": "revised", "label": "2nd Draft"},
+        ]
+    }
     wf = quarterdeck._st_workflow(item)
     assert wf == [("draft", "Draft"), ("revised", "2nd Draft")]
     sel = quarterdeck._st_status_select("t", "S_0010_x", "revised", wf)

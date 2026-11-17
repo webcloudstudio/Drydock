@@ -8,7 +8,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Fixed
+
+- `drydock refit`: a ticket rewritten by Conform (a `DATABASE.md` change set adds SQL, contract changes and its own `=== AC`) is now registered as a new revision and re-verified before Refit exits; an unverified result fails Refit with its reason. Previously the ticket left Refit READY_TO_BUILD on a stale revision, the next `drydock build` registered the rewrite as PROPOSED, and build refused with `Pending stories implement tickets that are not READY_TO_BUILD`.
+
 ### Changed
+
+- `drydock refit` no longer shows the agent's tool calls (`$ cmd`, `-> exit N`); conform calls with `show_text=False` now withhold activity lines as well as the raw reply.
 
 - `drydock refit` / `drydock build`: a Refit change to a built database is now a change set on top of the frozen `DATABASE.md` (Liquibase model). A ticket amending a `DATABASE.md` that declares tables must carry `## Change Set` (SQL, standard SQL preferred), `## Contract Changes` (replacement `DATABASE.md` table and Access Pattern sections) and a store-level `=== AC` block; Refit dry-runs the SQL against baseline plus built change sets and refuses a failing statement or a column mismatch, rerunning the model once with the defect stated. The change set builds in its feature's Build Step: before the agent runs, the build migrates the existing SQLite store (atomically, skipped when already migrated) and generates `persistence/` and `schema.sql` from baseline plus change sets, so agents no longer hand-edit generated persistence. Previously the schema change never reached the generated code and the R09 build failed with `schema not applied: ... near "ECB": syntax error`.
 - `drydock refit` no longer streams the model's raw reply (ticket bodies, `MANIFEST_ROWS`) to stdout; it shows tool activity, retries and per-ticket results, and the reply stays in `logs/`. `llm.run_prompt` gains `show_text`.

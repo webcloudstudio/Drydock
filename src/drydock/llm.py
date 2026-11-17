@@ -2090,7 +2090,7 @@ def _run_streaming_process(
                 text = _text_from_event(llm, provider_event)
                 if text and on_text is not None and show_text:
                     on_text(text)
-                if on_text is not None:
+                if on_text is not None and show_text:
                     activity = _activity_from_event(llm, provider_event)
                     if activity:
                         on_text(activity)

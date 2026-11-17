@@ -1360,8 +1360,8 @@ def test_command_activity_streams_to_console_but_not_result_text(tmp_path, monke
     assert result.text.strip() == "RESULT: SUCCESS"
 
 
-def test_show_text_false_keeps_activity_and_withholds_the_reply(tmp_path, monkeypatch):
-    """``drydock refit`` shows progress, never the raw reply; the result text is unchanged."""
+def test_show_text_false_withholds_activity_and_reply(tmp_path, monkeypatch):
+    """``drydock refit`` shows neither agent tool calls nor the raw reply; the text is unchanged."""
     events = [
         {"type": "item.started", "item": {"type": "command_execution", "command": "rg x"}},
         {
@@ -1381,7 +1381,7 @@ def test_show_text_false_keeps_activity_and_withholds_the_reply(tmp_path, monkey
     streamed: list[str] = []
     result = run_prompt("ignored", tmp_path, llm="codex", on_text=streamed.append, show_text=False)
     console = "".join(streamed)
-    assert "$ rg x" in console
+    assert "rg x" not in console
     assert "MANIFEST_ROWS" not in console
     assert "MANIFEST_ROWS" in result.text
 
