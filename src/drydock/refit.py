@@ -635,46 +635,231 @@ def _markdown_section(text: str, heading: str) -> str:
     return "\n".join(out).rstrip()
 
 
-def _change_set_sections(
-    ticket_content: str, amends: str, blueprint_dir: Path, manifest_path: Path
-) -> tuple[str, str]:
-    """The change set sections a ``DATABASE.md`` ticket reply carries, and any defect (RS-14).
+CHANGE_SET_PROMPT = "refit_change_set"
 
-    Not a ``DATABASE.md`` ticket: ``("", "")``. The SQL is dry-run on an in-memory store built
-    from the baseline plus built change sets, so a broken statement fails here, not at build.
-    """
-    from drydock.database_changeset import effective_database, parse_change_set, validate_change_set
-    from drydock.database_contract import sqlite_schema_tables
+
+def _change_set_candidates(target_dir: Path, blueprint_dir: Path) -> list[Path]:
+    """Pending, registered, unintegrated tickets amending a ``DATABASE.md`` that declares tables."""
+    from drydock.database_changeset import declares_tables
+
+    changes_dir = managed_ticket_directory(target_dir)
+    if not changes_dir.is_dir() or not declares_tables(blueprint_dir):
+        return []
+    registry = Registry.load(target_dir)
+    found: list[Path] = []
+    for path in sorted(changes_dir.glob("TICKET-*.md")):
+        normalized = parse_normalized_ticket(path)
+        if (
+            normalized is None
+            or normalized.drydock_fields["drydock_source"] in DERIVED_SOURCE_KINDS
+            or normalized.drydock_fields["drydock_status"] != "pending"
+            or normalized.amends.split("#", 1)[0] != "DATABASE.md"
+        ):
+            continue
+        ticket_id = registry.id_at_path(path.relative_to(target_dir).as_posix())
+        if ticket_id is None or ticket_id in registry.integrated:
+            continue
+        found.append(path)
+    return found
+
+
+def _change_set_reply(text: str, *, name: str) -> tuple[str, str, str]:
+    """``(sql, acceptance, defect)`` from a change set reply or an already-written ticket."""
+    from drydock.database_changeset import parse_change_set
     from drydock.specification_lineage import parse_criteria
 
-    if amends.split("#", 1)[0] != "DATABASE.md":
-        return "", ""
-    database = blueprint_dir / "DATABASE.md"
     try:
-        declared = database.is_file() and sqlite_schema_tables(database.read_text(encoding="utf-8"))
-    except SpecificationError:
-        declared = True
-    if not declared:
-        # No declared tables means no schema to migrate; the ticket conforms as any other.
-        return "", ""
-    sections = "\n\n".join(
-        section
-        for heading in _CHANGE_SET_SECTIONS
-        if (section := _markdown_section(ticket_content, heading))
-    )
+        sql = parse_change_set(text, name=name).sql
+    except SpecificationError as exc:
+        return "", "", str(exc)
+    acceptance = _markdown_section(text, "## Programmatic Acceptance")
+    acceptance = acceptance.removeprefix("## Programmatic Acceptance").strip()
     try:
-        change = parse_change_set(sections, name="DATABASE change set")
-        criteria = parse_criteria(sections, source="DATABASE change set")
-    except (SpecificationError, ValueError) as exc:
-        return "", str(exc)
+        criteria = parse_criteria(acceptance, source=name)
+    except ValueError as exc:
+        return sql, acceptance, f"{name}: malformed acceptance criterion: {exc}"
     if not criteria:
-        return "", (
-            "a DATABASE change set requires at least one `=== AC` block in "
-            "`## Programmatic Acceptance` that checks the store"
+        return (
+            sql,
+            acceptance,
+            (
+                f"{name}: a change set needs at least one `=== AC <label> ===` block under "
+                "`## Programmatic Acceptance` that checks the store through `db_session`"
+            ),
         )
-    before, _built, _pending = effective_database(blueprint_dir, manifest_path)
-    defect = validate_change_set(before, [], change)
-    return ("", defect) if defect else (sections, "")
+    return sql, acceptance, ""
+
+
+def _derived_change_set(
+    target_dir: Path, blueprint_dir: Path, ticket: Path, sql: str, acceptance: str
+) -> tuple[str, tuple[str, ...], str]:
+    """``(ticket sections, changed Access Pattern ids, defect)`` for ``sql`` on this ticket.
+
+    The contract is derived from the dry-run store delta, never written by a model, and the
+    result is validated exactly as Build will apply it: baseline plus built change sets plus
+    every earlier unbuilt change set, then this one.
+    """
+    from drydock.database_changeset import (
+        ChangeSet,
+        derive_contract_changes,
+        effective_database,
+        effective_text,
+        is_change_set,
+        parse_change_set,
+        render_change_set,
+        ticket_number,
+        validate_change_set,
+    )
+
+    name = ticket.name
+    manifest_path = target_dir / "MANIFEST.md"
+    before, built, _pending = effective_database(blueprint_dir, manifest_path)
+    built_names = {change.name for change in built}
+    earlier: list[ChangeSet] = []
+    for other in sorted(ticket.parent.glob("TICKET-*.md"), key=lambda p: ticket_number(p.name)):
+        if ticket_number(other.name) >= ticket_number(name) or not is_change_set(other):
+            continue
+        reference = f"changes/{other.name}"
+        if reference in built_names:
+            continue
+        try:
+            earlier.append(parse_change_set(other.read_text(encoding="utf-8"), name=reference))
+        except SpecificationError:
+            continue
+    try:
+        base = effective_text(before, earlier)
+        contract, changed = derive_contract_changes(base, sql, name=name)
+    except SpecificationError as exc:
+        return "", (), str(exc)
+    defect = validate_change_set(base, [], ChangeSet(name, sql, contract))
+    if defect:
+        return "", (), defect
+    return render_change_set(sql, contract, acceptance), changed, ""
+
+
+def _author_change_sets(
+    target_dir: Path,
+    blueprint_dir: Path,
+    *,
+    run: RunnerFn,
+    log_dir: Path | None,
+    on_text: TextCallback | None,
+    model: str | None,
+    llm_provider: str | None,
+) -> tuple[list[RefitItem], bool]:
+    """Write step: give each pending ``DATABASE.md`` ticket its complete change set.
+
+    Runs before Verify, so readiness is decided on the ticket as it will be built. A ticket
+    already carrying SQL and acceptance only has its contract re-derived; otherwise the model
+    writes the SQL and store acceptance (one retry, told the exact refusal). Returns failed
+    items and whether any ticket was written.
+    """
+    items: list[RefitItem] = []
+    wrote = False
+    candidates = _change_set_candidates(target_dir, blueprint_dir)
+    prompt = load_prompt(CHANGE_SET_PROMPT) if candidates else None
+    for ticket in candidates:
+        text = ticket.read_text(encoding="utf-8")
+        sql, acceptance, defect = _change_set_reply(text, name=ticket.name)
+        execution_id = None
+        if defect:
+            assert prompt is not None
+            from drydock.database_changeset import effective_database
+
+            database = effective_database(blueprint_dir, target_dir / "MANIFEST.md")[0]
+            assembly = PromptAssembly(
+                parts=(
+                    system_preamble_part(),
+                    section_heading_part("# Input Context"),
+                    lines_part(
+                        "Change set job",
+                        [
+                            "## Change set job",
+                            "",
+                            f"- TICKET_PATH: {ticket_reference(ticket, blueprint_dir)}",
+                            "- AMENDS: DATABASE.md",
+                            "",
+                        ],
+                        kind="job",
+                    ),
+                    *contextual_markdown_parts(
+                        ticket_reference(ticket, blueprint_dir),
+                        text,
+                        filename=ticket.name,
+                        role="change ticket",
+                    ),
+                    *contextual_markdown_parts(
+                        "DATABASE.md",
+                        database,
+                        filename="DATABASE.md",
+                        role="built DATABASE.md with built change sets applied",
+                    ),
+                    section_heading_part("# Agent Task"),
+                    part("Prompt body", prompt.body + "\n\n", kind="prompt-body"),
+                )
+            )
+            for attempt in (0, 1):
+                result = run(
+                    assembly.rendered_text,
+                    blueprint_dir,
+                    llm=llm_provider,
+                    model=model or prompt.model,
+                    command_name="refit",
+                    parameters={"ticket": str(ticket), "step": "change-set"},
+                    log_dir=log_dir,
+                    target=target_dir.name,
+                    on_text=on_text,
+                    prompt_assembly=assembly,
+                    show_text=False,
+                )
+                execution_id = result.execution_id
+                if not result.ok or not result.text.strip():
+                    defect = "empty output" if result.ok else "LLM execution failed"
+                    break
+                sql, acceptance, defect = _change_set_reply(result.text, name=ticket.name)
+                if not defect:
+                    sections, changed, defect = _derived_change_set(
+                        target_dir, blueprint_dir, ticket, sql, acceptance
+                    )
+                if not defect or attempt:
+                    break
+                if on_text is not None:
+                    on_text(f"  [retry] change set refused ({defect}); rerunning\n")
+                assembly = PromptAssembly(
+                    parts=(
+                        *assembly.parts,
+                        part(
+                            "Change set retry",
+                            "\n\nYour previous reply was refused: "
+                            + defect
+                            + ". Reply again with the same two sections, `## Change Set` and "
+                            "`## Programmatic Acceptance`, correcting exactly what the refusal "
+                            "names and keeping everything else.\n",
+                            kind="challenge",
+                        ),
+                    )
+                )
+        else:
+            sections, changed, defect = _derived_change_set(
+                target_dir, blueprint_dir, ticket, sql, acceptance
+            )
+        if defect:
+            items.append(
+                RefitItem(ticket=ticket, status="failed", execution_id=execution_id, error=defect)
+            )
+            continue
+        current = "\n\n".join(
+            section
+            for heading in _CHANGE_SET_SECTIONS
+            if (section := _markdown_section(text, heading))
+        )
+        if current.strip() != sections.strip():
+            _write_change_set(ticket, sections)
+            wrote = True
+        if on_text is not None:
+            derived = ", ".join(changed) + " -> rebuild" if changed else "no caller change"
+            on_text(f"  [change set]      {ticket.name}  contract derived: {derived}\n")
+    return items, wrote
 
 
 def _write_change_set(ticket_path: Path, sections: str) -> str:
@@ -707,6 +892,45 @@ def _split_prefix(ticket: Path) -> str:
     own = parse_normalized_ticket(ticket) if ticket.is_file() else None
     ref = own.drydock_fields.get("drydock_source_ref", "") if own else ""
     return ref.split("@", 1)[0] if "@" in ref else ""
+
+
+def _hold_unready_split_siblings(
+    target_dir: Path, tickets: Sequence[Path], reasons: Mapping[str, str]
+) -> tuple[list[Path], list[RefitItem]]:
+    """Plan a split request's tickets together: one unready pending sibling holds them all.
+
+    A split ticket's story builds with its siblings' (a DATABASE change set rides in its feature's
+    step), so scheduling one while another is PROPOSED would build the feature without its schema.
+    """
+    registry = Registry.load(target_dir)
+    kept: list[Path] = []
+    held: list[RefitItem] = []
+    for path in tickets:
+        prefix = _split_prefix(path)
+        blocker = ""
+        for other in sorted(path.parent.glob("TICKET-*.md")) if prefix else ():
+            if other == path or _split_prefix(other) != prefix:
+                continue
+            other_id = registry.id_at_path(other.relative_to(target_dir).as_posix())
+            normalized = parse_normalized_ticket(other)
+            if (
+                other_id is None
+                or other_id in registry.integrated
+                or normalized is None
+                or normalized.drydock_fields["drydock_status"] != "pending"
+            ):
+                continue
+            if registry.readiness.get(other_id, {}).get("state") != READY_TO_BUILD:
+                blocker = (
+                    f"split sibling {other.name} is not READY_TO_BUILD: "
+                    f"{reasons.get(other_id, 'awaiting verification')}"
+                )
+                break
+        if blocker:
+            held.append(RefitItem(ticket=path, status="proposed", error=blocker))
+        else:
+            kept.append(path)
+    return kept, held
 
 
 def _fold_database_split_stories(graph, manifest_path: Path) -> None:
@@ -1238,6 +1462,26 @@ def _refit_target(
     normalization_errors.extend(
         f"{path}: cannot resolve its owning Blueprint" for path in synced.unresolved
     )
+    # Write -> Verify -> Plan. Every ticket is complete before readiness is decided: a DATABASE
+    # change set gets its SQL, derived contract and store acceptance here, and the rewrite is
+    # versioned before Verify, so Plan never schedules a ticket on a stale verdict (RS-16).
+    authoring_failures, authored = _author_change_sets(
+        target_dir,
+        blueprint_dir,
+        run=run,
+        log_dir=log_dir,
+        on_text=on_text,
+        model=model,
+        llm_provider=llm_provider,
+    )
+    normalized_items.extend(authoring_failures)
+    if authored:
+        rewritten = sync_registry(target_dir, env)
+        synced.revised.extend(rewritten.revised)
+        synced.refused.update(rewritten.refused)
+        normalization_errors.extend(
+            f"{path}: cannot resolve its owning Blueprint" for path in rewritten.unresolved
+        )
     readiness_reasons = refresh_readiness(target_dir, env)
     registry = Registry.load(target_dir)
     held = dict(synced.refused)
@@ -1294,6 +1538,9 @@ def _refit_target(
                     error=readiness_reasons.get(request["ticket_id"], "awaiting verification"),
                 )
             )
+
+    tickets, waiting = _hold_unready_split_siblings(target_dir, tickets, readiness_reasons)
+    proposed_items.extend(waiting)
 
     snapshot = _snapshot_refit_files(target_dir, changes_dir)
     outcome = _conform_tickets(
@@ -1394,26 +1641,25 @@ def _conform_tickets(
             declared_stories=header.stories if header else (),
         )
 
-        change_set_text = ""
-        for attempt in (0, 1):
-            result = run(
-                prompt_assembly.rendered_text,
-                blueprint_dir,
-                llm=llm_provider,
-                model=model or prompt.model,
-                command_name="refit",
-                parameters={"ticket": str(ticket_path), "amends": amends},
-                log_dir=log_dir,
-                target=target_dir.name,
-                on_text=on_text,
-                prompt_assembly=prompt_assembly,
-                # The reply is the module's input, not console output: tickets and Manifest rows
-                # are written by the module and reported per ticket; the reply stays in logs/.
-                show_text=False,
-            )
-            if not result.ok or not result.text.strip():
-                failure = "empty output" if result.ok else "LLM execution failed"
-                break
+        result = run(
+            prompt_assembly.rendered_text,
+            blueprint_dir,
+            llm=llm_provider,
+            model=model or prompt.model,
+            command_name="refit",
+            parameters={"ticket": str(ticket_path), "amends": amends},
+            log_dir=log_dir,
+            target=target_dir.name,
+            on_text=on_text,
+            prompt_assembly=prompt_assembly,
+            # The reply is the module's input, not console output: Manifest rows are written by
+            # the module and reported per ticket; the reply stays in logs/.
+            show_text=False,
+        )
+        if not result.ok or not result.text.strip():
+            failure = "empty output" if result.ok else "LLM execution failed"
+            ticket_content = manifest_rows = None
+        else:
             ticket_content, manifest_rows, error_msg = _parse_refit_output(
                 result.text,
                 ticket_path.name,
@@ -1423,28 +1669,6 @@ def _conform_tickets(
                 ""
                 if manifest_rows
                 else "LLM output did not incorporate the ticket into MANIFEST_ROWS"
-            )
-            if failure:
-                break
-            change_set_text, failure = _change_set_sections(
-                ticket_content or "", amends, blueprint_dir, manifest_path
-            )
-            if not failure or attempt:
-                break
-            if on_text is not None:
-                on_text(f"  [retry] DATABASE change set refused ({failure}); rerunning\n")
-            prompt_assembly = PromptAssembly(
-                parts=(
-                    *prompt_assembly.parts,
-                    part(
-                        "Change set retry",
-                        "\n\nYour previous reply was refused: "
-                        + failure
-                        + ". Emit the whole reply again, with a `## Change Set` SQL block and "
-                        "`## Contract Changes` that agree, and at least one `=== AC` block.\n",
-                        kind="challenge",
-                    ),
-                )
             )
         if failure:
             items.append(
@@ -1456,9 +1680,6 @@ def _conform_tickets(
                 )
             )
             continue
-
-        if change_set_text:
-            ticket_text = _write_change_set(ticket_path, change_set_text)
 
         if ticket_content and parse_normalized_ticket(ticket_path) is None:
             ticket_path.write_text(ticket_content.rstrip() + "\n", encoding="utf-8", newline="\n")

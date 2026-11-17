@@ -5554,3 +5554,42 @@ def test_a_built_change_set_stays_in_later_generated_persistence(tmp_path: Path)
     )
     _write_persistence(blueprint_dir, build_dir, tmp_path, None)
     assert '"source"' in (build_dir / "schema.sql").read_text()
+
+
+def test_a_derived_change_set_serves_its_store_ac_through_generated_persistence(tmp_path: Path):
+    """RS-16: SQL -> derived contract -> migrated store -> generated package -> store AC passes.
+
+    The contract is derived (``derive_contract_changes``), so every whole-row Output returns the
+    added column and ``db.rates.get(...).source`` exists in the generated package.
+    """
+    import subprocess
+    import sys
+
+    from drydock.build_run import _write_persistence
+    from drydock.database_changeset import derive_contract_changes, render_change_set
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    sql = "ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';"
+    contract, _ = derive_contract_changes(
+        (blueprint_dir / "DATABASE.md").read_text(), sql, name=name
+    )
+    ac = (
+        "from persistence.testing import db_session\n\n"
+        "with db_session() as db:\n"
+        '    db.rates.upsert(date="2099-01-02", currency="ZZZ", rate="0.943")\n'
+        '    row = db.rates.get(date="2099-01-02", currency="ZZZ")\n'
+        "    assert row is not None\n"
+        '    assert row.source == "ECB"\n'
+        '    assert all(r.source == "ECB" for r in db.rates.list())\n'
+    )
+    (blueprint_dir / name).write_text(
+        "---\ndrydock_id: TICKET-004\ndrydock_amends: DATABASE.md\n---\n\n"
+        + render_change_set(sql, contract, "=== AC s ===\nIntent: s\nassert True\n=== END AC s ===")
+    )
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)  # the built baseline
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))  # the change set step
+    (build_dir / "check.py").write_text(ac)
+    run = subprocess.run(
+        [sys.executable, "check.py"], cwd=build_dir, capture_output=True, text=True, check=False
+    )
+    assert run.returncode == 0, run.stderr

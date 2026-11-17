@@ -266,12 +266,12 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 - Fix: `refit._settle_conformed_revisions` syncs and re-verifies inside Refit; new test runs `version_preflight` after refit. Commit: see Actions. Outcome: unverified.
 - Independent (reporting): refit printed agent tool calls; `show_text=False` now suppresses activity lines (`llm._run_streaming_process`).
 
-### RS-16 — R09 refit fails: model cannot author the Compatibility enum (open, Drydock refit; consequence of RS-14 design)
+### RS-16 — R09 refit fails: model cannot author the Compatibility enum (unverified, Drydock refit; consequence of RS-14 design)
 
 - Run `20261105.034406` rerun, step 85 exit 1. Validator accepts only `unchanged|data|rebuild` (`database_contract.py:57`). `prompts/refit.md` never states it, and the retry repeats the defect without the allowed values. The model wrote `output adds \`source\``, then `changed: output adds \`source\``. Correct value: `rebuild`.
 - Latent: the prior run's `unchanged` passed although output adds `source`. Compatibility is never checked against the column delta.
 - Systemic: RS-14 asks the model to hand-author `## Contract Changes` in a closed grammar. Tests use canned replies written against the validator, so they always agree with it.
-- Proposed: derive Contract Changes and Compatibility deterministically from the dry-run SQL delta (added output column → `rebuild`). The model supplies only SQL and AC. Not implemented.
+- Fix (2026-11-17, Ed-approved): Refit is Write -> Verify -> Plan. `refit_change_set` prompt writes SQL and store AC; `database_changeset.derive_contract_changes` writes Contract Changes and `rebuild` from the dry-run delta; Plan writes only Manifest rows. Also proved: the RS-14 model contract (table only) would have failed R09 build with `'RatesGetOutput' object has no attribute 'source'`. Derived against the real run's `DATABASE.md` (read-only): FEATURE-ECB-001/002/003 gain `source`, validator clean. Commit: see Actions. Outcome: unverified.
 - R07 blue failure (step 71) is the kit's intended negative test (oracle step 72 PASS). Blue never passed on existing software, so patent §6 cannot supersede it. Reporting only: build prints full recovery advice for an expected failure.
 
 ### RS-08 — Managed-state violation on the R09 repair call (open, undetermined)
@@ -298,7 +298,9 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 
 ## Actions
 
-- `2026-11-17` · RS-16 open: closes when R09 refit exits 0 with derived Contract Changes.
+- `2026-11-17` · RS-16 fix unverified: closes on fresh run with R09 refit printing `[change set] ... contract derived: FEATURE-ECB-001, FEATURE-ECB-002, FEATURE-ECB-003 -> rebuild`, refit exit 0, and `refit-R09-4-build-1` exit 0. Also closes RS-15 if the build gate passes.
+- `2026-11-17` · Expected next failure after R09: RS-05 (R10 direct edit on a Core with an active ticket) is still open.
+- `2026-11-17` · Risk (unproved): two unbuilt change sets built in different steps out of ticket order. Build applies only built sets plus the step's own.
 
 - `2026-11-17` · RS-15 fix unverified: closes on fresh run with R09 refit exit 0 and step `refit-R09-4-build-1` exit 0. If refit now fails with `did not re-verify`, the `rates-source-default` AC failed empty-baseline verification; diagnose that AC, not the gate.
 

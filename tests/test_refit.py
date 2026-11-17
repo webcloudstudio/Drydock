@@ -903,13 +903,11 @@ _STORE_AC = (
 )
 
 
-def _db_ticket(sql: str, *, ac: str = _STORE_AC) -> str:
+def _change_set_reply(sql: str, *, ac: str = _STORE_AC, extra: str = "") -> str:
+    """A ``refit_change_set`` reply: SQL and store acceptance (``extra`` is ignored noise)."""
     return (
-        "# CHANGE: Source\n\n| Field | Value |\n|---|---|\n| Amends | DATABASE.md |\n\n"
-        "## Summary\n\nAdd source.\n\n"
-        f"## Change Set\n\n```sql\n{sql}\n```\n\n"
-        f"## Contract Changes\n\n```markdown\n{_RATES}```\n\n"
-        f"## Programmatic Acceptance\n\n{ac or '- None.'}\n\n## Questions\n\n- None.\n"
+        f"## Change Set\n\n```sql\n{sql}\n```\n\n{extra}"
+        f"## Programmatic Acceptance\n\n{ac or '- None.'}\n"
     )
 
 
@@ -920,22 +918,27 @@ _DB_ROWS = (
 )
 
 
-def _sequence_runner(*texts: str):
-    """Replies in order; ``TICKET-001-Source.md`` is renamed to the ticket the prompt names."""
+def _role_runner(change_sets: list[str], conform: str):
+    """Answer the change set step from ``change_sets`` in order and the Plan step with ``conform``.
+
+    Records ``(role, prompt, show_text, ticket text at call time)`` for every call.
+    """
     import re
 
-    seen: list[str] = []
-    show_text: list[bool] = []
+    calls: list[tuple[str, str, bool, str]] = []
 
     def run(prompt, working_directory, **kwargs):
-        seen.append(prompt)
-        show_text.append(kwargs.get("show_text", True))
         name = re.search(r"changes/(TICKET-\d+-[A-Za-z0-9-]+\.md)", prompt)
-        text = texts[min(len(seen), len(texts)) - 1]
-        return FakeRun(text=text.replace("TICKET-001-Source.md", name.group(1)) if name else text)
+        ticket = Path(working_directory) / "changes" / name.group(1) if name else None
+        role = "change-set" if "## Change set job" in prompt else "conform"
+        snapshot = ticket.read_text() if ticket is not None and ticket.is_file() else ""
+        calls.append((role, prompt, kwargs.get("show_text", True), snapshot))
+        if role == "change-set":
+            count = sum(1 for call in calls if call[0] == "change-set")
+            return FakeRun(text=change_sets[min(count, len(change_sets)) - 1])
+        return FakeRun(text=conform.replace("TICKET-001-Source.md", name.group(1)))
 
-    run.seen = seen  # type: ignore[attr-defined]
-    run.show_text = show_text  # type: ignore[attr-defined]
+    run.calls = calls  # type: ignore[attr-defined]
     return run
 
 
@@ -954,53 +957,141 @@ def _db_target(tmp_path, monkeypatch):
 
 
 GOOD_SQL = "ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';"
+_CONFORM = _make_response("TICKET-001-Source.md", "# CHANGE: Source\n", _DB_ROWS)
 
 
-def test_database_ticket_without_store_ac_is_retried_then_conformed(tmp_path, monkeypatch):
-    target = _db_target(tmp_path, monkeypatch)
-    runner = _sequence_runner(
-        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL, ac=""), _DB_ROWS),
-        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL), _DB_ROWS),
-    )
-    result = refit_target(target, runner=runner, env=VERIFIED)
-    assert result.exit_code() == 0, result.items
-    assert len(runner.seen) == 2
-    assert runner.show_text == [False, False]
-    assert "previous reply was refused" in runner.seen[1]
-    assert "=== AC" in runner.seen[1] and "requires at least one" in runner.seen[1]
-    ticket = next(
+def _ticket(target: Path) -> Path:
+    return next(
         p
         for p in (target / "blueprint/changes").glob("TICKET-*.md")
         if "drydock_id:" in p.read_text()
-    ).read_text()
-    assert "## Change Set" in ticket and GOOD_SQL in ticket and "rates-source-default" in ticket
-    assert (
-        "source" not in (target / "blueprint/DATABASE.md").read_text().split("## `rates`")[1][:300]
     )
 
 
-def test_database_ticket_with_broken_sql_fails_after_one_retry(tmp_path, monkeypatch):
-    target = _db_target(tmp_path, monkeypatch)
-    bad = _make_response(
-        "TICKET-001-Source.md",
-        _db_ticket("ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT ECB x;"),
-        _DB_ROWS,
-    )
-    runner = _sequence_runner(bad, bad)
-    result = refit_target(target, runner=runner, env=VERIFIED)
-    assert result.exit_code() == 1
-    assert len(runner.seen) == 2
-    assert "change set SQL failed" in (result.items[0].error or "")
+def _authored(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.startswith("drydock_status:"))
 
 
-def test_conformed_database_change_set_stays_ready_to_build(tmp_path, monkeypatch):
-    """RS-15: the change set rewrite is versioned and re-verified inside Refit, not at build."""
+def test_change_set_is_written_before_verify_and_plan_never_edits_it(tmp_path, monkeypatch):
+    """RS-16: Write -> Verify -> Plan. The contract is derived from the SQL, never the model.
+
+    R09 failed when the model wrote `Compatibility | changed: output adds `source``. A model
+    contract section is now ignored: Drydock dry-runs the SQL and writes the delta itself.
+    """
     from drydock.refit import version_preflight
 
     target = _db_target(tmp_path, monkeypatch)
-    runner = _sequence_runner(
-        _make_response("TICKET-001-Source.md", _db_ticket(GOOD_SQL), _DB_ROWS)
+    bogus = (
+        "## Contract Changes\n\n```markdown\n### FEATURE-ECB-001 — x\n\n| Field | Value |\n"
+        "|---|---|\n| Compatibility | output adds `source` |\n```\n\n"
+    )
+    runner = _role_runner([_change_set_reply(GOOD_SQL, extra=bogus)], _CONFORM)
+    result = refit_target(target, runner=runner, env=VERIFIED)
+
+    assert result.exit_code() == 0, result.items
+    assert [call[0] for call in runner.calls] == ["change-set", "conform"]
+    assert [call[2] for call in runner.calls] == [False, False]
+    text = _ticket(target).read_text()
+    assert "output adds" not in text
+    assert "| Compatibility | rebuild |" in text
+    assert "| source | TEXT NOT NULL DEFAULT 'ECB' |" in text
+    assert text.count("| source | str |") == 3  # get, list and upsert return the whole row
+    assert "rates-source-default" in text
+    # Plan saw the finished ticket and changed nothing a reader authored.
+    assert "## Contract Changes" in runner.calls[1][3]
+    assert _authored(runner.calls[1][3]) == _authored(text)
+    assert "source" not in (target / "blueprint/DATABASE.md").read_text().split("## `rates`")[1]
+    version_preflight(target, VERIFIED)  # the drydock build gate (RS-15 failure)
+
+
+def test_change_set_without_store_ac_is_retried_with_the_refusal(tmp_path, monkeypatch):
+    target = _db_target(tmp_path, monkeypatch)
+    runner = _role_runner(
+        [_change_set_reply(GOOD_SQL, ac=""), _change_set_reply(GOOD_SQL)], _CONFORM
     )
     result = refit_target(target, runner=runner, env=VERIFIED)
     assert result.exit_code() == 0, result.items
-    version_preflight(target, VERIFIED)  # the drydock build gate; raised before RS-15
+    assert [call[0] for call in runner.calls] == ["change-set", "change-set", "conform"]
+    retry = runner.calls[1][1]
+    assert "Your previous reply was refused" in retry and "=== AC <label> ===" in retry
+
+
+def test_broken_change_set_sql_fails_after_one_retry_and_nothing_is_planned(tmp_path, monkeypatch):
+    target = _db_target(tmp_path, monkeypatch)
+    bad = _change_set_reply("ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT ECB x;")
+    runner = _role_runner([bad, bad], _CONFORM)
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 1
+    assert [call[0] for call in runner.calls] == ["change-set", "change-set"]
+    error = next(item.error for item in result.items if item.status == "failed") or ""
+    assert "change set SQL failed" in error and "quote string literals" in error
+    assert "## Change Set" not in _ticket(target).read_text()
+
+
+def test_a_written_change_set_is_rederived_without_a_model_call(tmp_path, monkeypatch):
+    """A ticket already carrying SQL and acceptance only has its contract derived again."""
+    target = _db_target(tmp_path, monkeypatch)
+    ticket = target / "blueprint/changes/TICKET-001-Source.md"
+    ticket.write_text(ticket.read_text() + "\n" + _change_set_reply(GOOD_SQL))
+    runner = _role_runner([], _CONFORM)
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 0, result.items
+    assert [call[0] for call in runner.calls] == ["conform"]
+    assert "| Compatibility | rebuild |" in _ticket(target).read_text()
+
+
+def test_change_set_without_its_own_ac_cannot_borrow_a_siblings_verdict(tmp_path, monkeypatch):
+    """RS-16: a migration is proved by its own store AC, never by a sibling's behavior AC."""
+    import drydock.refit_ticket as refit_ticket
+    from drydock.refit_ticket import verify_ticket
+
+    target = tmp_path / "T"
+    (target / "blueprint/changes").mkdir(parents=True)
+    (target / "blueprint/DATABASE.md").write_text(_DATABASE)
+    ticket = target / "blueprint/changes/TICKET-001-X-DATABASE.md"
+    ticket.write_text("---\ndrydock_id: TICKET-001\ndrydock_amends: DATABASE.md\n---\n\n# X\n")
+    monkeypatch.setattr(refit_ticket, "_split_sibling_with_criteria", lambda path: path)
+    state, reason = verify_ticket(ticket, target, VERIFIED)
+    assert state == "PROPOSED" and "change set not written" in reason
+    ticket.write_text(ticket.read_text() + f"\n## Change Set\n\n```sql\n{GOOD_SQL}\n```\n")
+    state, reason = verify_ticket(ticket, target, VERIFIED)
+    assert state == "PROPOSED" and "its own store acceptance" in reason
+
+
+def test_a_split_ticket_waits_for_an_unready_sibling(tmp_path, monkeypatch):
+    """Plan schedules a split request's tickets together (the feature needs its schema)."""
+    import drydock.refit as refit
+
+    changes = tmp_path / "T/blueprint/changes"
+    changes.mkdir(parents=True)
+
+    def ticket(number: int, owner: str) -> Path:
+        path = changes / f"TICKET-00{number}-Src-{owner}.md"
+        path.write_text(
+            f"---\ndrydock_id: TICKET-00{number}\ndrydock_subject: s\ndrydock_description: d\n"
+            "drydock_create_dtm: 2026-11-17T00:00:00+00:00\n"
+            "drydock_source_dtm: 2026-11-17T00:00:00+00:00\ndrydock_source: ticket-file\n"
+            f"drydock_source_ref: src.md#abc@{owner}.md\ndrydock_amends: {owner}.md\n"
+            "drydock_kind: blueprint\ndrydock_operation: change\ndrydock_status: pending\n"
+            f"drydock_blueprint_id: id-{number}\ndrydock_core_id: core-{number}\n"
+            f"drydock_request_id: req-{number}\n---\n\n## Change\n\nx\n"
+        )
+        return path
+
+    database, feature = ticket(4, "DATABASE"), ticket(5, "FEATURE-API-Rates")
+
+    class Stub:
+        integrated: set = set()
+        readiness = {"id-4": {"state": "PROPOSED"}, "id-5": {"state": "READY_TO_BUILD"}}
+
+        def id_at_path(self, rel):
+            return "id-4" if "DATABASE" in rel else "id-5"
+
+    monkeypatch.setattr(refit.Registry, "load", staticmethod(lambda target: Stub()))
+    kept, held = refit._hold_unready_split_siblings(
+        tmp_path / "T", [feature], {"id-4": "rates-source-default is not verified"}
+    )
+    assert kept == [] and held[0].status == "proposed"
+    assert database.name in held[0].error and "rates-source-default" in held[0].error
+    Stub.readiness["id-4"] = {"state": "READY_TO_BUILD"}
+    assert refit._hold_unready_split_siblings(tmp_path / "T", [feature], {})[0] == [feature]

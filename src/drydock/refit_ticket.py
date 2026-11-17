@@ -394,6 +394,17 @@ def verify_ticket(
         checks = parse_criteria(text, source=path.name)
     except ValueError as exc:
         return PROPOSED, f"malformed acceptance criteria: {exc}"
+    from drydock.database_changeset import declares_tables, is_change_set, parse_change_set
+
+    if is_change_set(path) and declares_tables(target_dir / "blueprint"):
+        # A change set is complete before Verify (RS-16): its SQL, written by Refit's change set
+        # step, and its own store criterion. A sibling's behavior AC cannot prove a migration.
+        try:
+            parse_change_set(text, name=path.name)
+        except SpecificationError as exc:
+            return PROPOSED, f"change set not written: {exc}"
+        if not checks:
+            return PROPOSED, "a DATABASE change set needs its own store acceptance criterion"
     if not checks:
         sibling = _split_sibling_with_criteria(path)
         if sibling is None:

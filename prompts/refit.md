@@ -1,7 +1,7 @@
 ---
 name: refit
 description: Conform a change ticket to the Drydock typed spec format and generate manifest rows.
-version: 20261116 V1
+version: 20261117 V1
 intent: Read the change ticket and parent spec; normalize the ticket header; generate manifest stories with inherited dependencies.
 command: drydock refit
 output: TICKET_PATH, MANIFEST_ROWS
@@ -112,24 +112,7 @@ After the header, organize the ticket content into these sections:
 
 ### DATABASE change set
 
-When `AMENDS` is `DATABASE.md`, the built `DATABASE.md` is never edited: the ticket is a change set applied on top of it. Add these two sections after `## Summary`, and give `## Programmatic Acceptance` at least one `=== AC <label> ===` block; `- None.` is refused for this ticket.
-
-````markdown
-## Change Set
-
-```sql
-{Standard SQL (DDL/DML) that migrates the built SQLite store, e.g. ALTER TABLE ... ADD COLUMN ...; quote string literals: DEFAULT 'ECB'. Use database-specific SQL only when standard SQL cannot express the change.}
-```
-
-## Contract Changes
-
-```markdown
-{Each changed DATABASE.md section in full, under its exact existing heading: the `## `table`` section in DATABASE.md column grammar, and each `### <Access Pattern>` whose Input or Output changes. A new table or Access Pattern uses a new heading.}
-```
-````
-
-- After the SQL runs, every table's columns must equal those declared in `## Contract Changes`; Drydock dry-runs it and refuses a mismatch.
-- The AC checks the store through the generated library (`from persistence.testing import db_session`), for example that a new column reads back its default for existing and newly stored rows. Behavior owned by another ticket is not checked here.
+When `AMENDS` is `DATABASE.md` and the ticket carries `## Change Set`, the change set was written and verified before this step: its SQL, its derived `## Contract Changes` and its `## Programmatic Acceptance` are final, and Drydock applies them at build. Do not restate, alter or extend them. Emit the Manifest rows as for any other ticket.
 
 ---
 
