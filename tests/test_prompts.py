@@ -70,6 +70,17 @@ class TestLoadPrompt:
         assert "A failed run always" in prompt.body
         assert "Reporting Defect" in prompt.body
 
+    def test_uat_diagnostic_fixes_gates_in_order_with_downstream_proof_and_replay(self):
+        body = " ".join(load_prompt("uat_diagnostic").body.split())
+
+        assert "### Gates" in body and "### Run history" in body
+        assert "earliest failing gate only" in body
+        assert "every deterministic consumer after it" in body
+        assert "not a reply written against the validator" in body
+        assert "stop patching" in body
+        assert "## Replay of the Failing Step" in body
+        assert "Never run `drydock uat`" in body
+
     def test_missing_required_field_raises(self, tmp_path, monkeypatch):
         (tmp_path / "broken.md").write_text("---\nname: broken\n---\nbody", encoding="utf-8")
         monkeypatch.setattr("drydock.prompts.get_prompts_root", lambda: tmp_path)

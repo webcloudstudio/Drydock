@@ -40,6 +40,7 @@ def test_repository_ddk_uat_skill_loads_versioned_diagnostic_prompt():
     assert "load_prompt('uat_diagnostic')" in skill
     assert "do not reconstruct the prompt from memory" in skill
     assert "Do not edit files or rerun the UAT" in skill
+    assert "scratch replay" in skill
 
 
 def _uat_preflight():

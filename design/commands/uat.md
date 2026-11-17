@@ -463,6 +463,13 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
+  Target workspace (git history, Blueprints, Manifest, LINEAGE, refit state, managed SQLite store,
+  built application) after each passing phase so a run can start at R(n). Ed doubts it is
+  effective: phases are cumulative, so a checkpoint is valid only for the Drydock revision that
+  produced it, and fixes that change ticket or Manifest format (RS-14) invalidate every later
+  checkpoint and force a fresh run. `/ddk-uat` scratch replay of the failing step (prompt V14)
+  covers the per-phase proof instead. Revisit only if replay proves insufficient.
 - `2026-11-14` · FxRates_RefitSuite has never run (kit `2ebddff`). Closes on a run that passes R01–R12, or on diagnosis of the first failing phase. Expected-to-vary assumptions: R08/R09 reset sets, R05 refit exit 1, R07 build exit 1.
 - `2026-11-14` · The one-pass FxRates_RefitTest kit (`c23ecac`) is unverified. The currencies
   prefix criterion is new and has never been built. Closes when Ed's run reports PASSED with one

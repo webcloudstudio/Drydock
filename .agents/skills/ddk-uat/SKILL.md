@@ -2,7 +2,7 @@
 name: ddk-uat
 description: Available only from /home/barlo/projects/drydock. Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Drydock UAT
@@ -64,5 +64,6 @@ prompt never substitutes for the repository instructions.
    the same findings. Do not edit files or rerun the UAT by default, except for the prompt-required
    Target memory under `design/skills/ddk-uat/targets/`, its central index link, and justified
    updates to existing legacy ledger rows. Ed's explicit repair authorization permits the
-   requested implementation, tests, memory/changelog and local commit without another approval.
-   Neither mode permits UAT execution or evidence mutation. Hand results back for Ed's review.
+   requested implementation, tests, memory/changelog, local commit and the prompt's scratch replay
+   of the failing step without another approval. Neither mode permits UAT execution or evidence
+   mutation. Hand results back for Ed's review.

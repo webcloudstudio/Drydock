@@ -1,7 +1,7 @@
 ---
 name: uat_diagnostic
 description: Investigate warnings, errors, recovered defects, and downstream failures in a running or completed Drydock UAT run, including a successful run.
-version: 20261103 V13
+version: 20261117 V14
 intent: Assess operational success and clean execution separately, trace upstream warnings and errors through later artifacts and failures, and recommend the earliest corrective work supported by preserved evidence.
 command: operator diagnostic prompt
 output: A compact review handoff explaining the failure, verified causes, concrete repair recommendations, or implemented repair results.
@@ -141,8 +141,28 @@ historical ledger and links to Target memories; it is not a current kit/pass cat
 
 Use the repository Memory File format: `# MEMORY: UAT <Target>`, a Field/Value table with Version,
 Description, Target and canonical evidence-root path, then Intent, Guardrails, Details, Decisions,
-Questions, Actions and Working Notes. Under Details keep a concise Current contract, followed by
-findings and run evidence. Link governing command/topic memories rather than copying their rules.
+Questions, Actions and Working Notes. Intent states what the kit proves. Under Details keep, in
+order, a concise `### Current contract`, `### Gates`, `### Run history`, then findings. Link
+governing command/topic memories rather than copying their rules.
+
+`### Gates` is the ordered chain of every gate the kit's stages pass through, from the first
+command to the last oracle, including deterministic module gates inside one command (for Refit:
+route, split, write, verify, plan rows, Manifest patch, `graph.save`, block scheduler,
+`version_preflight`, persistence generation, build, acceptance). One row per gate:
+
+| # | Stage / gate | Owner (`file:function`, prompt) | Consumes | Produces | Proof | Status |
+|---|---|---|---|---|---|---|
+
+Proof names the regression test or replay that exercises the gate. Status is `passed <run>`,
+`failing <finding>`, `fixed-unverified <finding>` or `not reached`. Build the chain from the kit
+and code on first diagnosis; extend it when a run reaches gates not yet listed. Each gate links the
+command memory that owns its behavior; the Target memory tracks the kit, the command memory tracks
+the process.
+
+`### Run history` holds one row per diagnosed run, newest first, never rewritten:
+
+| Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
+|---|---|---|---|---|---|---|
 
 For each distinct cause record a stable finding id, affected run/stage, source and framework
 revision, provider/model when known, cause/uncertainty, exact evidence, deterministic reproduction,
@@ -164,6 +184,42 @@ An identical re-diagnosis updates its existing entry instead of duplicating it.
 - During diagnosis write no other file except the Target memory, that index link and justified
   Fix/Outcome updates to existing historical rows. Commit those changes. Authorized repairs also
   update implementation, tests, owning command/topic memory and changelog under repository rules.
+
+## Stage Order, Downstream Proof and Escalation
+
+Ed wants each stage fixed in order, not the run completed. One invocation diagnoses and repairs the
+earliest failing gate only. Gates after it stay `not reached`: do not speculate about them or
+pre-emptively patch them. Report the position as `gate k of n` from `### Gates`.
+
+1. **Downstream simulation.** A fix's regression test feeds the fixed gate's real output through
+   every deterministic consumer after it, up to the next model call or kit oracle, using the owners
+   listed in `### Gates`. Example: a fix to how Refit writes a Manifest row loads the written
+   Manifest and runs `graph.save`, the block scheduler and `version_preflight` on it, asserting the
+   sections and values each consumer requires. A test that asserts only the fixed gate's exit is
+   insufficient.
+2. **Real fixtures.** Where a consumer needs model output, use the reply recorded in the run's
+   evidence, not a reply written against the validator. Where it needs Target state, copy the run's
+   actual artifacts (Manifest, tickets, Blueprints, LINEAGE) into the test fixture; hand-built
+   minimal fixtures miss typed-format paths.
+3. **Escalation.** When a finding is a regression or consequence of an earlier fix on the same gate
+   chain, stop patching. Write an invariant inventory for that artifact: every invariant each
+   consumer requires, with its enforcing code. Present the redesign as a decision to Ed before
+   implementing it.
+
+## Replay of the Failing Step
+
+During an authorized repair, replay the failing step against the fixed code. Restore the Target
+state from before the failing command into the session scratch directory: copy the run workspace
+and check out the Target's git commit preceding that command. Set `DRYDOCK_WORKSPACE` to the copy
+and run the same `drydock` argv recorded in `result.json` with the same provider and model. Real
+model calls on a subscription provider are permitted; metered API-key providers are not. Then run
+the kit's oracle for that step against the copy when it is a read-only script. Never run
+`drydock uat`, write under `uat/`, or replay later steps of the kit.
+
+A replay that passes the failing gate and every gate up to the kit's next oracle is the local
+proof; the finding stays `unverified` until Ed's run. A model refusal or other nondeterministic
+failure that passes one replay is weak evidence; say so. Record the replay command, copy commit
+and result under the finding and in the gate's Proof cell.
 
 ## Audit Specification Integrity First
 
@@ -231,7 +287,8 @@ justify restoration, new gates, changed product semantics, or an unnecessary rer
 ## Authorized repair handoff
 
 For an authorized repair, reproduce the defect with a narrow failing regression, correct its
-owning mechanism, and run affected checks including a valid neighbor. A passing no-op or
+owning mechanism, and run affected checks including a valid neighbor, the downstream simulation
+and the replay defined above. A passing no-op or
 previously satisfied product AC need not be forced red. Do not weaken assertions or coverage to
 obtain green. Correct a proved faulty oracle only within the authorized source/authoring scope;
 otherwise hand that input correction to Ed. Preserve canonical data and accepted behavior.
@@ -284,5 +341,5 @@ proved, ruled-out and undetermined causal links. For a recurrence, name the prio
   or duplicate the user's required completion block; put commit/tests/next steps there when required.
 
 Investigation writes and commits only the diagnosis memory/index and justified legacy-row updates. Explicit repair authorization permits the
-implementation, tests and memory/changelog changes described above. Neither mode runs UAT,
-mutates published evidence, or bypasses Ed's manual review and rerun.
+implementation, tests, memory/changelog changes and the scratch replay described above. Neither
+mode runs UAT, mutates published evidence, or bypasses Ed's manual review and rerun.

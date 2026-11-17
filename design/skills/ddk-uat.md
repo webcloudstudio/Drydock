@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-03 V6 |
+| Version | 2026-11-17 V7 |
 | Description | Per-Target diagnosis-memory contract and index, with the historical central UAT ledger. |
 | Skill | `/ddk-uat` |
 | Prompts | `uat_diagnostic.md` |
@@ -37,6 +37,17 @@ so earlier causes and fixes remain discoverable.
 | Recovery | Trace the earliest cause and resource owner; do not accommodate an incorrect upstream oracle in later code. |
 | Proof | Preserved evidence plus local regressions; only later clean affected-stage evidence marks a fix verified. |
 | Handoff | Ed runs → invokes the skill → reviews diagnosis/authorized repair → reruns. Four compact sections report verdict, material assumptions, causes and next action; full detail stays in the Target memory and evidence. |
+| Target memory | Intent (what the kit proves), `### Gates` (ordered gate chain with owner, consumes, produces, proof, status) and `### Run history` (one row per run), then findings. Command memories track the process; Target memories track the kit. |
+| Stage order | One invocation repairs the earliest failing gate only; later gates stay `not reached`. A kit of n gates needs at most n invocations. |
+| Downstream proof | A fix's regression test runs its real output through every deterministic consumer up to the next model call or oracle, using recorded model replies and the run's actual artifacts. |
+| Replay | An authorized repair restores the pre-failure Target state into scratch and reruns the failing `drydock` argv (subscription providers only) plus its read-only oracle. Never `drydock uat`, never writes under `uat/`. |
+| Escalation | A finding that is a regression or consequence of an earlier fix on the same chain stops patching: invariant inventory, redesign presented to Ed. |
+
+`2026-11-17` · Prompt V14 / skill 1.9.0 add the Target-memory Gates and Run history, stage-ordered
+repair, downstream simulation, scratch replay and escalation rows above. Cause: the
+FxRates_RefitSuite RS-09 → RS-13 chain, five fixes each failing at the next gate, because tests
+asserted only the fixed gate and used canned replies and untyped fixtures. Diagnosis effort is set
+by Ed at invocation (high), not by the skill. Proof: `tests/test_prompts.py`, `tests/test_skills.py`.
 
 `2026-11-03` · Skill 1.8.0 checks the physical invocation directory before Target collection,
 prompt loading, evidence inspection or writes. Only the exact Drydock root is accepted; parent,
