@@ -27,6 +27,8 @@ written.
 
 ### Current contract
 
+Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead. Source selection and prompt reduction remain unfinished.
+
 `2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a
 story built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
 lists `persistence.md`, on each of its criteria, directing `depends: <database story>`. It is an

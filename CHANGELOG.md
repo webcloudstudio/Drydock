@@ -8,6 +8,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Added
+
+- `drydock plan` reports estimated Blueprint batch prompt size before dispatch and warns above 80,000 tokens, identifying the largest components against a 50,000-token target.
+
 ## [0.9.0] — 2026-11-17
 
 ### Added

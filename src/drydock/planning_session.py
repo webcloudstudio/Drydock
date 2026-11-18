@@ -5717,6 +5717,20 @@ def _continue_short_plan(
             database_seed=database_seed if DATABASE_BLOCK in tranche else None,
             database_draft=database_draft if DATABASE_BLOCK in tranche else None,
         )
+        # Report the complete first-request estimate before dispatch, including CLI overhead.
+        if on_text is not None:
+            from drydock.model_config import profile_for
+
+            profile = profile_for(model)
+            estimated = profile.request_tokens(assembly.total_bytes, False)
+            on_text(f"[plan] blueprint prompt: {estimated:,} estimated tokens (target 50,000)\n")
+            if estimated > 80_000:
+                largest = sorted(assembly.parts, key=lambda item: item.byte_count, reverse=True)[:5]
+                breakdown = ", ".join(
+                    f"{item.label} {profile.estimate(item.byte_count):,}"
+                    for item in largest if item.included
+                )
+                on_text(f"[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: {breakdown}\n")
         runner_kwargs: dict[str, object] = {
             "llm": llm_provider,
             "model": model,
