@@ -1,6 +1,6 @@
 set -x
 export PROJECT=Marina
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 export SOURCE=$PROJECT_DIR/Specifications/Marina
 
 export OPTS="--llm-provider codex --model gpt-5.6-luna"

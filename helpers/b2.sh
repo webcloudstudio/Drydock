@@ -3,7 +3,7 @@ set -Eeuo pipefail
 set -x
 
 export PROJECT=Marina_Haiku
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 OPTS=(--llm-provider claude --model haiku)
 
 n=1; max=5

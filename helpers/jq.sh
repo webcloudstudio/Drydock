@@ -3,7 +3,7 @@
 #
 set -ux
 export PROJECT=jq_2
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 export KIT=$PROJECT_DIR/drydock/uat/$PROJECT
 export KIT=$PROJECT_DIR/drydock/uat/jq
 export DRYDOCK_WORKSPACE=$PROJECT_DIR/drydock
