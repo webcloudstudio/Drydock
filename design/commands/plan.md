@@ -1001,15 +1001,14 @@ exist.
   prevent escalation. Close this action on implementation, focused proof, and recorded measurements;
   retain live model quality as an explicit uncertainty.
 
-  `2026-11-18` · Implementation blocked by a conflicting test contract: private regressions
-  `test_nonclaude_continuation_reuses_the_original_prefix_and_carries_the_ledger` and
-  `test_claude_blueprint_batch_starts_a_fresh_session_with_frozen_context` require the complete
-  Stage 1 prompt as a byte-identical Stage 2 prefix. A trial removing the Stage 1 output protocol
-  passed 366 planning tests and failed these two. The repository instruction forbids altering tests
-  to accommodate product-code changes; Stage 2 source selection and removal of Stage 1 material
-  necessarily violate these assertions. Trial code was discarded. Resolve by explicit authorization
-  to update these private regression expectations for the new contract, while retaining meaningful
-  coverage of continuation, provider sessions, and cost tradeoffs.
+  `2026-11-18` · Ed clarified the desired caching contract: place genuinely shared static material
+  first, with batch-specific context after it (A+B, A+C, A+D). Preserve a byte-identical shared
+  prefix when the provider can reuse it; do not require the entire Stage 1 prompt as that prefix.
+  Cache reuse and total cost require provider-specific evidence; do not claim they follow from prefix
+  equality alone. The earlier claim that two private prefix tests block the authorized change was
+  incorrect: their obsolete expectations require review against this requested contract. Preserve
+  meaningful regression proof for continuation, source coverage, and provider sessions. No trial
+  implementation was retained.
 
 - `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
   (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
