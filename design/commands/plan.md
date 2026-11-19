@@ -960,6 +960,45 @@ exist.
 
 ## Actions
 
+- `2026-11-18` · **Reduce Analyze and Plan prompt size — implementation plan, not yet implemented.**
+  CommonMark `20261119.005105` estimated Analyze at 113,017 tokens, topology at 160,017,
+  and Blueprint batch 1 at 178,458 including request overhead; all escalated Haiku to Sonnet.
+  The batch repeats the Stage 1 source bundle and contracts, then adds frozen topology and
+  continuation guidance. Commit `0e352e80` added reporting only; CLI filtering hides that
+  warning without debug. The prior detailed plan was not found in repository memory or history;
+  the following is a reconstruction, not a claim of recovered decisions.
+
+  1. Fix normal CLI visibility of prompt estimates and largest components for Analyze, topology,
+     and each batch; report the same request estimate used for model routing, including overhead.
+  2. Inventory inputs by stage and split prompt/contract guidance by actual stage and artifact
+     type. Remove duplicated or irrelevant instructions while retaining all required authoring
+     and validation contracts. Measure the complete assembled request before and after.
+  3. Design a deterministic, provenance-preserving source map: identify source sections and their
+     relationships to analyzed stories and topology, including global instructions and cross-cutting
+     requirements. Analyze must still read every eligible imported source; partition and reconcile
+     oversized inputs rather than silently truncate or summarize away requirements. Preserve exact
+     source text where required and retain paths and ranges for citations.
+  4. Assemble topology from the complete reconciled analysis and necessary source evidence; assemble
+     each Blueprint batch from its frozen declarations, applicable contracts, mapped source sections,
+     global constraints, and dependencies. Unresolved or ambiguous mappings must be surfaced and
+     handled conservatively; never treat a missing mapping as proof that source content is irrelevant.
+     Reassess Claude session reuse against the actual request and model routing; do not assume cached
+     or resumed context is free or removes its context limit.
+  5. Treat 50,000 tokens as the existing target, not a hard ceiling or a license to omit evidence.
+     Report irreducible oversized requests and their reason; retain existing model escalation when
+     the complete request exceeds its configured limit. Measure source selection and any added calls
+     as well as per-call size and total cost.
+  6. Verify deterministic source coverage, chunk boundaries, citations, global and cross-source
+     dependencies, ambiguous mappings, existing small projects, CLI visibility, provider routing,
+     and interrupted/retry behavior with temporary Targets and fake runners. Replay CommonMark
+     inputs read-only to measure Analyze, topology and batch prompts; prove no eligible source range
+     is lost and report whether each request fits Haiku. Ed alone runs live UAT and judges planning
+     quality; passing size checks does not prove semantic completeness or model convergence.
+
+  Close when the implementation and local regression proof are committed, measurements are
+  recorded, and any remaining live-validation uncertainty is stated. Applies to Analyze as well as
+  Plan; read `design/commands/analyze.md` and linked topics before implementation.
+
 - `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
   (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
   `test_citation_repair_may_rewrite_a_multi_line_declaration`): the result depends on Python's

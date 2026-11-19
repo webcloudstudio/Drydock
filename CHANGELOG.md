@@ -10,6 +10,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-18: Documentation: reconstructed the Analyze and Plan prompt-reduction implementation plan, including source coverage, stage-specific context, routing and verification requirements.
 - `drydock plan` reports estimated Blueprint batch prompt size before dispatch and warns above 80,000 tokens, identifying the largest components against a 50,000-token target.
 
 ## [0.9.0] — 2026-11-17
