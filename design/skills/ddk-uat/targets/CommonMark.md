@@ -38,9 +38,9 @@ unfiltered conformance suite, and preserve evidence-backed causes across runs.
 | 1 | Init and import | [init](../../../commands/init.md), [import](../../../commands/import.md) | kit sources | Target and staged sources | command receipts, source hashes | passed 20261119.165701 |
 | 2 | Analyze | [analyze](../../../commands/analyze.md) | sources | analysis and Sea Trials | command receipt | passed 20261119.165701 |
 | 3 | Plan topology and Blueprint authoring | [plan](../../../commands/plan.md), `plan_batch_context._corpus` | source corpus, story graph | Blueprints and Manifest | preserved prompts, runner `--dump-tests`, initial Build block 4 | passed 20261119.165701 after topology correction |
-| 4 | Source probes, lineage and Plan verify | [plan](../../../commands/plan.md), `acceptance.selection_probe_reason`, `lineage.consume_after_plan` | staged runner, sources and Blueprints | probe results, source records | preserved runner replay with and without bytecode generation | failing CM-CACHE-001, escaped to Build |
+| 4 | Source probes, lineage and Plan verify | [plan](../../../commands/plan.md), `acceptance.selection_probe_reason`, `lineage.consume_after_plan` | staged runner, sources and Blueprints | probe results, source records | preserved runner replay and probe/source-inventory regressions | fixed-unverified CM-CACHE-001 |
 | 5 | Build readiness and registered revision preflight | [build](../../../commands/build.md), [refit](../../../commands/refit.md), `refit.version_preflight` | Manifest, registered inputs | resumed frontier and eligible revisions | ready receipt and scratch preflight | passed 20261119.165701 |
-| 6 | Freeze criterion verification inputs | [build](../../../commands/build.md), `criterion_history.freeze_verification_environment` | stack, Sea Trials and staged fixture bytes | input commit and verification fingerprint | scratch Target replay before and after `build_git.prepare` | failing CM-CACHE-001 on resume |
+| 6 | Freeze criterion verification inputs | [build](../../../commands/build.md), `criterion_history.freeze_verification_environment` | stack, Sea Trials and staged fixture bytes | input commit and verification fingerprint | tracked-cache regression and recorded Build replay to the block 10 provider boundary | fixed-unverified CM-CACHE-001 |
 | 7 | Build and block acceptance | [build](../../../commands/build.md), `refit_build.BuildPublication.begin` | Manifest, revisions and verification inputs | application and independent check results | superseded command evidence and provider transcript | passed blocks 1–9 on initial attempt, stopped by CM-RATE-001 at block 10; not reached on resume |
 | 8 | Release score and kit oracle | [score](../../../commands/score.md), [uat](../../../commands/uat.md) | completed build | verdict from `sh sources/full_test.sh` | receipt | not reached |
 
@@ -92,7 +92,23 @@ unfiltered conformance suite, and preserve evidence-backed causes across runs.
   `BuildPublication` and block selection up to the next provider call. Verify old proof handling
   before resuming the same run at Build. A fresh Plan is needed to prove clean Plan lineage,
   independently of the affected-stage Build resume.
-- Fix: none. Outcome: open.
+- Fix `13512b20`. Plan suppresses cache writes in the probe subprocess. Source discovery,
+  input staging, and fingerprinting exclude the same Python cache paths that the application
+  snapshot already excludes. Verification keeps hidden fixtures. Cache-free Targets keep the
+  original fingerprint algorithm and inputs. Prior evidence retains its original keys and
+  completed Build blocks retain applied state.
+- Replay: `drydock build commonmark --override --repair-attempts 6`, Target HEAD `e4daad4`,
+  published application baseline `993c50a`, Claude/Haiku, scratch copies with their original
+  environment fingerprint and relocated workspace paths. Cleared the scratch environmental
+  blocker through the same helper UAT resume uses. The recorded Build command reached the
+  block 10 call for inline links and hard breaks. The provider adapter was intercepted just
+  before execution. Both tracked cache bytes and existing criterion ledger rows were intact.
+  The full-kit oracle requires a completed parser.
+- Verification: three new regressions failed before the change and passed after it. Focused
+  suite 355 passed. Full suite 5109 passed, two skipped, four failures. The Plan citation and
+  Refit failures reproduced on the pre-fix revision. Both packaging tests passed with cached
+  Hatchling dependencies. Ruff and diff checks passed.
+- Outcome: unverified pending Ed's affected-stage run.
 
 ### CM-RATE-001 — provider limit stopped the initial Build
 
@@ -303,10 +319,9 @@ unfiltered conformance suite, and preserve evidence-backed causes across runs.
 
 ## Actions
 
-- `2026-11-19` · CM-CACHE-001: repair probe side effects and the source/input inventory,
-  test affected-stage resume with the tracked-cache Target copy and prove real-input change
-  detection. Ed confirms block 10 resumes after that local proof. Fresh Plan evidence closes
-  the earlier cache-lineage gate. See run `20261119.165701` above.
+- `2026-11-19` · CM-CACHE-001: `13512b20` passes the local Build replay to block 10 from
+  run `20261119.165701`. Ed resumes Build to confirm the affected gate. A subsequent fresh
+  Plan confirms that generated bytecode never enters source lineage.
 
 - `2026-11-19` · CM-NUMBER-001 planning repair `7c180e1e`, live outcome unverified. Scratch replay rejected the 16 original numbered checks. All 16 corrected checks passed the source identity probe and independently executed against the archived passing October parser. Thematic-break cases are 43, 47, 50–54. ATX-heading cases are 62, 67, 68, 71–75, 79. The Build acceptance harness ran all 16 corrected criteria on scratch copies: 0/16 on the November published block-3 baseline and 16/16 on the October passing parser, zero skipped. The nine remaining checks were direct behavior checks. The failed block-4 working copy was unavailable. Ed’s next fresh run must confirm case coverage, independent progress and terminal acceptance.
 
