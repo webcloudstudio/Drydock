@@ -960,44 +960,46 @@ exist.
 
 ## Actions
 
-- `2026-11-18` · **Reduce Analyze and Plan prompt size — implementation plan, not yet implemented.**
-  CommonMark `20261119.005105` estimated Analyze at 113,017 tokens, topology at 160,017,
-  and Blueprint batch 1 at 178,458 including request overhead; all escalated Haiku to Sonnet.
-  The batch repeats the Stage 1 source bundle and contracts, then adds frozen topology and
-  continuation guidance. Commit `0e352e80` added reporting only; CLI filtering hides that
-  warning without debug. The prior detailed plan was not found in repository memory or history;
-  the following is a reconstruction, not a claim of recovered decisions.
+- `2026-11-18` · **Reduce Stage 2 prompt size — recovered implementation plan.** Optimize
+  Blueprint authoring for ordinary applications first; CommonMark is one verification case with
+  an unusually large executable test corpus. Aim for many small, reliable calls and retain existing
+  prompts and contracts where useful. Current source discovery deliberately supplies every readable
+  source to Plan (`planning_session.py:_source_evidence_bundle`); Stage 2 selection requires an
+  explicit, tested rule and does not change what Analyze can see.
 
-  1. Fix normal CLI visibility of prompt estimates and largest components for Analyze, topology,
-     and each batch; report the same request estimate used for model routing, including overhead.
-  2. Inventory inputs by stage and split prompt/contract guidance by actual stage and artifact
-     type. Remove duplicated or irrelevant instructions while retaining all required authoring
-     and validation contracts. Measure the complete assembled request before and after.
-  3. Design a deterministic, provenance-preserving source map: identify source sections and their
-     relationships to analyzed stories and topology, including global instructions and cross-cutting
-     requirements. Analyze must still read every eligible imported source; partition and reconcile
-     oversized inputs rather than silently truncate or summarize away requirements. Preserve exact
-     source text where required and retain paths and ranges for citations.
-  4. Assemble topology from the complete reconciled analysis and necessary source evidence; assemble
-     each Blueprint batch from its frozen declarations, applicable contracts, mapped source sections,
-     global constraints, and dependencies. Unresolved or ambiguous mappings must be surfaced and
-     handled conservatively; never treat a missing mapping as proof that source content is irrelevant.
-     Reassess Claude session reuse against the actual request and model routing; do not assume cached
-     or resumed context is free or removes its context limit.
-  5. Treat 50,000 tokens as the existing target, not a hard ceiling or a license to omit evidence.
-     Report irreducible oversized requests and their reason; retain existing model escalation when
-     the complete request exceeds its configured limit. Measure source selection and any added calls
-     as well as per-call size and total cost.
-  6. Verify deterministic source coverage, chunk boundaries, citations, global and cross-source
-     dependencies, ambiguous mappings, existing small projects, CLI visibility, provider routing,
-     and interrupted/retry behavior with temporary Targets and fake runners. Replay CommonMark
-     inputs read-only to measure Analyze, topology and batch prompts; prove no eligible source range
-     is lost and report whether each request fits Haiku. Ed alone runs live UAT and judges planning
-     quality; passing size checks does not prove semantic completeness or model convergence.
+  1. Measure recorded Stage 2 prompt parts across a normal multi-feature application, an application
+     with separate feature sources, and CommonMark. Attribute size to sources, repeated planning
+     instructions, contracts, and topology.
+  2. Report each batch's model-aware estimated request size, including escalation overhead, against
+     a 50,000-token target; above 80,000 report the largest components. Neither threshold truncates
+     or blocks; existing price-limit routing applies. `0e352e80` implemented the reporting portion,
+     but CLI filtering hides it without debug. Fix visibility and verify the estimator.
+  3. Reduce repeated Stage 1 planning instructions only after checking that applicable Stage 2 rules
+     remain available. Initially retain the Blueprint contract, continuation behavior, output format,
+     and validation.
+  4. Select current-batch sources using explicit story-to-source associations and shared dependencies
+     already in analysis or topology. Include the elephant source and shared requirements for an
+     elephant story; exclude unrelated deer sources only when the handoff supports that distinction.
+     Preserve uncertain sources and report their size. Do not create a new classification system
+     unless the existing handoff proves insufficient.
+  5. For a supplied executable corpus and runner, give the author the runner contract, asset paths,
+     and scope established by analysis. Keep assets available for staging and execution; include source
+     text or excerpts when requirements cannot otherwise be recovered. This is conditional, not the
+     general application input model.
+  6. Test estimates, warnings, required instructions, separate feature and shared sources, uncertain
+     associations, a conventional application without a test kit, and CommonMark corpus references
+     and selectors without injecting the full corpus into every batch. Run focused planning and
+     Blueprint validation; compare artifacts, sizes, and routing. A full build is evidence of
+     end-to-end behavior, not an automatic requirement. Ed alone runs UAT.
+  7. Report before-and-after sizes by component and batches still above 80,000; if the 50,000 target
+     is missed, investigate remaining contributors individually before further changes.
 
-  Close when the implementation and local regression proof are committed, measurements are
-  recorded, and any remaining live-validation uncertainty is stated. Applies to Analyze as well as
-  Plan; read `design/commands/analyze.md` and linked topics before implementation.
+  Status reported with `0e352e80`: `tests/test_planning_session.py` passed (367 tests); no CommonMark
+  planning run was performed. Reduction, selection, focused regressions, and before/after measurements
+  remain unfinished. CommonMark `20261119.005105` estimated topology at 160,017 and batch 1 at
+  178,458 tokens including overhead; both escalated Haiku to Sonnet. The reporting change does not
+  prevent escalation. Close this action on implementation, focused proof, and recorded measurements;
+  retain live model quality as an explicit uncertainty.
 
 - `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
   (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
