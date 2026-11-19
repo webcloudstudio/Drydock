@@ -27,6 +27,8 @@ written.
 
 ### Current contract
 
+2026-11-19 · Selector probes suppress Python bytecode generation in the child interpreter. Probe arguments, selection counts, and citation checks retain their existing contract. Imported-source enumeration filters Python cache paths before lineage attribution. See [Import](import.md).
+
 2026-11-19 · Iterative corpus acceptance (CommonMark CM-NUMBER-001). Implementation plan and proof:
 1. Number fenced examples and compute their source ranges before batch selection. Send these identities with retained examples and with an example-identity correction.
 2. Author one AC per implementable numbered case. With a numbered JSON listing that reports source spans, check the executed number and cited corpus range during authoring and plan verification. Require the section option when the runner exposes the applicable pattern interface.

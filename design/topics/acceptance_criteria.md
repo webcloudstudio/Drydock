@@ -26,6 +26,8 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+2026-11-19 · Selector probes suppress Python bytecode writes. Verification commits and environment fingerprints use the same staged fixture inventory, including existing hidden inputs and excluding Python cache paths. Old evidence keeps its recorded environment identity. A cache-contaminated identity cannot provide a cache hit under the corrected inventory. A change to a real fixture still invalidates the fingerprint. Proof: `test_selector_probe_does_not_write_bytecode_in_staged_sources` and `test_verification_inputs_skip_legacy_tracked_bytecode`.
+
 2026-11-19 · A numbered JSON case listing with section, example and source span binds its AC to an original corpus range through `Cite:`. A correction retains independently executable numbered objectives. Plan and Build retain separate check and case counts. See [Plan](../commands/plan.md).
 
 `2026-11-04` · Vacuity analysis (`proof_integrity.analyze_proof`) treats a live import of a

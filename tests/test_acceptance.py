@@ -1922,6 +1922,15 @@ def test_json_probe_rejects_empty_section_even_when_other_sections_exist(tmp_pat
     assert "0 cases" in reason
 
 
+def test_selector_probe_does_not_write_bytecode_in_staged_sources(tmp_path):
+    check = _json_probe(tmp_path)
+    (tmp_path / "helper.py").write_text("value = 1\n")
+    (tmp_path / "runner.py").write_text("import helper\n" + _JSON_CORPUS_RUNNER)
+
+    assert acceptance.selection_probe_reason(check, blueprint_dir=tmp_path) is None
+    assert not (tmp_path / "__pycache__").exists()
+
+
 def test_json_cannot_masquerade_as_lines_or_summary(tmp_path):
     for mode in ("lines", "summary"):
         for pattern in ("ATX headings", "absent"):

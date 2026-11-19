@@ -33,6 +33,8 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-19` · Build and Refit share the same verification input inventory for path-scoped Git capture and fingerprinting. It includes the declared stack, Sea Trials, and staged fixture files, including hidden fixtures, and excludes Python caches. A cache-free Target retains its prior fingerprint. Evidence recorded with cache bytes remains keyed to its original fingerprint. Current proof follows the normal verification path, and completed blocks retain their applied revision state. See [Acceptance criteria](../topics/acceptance_criteria.md).
+
 `2026-11-19` · Build identifies disputed failed checks as unverified agent claims, states when consecutive repairs made no acceptance progress, and labels cleanup as removal of temporary build working copies. Failure banners omit the raw agent summary; the execution and block evidence retain the full report.
 
 `2026-11-17` · **No retest of unchanged criteria (Ed, 2026-11-17; confirms 2026-11-03).** Build

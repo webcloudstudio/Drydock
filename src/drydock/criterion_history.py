@@ -15,6 +15,7 @@ from typing import Any
 
 from drydock.acceptance_status import STATUS_UNFIXABLE, STATUSES
 from drydock.errors import SpecificationError
+from drydock.source_files import iter_source_files
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
@@ -155,14 +156,18 @@ def reduce_criteria(events: Iterable[Mapping[str, Any]]) -> CriterionHistory:
     return state
 
 
+def _verification_input_paths(target_dir: Path) -> tuple[Path, ...]:
+    return (
+        target_dir / "TECHNOLOGY_STACK.md",
+        target_dir / "SEA_TRIALS.md",
+        *iter_source_files(target_dir / "blueprint" / "sources", include_hidden=True),
+    )
+
+
 def verification_environment(target_dir: Path) -> str:
     """Bind verification reuse to the declared stack and supplied fixture bytes."""
-    paths = [target_dir / "TECHNOLOGY_STACK.md", target_dir / "SEA_TRIALS.md"]
-    sources = target_dir / "blueprint" / "sources"
-    if sources.is_dir():
-        paths.extend(path for path in sources.rglob("*") if path.is_file())
     digest = hashlib.sha256()
-    for path in sorted(paths):
+    for path in sorted(_verification_input_paths(target_dir)):
         digest.update(path.relative_to(target_dir).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() if path.is_file() else b"<absent>")
         digest.update(b"\0")
@@ -173,11 +178,11 @@ def freeze_verification_environment(target_dir: Path) -> str | None:
     """Commit verification inputs by owned path before any verifier consumes them."""
     from drydock import target_git
 
-    paths = [target_dir / "TECHNOLOGY_STACK.md", target_dir / "SEA_TRIALS.md"]
-    sources = target_dir / "blueprint" / "sources"
-    if sources.is_dir():
-        paths.extend(path for path in sources.rglob("*") if path.is_file())
-    owned = [path.relative_to(target_dir).as_posix() for path in paths if path.is_file()]
+    owned = [
+        path.relative_to(target_dir).as_posix()
+        for path in _verification_input_paths(target_dir)
+        if path.is_file()
+    ]
     if owned:
         return target_git.commit_source_paths(
             target_dir, owned, "Capture criterion verification inputs"

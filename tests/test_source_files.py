@@ -32,6 +32,20 @@ def test_missing_directory_yields_nothing(tmp_path: Path) -> None:
     assert list(iter_source_files(tmp_path / "absent")) == []
 
 
+def test_iteration_excludes_python_bytecode(tmp_path: Path) -> None:
+    sources = _tree(tmp_path)
+    cache = sources / "sub" / "__pycache__"
+    cache.mkdir()
+    (cache / "helper.cpython-312.pyc").touch()
+    (sources / "helper.pyc").touch()
+    (sources / "helper.pyo").touch()
+    (sources / "helper.py").touch()
+
+    found = {path.relative_to(sources).as_posix() for path in iter_source_files(sources)}
+
+    assert found == {"SPEC.md", "sub/NOTES.md", "helper.py"}
+
+
 def test_hidden_test_covers_a_hidden_parent(tmp_path: Path) -> None:
     sources = _tree(tmp_path)
 

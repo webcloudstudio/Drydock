@@ -4,9 +4,51 @@ from uuid import uuid4
 
 import pytest
 
-from drydock.criterion_history import reduce_criteria
+from drydock import target_git
+from drydock.criterion_history import (
+    freeze_verification_environment,
+    reduce_criteria,
+    verification_environment,
+)
 from drydock.errors import SpecificationError
 from drydock.refit_records import append_records, read_records
+
+
+def test_verification_inputs_skip_legacy_tracked_bytecode(tmp_path):
+    sources = tmp_path / "blueprint" / "sources"
+    cache_dir = sources / "__pycache__"
+    cache_dir.mkdir(parents=True)
+    bytecode = cache_dir / "helper.cpython-312.pyc"
+    helper = sources / "helper.py"
+    hidden_fixture = sources / ".fixture"
+    helper.write_text("original\n")
+    hidden_fixture.write_text("fixture\n")
+    clean_digest = verification_environment(tmp_path)
+    bytecode.write_bytes(b"old cache")
+    target_git.setup_target(tmp_path)
+    target_git.commit_target(tmp_path, "Capture legacy target")
+    (tmp_path / ".git" / "info" / "exclude").write_text("__pycache__/\n")
+    bytecode.write_bytes(b"regenerated cache")
+
+    assert freeze_verification_environment(tmp_path)
+    assert verification_environment(tmp_path) == clean_digest
+
+    helper.write_text("changed\n")
+    assert verification_environment(tmp_path) != clean_digest
+    commit = freeze_verification_environment(tmp_path)
+    assert (
+        target_git.committed_bytes(tmp_path, commit, "blueprint/sources/helper.py") == b"changed\n"
+    )
+    assert (
+        target_git.committed_bytes(
+            tmp_path, commit, "blueprint/sources/__pycache__/helper.cpython-312.pyc"
+        )
+        == b"old cache"
+    )
+    assert bytecode.read_bytes() == b"regenerated cache"
+    digest = verification_environment(tmp_path)
+    hidden_fixture.write_text("changed fixture\n")
+    assert verification_environment(tmp_path) != digest
 
 
 def event(kind="verification", **fields):

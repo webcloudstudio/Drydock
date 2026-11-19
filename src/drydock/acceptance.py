@@ -2422,7 +2422,7 @@ def selection_probe_reason(
             capture_output=True,
             text=True,
             encoding="utf-8",
-            env={"PATH": os.environ.get("PATH", "")},
+            env={"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"},
             timeout=_PROBE_TIMEOUT_SECONDS,
             shell=False,
         )

@@ -73,6 +73,8 @@ RS-01..RS-17 are in [the Target memory](../skills/ddk-uat/targets/FxRates_RefitS
 
 ### Current contract
 
+`2026-11-19` · Refit verification commits and fingerprints the same staged fixture inventory as Build. Both exclude generated Python cache paths, including caches tracked in an older Target commit. See [Acceptance criteria](../topics/acceptance_criteria.md) for evidence reuse.
+
 `2026-11-17` · **No migration ledger.** The per-operation `blueprint/migrations/MIGRATION-*.md`
 records are removed: no writer (Refit tickets, direct `DATABASE.md` edits, source refit) and no reader
 (`staged_operation_ids` in the reset closure, `mark_migrations_built` in build). A schema change is a
