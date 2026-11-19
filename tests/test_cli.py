@@ -229,7 +229,7 @@ def test_failure_renderer_shows_agent_summary_story_acceptance_and_progress():
     assert "Provenance" in rendered
     assert "Block: Inline Parsing [inlines]" in rendered
     assert "Story: Inline Parsing [inlines]" in rendered
-    assert "Fixed parsing and rendering behavior." in rendered
+    assert "Fixed parsing and rendering behavior." not in rendered
     assert "inline-suite: 271 passed, 64 failed · change +71 passed, -71 failed" in rendered
     assert "Acceptance checks:" in rendered
     # A failed ``assert`` is an acceptance result, not a crash: no exit code or traceback.
@@ -302,7 +302,7 @@ class TestHelpAndVersion:
         _stream_build_summary("    result=ok  rc=0  execution=exec-1")
         _stream_build_summary("    status  2/3  block-conformance(240/260 +12)")
         _stream_build_summary(
-            "    agent reports defective (recorded, not accepted): ac-1 — in X.md"
+            "    Agent disputes these failed acceptance checks; the claim is unverified: ac-1 — in X.md"
         )
         _stream_build_summary("agent interrupted its own verification (advisory)")
         _stream_build_summary("files: 1 changed — parser.py")
@@ -314,7 +314,7 @@ class TestHelpAndVersion:
             "\n  [call 2/4]  kind=repair(1/3)  llm=codex/gpt\n"
             "    result=ok  rc=0  execution=exec-1\n"
             "    status  2/3  block-conformance(240/260 +12)\n"
-            "    agent reports defective (recorded, not accepted): ac-1 — in X.md\n"
+            "    Agent disputes these failed acceptance checks; the claim is unverified: ac-1 — in X.md\n"
         )
 
     def test_compact_elapsed_is_one_space_free_token(self):
@@ -328,9 +328,12 @@ class TestHelpAndVersion:
         # The per-attempt counter stays hidden; the ``[call N/M]`` line already carries it.
         _stream_build_summary("repair: attempt 1/3 · 1 failing check(s)")
         _stream_build_summary("repair: no acceptance progress on call 2 (1 of 2) — continuing")
-        _stream_build_summary("  STOP  reason=stall  flat_calls=2")
+        _stream_build_summary("  STOP: no acceptance improvement in 2 consecutive repair attempts")
 
-        assert capsys.readouterr().out == "  STOP  reason=stall  flat_calls=2\n"
+        assert (
+            capsys.readouterr().out
+            == "  STOP: no acceptance improvement in 2 consecutive repair attempts\n"
+        )
 
     def test_stream_status_only_drops_model_json_payload(self, capsys):
         """Scoring output omits parsed JSON and provider command evidence."""

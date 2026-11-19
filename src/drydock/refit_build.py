@@ -1467,5 +1467,7 @@ class BuildPublication:
                     shutil.rmtree(path, ignore_errors=True)
                     removed += 1
         if removed:
-            print(f"cleanup: removed {removed} candidate{'s' if removed != 1 else ''}")
+            print(
+                f"cleanup: removed {removed} temporary build working {'copies' if removed != 1 else 'copy'}"
+            )
         return removed

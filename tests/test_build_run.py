@@ -2943,7 +2943,7 @@ def test_every_build_stops_on_the_second_consecutive_flat_pass(tmp_path):
     assert step.calls_used == 3
     assert step.calls_budget == 7
     assert "repair: no acceptance progress on call 2 (1 of 2) — continuing" in lines
-    assert "  STOP  reason=stall  flat_calls=2" in lines
+    assert "  STOP: no acceptance improvement in 2 consecutive repair attempts" in lines
 
 
 def test_every_build_recovers_after_one_flat_pass(tmp_path):
@@ -3770,7 +3770,7 @@ def test_a_defect_claim_is_recorded_and_does_not_stop_the_loop(tmp_path):
     assert step.stop_reason == (
         "deterministic acceptance score did not improve on 2 consecutive calls"
     )
-    assert any("recorded, not accepted" in message for message in messages)
+    assert any("Agent disputes these failed acceptance checks; the claim is unverified" in message for message in messages)
     assert step.reported_defective_acceptance == ("foundation-file",)
     from drydock.errors import read_error_record
 

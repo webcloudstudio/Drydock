@@ -124,8 +124,8 @@ def _stream_build_summary(text: str) -> None:
         "  gates=",
         "    result=",
         "    status  ",
-        "    agent reports defective",
-        "  STOP ",
+        "    Agent disputes",
+        "  STOP",
         "WARNING:",
         "git:",
     )):
@@ -5298,16 +5298,6 @@ def _render_build_failures(
         lines.append(f"      Block: {block_name} [{block_id}]")
         lines.append(f"      Story: {step.name} [{step.block_id}]")
         lines.append(f"    Cause: {step.error or 'build failed'}")
-        if step.agent_summary:
-            lines += [
-                "    agent summary:",
-                *textwrap.wrap(
-                    step.agent_summary,
-                    width=width - 6,
-                    initial_indent="      ",
-                    subsequent_indent="      ",
-                ),
-            ]
         lines.extend(_failure_stop_lines(step))
         lines.extend(_failure_progress_lines(step))
         failed_checks = tuple(

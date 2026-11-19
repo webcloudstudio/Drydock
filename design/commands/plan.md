@@ -27,6 +27,8 @@ written.
 
 ### Current contract
 
+`2026-11-19` · Blueprint Intent guidance asks for operator-facing behavior descriptions and excludes runner exit-status mechanics; assertions retain the runner return-code contract.
+
 Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Stage 2 shares the Blueprint contract, authoring instructions, and frozen graph across batches. Its suffix carries selected evidence, database context and the current ledger. Explicit realization table associations can exclude unrelated feature files. Unmapped sources and ambiguous associations remain available. A staged example corpus with a runner and literal section selectors supplies applicable sections and the original asset path. DATABASE receives complete topology instructions. Other batches receive current instructions in the ledger.
 
 `2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a

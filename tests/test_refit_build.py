@@ -660,7 +660,7 @@ def test_build_leaves_no_candidates_after_publish_or_failure(tmp_path):
     assert _candidates(app) == []
 
 
-def test_cleanup_keeps_candidate_named_by_publication_journal(tmp_path):
+def test_cleanup_keeps_candidate_named_by_publication_journal(tmp_path, capsys):
     import json
 
     target, app = setup(tmp_path)
@@ -669,6 +669,7 @@ def test_cleanup_keeps_candidate_named_by_publication_journal(tmp_path):
     orphan.mkdir()
     publication.journal_path.write_text(json.dumps({"candidate": str(publication.candidate)}))
     assert publication.cleanup() == 1
+    assert "cleanup: removed 1 temporary build working copy" in capsys.readouterr().out
     assert _candidates(app) == [publication.directory]
     publication.journal_path.unlink()
     assert publication.cleanup() == 1

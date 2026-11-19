@@ -804,6 +804,8 @@ with none of them commonly prints no such line at all, so requiring one is false
 
 Print the captured output for diagnosis, assert `result.returncode == 0`, and stop there. This
 holds for both `Suite: scoped` and `Suite: full`.
+Write each Intent for the operator: describe the behavior being checked in plain English. Do not
+include instructions about runner exit status or call it a verdict in the Intent.
 
 Place a whole-project deterministic suite on the story that **completes the runnable capability**
 — never on a foundation step that cannot yet run it, where it would fail vacuously. Naming the suite file or asserting it is staged (`Path(...).is_file()`)

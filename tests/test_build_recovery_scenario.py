@@ -95,7 +95,7 @@ def test_partial_recovery_stall_and_resume(tmp_path):
         "check=conformance  FAIL  cases=3/4 passed  change=+0",
     ]
     assert not any("regression sweep" in line for line in lines)
-    assert "  STOP  reason=stall  flat_calls=2" in lines
+    assert "  STOP: no acceptance improvement in 2 consecutive repair attempts" in lines
     evidence = (target_dir / "evidence" / "service.md").read_text(encoding="utf-8")
     for row in (
         "- attempt 0 (initial build): failed; 0/1 checks; 2/4 cases;",

@@ -4212,7 +4212,7 @@ def _build_target(
                 })
                 _emit(
                     on_text,
-                    "    agent reports defective (recorded, not accepted): "
+                    "    Agent disputes these failed acceptance checks; the claim is unverified: "
                     + ", ".join(defective_ids)
                     + (f" — in {', '.join(sources)}" if sources else ""),
                 )
@@ -4248,7 +4248,10 @@ def _build_target(
                 stop_reason = "deterministic acceptance score did not improve"
                 if consecutive_stalls > 1:
                     stop_reason += f" on {consecutive_stalls} consecutive calls"
-                _emit(on_text, f"  STOP  reason=stall  flat_calls={consecutive_stalls}")
+                _emit(
+                    on_text,
+                    f"  STOP: no acceptance improvement in {consecutive_stalls} consecutive repair attempts",
+                )
             elif stalled and attempt < max_attempt:
                 # No ``stop_reason``: the attempt record must not name a stop that never
                 # happened, or the build report reads as though the budget was cut short.

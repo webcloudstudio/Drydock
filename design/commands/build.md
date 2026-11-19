@@ -33,6 +33,8 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-11-19` · Build identifies disputed failed checks as unverified agent claims, states when consecutive repairs made no acceptance progress, and labels cleanup as removal of temporary build working copies. Failure banners omit the raw agent summary; the execution and block evidence retain the full report.
+
 `2026-11-17` · **No retest of unchanged criteria (Ed, 2026-11-17; confirms 2026-11-03).** Build
 runs step → step → step. A step runs only its own criteria; an earlier block's criterion has a
 recorded result and nothing it depends on changed, so it is not re-run. Only a new criterion, or one
@@ -718,6 +720,8 @@ an unchanged rebuild against the same immutable criterion.
 - None.
 
 ## Actions
+
+- `2026-11-19` · `tests/test_refit_build.py::test_build_leaves_no_candidates_after_publish_or_failure` fails independently: its second build exits 0 where the test expects 1. This wording-only change does not change build decisions; investigate the ticket/acceptance behavior and establish whether the assertion is current.
 
 - `2026-11-03` · Existing step-only behavior leaves five prior-sweep tests incompatible:
   `tests/test_build_recovery_scenario.py:88` and `tests/test_build_run.py:1645,1673,1727,1756`.

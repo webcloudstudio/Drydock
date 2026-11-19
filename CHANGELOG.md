@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-19: `drydock build` explains disputed acceptance checks, stalled repairs and cleanup of temporary working copies; failure banners keep raw agent summaries in evidence instead of printing them. Blueprint authoring guidance requests plain-English acceptance intent.
+
 - 2026-11-18: `drydock config calibrate` reports accumulated mean bytes per reported input token by model and request scope. Successful text-only Codex calls now contribute separately labeled turn totals; these remain excluded from first-request calibration proposals because a turn may contain multiple model requests.
 - 2026-11-18: Blueprint authoring batches share frozen planning context and receive batch-specific evidence. Stage 2 omits topology creation instructions and uses staged corpus selectors and story source associations to reduce request size.
 
