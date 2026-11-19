@@ -424,6 +424,7 @@ class Observation:
     first_request_tokens: int
     resumed: bool = False
     probe: bool = False
+    usage_scope: str = "first_request"
 
 
 @dataclass(frozen=True)
@@ -563,7 +564,7 @@ def propose(config: ModelConfig, observations: Iterable[Observation]) -> list[Pr
         ratios: list[float] = []
         versions: list[str | None] = []
         for o in rows:
-            if o.probe or o.resumed:
+            if o.probe or o.resumed or o.usage_scope != "first_request":
                 continue
             payload = o.first_request_tokens - profile.overhead(o.mode == "build")
             if payload > 0 and o.prompt_bytes > 0:
@@ -584,6 +585,33 @@ def propose(config: ModelConfig, observations: Iterable[Observation]) -> list[Pr
                     )
                 )
     return proposals
+
+
+def calibration_averages(config: ModelConfig, observations: Iterable[Observation]) -> list[str]:
+    """Summarize observed bytes per reported input token by model and usage scope."""
+    groups: dict[tuple[str, str, str, str], list[float]] = {}
+    for observation in observations:
+        if observation.probe or observation.resumed or observation.prompt_bytes <= 0:
+            continue
+        try:
+            profile = config.model(observation.model)
+        except ConfigurationError:
+            continue
+        payload = observation.first_request_tokens - profile.overhead(observation.mode == "build")
+        if payload <= 0:
+            continue
+        key = (
+            observation.provider,
+            observation.resolved_model or observation.model,
+            observation.mode,
+            observation.usage_scope,
+        )
+        groups.setdefault(key, []).append(observation.prompt_bytes / payload)
+    return [
+        f"{provider}/{model} {mode} {scope}: mean {sum(values) / len(values):.2f} bytes/token "
+        f"({len(values)} runs; configured overhead subtracted)"
+        for (provider, model, mode, scope), values in sorted(groups.items())
+    ]
 
 
 def unprobed_cli(config: ModelConfig, observation: Observation) -> bool:

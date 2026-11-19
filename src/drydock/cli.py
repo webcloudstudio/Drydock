@@ -456,11 +456,14 @@ def cmd_config_calibrate(args: argparse.Namespace) -> int:
         model = get_model(getattr(args, "model", None))
         for line in probe_overhead(model, logs_dir=logs_dir):
             print(line)
-    proposals = model_config.propose(config, model_config.read_observations(logs_dir))
+    observations = model_config.read_observations(logs_dir)
+    proposals = model_config.propose(config, observations)
     print(f"Model config: {config.path}")
     print(f"Evidence:     {model_config.calibration_path(logs_dir)}")
+    for average in model_config.calibration_averages(config, observations):
+        print(f"  {average}")
     if not proposals:
-        print("No measured value differs from the configuration.")
+        print("No eligible measured value differs from the configuration.")
         return 0
     for proposal in proposals:
         print(f"  {proposal.describe()}")

@@ -198,6 +198,31 @@ class TestCalibration:
         record_observation(tmp_path, _observation(first_request_tokens=17_437))
         assert read_observations(tmp_path) == [_observation(first_request_tokens=17_437)]
 
+    def test_averages_are_per_model_and_exclude_resumed_and_probes(self):
+        config = _seed()
+        rows = [
+            _observation(prompt_bytes=26_100, first_request_tokens=17_437),
+            _observation(prompt_bytes=52_200, first_request_tokens=17_437),
+            _observation(prompt_bytes=1, first_request_tokens=17_437, resumed=True),
+            _observation(prompt_bytes=1, first_request_tokens=17_437, probe=True),
+        ]
+        assert "mean 3.92 bytes/token (2 runs" in model_config.calibration_averages(config, rows)[0]
+
+    def test_codex_turn_totals_do_not_generate_first_request_proposals(self):
+        rows = [
+            _observation(
+                model="gpt-5.6-luna",
+                provider="codex",
+                mode="text",
+                prompt_bytes=10000,
+                first_request_tokens=5000,
+                usage_scope="turn_total",
+            )
+            for _ in range(4)
+        ]
+        assert "turn_total: mean 2.00" in model_config.calibration_averages(_seed(), rows)[0]
+        assert propose(_seed(), rows) == []
+
     def test_ratio_is_proposed_from_ordinary_runs(self, set_model_fields):
         set_model_fields(bytes_per_token=4.0, overhead_tokens={"build": 7437, "text": 2813})
         config = load()

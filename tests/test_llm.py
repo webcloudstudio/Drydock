@@ -2349,6 +2349,32 @@ def test_claude_run_records_a_calibration_observation(tmp_path, monkeypatch):
     assert not observation.resumed
 
 
+def test_codex_text_run_records_turn_total_separately(tmp_path, monkeypatch):
+    raw = (
+        json.dumps({
+            "type": "turn.completed",
+            "usage": {"input_tokens": 4500, "cached_input_tokens": 2000},
+        })
+        + "\n"
+    )
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **kwargs: FakePopen(command, stdout_text=raw, **kwargs)
+    )
+    run_prompt(
+        "x" * 8000,
+        tmp_path,
+        llm="codex",
+        model="gpt-5.6-luna",
+        allow_tools=False,
+        announce=False,
+        log_dir=tmp_path / "logs",
+    )
+    (observation,) = drydock.model_config.read_observations(tmp_path / "logs")
+    assert observation.usage_scope == "turn_total"
+    assert observation.first_request_tokens == 4500
+    assert observation.prompt_bytes == 8000
+
+
 @pytest.mark.parametrize("output_format", [None, "json", "artifacts"])
 def test_output_cleanup_is_opt_in_and_preserves_evidence(tmp_path, monkeypatch, output_format):
     payload = (

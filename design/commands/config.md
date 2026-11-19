@@ -26,6 +26,15 @@ repository.
 
 ### Current contract
 
+`2026-11-18` · Successful Claude calls record first-request input usage, including cached input,
+and successful text-only Codex calls record the reported turn total in `model_calibration.jsonl`.
+`config calibrate` reports arithmetic means by provider, resolved model when available, mode and
+usage scope, after subtracting configured overhead. Codex turn totals may aggregate multiple
+requests and are evidence only, excluded from coefficient proposals. Claude non-resumed,
+non-probe observations continue to produce conservative percentile proposals after three runs;
+only `--apply` changes the live configuration. CLI overhead and source composition affect these
+ratios, so they are estimates rather than direct tokenizer measurements.
+
 `2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
 `..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
 copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input

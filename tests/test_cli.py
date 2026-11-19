@@ -4522,6 +4522,7 @@ class TestConfigCalibrate:
 
         assert rc == 0
         assert "haiku: bytes_per_token 4.0 -> 2.61 (3 runs)" in out
+        assert "claude/claude-haiku-5-5 build first_request: mean 2.61" in out
         assert "--apply" in out
         assert set_model_fields().read_text() == before
 
@@ -4545,7 +4546,7 @@ class TestConfigCalibrate:
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_workspace))
         rc, out, _err = run_cli("config", "calibrate")
         assert rc == 0
-        assert "No measured value differs" in out
+        assert "No eligible measured value differs" in out
 
 
 def test_failure_renderer_uses_block_checks_and_retained_dispute():

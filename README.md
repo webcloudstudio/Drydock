@@ -121,6 +121,11 @@ drydock config set drydock_build_directory "$PROJECTS"
 drydock config show
 ```
 
+`drydock config calibrate` reports accumulated input-token estimates by model and usage scope.
+Claude first-request observations can yield a conservative calibration proposal after three runs;
+`--apply` writes proposals to the live model configuration. Codex text-only turn totals are
+reported separately because a turn can include multiple requests.
+
 Build progress reports checks under their owning story. A suite's `cases=passed/selected`
 and signed `change` belong to that check; scoped and full-suite case counts may overlap.
 Newly planned dependent stories build after their prerequisites have been graded; independent

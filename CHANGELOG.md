@@ -10,6 +10,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-18: `drydock config calibrate` reports accumulated mean bytes per reported input token by model and request scope. Successful text-only Codex calls now contribute separately labeled turn totals; these remain excluded from first-request calibration proposals because a turn may contain multiple model requests.
 - 2026-11-18: Blueprint authoring batches share frozen planning context and receive batch-specific evidence. Stage 2 omits topology creation instructions and uses staged corpus selectors and story source associations to reduce request size.
 
 ### Added

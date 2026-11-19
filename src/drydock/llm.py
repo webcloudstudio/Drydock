@@ -466,6 +466,36 @@ def _record_calibration(
         pass
 
 
+def _record_codex_calibration(
+    artifacts: ExecutionArtifacts, raw_output: str, *, model: str | None, prompt_size: int
+) -> None:
+    """Record text-only Codex turn totals separately from first-request measurements."""
+    if not model:
+        return
+    completed = [event for event in _events(raw_output) if event.get("type") == "turn.completed"]
+    if len(completed) != 1:
+        return
+    usage = completed[0].get("usage")
+    tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
+    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens <= 0:
+        return
+    observation = model_config.Observation(
+        at=isoformat(utc_now()),
+        model=model,
+        resolved_model=None,
+        provider="codex",
+        mode="text",
+        cli_version=None,
+        prompt_bytes=prompt_size,
+        first_request_tokens=tokens,
+        usage_scope="turn_total",
+    )
+    try:
+        model_config.record_observation(artifacts.records_file.parent, observation)
+    except OSError:
+        pass
+
+
 #: ``command_name`` of the trivial-prompt runs ``drydock config calibrate --probe`` makes.
 CALIBRATION_PROBE_COMMAND = "calibrate_probe"
 
@@ -2359,6 +2389,10 @@ def run_prompt(
                 command_name=command_name,
                 session_id=claude_session_id or claude_resume_session_id,
                 resumed=bool(claude_resume_session_id),
+            )
+        elif selected == "codex" and returncode == 0 and not allow_tools:
+            _record_codex_calibration(
+                artifacts, raw_output, model=model, prompt_size=len(prompt_bytes)
             )
         provider_error = _provider_error(selected, raw_output, stderr)
         if selected == "claude":
