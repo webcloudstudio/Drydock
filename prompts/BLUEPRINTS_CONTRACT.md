@@ -777,15 +777,23 @@ authoring acceptance; nothing points back at them. Project acceptance is settled
 by observing the finished tree, never by looking up which assertion claimed which criterion.
 
 **Programmatic acceptance is the story's definition of done, and a deterministic definition of
-done is never sampled.** Drydock builds each block in a single pass with no iterate loop, so the
-acceptance you author *is* the objective handed to the builder: sample the checks and the builder
-builds to the sample. When an authoritative, externally-authored test suite already defines
+done is never sampled.** Build measures the block after the initial implementation and after each repair.
+Each independently executable criterion gives the builder an objective and measures progress. When an authoritative, externally-authored test suite already defines
 "correct" for what a story builds — an imported conformance suite and its runner (for example a
 specification's example suite plus a `*_tests.py` runner) — the acceptance runs that suite and
 requires a full pass over the story's scope, never a hand-picked subset. A feature story binds to
 the sections it owns and declares `Suite: scoped`; a terminal verification story gates on the whole
 suite and declares `Suite: full`. The marker is one of the block's declaration lines and tells the
 runner the check gates on the whole test suite rather than a story-scoped sample.
+
+For runners that select individual numbered examples, author a separate AC for every example
+in the story's implementable scope. Keep each check independently measurable across repairs.
+Use the original number and exact source range of the example whose behavior the Intent describes.
+Copy its range into a `Cite:` declaration. Where the runner supports combined selectors,
+select both the named story section and the number so a wrong-section number selects zero cases.
+Never count examples from the start of an excerpt.
+Preserve these individual checks during correction. Assign every example requiring later stories
+to its earliest implementable integration step. Keep the terminal full-suite check.
 
 **A scoped selector must select something.** A check that runs a suite with a section filter
 matching no cases exits zero and reports a pass while proving nothing. Select on a heading that

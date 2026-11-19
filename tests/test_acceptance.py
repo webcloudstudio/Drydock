@@ -2056,3 +2056,34 @@ def test_only_time_and_memory_kills_count_as_resource_limits():
     assert not acceptance.is_resource_limit_failure(None)
     error = acceptance._timeout_failure_text(_criterion("pass\n"))
     assert "the cause is not established" in error
+
+
+def test_numbered_case_must_match_the_cited_source_example(tmp_path):
+    from dataclasses import replace
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "runner.py").write_text(
+        "import json\n"
+        "print(json.dumps([dict(example=32, section='Entities', start_line=3, end_line=8)]))\n"
+    )
+    check = ProgrammaticAcceptance(
+        check_id="six-headings",
+        source="FEATURE-Headings.md",
+        intent="Render all six heading levels.",
+        code="import subprocess\nsubprocess.run(['python', 'sources/runner.py', "
+        "'--spec', 'sources/spec.txt', '--number', '32'])",
+        probe="--dump-tests",
+        probe_count="json",
+    )
+    for citation in ("", "sources/spec.txt:1112-1126"):
+        defect = acceptance.selection_probe_reason(
+            replace(check, cite=citation), blueprint_dir=tmp_path
+        )
+        assert defect and defect[0] == "example-identity" and "Entities" in defect[1]
+    assert (
+        acceptance.selection_probe_reason(
+            replace(check, cite="sources/spec.txt:3-8"), blueprint_dir=tmp_path
+        )
+        is None
+    )

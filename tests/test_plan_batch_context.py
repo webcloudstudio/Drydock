@@ -28,7 +28,9 @@ def test_staged_mixed_spec_keeps_global_algorithm_and_current_examples():
     output = _corpus(corpus, "elephant", {"deer": {"D"}, "elephant": {"E"}}, {"E"}).text
     assert "algorithm" in output and "elephant example" in output
     assert "deer example" not in output and "## Deer" in output
-    assert _corpus(corpus, "", {}, {"E"}) == corpus
+    assert "[Original example 2; Cite: sources/spec.txt:10-12]" in output
+    complete = _corpus(corpus, "", {}, {"E"}).text
+    assert "deer example" in complete and "elephant example" in complete
 
 
 def test_runner_and_explicit_asset_selectors_enable_corpus_excerpts_only_for_this_batch():
@@ -57,3 +59,27 @@ def test_runner_and_explicit_asset_selectors_enable_corpus_excerpts_only_for_thi
     assert asset in text and "^Elephant$" in text and "runner contract" in text
     assert "elephant case" in text and "deer case" not in text
     assert "deer case" in data.rendered_text
+
+
+def test_example_repair_preserves_every_individual_measurement(tmp_path):
+    from drydock.planning_session import _preserves_example_checks
+
+    (tmp_path / "runner.py").touch()
+
+    def criterion(key, number):
+        return (
+            f"=== AC {key} ===\nIntent: Check one selected example.\n"
+            f"import subprocess\nsubprocess.run(['python', 'runner.py', '--number', '{number}'])\n"
+            f"=== END AC {key} ===\n"
+        )
+
+    header = "# FEATURE: Examples\n\n## Programmatic Acceptance\n\n"
+    original = header + criterion("one", 32) + criterion("two", 37)
+    corrected = header + criterion("one", 62) + criterion("two", 67)
+    for damaged in (
+        header + criterion("one", 62),
+        corrected.replace("'--number', '67'", "'--pattern', 'Headings'"),
+        corrected.replace("'67'", "'62'"),
+    ):
+        assert not _preserves_example_checks(original, damaged, "FEATURE.md", tmp_path)
+    assert _preserves_example_checks(original, corrected, "FEATURE.md", tmp_path)

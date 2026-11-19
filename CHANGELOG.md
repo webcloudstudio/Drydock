@@ -22,6 +22,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-19: `drydock plan` preserves example numbers and source ranges in corpus excerpts. It verifies individual numbered selections against source citations and rejects example corrections that drop checks or combine distinct cases.
+
 - 2026-11-18: `drydock plan` displays Blueprint prompt size estimates and warnings without requiring debug output.
 
 ## [0.9.0] — 2026-11-17

@@ -27,6 +27,12 @@ written.
 
 ### Current contract
 
+2026-11-19 · Iterative corpus acceptance (CommonMark CM-NUMBER-001). Implementation plan and proof:
+1. Number fenced examples and compute their source ranges before batch selection. Send these identities with retained examples and with an example-identity correction.
+2. Author one AC per implementable numbered case. With a numbered JSON listing that reports source spans, check the executed number and cited corpus range during authoring and plan verification. Require the section option when the runner exposes the applicable pattern interface.
+3. Preserve AC identifiers and distinct numbered selections through example-identity correction. Build measures each accepted AC on each repair. Integration owns cases that require later capabilities and terminal verification runs the full suite.
+4. Replay the failed selectors against the supplied listing and the corrected checks on the last passing parser. Live convergence and complete assignment of implementable cases require review of the new plan.
+
 `2026-11-19` · Blueprint Intent guidance asks for operator-facing behavior descriptions and excludes runner exit-status mechanics; assertions retain the runner return-code contract.
 
 Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Stage 2 shares the Blueprint contract, authoring instructions, and frozen graph across batches. Its suffix carries selected evidence, database context and the current ledger. Explicit realization table associations can exclude unrelated feature files. Unmapped sources and ambiguous associations remain available. A staged example corpus with a runner and literal section selectors supplies applicable sections and the original asset path. DATABASE receives complete topology instructions. Other batches receive current instructions in the ledger.

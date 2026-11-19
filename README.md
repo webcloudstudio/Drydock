@@ -131,6 +131,8 @@ and signed `change` belong to that check; scoped and full-suite case counts may 
 Newly planned dependent stories build after their prerequisites have been graded; independent
 ready stories may share a block. Started blocks retain their grouping when resumed.
 The build agent diagnoses and runs targeted tests; Drydock executes the declared acceptance gates.
+
+Plan keeps numbered corpus cases independently measurable. For case listings with original source ranges, each numbered check cites the exact example that it executes.
 Build reports when repairs make no acceptance progress and labels agent disputes as unverified. Full agent output remains in execution evidence.
 
 Bounds on a build's acceptance runs are configurable, and each is also a `drydock build` and

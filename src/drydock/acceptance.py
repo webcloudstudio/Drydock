@@ -2350,6 +2350,16 @@ def dynamic_selector_advisory(check: ProgrammaticAcceptance, *, blueprint_dir: P
     return None
 
 
+def numbered_case_selection(check: ProgrammaticAcceptance, blueprint_dir: Path):
+    """Identify the staged corpus and case executed by an individual acceptance check."""
+    for runner, command, index, _ in _recognized_staged_calls(check.code, blueprint_dir):
+        options = _option_values(command[index + 1 :])
+        number = options.get("--number", options.get("-n"))
+        if number is not None:
+            return runner, options.get("--spec", options.get("-s")), number
+    return None
+
+
 def selection_probe_reason(
     check: ProgrammaticAcceptance, *, blueprint_dir: Path
 ) -> tuple[str, str] | None:
@@ -2433,6 +2443,35 @@ def selection_probe_reason(
         if not isinstance(cases, list):
             return ("probe-failed", f"{where}: probe output must be a JSON array of cases")
         count = len(cases)
+        options = _option_values(arguments)
+        number = options.get("--number", options.get("-n"))
+        corpus = options.get("--spec", options.get("-s"))
+        if corpus and number and not count and (options.get("--pattern") or options.get("-P")):
+            return (
+                "example-identity",
+                f"{where}: the numbered example and section together selected zero cases. "
+                "Use the original number and citation for the intended example.",
+            )
+        if corpus and number and cases and isinstance(cases[0], dict):
+            case = cases[0]
+            if {"section", "example", "start_line", "end_line"} <= case.keys():
+                citation = f"{corpus}:{case['start_line']}-{case['end_line']}"
+                if "--pattern" in _runner_regex_options(source) and not (
+                    options.get("--pattern") or options.get("-P")
+                ):
+                    return (
+                        "example-identity",
+                        f"{where}: select both the intended section (--pattern) and the original "
+                        "example number. Keep one acceptance check per example.",
+                    )
+                citations = re.split(r"\s+(?=sources/)", check.cite.strip())
+                if count != 1 or str(case["example"]) != number or citation not in citations:
+                    return (
+                        "example-identity",
+                        f"{where}: selected example {case['example']} in {case['section']!r}. "
+                        "Use the original number and Cite range printed with the intended example. "
+                        "Keep each example as a separate check.",
+                    )
     elif check.probe_count == "lines":
         try:
             structured = json.loads(result.stdout)

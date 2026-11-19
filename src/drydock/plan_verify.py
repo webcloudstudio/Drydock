@@ -170,6 +170,7 @@ OPERATION_UNDECLARED = "operation-undeclared"
 
 # These faults need source-aware authoring or graph changes, outside mechanical AC repair.
 AUTHORING_DEFECTS = frozenset({
+    "example-identity",
     "unresolved-probe-arguments",
     "ordered-oracle",
     "process-readiness",

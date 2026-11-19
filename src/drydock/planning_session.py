@@ -39,6 +39,7 @@ from drydock.acceptance import (
     body_is_a_complete_cut,
     escape_defects,
     fenced_acceptance_defect,
+    numbered_case_selection,
     parse_programmatic_acceptance_text,
     selection_probe_reason,
     selector_recognition,
@@ -5168,6 +5169,23 @@ def _repair_pass_budget(exc: Exception, batch_size: int, floor: int) -> int:
     return max(floor, total_chunks)
 
 
+def _preserves_example_checks(original: str, revised: str, name: str, root: Path) -> bool:
+    before = {ac.check_id: ac for ac in _acceptance_checks(original, source=name)}
+    after = {ac.check_id: ac for ac in _acceptance_checks(revised, source=name)}
+    if before.keys() - after.keys():
+        return False
+    selected = set()
+    for key, ac in before.items():
+        case = numbered_case_selection(ac, root)
+        if case is None:
+            continue
+        replacement = numbered_case_selection(after[key], root)
+        if replacement is None or replacement[:2] != case[:2] or replacement in selected:
+            return False
+        selected.add(replacement)
+    return True
+
+
 def _artifact_repair_assembly(
     *,
     blocks: Mapping[str, str],
@@ -7219,6 +7237,19 @@ def create_plan(
                         pass_number=repair_pass,
                         target_dir=target_dir,
                     )
+                    correcting_examples = any(
+                        defect_kind == "example-identity" and defect.source in names
+                        for defect_kind, defect in getattr(repair_exc, "defects", ())
+                    )
+                    if correcting_examples:
+                        stories, _ = parse_topology(repaired_blocks.get(TOPOLOGY_BLOCK, ""))
+                        _, evidence = batch_parts(prompt_assembly, stories, frozenset(names))
+                        repair_assembly = PromptAssembly(
+                            parts=(
+                                *repair_assembly.parts,
+                                *(part for part in evidence if "[Original example " in part.text),
+                            )
+                        )
                     artifact_repair_kwargs: dict[str, object] = {
                         "llm": llm_provider,
                         "model": model or prompt.model,
@@ -7260,6 +7291,13 @@ def create_plan(
                         if set(repair_blocks) != set(names):
                             break
                         if all(repair_blocks[name] == repaired_blocks[name] for name in names):
+                            break
+                        if correcting_examples and not all(
+                            _preserves_example_checks(
+                                repaired_blocks[name], repair_blocks[name], name, blueprint_dir
+                            )
+                            for name in names
+                        ):
                             break
                         repaired_blocks.update(repair_blocks)
                         candidate_blocks = dict(repaired_blocks)

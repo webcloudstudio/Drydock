@@ -26,6 +26,8 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+2026-11-19 · A numbered JSON case listing with section, example and source span binds its AC to an original corpus range through `Cite:`. A correction retains independently executable numbered objectives. Plan and Build retain separate check and case counts. See [Plan](../commands/plan.md).
+
 `2026-11-04` · Vacuity analysis (`proof_integrity.analyze_proof`) treats a live import of a
 non-stdlib module, or `import_module`/`__import__` of one, as a failure path; stdlib-only or
 `except Exception`-swallowed imports stay vacuous. Tests: `tests/test_proof_integrity.py`

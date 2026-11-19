@@ -52,7 +52,7 @@ def _corpus(part, scope, ownership, current):
     # Preserve the staged original. Only sections with a known other gate may
     # lose their prose. Unassigned sections (including algorithms) remain.
     if not any(ids & current or name in scope for name, ids in ownership.items()):
-        return part
+        ownership = {}
     if not _EXAMPLE.search(part.text):
         return part
     chunks = []
@@ -71,10 +71,17 @@ def _corpus(part, scope, ownership, current):
             if include or title or line.startswith(("</pblock>", "`")):
                 chunks.append(line)
 
-    for example in _EXAMPLE.finditer(part.text):
-        prose(part.text[previous : example.start()])
-        if heading not in ownership or ownership[heading] & current:
+    # contextual_fenced_parts puts two prompt-only lines before source line one.
+    line = -1 if part.text.startswith("<pblock ") else 1
+    for number, example in enumerate(_EXAMPLE.finditer(part.text), 1):
+        between = part.text[previous : example.start()]
+        prose(between)
+        line += between.count("\n")
+        end_line = line + example[0].count("\n")
+        if include:
+            chunks.append(f"[Original example {number}; Cite: {part.label}:{line}-{end_line}]\n")
             chunks.append(example[0])
+        line = end_line
         previous = example.end()
     prose(part.text[previous:])
     return replace(part, text="".join(chunks))
