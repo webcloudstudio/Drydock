@@ -27,7 +27,7 @@ written.
 
 ### Current contract
 
-Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead. Source selection and prompt reduction remain unfinished.
+Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Source selection and prompt reduction remain unfinished.
 
 `2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a
 story built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
@@ -973,7 +973,7 @@ exist.
   2. Report each batch's model-aware estimated request size, including escalation overhead, against
      a 50,000-token target; above 80,000 report the largest components. Neither threshold truncates
      or blocks; existing price-limit routing applies. `0e352e80` implemented the reporting portion,
-     but CLI filtering hides it without debug. Fix visibility and verify the estimator.
+     and normal CLI output now displays it. Verify the estimator against routing.
   3. Reduce repeated Stage 1 planning instructions only after checking that applicable Stage 2 rules
      remain available. Initially retain the Blueprint contract, continuation behavior, output format,
      and validation.
