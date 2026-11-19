@@ -138,6 +138,7 @@ from drydock.override import (
     stamp_override,
 )
 from drydock.paths import get_prompts_root, get_spec_template_dir
+from drydock.plan_batch_context import batch_parts
 from drydock.plan_blocked import (
     BLOCKED_BLOCK,
     PRODUCT_ERROR_TYPES,
@@ -1623,6 +1624,7 @@ def _assemble_prompt_assembly(
     today: str,
     *,
     feedback_text: str | None = None,
+    prompt_name: str = PROMPT_NAME,
     input_tokens: tuple[str, ...] | None = None,
     excluded_filenames: frozenset[str] = frozenset(),
     typed_spec_paths: list[Path] | None = None,
@@ -1963,7 +1965,7 @@ def _assemble_prompt_assembly(
         prompt_parts.extend(render())
     prompt_parts.extend(persistent_feedback_parts())
     prompt_parts.append(section_heading_part("# Agent Task"))
-    prompt_parts.append(part("Prompt body", body + "\n\n", kind="prompt-body"))
+    prompt_parts.append(part("Prompt body", body + "\n\n", kind="prompt-body", role=prompt_name))
     return PromptAssembly(parts=tuple(prompt_parts))
 
 
@@ -5513,6 +5515,8 @@ def _response_excerpt(text: str, limit: int = 240) -> str:
 def _continuation_assembly(
     prompt_assembly: PromptAssembly,
     *,
+    stories: tuple[PlannedStory, ...] = (),
+    batch: frozenset[str] = frozenset(),
     topology: str,
     decisions: str,
     ledger: str,
@@ -5522,19 +5526,22 @@ def _continuation_assembly(
 ) -> PromptAssembly:
     """Give one Stage 2 batch the frozen plan and its current bounded work queue.
 
-    The original prefix stays byte-identical for provider caching. Previous batch responses are
+    Shared Blueprint instructions and frozen inputs lead every batch for provider caching. Previous batch responses are
     excluded, except a rejected ``DATABASE.md``. Once ``DATABASE.md`` is accepted, later batches
     cite it from its compact form; the batch that authors it gets the seed, and a retry gets its
     rejected draft, which already holds the seed, so it corrects the named defects instead of
     re-authoring and trading one contract fault for another (FxRates ``20261024.140521``).
     """
     body = load_prompt("plan_continue").body.strip()
+    if stories and batch and DATABASE_BLOCK not in batch:
+        # The current stories' exact instructions are already in the ledger.
+        topology = re.sub(r"(?m)^instructions:[^\n]*(?:\n(?:[ \t]+[^\n]*|(?=\n)))*", "", topology)
     frozen = lines_part(
         "Frozen Stage 1 output",
         [
             "# Frozen Stage 1 Output",
             "",
-            "The following topology and decisions are the exact accepted Stage 1 output.",
+            "The following graph and decisions come from accepted Stage 1 output.",
             "Author the current Blueprint batch from them; do not reconstruct or amend them.",
             "",
             "## TOPOLOGY.md",
@@ -5549,7 +5556,7 @@ def _continuation_assembly(
     )
     instruction = lines_part(
         "Plan continuation",
-        [body, "", "## Ledger", "", ledger],
+        ["## Ledger", "", ledger],
         kind="continuation",
     )
     if database and database.strip():
@@ -5575,7 +5582,19 @@ def _continuation_assembly(
         )
     else:
         database_parts = ()
-    return PromptAssembly(parts=(*prompt_assembly.parts, frozen, *database_parts, instruction))
+    stable, evidence = batch_parts(prompt_assembly, stories, batch)
+    task = lines_part("Blueprint authoring", [body], kind="instructions")
+    return PromptAssembly(
+        parts=(
+            *stable,
+            section_heading_part("# Agent Task"),
+            task,
+            frozen,
+            *evidence,
+            *database_parts,
+            instruction,
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -5710,6 +5729,8 @@ def _continue_short_plan(
         )
         assembly = _continuation_assembly(
             prompt_assembly,
+            stories=current,
+            batch=tranche,
             topology=accumulated[TOPOLOGY_BLOCK],
             decisions=accumulated.get(DECISIONS_BLOCK, "[]"),
             ledger=ledger,
@@ -5728,9 +5749,12 @@ def _continue_short_plan(
                 largest = sorted(assembly.parts, key=lambda item: item.byte_count, reverse=True)[:5]
                 breakdown = ", ".join(
                     f"{item.label} {profile.estimate(item.byte_count):,}"
-                    for item in largest if item.included
+                    for item in largest
+                    if item.included
                 )
-                on_text(f"[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: {breakdown}\n")
+                on_text(
+                    f"[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: {breakdown}\n"
+                )
         runner_kwargs: dict[str, object] = {
             "llm": llm_provider,
             "model": model,
@@ -6545,6 +6569,7 @@ def create_plan(
         analysis_text,
         today,
         feedback_text=feedback_for_prompt,
+        prompt_name=prompt_name,
         input_tokens=prompt.input_tokens,
         excluded_filenames=excluded_filenames,
         typed_spec_paths=reusable_spec_paths,

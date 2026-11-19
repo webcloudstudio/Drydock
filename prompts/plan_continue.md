@@ -1,7 +1,7 @@
 ---
 name: plan_continue
 description: Stage 2 Blueprint authoring instruction appended after plan_create has accepted and frozen a complete TOPOLOGY.md declaration.
-version: 20261027 V12
+version: 20261118 V13
 intent: Author one bounded batch of Blueprint specifications from the frozen topology, closing each artifact before opening the next.
 command: drydock plan create
 output: A bounded batch of Blueprint specification files
@@ -10,7 +10,12 @@ output: A bounded batch of Blueprint specification files
 # Continuation
 
 Stage 1 is complete. Drydock accepted and froze the complete `TOPOLOGY.md` declaration before
-starting this Blueprint-authoring stage. The full planning context above remains authoritative.
+starting this Blueprint-authoring stage. Apply Commander direction in PLAN_COMPASS.md, then Commander answers and overrides, the selected
+technology stack on technology questions, COMPASS.md, and imported evidence and analysis.
+Preserve source-defined algorithms, constraints, and exact interfaces. Staged assets keep their
+build-relative paths. Corpus excerpts supplement the supplied runner and selectors. Execute the
+staged original in the authored criterion. The full graph provides dependencies and interfaces;
+the ledger supplies this batch's frozen implementation instructions.
 
 The ledger below states exactly what Drydock accepted, what is still missing, and what came back
 defective. Treat it as fact.

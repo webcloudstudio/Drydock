@@ -4605,8 +4605,8 @@ def test_a_malformed_stage_two_batch_retries_the_same_blueprint_tranche(tmp_path
     create_plan("Example", "Example", tmp_path, runner=runner)
 
     assert len(runner.calls) == 3
-    second_ledger = runner.calls[1][len(runner.calls[0]) :]
-    third_ledger = runner.calls[2][len(runner.calls[0]) :]
+    second_ledger = runner.calls[1].split("## Ledger", 1)[-1]
+    third_ledger = runner.calls[2].split("## Ledger", 1)[-1]
     assert "story-status -> FEATURE-Status.md" in second_ledger
     assert "story-status -> FEATURE-Status.md" in third_ledger
     assert (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
@@ -4698,16 +4698,16 @@ def test_a_redundant_final_end_delimiter_preserves_completed_continuation_artifa
     assert "Status command exits successfully." in feature
 
 
-def test_nonclaude_continuation_reuses_the_original_prefix_and_carries_the_ledger(tmp_path):
-    """Byte-identical prefix or the cached input is re-billed; the appended block is the gap."""
+def test_nonclaude_continuation_uses_blueprint_task_and_carries_the_ledger(tmp_path):
     _make_target(tmp_path)
     runner = _sequence_runner(_short_output(), _feature_block())
 
     create_plan("Example", "Example", tmp_path, runner=runner, llm_provider="codex")
 
     first, second = runner.calls
-    assert second.startswith(first)
-    appended = second[len(first) :]
+    assert "Stage 1 emits exactly two blocks" in first
+    assert "Stage 1 emits exactly two blocks" not in second
+    appended = second
     assert "story-status -> FEATURE-Status.md" in appended
     assert "ARCHITECTURE.md" in appended
     assert "do not re-emit" in appended
@@ -4747,7 +4747,8 @@ def test_claude_blueprint_batch_starts_a_fresh_session_with_frozen_context(tmp_p
     assert continuation_kwargs["claude_session_id"] != session_id
     assert "claude_resume_session_id" not in continuation_kwargs
     assert "# Input Context" in initial_prompt
-    assert continuation_prompt.startswith(initial_prompt)
+    assert "BLUEPRINTS_CONTRACT.md" in continuation_prompt
+    assert "Stage 1 emits exactly two blocks" not in continuation_prompt
     assert "# Frozen Stage 1 Output" in continuation_prompt
     assert "This batch starts a new session" in continuation_prompt
     assert "story-status -> FEATURE-Status.md" in continuation_prompt
@@ -4804,6 +4805,8 @@ def test_claude_blueprint_batches_do_not_carry_prior_batch_outputs():
     assert "ORIGINAL_CONTEXT_MARKER" in first_prompt and "ORIGINAL_CONTEXT_MARKER" in second_prompt
     assert "# Frozen Stage 1 Output" in second_prompt
     assert "PRIOR_BATCH_OUTPUT_MARKER" not in second_prompt
+    marker = '<pblock label="Plan continuation"'
+    assert first_prompt.partition(marker)[0] == second_prompt.partition(marker)[0]
     assert "Accepted (5)" in second_prompt
     assert abs(len(second_prompt) - len(first_prompt)) < 1_000
 

@@ -27,7 +27,7 @@ written.
 
 ### Current contract
 
-Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Source selection and prompt reduction remain unfinished.
+Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Stage 2 shares the Blueprint contract, authoring instructions, and frozen graph across batches. Its suffix carries selected evidence, database context and the current ledger. Explicit realization table associations can exclude unrelated feature files. Unmapped sources and ambiguous associations remain available. A staged example corpus with a runner and literal section selectors supplies applicable sections and the original asset path. DATABASE receives complete topology instructions. Other batches receive current instructions in the ledger.
 
 `2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a
 story built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
@@ -994,21 +994,15 @@ exist.
   7. Report before-and-after sizes by component and batches still above 80,000; if the 50,000 target
      is missed, investigate remaining contributors individually before further changes.
 
-  Status reported with `0e352e80`: `tests/test_planning_session.py` passed (367 tests); no CommonMark
-  planning run was performed. Reduction, selection, focused regressions, and before/after measurements
-  remain unfinished. CommonMark `20261119.005105` estimated topology at 160,017 and batch 1 at
-  178,458 tokens including overhead; both escalated Haiku to Sonnet. The reporting change does not
-  prevent escalation. Close this action on implementation, focused proof, and recorded measurements;
-  retain live model quality as an explicit uncertainty.
-
-  `2026-11-18` · Ed clarified the desired caching contract: place genuinely shared static material
-  first, with batch-specific context after it (A+B, A+C, A+D). Preserve a byte-identical shared
-  prefix when the provider can reuse it; do not require the entire Stage 1 prompt as that prefix.
-  Cache reuse and total cost require provider-specific evidence; do not claim they follow from prefix
-  equality alone. The earlier claim that two private prefix tests block the authorized change was
-  incorrect: their obsolete expectations require review against this requested contract. Preserve
-  meaningful regression proof for continuation, source coverage, and provider sessions. No trial
-  implementation was retained.
+  *Closed 2026-11-18.* Stage 2 now builds a shared authoring prefix followed by batch evidence.
+  Offline replay of recorded prompt parts using the Haiku profile and its text overhead:
+  CommonMark `20261119.005105` batch 1 fell from 178,458 to 94,111 tokens (Luna estimate 59,572).
+  Its source part fell from 79,071 to 31,996, its Blueprint contract remained 27,787, and Stage 2
+  replaced the 23,625-token creation task. ReadingList's three recorded batches fell from
+  68,417–68,579 to 42,706–43,746. LayersTesting's six fell from 97,535–108,845 to 68,502–76,465,
+  including the recorded database context. CommonMark alone still exceeds the 80K warning. The retained Blueprint
+  contract and applicable corpus sections dominate CommonMark. Live artifact quality and provider
+  cache hits require fresh execution evidence.
 
 - `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
   (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,

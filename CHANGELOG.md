@@ -8,6 +8,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+### Changed
+
+- 2026-11-18: Blueprint authoring batches share frozen planning context and receive batch-specific evidence. Stage 2 omits topology creation instructions and uses staged corpus selectors and story source associations to reduce request size.
+
 ### Added
 
 - 2026-11-18: Documentation: reconstructed the Analyze and Plan prompt-reduction implementation plan, including source coverage, stage-specific context, routing and verification requirements.
