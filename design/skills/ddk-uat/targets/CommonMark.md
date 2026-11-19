@@ -5,7 +5,7 @@
 | Version | 2026-10-27 V2 |
 | Description | CommonMark UAT diagnosis and verification history. |
 | Target | CommonMark (kit); commonmark (generated Target) |
-| Evidence root | /mnt/c/Users/barlo/projects/drydock/uat/CommonMark |
+| Evidence root | /home/barlo/projects/drydock/uat/CommonMark (previous checkout: /mnt/c/Users/barlo/projects/drydock/uat/CommonMark; kit Git history contains the earlier diagnosed run) |
 
 ## Intent
 
@@ -24,6 +24,39 @@ Preserve evidence-backed causes and verification status across CommonMark runs.
 - Scope: read preserved evidence; write this memory and its index. No UAT execution.
 - Invariants: provider success does not establish artifact validity; each artifact requires its explicit closing marker. Boundary recovery does not prove body completeness or semantic validity.
 - Proof: deterministic delimiter replay, then later clean affected-stage evidence after any repair. Local fixes remain unverified until that evidence exists.
+
+### Gates
+
+| # | Stage / gate | Owner | Consumes | Produces | Proof | Status |
+|---|---|---|---|---|---|---|
+| 1 | Init and import | [init](../../../commands/init.md), [import](../../../commands/import.md) | kit sources | Target and staged sources | command receipts | passed 20261119.025953 |
+| 2 | Analyze | [analyze](../../../commands/analyze.md) | sources | analysis and Sea Trials | command receipt | passed 20261119.025953 |
+| 3 | Plan topology and Blueprint authoring | [plan](../../../commands/plan.md), `plan_batch_context._corpus` | source corpus, story graph | Blueprints and Manifest | preserved prompt, runner `--dump-tests` | failing CM-NUMBER-001 |
+| 4 | Plan verify | [plan](../../../commands/plan.md) | Blueprints | probe results | command receipt | passed 20261119.025953; misses CM-NUMBER-001 |
+| 5 | Build and block acceptance | [build](../../../commands/build.md) | Manifest and Blueprints | application, check results | command and block evidence | failing CM-NUMBER-001 consequence |
+| 6 | Release score and kit oracle | [score](../../../commands/score.md), [uat](../../../commands/uat.md) | completed build | verdict | receipt | not reached |
+
+### Run history
+
+| Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
+|---|---|---|---|---|---|---|
+| 20261119.025953 | 93ca5c61 | claude / haiku, sonnet | Plan verify (incorrectly) | 3 | CM-NUMBER-001 | open |
+
+### Authoring invariant inventory for CM-NUMBER-001
+
+- Source identity and full runner input: `batch_parts` retains the original asset path, but `_corpus` edits the prompt excerpt; `test_staged_mixed_spec_keeps_global_algorithm_and_current_examples` covers exclusion and shared text, not global numbering.
+- Absolute example identity: the staged `spec_tests.py` numbers all example blocks sequentially. `_corpus` deletes preceding blocks without labels; no enforcing code or negative test preserves their original numbers in the authoring context.
+- Scope and dependency availability: frozen story guidance and `batch_parts` select applicable sections; `test_runner_and_explicit_asset_selectors_enable_corpus_excerpts_only_for_this_batch` checks selection, not semantic suitability of individual cases. The earlier `33fb18b` contract preserves later integration coverage; it cannot validate a model's choice of numeric case.
+- Selector equivalence and nonempty proof: `acceptance.selection_probe_reason` executes the declared selector and counts results; it does not compare returned case content with Intent. `plan_verify` therefore admits a real but unrelated case. New proof must include the real excerpt and runner output and flow through authoring validation, plan verification and Build acceptance without changing staged assets.
+- Budget and preservation: `batch_parts` limits prompt evidence; `planning_session` reports estimated sizes. Any redesign must preserve the original source and runnable selector semantics, keep the excerpt bound explicit, and not discard downstream full-suite coverage. Enforcement of numerical identity and semantic alignment is absent.
+
+### CM-NUMBER-001 — corpus reduction changes example numbering
+
+- Run 20261119.025953: execution ERROR, acceptance NOT_RUN (release acceptance); Build exits 1. Not clean. Plan rc=0, but authored 11 failing block-4 criteria with intents naming thematic breaks or ATX headings while their numeric selectors run unrelated earlier corpus examples. The completed run's 25 passed and 11 failed are across the first four blocks; block 4 alone is 14/25. Two Sonnet repair calls leave 14/25 unchanged and stop on stall; the initial block baseline was 1/25. Haiku did the initial build; both repair calls upgraded to Sonnet.
+- `sources/spec_tests.py --dump-tests` on the complete preserved source proves number 17 is Backslash escapes, 32 is Entity and numeric character references, and 43/62 begin Thematic breaks/ATX headings. The model intended 13 and 32 for those latter examples. `plan_batch_context._corpus` removes example blocks in other sections, but the actual runner numbers all examples globally. The authoring batch prompt `20261119.030643.408Z` contains the reduced corpus, and output of that call authors the wrong selectors. A nonempty selection probe passes but cannot establish semantic alignment. The prompt omits earlier examples and supplies no original numeric labels: its first thematic and ATX examples are reduced-corpus positions 1 and 20, while the response names them 13 and 32. The reduction removes the information needed to derive original positions from the excerpt; the model's exact numbering process remains unknown.
+- The 13 check accidentally selected a Backslash escapes case and passed; that is not proof of thematic-break behavior. Source/criterion mismatch makes this specification-contaminated; do not edit the preserved kit or weaken checks. Prior scope repair `33fb18b` and corpus reduction `7565aa38` govern the same authoring/coverage chain. Before another gate patch, inventory source identity, absolute example numbering, section coverage, scope/dependencies, selector/probe equivalence, prompt-size bounds and downstream Plan/Build consumers with their enforcing code and negative tests; present the redesign for review. No planning fix is implemented.
+- Plan recovered malformed `Requires: none` in FEATURE-Cli and a mismatched AC closing identifier in FEATURE-RawHtml via the artifact-repair call (its preserved prompt identifies both). Six batches exceeded 80,000 estimated tokens; unknown `architecture` attribution was dropped, `spec.txt` attribution correction failed and retained prior links, and the final suite had an undeclared `sh` advisory. Their contribution to the selector mismatch is unproved; lineage impact remains unassessed.
+- Reporting defect: Build's disputed-check label implies the agent itself is defective; cleanup names an internal temporary working copy only as a candidate; the failure banner dumps raw model prose and does not clearly identify the stall. Blueprint intents repeat runner mechanics instead of the behavior. Reporting fix `58ba9769` makes the disputed-check, stalled-repair and temporary-copy messages explicit, omits raw model summaries from failure banners and asks for plain-English Intent. Focused checks pass; full suite 5105 passed, 2 skipped, one unrelated Refit failure, one stale wording assertion (corrected and rerun), and missing hatchling (packaging tests pass with cached dependency). Wheel includes the changed contract. Outcome: unverified until a later affected-stage run.
 
 ### CM-ENVELOPE-001 — repeated missing Stage 1 closing markers
 
@@ -195,6 +228,8 @@ Preserve evidence-backed causes and verification status across CommonMark runs.
 - None.
 
 ## Actions
+
+- `2026-11-19` · CM-NUMBER-001 remains open: review the invariant inventory and redesign preserving original case identity and coverage, then implement and prove through Plan and Build before Ed runs a fresh kit. The completed run cannot validate a changed plan.
 
 - `2026-10-28` · CM-REPAIR-002: verify `4323c45` with affected-stage UAT evidence; local prompt
   tests cannot prove agent convergence. Investigate grading time and slow-progress policy separately.
