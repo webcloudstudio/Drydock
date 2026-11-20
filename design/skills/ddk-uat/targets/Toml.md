@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-20 V3 |
+| Version | 2026-11-20 V4 |
 | Description | TOML decoder stage selection and release conformance |
 | Target | Toml (CLI Target toml) |
 | Evidence root | /home/barlo/projects/drydock/uat/Toml |
@@ -28,7 +28,8 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 | 1 | Initialize | uat.py:run_fixture / init | kit | Target | command 01 | passed 20261120.020307 |
 | 2 | Import and seed | uat.py:seed_acceptance_contract / import | sources, stages | governed inputs | 02 and generated scalar AC | passed 20261120.020307 |
 | 3 | Analyze | analyze | inputs | analyzed stories | 03 | passed 20261120.020307 |
-| 4 | Plan | plan | analysis, stage contract | Manifest, Blueprints | 04 | passed 20261120.020307 |
+| 4 | Plan | plan | analysis, stage contract | Manifest, Blueprints | 04 | passed 20261120.171530 |
+| 4a | Plan declaration gate | planning_session.py:_repair_declaration, _declaration_implements_defect | TOPOLOGY.md | sound declaration | 04; test_planning_session.py Toml topology replay | fixed-unverified TOML-06 (failed 20261120.221453) |
 | 5 | Verify plan | plan_verify.py:verify, acceptance_scripts.py | plan | verified plan | 05; test_plan_verify.py Toml replay | passed 20261120.171530 (TOML-03 fixed) |
 | 6 | Readiness | status | Target | ready frontier | 06–09 | passed 20261120.020307 |
 | 7 | Architecture | build_run.py:_build_target | block 1 | verified base | 10, 3/3 | passed 20261120.020307 |
@@ -43,6 +44,7 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261120.221453 | 6142cef0 / 0.9.0 | claude / haiku | analyze (gate 3) | 4a plan declaration gate | TOML-06 | failed, not clean. Plan exit 1 before Stage 2; 5 plan calls (1 prose-only refusal, 1 retry, 3 oscillating repairs) |
 | 20261120.171530 | b3cbeb35 / 0.9.0 | claude / haiku, sonnet | datetimes (block 4) | 9b lexical boundaries | TOML-04, TOML-05 | failed, not clean. Build exit 1, 3 build calls at 6/7 |
 | 20261120.023905 | 8adbbc0d / 0.9.0 | claude / haiku, sonnet | architecture (block 1) | 5/11 verify plan admitted it; surfaced at 8/11 | TOML-03; TOML-01 still open; TOML-02 predates fix | failed, not clean. Build exit 1, acceptance NOT_RUN, 3 build calls spent |
 | 20261120.020307 | b1584e35 / 0.9.0 | claude / claude-haiku-5-5 | architecture | 8/11, lexical scalars | TOML-01, TOML-02 | failed, not clean. Build exit 1, acceptance NOT_RUN |
@@ -56,6 +58,8 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 
 4. **TOML-04 · kit source · unverified.** Fixed in kit `ae1aeb8` and `f2b9909`. A wider scan found the same fault in keys (block 6): 10 valid key cases use table headers. Nine moved to parser-tables, `valid/key/start` (also an inline value) to parser-arrays-inline. Rejecting-stub counts per stage, valid/invalid: scalars 14/96, strings 23/77, boundaries 5/46, keys 18/61, tables 33/62, arrays-inline 41/54, datetimes 9/70. No early-stage valid case in bool, integer, float, string or datetime uses tables, arrays or inline tables. Original finding: Run 20261120.171530 block 5. The boundaries selector `valid/comment/**` includes `valid/comment/everywhere` and `valid/comment/tricky`, which contain table headers, arrays of tables and nested arrays owned by parser-tables (block 7) and parser-arrays-inline (block 8). Build failed 5/7 valid, 46/46 invalid, on initial and two repairs (block-5.md:300-302): no implementation of this story can pass. Proposed repair in `uat.json` and the matching `STORY_GUIDANCE` gate: boundaries selector `valid/comment/after-literal-no-ws,valid/comment/at-eof,valid/comment/at-eof2,valid/comment/noeol,valid/comment/nonascii,invalid/control/**,invalid/encoding/**` (verified: 5 valid, 46 invalid against a rejecting stub); add `valid/comment/everywhere,valid/comment/tricky` to the parser-arrays-inline selector (verified: 40 valid, 54 invalid). `everywhere` also holds a datetime; datetimes is block 4, earlier. Fresh UAT.
 5. **TOML-05 · Drydock (Plan advisories) · unverified.** Fixed as proposed (see [Plan](../../../commands/plan.md) Current contract); replay of run 171530 artifacts yields zero of the 18 advisories. Original finding: 18 Plan warnings, all on Commander-declared inputs in `STORY_GUIDANCE.json` (provenance `commander`). Ten `uses undeclared executable=sh` (`acceptance_requirements.recommend_external_declarations`, called at `planning_session.py:4323`) are the kit's own `sh sources/stage_*.sh` gates. Eight `covers N analyzed stories; confirm` (`plan_topology.py:368`) are the kit-named story groupings. Both ask the Commander to confirm what the Commander already declared. Proposed repair: skip the executable advisory when the command's script operand is a staged `sources/` file, and skip the grouping advisory for a story whose guidance provenance is `commander`. Regression: run 171530 plan replay emits neither; a model-authored criterion calling bare `jq` and a model-grouped story still warn.
+
+6. **TOML-06 · Drydock (Plan declaration repair) · unverified.** Run 20261120.221453 (kit 7382361 selectors, Drydock 6142cef0), gate 4a. Topology call 1 returned prose only, offering to inspect the workspace first; the retry emitted TOPOLOGY.md with `architecture` implementing `COMPASS.md`, `decoder-contract` implementing `ARCHITECTURE.md` and `conformance` implementing `ACCEPTANCE.json`. Declaration repair pass 1 was told every input story should name ARCHITECTURE.md "for a foundation story"; it moved `architecture` there, creating a shared specification. Pass 2 was given only the bare shared-specification defect and moved `decoder-contract` back to `COMPASS.md`. Pass 3 got the input hint again and returned it to ARCHITECTURE.md; passes exhausted, Plan stopped. Cause: two hints with no common owner assignment, and the split rule ("a file listed by several stories gets exactly one new story") has no legal move for two single-file claimants. Fix: `_blueprint_reassignments` gives both hints one exact assignment (`decoder-contract` -> `FEATURE-DecoderContract.md`, `conformance` -> `FEATURE-Conformance.md`, `architecture` keeps ARCHITECTURE.md); the split rules defer to it. Regression replays all three recorded declarations and runs the hinted one through `_declaration_defect` with the run's ANALYSIS.md (empty). Replay: see Working Notes. The initial prose-only reply is an independent provider behavior recovered by the existing retry; not repaired.
 
 Reporting fix `2b8f03e3`. A scratch copy of the failed Target, its command history and receipt reproduced the operator handoff through the CLI. Diagnose inspected the blocked Target without a model call, named the frozen scalar gate and its kit source, saved both reports, and printed the fresh-run command. Build now emits the zero-case cause and workspace-qualified diagnosis command on stderr for the UAT wrapper. Live affected-stage verification remains open.
 
@@ -71,6 +75,7 @@ Plan recovered a missing-artifact reply on retry and used declaration and artifa
 
 ## Actions
 
+- `2026-11-20` · TOML-06, command 04. Close after a fresh run passes the Plan declaration gate with no oscillating repair.
 - `2026-11-20` · TOML-04, block 5. Close after the corrected boundaries and arrays-inline selectors pass in a fresh run.
 - `2026-11-20` · TOML-05, command 04. Close after a Commander-declared kit plans with no advisories on its own gates and groupings.
 - `2026-11-19` · TOML-02, commands 10–11. Close after reporting regression checks and an affected-stage observation show a specific action without raw decision payloads.

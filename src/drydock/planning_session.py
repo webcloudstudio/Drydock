@@ -4735,6 +4735,8 @@ _ONE_SPECIFICATION_DEFECTS = (
 #: repair has no legal move but to return the topology unchanged.
 _ONE_SPECIFICATION_REPAIR_RULES = (
     "One story per specification:",
+    "- A defect line ending in `set implements: <file>` is exact: apply it as written. It",
+    "  takes precedence over the rules below.",
     "- `implements:` names exactly one Blueprint file. A story that lists several files",
     "  becomes one story per file.",
     "- The original story keeps its ID, its `covers:`, and the first file it listed.",
@@ -4930,17 +4932,77 @@ def _declaration_defect(declaration: str, blueprint_dir: Path) -> str:
     return "\n  ".join(part for part in parts if part)
 
 
+def _story_blueprint_name(story_id: str) -> str:
+    """The Blueprint a story owns when it has none of its own: ``decoder-contract`` ->
+    ``FEATURE-DecoderContract.md``."""
+    words = [word for word in re.split(r"[^A-Za-z0-9]+", story_id) if word]
+    return f"FEATURE-{''.join(word[:1].upper() + word[1:] for word in words)}.md"
+
+
+def _blueprint_reassignments(declared: Sequence[PlannedStory]) -> dict[str, str]:
+    """The one Blueprint each misassigned single-file story implements instead.
+
+    Two repair hints once disagreed: a Target-input hint sent every story to ARCHITECTURE.md
+    and the shared-specification defect sent it back, so repair alternated until exhausted
+    (Toml TOML-06). Both hints now come from this single assignment. A shared file stays with
+    its foundational claimant (else the first with no dependencies, else the first declared);
+    every other claimant receives its own story-named Blueprint. A foundational story naming a
+    Target input claims ARCHITECTURE.md; any other such story claims its story-named Blueprint.
+    Multi-file stories are left to the split rules.
+    """
+
+    def is_input(name: str) -> bool:
+        return name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS
+
+    current: dict[str, str] = {}
+    wanted: dict[str, list[PlannedStory]] = {}
+    for story in declared:
+        names = specification_names(story.implements)
+        if len(names) != 1:
+            continue
+        current[story.story_id] = names[0]
+        desired = names[0]
+        if is_input(desired):
+            desired = (
+                "ARCHITECTURE.md"
+                if story.story_type == "foundational"
+                else _story_blueprint_name(story.story_id)
+            )
+        wanted.setdefault(desired, []).append(story)
+
+    moves: dict[str, str] = {}
+    for name, stories in wanted.items():
+        keeper = next(
+            (story for story in stories if story.story_type == "foundational"),
+            next((story for story in stories if not story.depends), stories[0]),
+        )
+        for story in stories:
+            resolved = name if story is keeper else _story_blueprint_name(story.story_id)
+            if resolved != current[story.story_id]:
+                moves[story.story_id] = resolved
+    return moves
+
+
 def _declaration_implements_defect(declaration: str) -> str:
-    """Stories whose ``implements:`` names a Target input or forbidden artifact, or ``""``."""
+    """Stories whose ``implements:`` names a Target input or forbidden artifact, or a shared
+    single file, each with the exact Blueprint to name instead; ``""`` when none."""
     declared, _ = parse_topology(declaration)
-    return "\n  ".join(
-        f"story {story.story_id}: implements {name!r}, a Target input plan reads and never "
-        "authors; name the Blueprint file this story delivers (for a foundation story, "
-        "ARCHITECTURE.md)"
-        for story in declared
-        for name in (part.strip() for part in story.implements.split(","))
-        if name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS
-    )
+    moves = _blueprint_reassignments(declared)
+    lines = []
+    for story in declared:
+        for name in specification_names(story.implements):
+            if name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS:
+                target = moves.get(story.story_id) or _story_blueprint_name(story.story_id)
+                lines.append(
+                    f"story {story.story_id}: implements {name!r}, a Target input plan reads "
+                    f"and never authors; set `implements: {target}`"
+                )
+            elif story.story_id in moves:
+                lines.append(
+                    f"story {story.story_id}: {name} is assigned to another story; set "
+                    f"`implements: {moves[story.story_id]}` and keep its other fields"
+                )
+    return "\n  ".join(lines)
 
 
 def _report_repair_discard(reason: str, on_text: Callable[[str], None] | None) -> None:

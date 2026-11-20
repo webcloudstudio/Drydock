@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-20: `drydock plan` declaration repair names one exact Blueprint per misassigned story. A story whose `implements:` names a Target input (`COMPASS.md`, `ACCEPTANCE.json`) or shares a single Blueprint with another story is told `set implements: <file>`: the foundational story keeps or claims `ARCHITECTURE.md`, every other story receives `FEATURE-<StoryId>.md`. Previously the input hint offered `ARCHITECTURE.md` to any story and the shared-specification defect sent it back, so repair alternated until its passes were exhausted and Plan stopped before Stage 2.
+
 - 2026-11-20: `drydock plan` no longer issues advisories against Commander-declared inputs. A criterion running a staged `sources/` script (for example `sh sources/stage_test.sh`) draws no `undeclared executable` recommendation for its interpreter, and a story named in Commander story guidance draws no `covers N analyzed stories; confirm` advisory. Model-authored executables and model-made groupings still warn.
 
 - 2026-11-20: `drydock plan verify` refuses a criterion that runs a script file through an interpreter (`sys.executable`/`python`, `sh`, `bash`, `node`, `ruby`, `perl`) when no staged `sources/` file, Blueprint prose outside Programmatic Acceptance or Manifest story names that path. The `unprovided-script` defect names the file and the staged runners and routes to `drydock plan repair`. Computed and absolute paths, `-m`/`-c` invocations and calls with `cwd=` are not judged. Previously such criteria passed verification and Build spent its repair budget on criteria that exit before reaching the product.

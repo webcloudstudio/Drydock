@@ -8226,3 +8226,83 @@ def test_collect_changes_uses_configured_directory(tmp_path, monkeypatch):
     ticket.write_text("Amends: FEATURE.md\n")
     monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", str(inbox))
     assert _collect_changes(blueprint) == [ticket]
+
+
+# ── Toml TOML-06: consistent Blueprint reassignment in declaration repair ────
+
+_TOML_TOPOLOGY = Path(__file__).parent / "fixtures" / "toml_topology"
+
+
+def _toml_declaration(name: str) -> str:
+    return (_TOML_TOPOLOGY / f"{name}.md").read_text(encoding="utf-8")
+
+
+def _apply_implements_hints(declaration: str) -> str:
+    """Apply every `set implements:` hint the way an obedient repair reply would."""
+    hints = dict(
+        re.findall(
+            r"story (\S+): .*?set `implements: ([^`]+)`",
+            ps._declaration_implements_defect(declaration),
+        )
+    )
+    lines, story = [], None
+    for line in declaration.splitlines():
+        heading = re.match(r"## story (\S+)", line)
+        if heading:
+            story = heading.group(1)
+        if line.startswith("implements:") and story in hints:
+            line = f"implements:   {hints[story]}"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("reply", ["declared", "repair1", "repair2"])
+def test_every_recorded_toml_repair_hint_names_the_same_owner(reply):
+    """Run 20261120.221453 alternated: the input hint sent decoder-contract to ARCHITECTURE.md,
+    the shared-specification defect sent it back to COMPASS.md. Every pass now agrees."""
+    defect = ps._declaration_implements_defect(_toml_declaration(reply))
+
+    assert "decoder-contract: " in defect
+    assert "set `implements: FEATURE-DecoderContract.md`" in defect
+    assert "set `implements: ARCHITECTURE.md`" not in defect.split("decoder-contract:")[1]
+
+
+def test_the_toml_declaration_with_hints_applied_passes_the_declaration_gate(tmp_path):
+    """Downstream: the hinted topology clears coverage, work graph and implements checks, and
+    still declares every Commander story id the guidance binding check requires."""
+    blueprint = tmp_path / "blueprint"
+    blueprint.mkdir()
+    (tmp_path / "ANALYSIS.md").write_text(
+        (_TOML_TOPOLOGY / "ANALYSIS.md").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    repaired = _apply_implements_hints(_toml_declaration("declared"))
+
+    assert ps._declaration_defect(repaired, blueprint) == ""
+    stories, _ = ps.parse_topology(repaired)
+    owners = {story.story_id: story.implements for story in stories}
+    assert owners["architecture"] == "ARCHITECTURE.md"
+    assert owners["decoder-contract"] == "FEATURE-DecoderContract.md"
+    assert owners["conformance"] == "FEATURE-Conformance.md"
+    assert owners["parser-strings"] == "FEATURE-Strings.md"
+
+
+def test_a_sound_or_multi_file_declaration_draws_no_reassignment():
+    """Neighbor: distinct single files need nothing; a multi-file story is left to the split
+    rules rather than reassigned here."""
+    sound = _apply_implements_hints(_toml_declaration("declared"))
+    assert ps._declaration_implements_defect(sound) == ""
+
+    multi = sound.replace(
+        "implements:   FEATURE-Strings.md", "implements:   FEATURE-Strings.md, FEATURE-Keys.md"
+    )
+    assert ps._declaration_implements_defect(multi) == ""
+
+
+def test_the_split_rules_defer_to_an_exact_reassignment():
+    assembly = ps._topology_repair_assembly(
+        declaration=_toml_declaration("repair1"),
+        defect="ARCHITECTURE.md is implemented by 2 stories (architecture, decoder-contract); "
+        "exactly one owning story per specification",
+        pass_number=1,
+    )
+    assert "set implements: <file>` is exact" in assembly.rendered_text
