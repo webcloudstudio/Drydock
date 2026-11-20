@@ -76,6 +76,8 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 
 ### Target diagnosis memories
 
+- [Toml](ddk-uat/targets/Toml.md) — empty scoped conformance selection and Build recovery guidance.
+
 - [jq](ddk-uat/targets/jq.md) — scoped corpus probe declaration failure.
 
 - [FxRates](ddk-uat/targets/FxRates.md) — grader provisioning, init source fidelity and managed-state alert.
