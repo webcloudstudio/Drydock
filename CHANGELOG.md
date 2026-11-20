@@ -22,6 +22,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-19: `drydock analyze` accepts complete artifact sets preceded by multiline commentary, including Markdown lists, and validates the enclosed files normally.
+
 - 2026-11-19: `drydock plan` runs selector probes without writing Python bytecode. Build and Refit exclude bytecode from verification input commits and fingerprints, so an ignored cache left by an earlier Plan cannot block Build resume.
 
 - 2026-11-19: `drydock plan` preserves example numbers and source ranges in corpus excerpts. It verifies individual numbered selections against source citations and rejects example corrections that drop checks or combine distinct cases.

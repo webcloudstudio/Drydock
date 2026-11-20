@@ -24,6 +24,14 @@ has decided may be lost to a rerun, because the Commander reruns Analyze until Q
 
 ## Details
 
+### Current contract
+
+Analyze discards leading commentary of any length or Markdown formatting when the first
+artifact is `ANALYSIS.md`, the prefix contains no `===`, and all envelopes pair.
+The raw provider reply remains in execution evidence. The extracted artifacts pass through
+normal Analyze admission and Commander ownership checks. Other outside spans use the
+bounded narration rules below. The Toml retry in run `20261120.012510` exercises this case.
+
 `2026-10-24` · The shared artifact parser treats repeated filenames within one response as
 updates and selects the final body before normal command validation. Earlier drafts cannot
 reject unrelated files; an unclosed final replacement is rejected without restoring the older
@@ -102,7 +110,7 @@ refusing, or explaining; an unattended run states that no Commander is available
 ended at analyze when Haiku asked which output form to use instead of emitting.
 
 `2026-10-21` · **Stray text is discarded, never fatal.** Up to three lines of plain narration
-before, between, or after intact artifact blocks are dropped and printed as `[analyze] stray text
+around intact artifact blocks outside the leading-commentary case above are dropped and printed as `[analyze] stray text
 <where> discarded: "<text>"`. Outside text shaped like content — a heading, list, table, fence,
 JSON, markup, `===`, more than three lines or 500 characters — or beside an orphan close still fails
 the parse. *Broken:* a weak model's one-line preamble fails the run, or a body that lost its opener

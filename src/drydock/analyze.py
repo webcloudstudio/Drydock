@@ -24,6 +24,8 @@ from drydock.artifact_blocks import (
     ArtifactDefect,
     ArtifactParseResult,
     StrayText,
+    artifact_open,
+    envelope_spans,
     parse_artifact_blocks,
     parse_artifact_report,
     retry_reply_without_artifacts,
@@ -859,6 +861,22 @@ def _parse_output(
     emitted dynamically, so none of them are required.
     Raises ValueError on missing required blocks or invalid JSON.
     """
+    # A retry can explain its decisions at length before emitting the requested artifact set.
+    # Discard that prefix only when the expected first block and its boundaries are intact.
+    try:
+        spans = envelope_spans(text)
+    except ValueError:
+        spans = ()
+    if len(spans) >= 2 and not spans[0][0]:
+        prefix = spans[0][1]
+        first_marker = spans[1][1].splitlines()[0].strip()
+        if "===" not in prefix and first_marker in {
+            artifact_open("ANALYSIS.md"),
+            "=== ANALYSIS.md ===",
+        }:
+            if prefix.strip() and on_stray is not None:
+                on_stray(StrayText(where="before the first artifact block", text=prefix.strip()))
+            text = text[len(prefix) :]
     parsed = parse_artifact_report(
         text,
         label="Analyze",
