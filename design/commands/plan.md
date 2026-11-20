@@ -27,6 +27,8 @@ written.
 
 ### Current contract
 
+2026-11-19 · When a Stage 2 reply contains only prose, the first console warning states whether Plan is retrying the same Blueprint batch and how many retries remain, or that retries are exhausted. The count respects both the consecutive-stall allowance and the total pass limit.
+
 2026-11-19 · Selector probes suppress Python bytecode generation in the child interpreter. Probe arguments, selection counts, and citation checks retain their existing contract. Imported-source enumeration filters Python cache paths before lineage attribution. See [Import](import.md).
 
 2026-11-19 · Iterative corpus acceptance (CommonMark CM-NUMBER-001). Implementation plan and proof:

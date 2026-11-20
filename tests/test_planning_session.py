@@ -5119,7 +5119,10 @@ def test_a_batch_answered_with_questions_is_retried_with_the_reason():
     assert "## Questions" in prompts[1].split("## Ledger")[-1]
     assert "Previous attempt rejected" not in prompts[2]
     assert any(
-        line.startswith('[plan-score][plan] response without artifacts: "Tell me whether')
+        line.startswith(
+            "[plan-score][plan] Retrying the same Blueprint batch (2 left): "
+            'response without artifacts: "Tell me whether'
+        )
         for line in progress
     )
 
@@ -5231,6 +5234,10 @@ def test_repeated_instruction_failures_keep_the_batch_and_exhaust_the_allowance(
     assert prompts[2].count("## Instruction-failure correction") == 1
     assert "Instruction failure 3 of 3" in result.last_rejection
     assert "must execute the future application" in result.last_rejection
+    assert any(
+        line.startswith("[plan-score][plan] Retries exhausted: response without artifacts")
+        for line in progress
+    )
     assert any("Retries exhausted: instruction failure 3/3" in line for line in progress)
     assert any("rejected response: /tmp/refusal-3.txt" in line for line in progress)
 

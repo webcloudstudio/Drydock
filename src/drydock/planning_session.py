@@ -5901,17 +5901,22 @@ def _continue_short_plan(
             if on_text is not None:
                 # Routed through the always-printed score channel: the console hides other
                 # ``[plan]`` notices without --debug, and this one is why the plan stalls.
-                on_text(f'[plan-score][plan] response without artifacts: "{excerpt}"\n')
+                remaining = min(attempts - stalled_passes - 1, max_passes - passes)
+                action = (
+                    f"Retrying the same Blueprint batch ({remaining} left)"
+                    if remaining
+                    else "Retries exhausted"
+                )
+                on_text(f'[plan-score][plan] {action}: response without artifacts: "{excerpt}"\n')
                 if artifact := getattr(getattr(result, "artifacts", None), "output_file", None):
                     on_text(f"[plan-score][plan] rejected response: {artifact}\n")
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result=_refused_batch(
-                            f"instruction failure {stalled_passes + 1}/{attempts}: no Blueprint artifacts",
-                            stalled_passes,
-                            attempts,
+                        result=(
+                            f"{action}: instruction failure {stalled_passes + 1}/{attempts}: "
+                            "no Blueprint artifacts"
                         ),
                     )
                 )
