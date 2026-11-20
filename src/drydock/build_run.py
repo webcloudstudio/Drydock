@@ -155,6 +155,7 @@ from drydock.override import (
 from drydock.paths import get_repo_root, get_rigging_root, get_stack_dir
 from drydock.prompt_assembly import PromptAssembly, part, section_heading_part
 from drydock.prompts import load_prompt
+from drydock.recovery_templates import EMPTY_SELECTION
 from drydock.source_roles import (
     SourceRole,
     StagedAsset,
@@ -1150,7 +1151,7 @@ _REUSABLE_COMPACT_RE = re.compile(
 )
 _BUILD_REPORT_SECTION_RE = re.compile(
     r"^\s*(?P<name>SUMMARY|BLOCKERS):\s*\n?(?P<body>.*?)"
-    r"(?=^\s*(?:RESULT|FILES CHANGED|SUMMARY|BLOCKERS|FAILURE_SUMMARY|FAILURE_DETAIL):|\Z)",
+    r"(?=^\s*(?:RESULT|FILES CHANGED|SUMMARY|BLOCKERS|FAILURE_SUMMARY|FAILURE_DETAIL):|^\s*<(?:blueprint-decisions|reusable-compact)\b|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
 
@@ -4375,6 +4376,10 @@ def _build_target(
             failure_detail = "\n".join(
                 _with_owning_story(_refit.passing_defects(acceptance, gate_results), story_by_check)
             )
+            if failure_detail and all(
+                "selector matched zero cases" in defect for defect in failure_detail.splitlines()
+            ):
+                error = EMPTY_SELECTION
         # What this block proved joins the set every later block is swept against. Only green
         # criteria owned by the stories just built: a red one was never proven, and a criterion
         # carried in from an earlier block is already in the set.
@@ -4499,7 +4504,14 @@ def _build_target(
             if persistence_failure:
                 step_recovery = persistence_recovery(target, database_owner(plan), failure_detail)
             refit_failure = (error or "").startswith("Refit governing set incomplete")
-            if refit_failure:
+            empty_selection = error == EMPTY_SELECTION
+            if empty_selection:
+                step_recovery = (
+                    "Check the selector against the suite and verify that it runs the intended cases. "
+                    "If the selector came from a kit, correct the kit and start a fresh run. "
+                    "For a Target-authored selector, repair the owning Blueprint and rebuild."
+                )
+            elif refit_failure:
                 step_recovery = (
                     "Resolve the named verification, execution or gate failures through Drydock. "
                     "Missing verification requires an actual baseline observation by Build; "
@@ -4514,7 +4526,7 @@ def _build_target(
                     "managed state verification"
                     if persistence_failure
                     else "governing verification"
-                    if refit_failure
+                    if refit_failure or empty_selection
                     else "build step"
                     if failure_state == "Failed"
                     else "LLM execution"

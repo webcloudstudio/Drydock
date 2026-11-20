@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-19: Failed Build steps print a workspace-specific diagnostic handoff. Diagnose renders named diagnosis and repair sections and saves the outcome history in both report formats, including recorded deterministic failures.
+
 - 2026-11-19: When a Blueprint batch returns only prose, `drydock plan` leads its warning with the retry status and remaining count.
 
 - 2026-11-19: `drydock build` explains disputed acceptance checks, stalled repairs and cleanup of temporary working copies; failure banners keep raw agent summaries in evidence instead of printing them. Blueprint authoring guidance requests plain-English acceptance intent.

@@ -309,6 +309,13 @@ batch conversations are not carried forward. Stage 1 corrective calls still resu
 
 ### Additional Commands
 
+A failed Build closes with **Run Failed - Next Steps**. Copy its workspace-qualified
+`drydock diagnose <Target> --no-apply` command to inspect that Target. **Run Diagnosis**
+shows the stop, milestone history and evidence. **Code/Blueprint Repair** lists proposed
+edits and their reasons. After review or application, the timestamped
+`DIAGNOSE_<stamp>.md` and HTML report retain the repair outcomes, rebuild guidance and a link to the previous Target diagnosis.
+A later plain `--apply` invocation diagnoses the current state again.
+
 `drydock diagnose <Target> --apply` exercises delegated Commander authority to repair
 specification and acceptance defects. It reads complete decision records once, prints proposed
 diffs, validates acceptance syntax without executing generated code, and resets affected

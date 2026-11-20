@@ -814,12 +814,16 @@ def cmd_diagnose(args: argparse.Namespace) -> int:
     from drydock.diagnose_command import parse_mode, run
 
     mode = parse_mode(apply_all=args.apply_all, no_apply=args.no_apply)
+    model = getattr(args, "model", None)
+    llm = getattr(args, "llm_provider", None)
+    if mode != "none":
+        model, llm = get_model(model), _llm_provider(args)
     result = run(
         args.Target or "",
         run_stamp=args.run_stamp,
         mode=mode,
-        llm=_llm_provider(args),
-        model=get_model(getattr(args, "model", None)),
+        llm=llm,
+        model=model,
     )
     return result.exit_code
 
@@ -2645,32 +2649,62 @@ def cmd_build(args: argparse.Namespace) -> int:
         if result.readme_path:
             print(f"readme: {result.readme_path}")
     if result.failed() and not result.dry_run:
-        story_recovery = _failed_story_recovery_commands(
-            target_dir,
-            args.Target,
-            failed_steps=result.failed(),
-            repair_attempts=max(2, repair_attempts),
-        )
-        print()
-        print(
-            _render_build_failures(
-                args.Target,
-                _failure_representatives(result.failed()),
-                hint=BUILD_FAILURE_HINT,
-                story_recovery=story_recovery,
-            )
-        )
-        # An opaque build failure earns a plain-English diagnosis. The build wrote the error
-        # record; print the record itself — not its filename — then route it through the same
-        # standoff diagnosis that serves RecordedError, persisting the CAUSE/DO to ERRORS.md
-        # and the evidence file.
-        from drydock.errors import read_error_record
+        from drydock.recovery_templates import EMPTY_SELECTION, diagnosis_command, failure_handoff
 
-        record = read_error_record(target_dir)
-        if record is not None:
+        failed_steps = _failure_representatives(result.failed())
+        diagnose_next = diagnosis_command(args.Target, get_workspace())
+        details = []
+        if all(step.error == EMPTY_SELECTION for step in failed_steps):
+            for step in failed_steps:
+                checks = step.owned_acceptance
+                if checks:
+                    details.append(
+                        f"  Checks   {sum(check.passed for check in checks)}/{len(checks)} passed"
+                    )
+                for check in checks:
+                    if not check.passed and not check.skipped:
+                        details.append(
+                            f"  Check    {check.intent or check.check_id} ({check.source})"
+                        )
+                if step.evidence_path:
+                    details.append(f"  Evidence {step.evidence_path}")
+        else:
+            story_recovery = _failed_story_recovery_commands(
+                target_dir,
+                args.Target,
+                failed_steps=result.failed(),
+                repair_attempts=max(2, repair_attempts),
+            )
             print()
-            print(_render_recorded_error(record))
-            _standoff_diagnosis(args, None, record=record)
+            print(
+                _render_build_failures(
+                    args.Target,
+                    failed_steps,
+                    hint=BUILD_FAILURE_HINT,
+                    story_recovery=story_recovery,
+                )
+            )
+            # An opaque build failure earns a plain-English diagnosis. The build wrote the error
+            # record; print the record itself — not its filename — then route it through the same
+            # standoff diagnosis that serves RecordedError, persisting the CAUSE/DO to ERRORS.md
+            # and the evidence file.
+            from drydock.errors import read_error_record
+
+            record = read_error_record(target_dir)
+            if record is not None:
+                print()
+                print(_render_recorded_error(record))
+                _standoff_diagnosis(args, None, record=record)
+        handoff = failure_handoff(
+            args.Target,
+            [
+                f"{step.block_id} — {step.state}: {step.error or 'build failed'}"
+                for step in failed_steps
+            ],
+            diagnose_next,
+            details=details,
+        )
+        print(handoff)
     exit_code = result.exit_code()
     if exit_code and not result.dry_run:
         # A nonzero build states its cause on the error stream too. The console rendering above
@@ -2681,10 +2715,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         if result.failed():
             emit_failure(
                 f"build failed for {args.Target}: {len(result.failed())} step(s)",
-                tuple(
-                    f"{step.block_id} — {step.state}" + (f": {step.error}" if step.error else "")
-                    for step in _failure_representatives(result.failed())
-                ),
+                (handoff,),
             )
             record_status(
                 target_dir,
@@ -3855,7 +3886,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock diagnose <Target> --run <stamp> — an earlier run\n"
             "drydock diagnose <Target> --apply       — apply every verified amendment\n"
             "drydock diagnose <Target> --no-apply    — record them as decisions, change nothing\n\n"
-            "One LLM call. The milestone ladder prints first and costs nothing.\n"
+            "Run Diagnosis shows the recorded stop, milestone history and evidence.\n"
+            "Code/Blueprint Repair shows verified changes, repair history and the next action.\n"
+            "A recorded deterministic stop needs no model call.\n"
             "Prints Root Cause, Details, Commander Feedback Requested, and Repair Proposal,\n"
             "and writes them to DIAGNOSE_<stamp>.md and DIAGNOSE_<stamp>.html.\n"
             "Repairs are unified diffs against the failing blocks' Blueprints, COMPASS.md,\n"
@@ -5440,6 +5473,16 @@ def _render_recorded_error(record, *, target: str | None = None) -> str:
     if record.recovery.strip():
         lines += ["", indent + "Recovery"]
         lines += _block(record.recovery.strip(), pad=indent + "  ")
+    if target and not plan_challenge_failed and record.command != "diagnose":
+        from drydock.config import get_workspace
+        from drydock.recovery_templates import diagnosis_command, failure_handoff
+
+        lines += [
+            "",
+            failure_handoff(
+                target, [record.classification], diagnosis_command(target, get_workspace())
+            ),
+        ]
     if plan_challenge_failed:
         errors_display = "ERRORS.md"
         if target:
@@ -5538,7 +5581,7 @@ _owner_run: _OwnerRun | None = None
 
 def _stop_target_dir(args: argparse.Namespace) -> Path | None:
     command = getattr(args, "command", None) or ""
-    if command in _STOP_GATE_EXEMPT:
+    if command in _STOP_GATE_EXEMPT or (command == "diagnose" and getattr(args, "no_apply", False)):
         return None
     if command == "plan":
         # ``plan`` carries sub-verbs in its operand slot.

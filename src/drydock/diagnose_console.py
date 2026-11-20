@@ -25,6 +25,7 @@ from drydock import console
 from drydock.diagnose_evidence import Bundle
 from drydock.diagnose_ladder import LadderRow, render_ladder
 from drydock.patch import Amendment
+from drydock.recovery_templates import REPAIR, RUN_DIAGNOSIS
 
 MAX_WIDTH = 100
 MIN_WIDTH = 40
@@ -101,7 +102,7 @@ def render_banner(target: str, headline: str, failed: bool, style: Style) -> str
     mark = style.paint("✗", RED, BOLD) if failed else style.paint("✓", GREEN, BOLD)
     verdict = style.paint(headline, RED, BOLD) if failed else style.paint(headline, BOLD)
     return "\n".join([
-        style.rule(f"DRYDOCK DIAGNOSE · {target}", char="═"),
+        style.rule(f"{RUN_DIAGNOSIS} · DRYDOCK DIAGNOSE · {target}", char="═"),
         f"{INDENT}{mark} {verdict}",
     ])
 
@@ -164,7 +165,7 @@ def render_findings(bundle: Bundle, diagnosis, style: Style) -> str:
                 + style.paint(f"{amendment.file}  {_diff_size(amendment)}", DIM)
             )
             lines += render_diff(amendment.diff, style)
-        blocks.append(_section(style, "Repair Proposal", lines))
+        blocks.append(_section(style, REPAIR, lines))
     if diagnosis.unapplicable:
         lines = [INDENT + style.paint("Proposed but not verified against the current files:", DIM)]
         for item in diagnosis.unapplicable:

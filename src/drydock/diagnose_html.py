@@ -24,6 +24,7 @@ from pathlib import Path
 from drydock.diagnose_evidence import Bundle
 from drydock.diagnose_report import REQUIRED_SECTIONS, Diagnosis
 from drydock.markdown_render import render_markdown
+from drydock.recovery_templates import REPAIR, RUN_DIAGNOSIS
 from drydock.report_render import _cell, _letterhead, _meta, _page, _table, _tabs, _verdict
 
 #: The verdict stamp. A diagnosis has three outcomes, not two: a stop it explained, a run with
@@ -34,7 +35,7 @@ _MARKS = {"fail": "STOPPED", "pass": "NO STOP", "warn": "INCOMPLETE"}
 def render_page(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str) -> str:
     """The diagnosis as a self-contained HTML page."""
     state = _state(bundle, diagnosis)
-    heading = f"{bundle.target} — Diagnosis"
+    heading = f"{RUN_DIAGNOSIS} · {bundle.target}"
     docline = f"Run {bundle.run_stamp or 'not recorded'} · reported {stamp}"
 
     body = [
@@ -44,7 +45,7 @@ def render_page(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str) -> str:
         _ladder_table(bundle),
         _tabs(_panels(bundle, diagnosis)),
     ]
-    return _page(f"Drydock Diagnosis — {bundle.target}", "\n".join(body))
+    return _page(f"{bundle.target} — Diagnosis", "\n".join(body))
 
 
 def write_page(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str, directory: Path) -> Path:
@@ -88,6 +89,9 @@ def _facts(bundle: Bundle, diagnosis: Diagnosis) -> list[tuple[str, str]]:
         ("Commands", str(len(bundle.commands))),
         ("Failed commands", str(len(bundle.failed_commands))),
     ]
+    if diagnosis.previous_report:
+        previous = html.escape(diagnosis.previous_report)
+        pairs.append(("History", f'<a href="{previous}.html">Previous Target diagnosis</a>'))
     if bundle.stop is not None:
         pairs.append(("Attempts at the stop", str(bundle.stop.attempts)))
     if diagnosis.amendments:
@@ -125,7 +129,11 @@ def _panels(bundle: Bundle, diagnosis: Diagnosis) -> list[tuple[str, str, str]]:
         if diagnosis.sections.get(name, "").strip()
     )
     panels.append(("findings", "Findings", findings))
-    panels.append(("amendments", "Repair Proposal", _amendments_panel(diagnosis)))
+    panels.append((
+        "amendments",
+        "Repair Proposal",
+        f"<h2>{REPAIR}</h2>" + _amendments_panel(diagnosis),
+    ))
     panels.append(("commands", "Commands", _commands_panel(bundle)))
     panels.append(("logs", "Log Files", _logs_panel(bundle)))
     if not diagnosis.ok:
@@ -135,6 +143,9 @@ def _panels(bundle: Bundle, diagnosis: Diagnosis) -> list[tuple[str, str, str]]:
 
 def _amendments_panel(diagnosis: Diagnosis) -> str:
     blocks: list[str] = []
+    if diagnosis.repair_history:
+        rows = "".join(f"<li>{html.escape(row)}</li>" for row in diagnosis.repair_history)
+        blocks.append(f"<h3>Repair history</h3><ul>{rows}</ul>")
     for index, amendment in enumerate(diagnosis.amendments, start=1):
         blocks.append(
             f'<section class="block"><h3>{index}. {html.escape(amendment.summary)}</h3>'

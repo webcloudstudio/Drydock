@@ -27,6 +27,8 @@ post-failure diagnosis in `diagnose.py`.
 
 ### Current contract
 
+- 2026-11-19: Run Diagnosis and Code/Blueprint Repair use the timestamped Markdown and HTML reports for evidence, verified proposals and per-invocation repair history. Recorded deterministic stops also produce reports without calling a provider. Deferred, failed and applied edits are distinguished. Reports link the previous Target diagnosis. The inspection command (--no-apply) can read a blocked Target. A failed kit receipt and frozen story gate identify the owning kit selector and fresh-run boundary. A later plain --apply still diagnoses current state.
+
 `2026-11-03` · Refit governing-set failures are deterministic and bypass inline model
 execution. Build supplies exact missing/invalid verification, execution and gate identities and
 routes recovery to the owning framework/tooling. Inline prompt V2 prohibits manual evidence
@@ -148,7 +150,7 @@ loop `build || diagnose --apply` ends early on a stalled Target.
 
 ## Actions
 
-- `2026-11-19` · Proposed operator progression, prompted by [Toml TOML-02](../skills/ddk-uat/targets/Toml.md). The stopped command should show the observed failure and print one diagnostic command bound to the failed workspace and run. Diagnose should save the cause, evidence, repair owner, proposed change, verification and recovery command under one report ID. For supported Target edits, allow a later apply to load that exact proposal, recheck its inputs, apply it once and report how to resume. For an upstream repair, save a handoff naming the source file, change, check and fresh-run command. Today `diagnose_command.run` generates amendments per invocation and `--run` selects execution evidence. Close with a stop → diagnose → later apply regression using a new process, proving zero further model calls, stale-input rejection, exact workspace selection and correct resume or fresh-run guidance.
+- `2026-11-19` · The workspace-qualified inspection handoff, stamped reports and repair history are implemented for [Toml TOML-02](../skills/ddk-uat/targets/Toml.md). Applying a specific saved proposal remains open. A plain --apply generates amendments from current state. Close with a new-process replay that applies only the selected, reviewed changes, rejects stale inputs and makes zero new model calls.
 
 - `2026-10-22` · A test whose stubbed command raised reached the crash diagnosis in
   `diagnose.py`, which started a real `claude/sonnet` call from pytest

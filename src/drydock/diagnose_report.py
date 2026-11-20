@@ -35,6 +35,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompts import load_prompt
+from drydock.recovery_templates import REPAIR, RUN_DIAGNOSIS
 
 PROMPT_NAME = "diagnose_report"
 DIAGNOSE_TIMEOUT_SECONDS = 900.0
@@ -68,6 +69,8 @@ class Diagnosis:
     unapplicable: tuple[Amendment, ...]
     raw: str
     problems: tuple[str, ...] = ()
+    repair_history: tuple[str, ...] = ()
+    previous_report: str = ""
 
 
 def assemble(bundle: Bundle, body: str) -> PromptAssembly:
@@ -327,6 +330,12 @@ def write_report(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str = "") -> Wr
     directory = bundle.target_dir
     directory.mkdir(parents=True, exist_ok=True)
     markdown = directory / f"{REPORT_PREFIX}_{stamp}.md"
+    earlier = (
+        path.stem
+        for path in directory.glob(f"{REPORT_PREFIX}_*.md")
+        if path.name < markdown.name and re.fullmatch(r"DIAGNOSE_\d{8}\.\d{6}\.\d{3}Z", path.stem)
+    )
+    diagnosis = replace(diagnosis, previous_report=max(earlier, default=""))
     markdown.write_text(
         render_report(bundle, diagnosis, stamp=stamp), encoding="utf-8", newline="\n"
     )
@@ -344,13 +353,15 @@ def render_report(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str) -> str:
     from drydock import __version__
 
     blocks: list[str] = []
-    title = f"# Drydock Diagnosis: {bundle.target}"
+    title = f"# {RUN_DIAGNOSIS} · {bundle.target}"
     if not diagnosis.ok:
         title += "\n\n> **MALFORMED** — the diagnosis did not satisfy the output contract. "
         title += (
             "The recorded facts below stand; the model's answer is reproduced verbatim at the end."
         )
     blocks.append(title)
+    if diagnosis.previous_report:
+        blocks.append(f"[Previous Target diagnosis]({diagnosis.previous_report}.md)")
 
     blocks.append(
         "\n".join([
@@ -409,7 +420,11 @@ def _log_table(bundle: Bundle) -> str:
 
 def _amendment_block(diagnosis: Diagnosis) -> str:
     """The amendments section, with unapplicable proposals reported rather than hidden."""
-    blocks = ["## Repair Proposal"]
+    blocks = [f"## {REPAIR}"]
+    if diagnosis.repair_history:
+        blocks.append(
+            "### Repair history\n\n" + "\n".join(f"- {row}" for row in diagnosis.repair_history)
+        )
     if not diagnosis.amendments:
         blocks.append("None applicable.")
     for index, amendment in enumerate(diagnosis.amendments, start=1):

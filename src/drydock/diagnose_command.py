@@ -11,6 +11,9 @@ accurate the report was.
 
 from __future__ import annotations
 
+import json
+import re
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -32,8 +35,9 @@ from drydock.diagnose_console import (
     render_report_paths,
 )
 from drydock.diagnose_evidence import BLUEPRINT_PREFIX, collect
-from drydock.diagnose_report import diagnose_run, write_report
+from drydock.diagnose_report import Diagnosis, diagnose_run, write_report
 from drydock.errors import UsageError, read_error_record
+from drydock.recovery_templates import EMPTY_SELECTION, REPAIR
 
 #: Printed when the operator has to do something before this command can work.
 NEXT_STEP = "Next: {command}"
@@ -108,9 +112,14 @@ def run(
         and not record.classification.startswith("programmatic acceptance failed")
         and not should_diagnose(record=record)
     ):
-        _recorded_failure(out, style, target, record)
-        return Result(exit_code=1)
+        return _recorded_failure(out, style, bundle, record)
 
+    if runner is None and mode == "none":
+        from drydock.config import get_model
+        from drydock.llm import resolve_provider
+
+        model = get_model(model)
+        llm = resolve_provider(llm, model)
     reason = _provider_unavailable(llm)
     if reason:
         out(reason)
@@ -123,7 +132,7 @@ def run(
             from drydock.diagnose_apply import _terminal_confirm
 
             accept = confirm if confirm is not None else _terminal_confirm
-        repaired = _ac_repair(target, target_dir, llm, model, runner, out, style, accept)
+        repaired = _ac_repair(bundle, llm, model, runner, out, style, accept)
         if repaired is not None:
             return repaired
 
@@ -169,7 +178,9 @@ def run(
         from drydock.status import execution_state
 
         state, reason = execution_state(target_dir)
-        out(f"{INDENT}Repair outcome: no repair applied; {state} — {reason}.")
+        summary = f"Repair outcome: no repair applied; {state} — {reason}."
+        out(f"{INDENT}{summary}")
+        write_report(bundle, replace(diagnosis, repair_history=(summary,)), stamp=written.stamp)
         return Result(exit_code=_verdict(bundle), report_path=report_path)
 
     if mode == "confirm" and not _interactive(confirm):
@@ -178,9 +189,7 @@ def run(
             f"{INDENT}{len(diagnosis.amendments)} amendment(s) proposed; this session cannot prompt."
         )
         out(f"{INDENT}They are recorded in {target_dir / 'DECISIONS.json'}.")
-        _next(out, style, f"drydock diagnose {target} --apply")
-        outcome = resolve(diagnosis.amendments, target_dir, mode="none", report_path=report_path)
-        return Result(exit_code=1, report_path=report_path, outcome=outcome)
+        mode = "none"
 
     originals = {
         excerpt.name.removeprefix(BLUEPRINT_PREFIX): excerpt.text for excerpt in bundle.blueprints
@@ -218,29 +227,22 @@ def run(
     code = 1 if outcome.failed or outcome.declined or outcome.review_error else 0
     if state == "stalled" or not outcome.applied:
         code = 1
-    details = (
-        diagnosis.sections.get("Details", "")
-        + "\n\n"
-        + "\n".join(
-            [
-                f"- Applied ({item.importance}): {item.file} — {item.summary}."
-                for item in outcome.applied
-            ]
-            + [f"- Repair outcome: {state} — {reason}."]
-            + [f"- Retired repaired authoring blocker: {item}." for item in retired]
-            + [f"- Failed repair: {item.file} — {error}." for item, error in outcome.failed]
-            + (
-                [f"- Important decision recording failed: {outcome.review_error}."]
-                if outcome.review_error
-                else []
-            )
-        )
-    )
-    write_report(
-        bundle,
-        replace(diagnosis, sections={**diagnosis.sections, "Details": details}),
-        stamp=written.stamp,
-    )
+    history = [
+        *(
+            f"Applied ({item.importance}): {item.file} — {item.summary}."
+            for item in outcome.applied
+        ),
+        *(f"Deferred: {item.file} — {item.summary}." for item in outcome.declined),
+        *(f"Failed: {item.file} — {item.summary}. {error}" for item, error in outcome.failed),
+        *(f"Reset for rebuild: {block}." for block in rebuild),
+        *(f"Retired repaired authoring blocker: {item}." for item in retired),
+        f"Repair outcome: {state} — {reason}.",
+    ]
+    if outcome.review_error:
+        history.append(f"Important decision recording failed: {outcome.review_error}.")
+    if command:
+        history.append(f"Next: {command}")
+    write_report(bundle, replace(diagnosis, repair_history=tuple(history)), stamp=written.stamp)
     _commit_repairs(outcome, target_dir, out, style)
     if command:
         _next(out, style, command)
@@ -248,8 +250,7 @@ def run(
 
 
 def _ac_repair(
-    target: str,
-    target_dir: Path,
+    bundle,
     llm: str | None,
     model: str | None,
     runner: Callable[..., object] | None,
@@ -268,10 +269,11 @@ def _ac_repair(
     from drydock import ac_repair
     from drydock.status import completion_check, execution_state
 
+    target, target_dir = bundle.target, bundle.target_dir
     candidates = ac_repair.select_repairs(target_dir)
     if not candidates:
         return None
-    out(style.rule("AC repair"))
+    out(style.rule(f"{REPAIR} · AC repair"))
     result = ac_repair.repair(
         target,
         target_dir,
@@ -285,6 +287,7 @@ def _ac_repair(
     if result.error:
         out(INDENT + style.paint(f"✗ AC repair could not run: {result.error}", RED, BOLD))
         return None
+    reset_ids = ()
     if result.changed_files:
         from drydock.config import blueprint_dir_for
         from drydock.refit import reset_blueprint_consumers
@@ -300,6 +303,7 @@ def _ac_repair(
         )
         if reset_ids:
             out(f"{INDENT}Reset for rebuild: {', '.join(reset_ids)}.")
+    commit = None
     if result.items:
         from drydock.target_git import commit_target
 
@@ -311,12 +315,37 @@ def _ac_repair(
         if commit:
             out(f"{INDENT}{style.paint('✓', GREEN)} Committed AC repair as {commit}.")
     state, reason = execution_state(target_dir)
-    if result.repaired:
+    if result.repaired or completion_check(target, target_dir).complete:
+        history = [item.rendered for item in result.items]
+        history.extend(f"Reset for rebuild: {block}." for block in reset_ids)
+        if commit:
+            history.append(f"Target commit: {commit}")
+        command = f"drydock build {target}" if result.repaired else ""
+        if command:
+            history.append(f"Next: {command}")
+        written = write_report(
+            bundle,
+            Diagnosis(
+                ok=True,
+                sections={
+                    "Root Cause": "Acceptance criteria required repair.",
+                    "Details": f"Repair outcome: {state} — {reason}.",
+                    "Commander Feedback Requested": "None.",
+                },
+                amendments=(),
+                unapplicable=(),
+                raw="",
+                repair_history=tuple(history),
+            ),
+        )
+        out(render_report_paths(written.markdown, written.html, style))
         out(f"{INDENT}Repair outcome: {state} — {reason}.")
-        return Result(exit_code=1 if state == "stalled" else 0)
-    if completion_check(target, target_dir).complete:
-        out(f"{INDENT}Repair outcome: complete — every remaining criterion is UNFIXABLE.")
-        return Result(exit_code=0)
+        if command:
+            _next(out, style, command)
+        return Result(
+            exit_code=int(bool(result.repaired) and state == "stalled"),
+            report_path=written.markdown,
+        )
     return None
 
 
@@ -392,7 +421,7 @@ def _report_outcome(
     """Print what happened to each amendment; return the next command, or ``""`` for none."""
     style = style or Style()
     out("")
-    out(style.rule("Outcome"))
+    out(style.rule(REPAIR))
     if outcome.applied:
         out(
             f"{INDENT}{style.paint('✓', GREEN)} Applied {len(outcome.applied)} amendment(s) to "
@@ -439,22 +468,101 @@ def _next(out: Callable[[str], None], style: Style, command: str) -> None:
     out(INDENT + style.paint(NEXT_STEP.format(command=command), BOLD))
 
 
-def _recorded_failure(out: Callable[[str], None], style: Style, target: str, record) -> None:
+def _kit_selector_recovery(target_dir: Path, detail: str) -> tuple[str, str] | None:
+    """Identify a kit-owned story gate from its receipt and frozen command."""
+    from drydock.errors import SpecificationError
+    from drydock.story_guidance import load_guidance
+
+    case = target_dir.parent.parent.parent
+    kit = case.parent.parent
+    if case.parent.name != "runs":
+        return None
+    try:
+        receipt = json.loads((case / "result.json").read_text(encoding="utf-8"))
+        if not isinstance(receipt, dict) or (
+            receipt.get("fixture"),
+            receipt.get("run_id"),
+            receipt.get("target"),
+        ) != (kit.name, case.name, target_dir.name):
+            return None
+        gates = load_guidance(target_dir).governed_gates
+    except (OSError, ValueError, SpecificationError):
+        return None
+    stories = dict.fromkeys(re.findall(r"selector matched zero cases \[story ([^\]]+)\]", detail))
+    matches = [story for story in stories if story in gates]
+    if not matches:
+        return None
+    actions = [
+        f"Inspect {kit / 'uat.json'} · acceptance.stages.{story}\n"
+        f"Recorded gate: {shlex.join(gates[story])}"
+        for story in matches
+    ]
+    return (
+        "\n".join(actions),
+        "After correcting the kit selector and checking its case count, start a fresh run: "
+        + shlex.join(["drydock", "uat", kit.name, "--uat-root", str(kit.parent)]),
+    )
+
+
+def _recorded_failure(out: Callable[[str], None], style: Style, bundle, record) -> Result:
     """Print a recorded deterministic failure without spending another model call."""
-    out(style.rule("Diagnosis Not Run"))
-    out(INDENT + "Drydock already recorded a deterministic failure:")
-    out(INDENT + style.paint(record.classification or "recorded failure", RED, BOLD))
+    empty_scope = bool(record.detail) and all(
+        "selector matched zero cases" in defect for defect in record.detail.splitlines()
+    )
+    cause = EMPTY_SELECTION if empty_scope else record.classification
+    recovery = (
+        "Check the selector against the suite and verify it runs the intended cases."
+        if empty_scope
+        else record.recovery
+    )
+    command = record.command.strip()
+    retry = f"drydock {command} {bundle.target}" if command else f"drydock status {bundle.target}"
+    action = f"after completing the required action, run: {retry}"
+    if empty_scope:
+        action = (
+            "Correct the owning kit selector and start a fresh kit run, or repair the "
+            "Target-authored Blueprint selector and rebuild its consuming block."
+        )
+        kit_action = _kit_selector_recovery(bundle.target_dir, record.detail)
+        if kit_action:
+            recovery, action = kit_action
+
+    out(style.rule("Recorded evidence · Model Diagnosis Not Run"))
+    out(INDENT + style.paint(cause or "recorded failure", RED, BOLD))
     if record.detail:
         out(INDENT + record.detail)
     out(INDENT + "No LLM call was made.")
-    if record.recovery:
+    if recovery:
         out("")
-        out(INDENT + "Required action")
-        for line in record.recovery.splitlines():
-            out(INDENT * 2 + line)
-    command = record.command.strip()
-    retry = f"drydock {command} {target}" if command else f"drydock status {target}"
-    _next(out, style, f"after completing the required action, run: {retry}")
+        out(style.rule(REPAIR))
+        for line in recovery.splitlines():
+            out(INDENT + line)
+    diagnosis = Diagnosis(
+        ok=True,
+        sections={
+            "Root Cause": cause,
+            "Details": record.detail,
+            "Commander Feedback Requested": "None.",
+        },
+        amendments=(),
+        unapplicable=(),
+        raw="",
+        repair_history=tuple(
+            filter(
+                None,
+                [
+                    f"{record.timestamp} · {record.phase} stopped.",
+                    recovery,
+                    f"Evidence: {record.evidence}" if record.evidence else "",
+                    f"Next: {action}",
+                ],
+            )
+        ),
+    )
+    written = write_report(bundle, diagnosis)
+    out(render_report_paths(written.markdown, written.html, style))
+    _next(out, style, action)
+    return Result(exit_code=1, report_path=written.markdown)
 
 
 def _unapplicable_line(diagnosis) -> str:
