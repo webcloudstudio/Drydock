@@ -119,7 +119,7 @@ loop `build || diagnose --apply` ends early on a stalled Target.
 2. **Ladder** — collect the evidence bundle and print the banner and milestone ladder.
 3. **Gate** — stop on a deterministic recorded failure or an unavailable provider.
 4. **AC repair** — repair selected `DISPUTED` and malformed criteria.
-5. **Diagnose** — one call; the module writes `diagnostics/<stamp>_INCIDENT.md` and `.html`:
+5. **Diagnose** — one call; the module writes `DIAGNOSE_<stamp>.md` and `.html` in the Target directory:
    Header, Stage Ladder, Break Point, Reason, Not A Real Failure, Blockers and Decisions,
    Evidence, Log Files, Recommended Amendments.
 6. **Apply** — verify each diff, confirm or apply per mode, log decisions, reset consumers of
@@ -147,6 +147,8 @@ loop `build || diagnose --apply` ends early on a stalled Target.
 -
 
 ## Actions
+
+- `2026-11-19` · Proposed operator progression, prompted by [Toml TOML-02](../skills/ddk-uat/targets/Toml.md). The stopped command should show the observed failure and print one diagnostic command bound to the failed workspace and run. Diagnose should save the cause, evidence, repair owner, proposed change, verification and recovery command under one report ID. For supported Target edits, allow a later apply to load that exact proposal, recheck its inputs, apply it once and report how to resume. For an upstream repair, save a handoff naming the source file, change, check and fresh-run command. Today `diagnose_command.run` generates amendments per invocation and `--run` selects execution evidence. Close with a stop → diagnose → later apply regression using a new process, proving zero further model calls, stale-input rejection, exact workspace selection and correct resume or fresh-run guidance.
 
 - `2026-10-22` · A test whose stubbed command raised reached the crash diagnosis in
   `diagnose.py`, which started a real `claude/sonnet` call from pytest
