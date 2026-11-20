@@ -2383,6 +2383,7 @@ def _integrity_check(
             if block.block_type == "story"
         ],
         analyzed_story_ids(blueprint_dir),
+        binding_ids,
     )
     fatal.extend(coverage_fatal)
     warnings.extend(coverage_warnings)

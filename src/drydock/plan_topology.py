@@ -24,7 +24,7 @@ behavior in the owning Blueprint; the Manifest references it through ``implement
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from drydock.errors import SpecificationError
@@ -341,6 +341,7 @@ def story_covers(node: object) -> tuple[str, ...]:
 def coverage_defects(
     owners: Sequence[tuple[str, Sequence[str]]],
     analyzed_ids: Sequence[str],
+    commander_ids: Iterable[str] = (),
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Judge analyzed-story ownership, returning ``(fatal, warnings)``.
 
@@ -351,8 +352,10 @@ def coverage_defects(
 
     ``owners`` pairs each story's own ID with the analyzed IDs it claims. The gate is
     inactive when ``analyzed_ids`` is empty — the Spec Kit and reuse paths plan without a
-    Story List.
+    Story List. A story the Commander named in story guidance is a declared grouping, so it
+    gets no "confirm they are one behavior" advisory.
     """
+    declared = frozenset(commander_ids)
     fatal: list[str] = []
     warnings: list[str] = []
     if not analyzed_ids:
@@ -365,7 +368,7 @@ def coverage_defects(
         covered.update(refs)
         for ref in refs:
             claimants.setdefault(ref, []).append(story_id)
-        if len(refs) > 1:
+        if len(refs) > 1 and story_id not in declared:
             warnings.append(
                 f"{story_id}: covers {len(refs)} analyzed stories "
                 f"({', '.join(refs)}); confirm they are one behavior, or decompose the story"
