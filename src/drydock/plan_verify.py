@@ -55,6 +55,7 @@ from drydock.acceptance_oracle import (
     process_readiness_defect,
 )
 from drydock.acceptance_requirements import transport_conflicts
+from drydock.acceptance_scripts import declared_text, staged_runners, unprovided_script_reasons
 from drydock.acceptance_store import store_setup_defects
 from drydock.database_contract import (
     database_contract_defects,
@@ -162,6 +163,10 @@ CRITERIA_MISSING = "criteria-missing"
 
 #: Defect kind for a declared repository operation no ``DATABASE.md`` criterion calls.
 OPERATION_UNTESTED = "operation-untested"
+
+
+#: Defect kind for a criterion executing a script no staged file, Blueprint or story provides.
+UNPROVIDED_SCRIPT = "unprovided-script"
 
 
 #: Defect kind for a criterion calling a repository operation ``DATABASE.md`` does not declare.
@@ -672,6 +677,8 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
     harness = load_harness(blueprint_dir / "sources")
     database = blueprint_dir / "DATABASE.md"
     database_text = database.read_text(encoding="utf-8") if database.is_file() else ""
+    declared = declared_text(target_dir)
+    runners = staged_runners(blueprint_dir)
 
     criteria: dict[str, int | None] = {}
     every_check: list[ProgrammaticAcceptance] = []
@@ -738,6 +745,13 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                         "unknown-package",
                         "; ".join(reasons),
                     )
+                )
+                continue
+            if reasons := unprovided_script_reasons(check.code, blueprint_dir, declared, runners):
+                # A script nothing provides exits before the product runs, and Build may not
+                # author staged assets, so every repair scores the same (Toml TOML-03).
+                defects.append(
+                    Defect(path.name, check.check_id, UNPROVIDED_SCRIPT, "; ".join(reasons))
                 )
                 continue
             if reasons := regex_defects(check.code):

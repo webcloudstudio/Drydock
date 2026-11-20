@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-20: `drydock plan verify` refuses a criterion that runs a script file through an interpreter (`sys.executable`/`python`, `sh`, `bash`, `node`, `ruby`, `perl`) when no staged `sources/` file, Blueprint prose outside Programmatic Acceptance or Manifest story names that path. The `unprovided-script` defect names the file and the staged runners and routes to `drydock plan repair`. Computed and absolute paths, `-m`/`-c` invocations and calls with `cwd=` are not judged. Previously such criteria passed verification and Build spent its repair budget on criteria that exit before reaching the product.
+
 - 2026-11-19: Failed Build steps print a workspace-specific diagnostic handoff. Diagnose renders named diagnosis and repair sections and saves the outcome history in both report formats, including recorded deterministic failures.
 
 - 2026-11-19: When a Blueprint batch returns only prose, `drydock plan` leads its warning with the retry status and remaining count.

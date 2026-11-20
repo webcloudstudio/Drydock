@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from drydock.errors import SpecificationError
-from drydock.plan_verify import render, verify
+from drydock.plan_verify import recovery_commands, render, verify
 
 _RUNNABLE = """# FEATURE: Example
 
@@ -515,6 +515,10 @@ def test_a_retyped_expectation_warns_and_does_not_gate(tmp_path):
 
 
 _SILENT_SUITE = """# FEATURE: Conformance
+
+## Purpose
+
+The story creates `run_suite.py`, which runs the suite and reports JSON.
 
 ## Programmatic Acceptance
 
@@ -1617,3 +1621,111 @@ def test_plan_artifact_repair_raises_acceptance_order_from_emitted_text(tmp_path
             ("FEATURE-Filter.md", "filtered-summary")
         ]
         assert "retain CLI integration coverage" in found[0].reason
+
+
+# --- unprovided-script (Toml TOML-03) -------------------------------------------------------
+
+_TOML_RUNS = __import__("pathlib").Path(__file__).parent / "fixtures" / "toml_runner"
+
+
+def _toml_target(tmp_path, run: str):
+    import shutil
+
+    target = tmp_path / "toml"
+    shutil.copytree(_TOML_RUNS / run, target)
+    return target
+
+
+def test_recorded_criteria_running_an_unprovided_script_are_refused(tmp_path):
+    """Toml 20261120.023905: Plan wrote criteria running `tests/run_suite.py`, which nothing
+    provides. Verify printed "every one can run" and Build spent three calls at 0/3."""
+    result = verify("toml", _toml_target(tmp_path, "20261120.023905"))
+
+    unprovided = [d for d in result.defects if d.kind == "unprovided-script"]
+    assert {(d.filename, d.check_id) for d in unprovided} >= {
+        ("FEATURE-Lexical-Scalars.md", "scalars-bool-valid"),
+        ("FEATURE-Lexical-Scalars.md", "scalars-integer-valid"),
+        ("FEATURE-Lexical-Scalars.md", "scalars-float-valid"),
+    }
+    assert {d.filename for d in unprovided} == {
+        "FEATURE-Lexical-Scalars.md",
+        "FEATURE-Strings.md",
+        "FEATURE-Lexical-Boundaries.md",
+    }
+    assert all("`tests/run_suite.py`" in d.detail for d in unprovided)
+    assert all("`sources/stage_test.sh`" in d.detail for d in unprovided)
+    assert not result.ok
+    assert "drydock plan repair toml" in recovery_commands(result)
+
+
+def test_recorded_criteria_running_the_staged_stage_runner_are_accepted(tmp_path):
+    """Toml 20261120.020307 authored the same story against `sources/stage_test.sh`."""
+    result = verify("toml", _toml_target(tmp_path, "20261120.020307"))
+
+    assert [d for d in result.defects if d.kind == "unprovided-script"] == []
+
+
+_RUNS_A_SCRIPT = """# FEATURE: Runner
+
+## Purpose
+
+{purpose}
+
+## Programmatic Acceptance
+
+=== AC runs ===
+Intent: The suite runner passes.
+
+import subprocess
+import sys
+
+result = subprocess.run({argv}, capture_output=True, text=True)
+print(result.stdout)
+assert result.returncode == 0
+=== END AC runs ===
+"""
+
+
+@pytest.mark.parametrize(
+    ("purpose", "argv", "defect"),
+    [
+        ("Parse input.", '[sys.executable, "tests/run_suite.py"]', True),
+        ("Parse input.", '["sh", "./tools/check.sh", "--all"]', True),
+        ("Parse input.", '"bash tools/check.sh"', True),
+        (
+            "Create `tests/run_suite.py` to drive the suite.",
+            '[sys.executable, "tests/run_suite.py"]',
+            False,
+        ),
+        ("Parse input.", '[sys.executable, "-m", "pytest", "tests/test_x.py"]', False),
+        ("Parse input.", '[sys.executable, "/opt/run.py"]', False),
+        ("Parse input.", '["./toml-decoder", "x.toml"]', False),
+    ],
+)
+def test_script_operand_must_be_provided(tmp_path, purpose, argv, defect):
+    text = _RUNS_A_SCRIPT.format(purpose=purpose, argv=argv)
+    result = verify("Demo", _target(tmp_path, FEATURE_Runner=text))
+
+    kinds = [d.kind for d in result.defects]
+    assert ("unprovided-script" in kinds) is defect
+
+
+def test_script_operand_declared_only_inside_acceptance_is_not_provided(tmp_path):
+    """A criterion cannot provide its own runner by naming it in its own code."""
+    text = _RUNS_A_SCRIPT.format(
+        purpose="Parse input.", argv='[sys.executable, "tests/run_suite.py"]'
+    )
+    result = verify("Demo", _target(tmp_path, FEATURE_Runner=text))
+
+    assert [d.kind for d in result.defects] == ["unprovided-script"]
+
+
+def test_staged_script_operand_is_provided(tmp_path):
+    text = _RUNS_A_SCRIPT.format(
+        purpose="Parse input.", argv='["sh", "sources/stage_test.sh", "valid/bool/*"]'
+    )
+    target = _target(tmp_path, FEATURE_Runner=text)
+    (target / "blueprint" / "sources").mkdir()
+    (target / "blueprint" / "sources" / "stage_test.sh").write_text("exit 0\n", encoding="utf-8")
+
+    assert verify("Demo", target).ok

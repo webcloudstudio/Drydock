@@ -5,7 +5,7 @@
 | Version | 2026-10-15 V1 |
 | Description | Turn imported sources into Blueprints and a Manifest Build can execute without further interpretation. |
 | Route | plan |
-| Modules | `planning_session.py`, `plan_verify.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
+| Modules | `planning_session.py`, `plan_verify.py`, `acceptance_scripts.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
 | Prompts | `plan_create.md`, `plan_create_speckit.md`, `plan_continue.md`, `plan_conform.md`, `plan_reuse.md`, `plan_repair.md`, `plan_artifact_waiver.md`, `BLUEPRINTS_CONTRACT.md`, `MANIFEST_CONTRACT.md` |
 | Tests | `tests/test_plan*.py`, `tests/test_planning_session.py`, `tests/test_database_*.py` |
 | Topics | [foundations](../topics/foundations.md), [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -26,6 +26,8 @@ written.
 ## Details
 
 ### Current contract
+
+2026-11-20 · `unprovided-script` (`acceptance_scripts.unprovided_script_reasons`, wired in `plan_verify.verify`). A criterion's literal subprocess argv or shell string whose interpreter is `sys.executable` or a basename in python/python3/sh/bash/node/ruby/perl passes a script operand. That operand must be a staged `sources/` file under `blueprint/`, or its exact path must appear in Blueprint prose outside `## Programmatic Acceptance` or in `MANIFEST.md`. A criterion naming its runner only in its own code does not provide it. Not judged: computed operands, absolute/`$`/`~` paths, globs, `-m`/`-c`/`-e`, calls with `cwd=`. Mechanical `plan repair` scope; the detail lists staged runners. Proof: `tests/test_plan_verify.py` replays Toml `20261120.023905` Blueprints (5 defects across Lexical-Scalars, Strings, Lexical-Boundaries) and `20261120.020307` (none), fixtures in `tests/fixtures/toml_runner/`. Cost when broken: Toml TOML-03, three Build calls at 0/3 on a missing `tests/run_suite.py`.
 
 2026-11-19 · When a Stage 2 reply contains only prose, the first console warning states whether Plan is retrying the same Blueprint batch and how many retries remain, or that retries are exhausted. The count respects both the consecutive-stall allowance and the total pass limit.
 
