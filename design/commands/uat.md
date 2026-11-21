@@ -30,6 +30,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ## Details
 
+`2026-11-20` · Ed (2026-11-20): the `build || diagnose --apply` loop runs in UAT. `run_fixture` passes `diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS` (3) in its `Policy`; a failed build runs `<stage>-diagnose-<n>` and rebuilds, halting only when diagnosis fails or the budget is spent. Supersedes the 2026-10-25 `diagnose_attempts=0` entry below. Tests: `test_a_failed_build_is_diagnosed_and_rebuilt_before_the_run_stops`; stop-path tests now fail their fake diagnosis too. A `diagnose --apply` child is still subject to the BLOCKERS.md gate (`cli._stop_target_dir`); UAT writes its own blocker only after the lifecycle halts.
+
 ### Current contract
 
 `2026-11-17` · Status gate probes (labels ending `-ready`, `-unstarted-check`, `-complete`) are

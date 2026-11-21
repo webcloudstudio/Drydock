@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -1441,7 +1442,7 @@ def test_a_failed_build_stops_the_run(tmp_path: Path) -> None:
     """
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1464,12 +1465,41 @@ def test_a_failed_build_stops_the_run(tmp_path: Path) -> None:
     assert result.score_exit_codes == {}
 
 
+def test_a_failed_build_is_diagnosed_and_rebuilt_before_the_run_stops(tmp_path: Path) -> None:
+    """UAT runs the same ``build || diagnose --apply`` recovery as ``run builder``."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build-1",), ready_passes=2)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 8, 10, tzinfo=UTC),
+    )
+
+    built = [
+        label.split("-", 1)[1]
+        for label in seen
+        if re.fullmatch(r"\d+-initial-(?:build|diagnose)-\d+", label)
+    ]
+    assert built == [
+        "initial-build-1",
+        "initial-diagnose-1",
+        "initial-build-2",
+    ]
+    assert results[0].status == "passed"
+
+
 def test_build_blocker_retains_child_error_and_explains_the_stop(tmp_path: Path) -> None:
     from drydock.blockers import read_blockers, render_banner
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    base_runner, _ = _staged_runner(tmp_path, failing=("initial-build",))
+    base_runner, _ = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
     error = (
         "error: persistence: not generated — Conflicting Python row class Rate: "
         "FEATURE-RATES-004 declares different Output fields than an earlier pattern of that name"
@@ -1587,7 +1617,7 @@ def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, _ = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, _ = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1649,7 +1679,7 @@ def test_a_stopped_run_never_reaches_final_validation(
 ) -> None:
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "test"))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose", "test"))
 
     _, results = run_uat(
         tmp_path,
@@ -1772,7 +1802,7 @@ def test_an_infrastructure_fault_never_satisfies_an_expected_failure(tmp_path: P
     fixtures_root = tmp_path / "fixtures"
     fixture = _fixture(fixtures_root, updated=False)
     _declare(fixture, expect={"verdict": "FAILED"})
-    runner, _ = _staged_runner(tmp_path, failing=("build",))
+    runner, _ = _staged_runner(tmp_path, failing=("build", "diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1845,7 +1875,7 @@ def test_a_stopped_build_skips_refit_and_scoring_alike(tmp_path: Path) -> None:
     """
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=True)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,

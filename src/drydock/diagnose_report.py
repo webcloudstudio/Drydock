@@ -161,6 +161,20 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         )
     )
 
+    classes = failure_class_lines(bundle)
+    if classes:
+        parts.append(
+            lines_part(
+                "Failure classes",
+                [
+                    "From each failed criterion's recorded log. `refused`: the product exited "
+                    "with an error where success was required, so the capability is not built; "
+                    "only these may move. `mismatch`: the product answered and was wrong.",
+                    *classes,
+                ],
+                role="deterministic",
+            )
+        )
     order = story_order_lines(bundle.target_dir)
     if order:
         parts.append(
@@ -191,6 +205,25 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         parts.append(_numbered_part(excerpt))
 
     return PromptAssembly(parts=tuple(parts))
+
+
+def failure_class_lines(bundle: Bundle) -> list[str]:
+    """``file [check]: class — detail`` for each amendable Blueprint criterion with a failure log."""
+    from drydock.acceptance import parse_programmatic_acceptance_text
+    from drydock.failure_class import UNKNOWN, classify_criterion
+
+    lines = []
+    for excerpt in bundle.blueprints:
+        name = excerpt.name.removeprefix(BLUEPRINT_PREFIX)
+        try:
+            checks = parse_programmatic_acceptance_text(excerpt.text, source=name)
+        except ValueError:
+            continue
+        for check in checks:
+            found = classify_criterion(bundle.target_dir, name, check.check_id)
+            if found.kind != UNKNOWN:
+                lines.append(f"- {name} [{check.check_id}]: {found.kind} — {found.detail}")
+    return lines
 
 
 def story_order_lines(target_dir: Path) -> list[str]:

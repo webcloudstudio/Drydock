@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-20: `drydock uat` recovers a failed build with `drydock diagnose <Target> --apply` and rebuilds, up to three times per stage, the same recovery `drydock run builder` uses (step labels `<stage>-diagnose-<n>`). The run stops only when a diagnosis fails or the budget is spent. Previously UAT measured the build alone and stopped at the first failed build.
+
 - 2026-11-20: `drydock plan` declaration repair names one exact Blueprint per misassigned story. A story whose `implements:` names a Target input (`COMPASS.md`, `ACCEPTANCE.json`) or shares a single Blueprint with another story is told `set implements: <file>`: the foundational story keeps or claims `ARCHITECTURE.md`, every other story receives `FEATURE-<StoryId>.md`. Previously the input hint offered `ARCHITECTURE.md` to any story and the shared-specification defect sent it back, so repair alternated until its passes were exhausted and Plan stopped before Stage 2.
 
 - 2026-11-20: `drydock plan` no longer issues advisories against Commander-declared inputs. A criterion running a staged `sources/` script (for example `sh sources/stage_test.sh`) draws no `undeclared executable` recommendation for its interpreter, and a story named in Commander story guidance draws no `covers N analyzed stories; confirm` advisory. Model-authored executables and model-made groupings still warn.
@@ -26,6 +28,8 @@ command surface and Typed Specification contract are unstable and may change bet
 - 2026-11-18: Blueprint authoring batches share frozen planning context and receive batch-specific evidence. Stage 2 omits topology creation instructions and uses staged corpus selectors and story source associations to reduce request size.
 
 ### Added
+
+- 2026-11-20: `drydock diagnose` classifies every failed criterion from its recorded log (`evidence/repair/<block>/<criterion>.log`). `refused`: the criterion required success and the product exited non-zero with a diagnostic, such as `toml-decoder: line 2: unsupported value for key "key"`, so the capability its input needs is not built. `mismatch`: the product answered and was wrong, or the gate failed silently. The diagnosis receives these classes as established facts, and a criterion move is applied only to a criterion recorded as `refused`; a mismatch is never postponed to a later story.
 
 - 2026-11-20: `drydock diagnose` repairs out-of-order acceptance criteria by moving them. A criterion whose input or call needs a capability a later story provides fails however its own story is written; the diagnosis now proposes `Move: <check-id>` / `From: blueprint/<file>` / `To: blueprint/<file>` and receives the computed story build order to choose the destination. Drydock applies a move only when the criterion arrives byte for byte under its own id, the destination story builds in a strictly later block, the source keeps at least one criterion and its Commander-governed stage gate, and both Blueprints still parse; it then resets both stories for rebuild. Moves are always `important` and reviewed per amendment like diffs. The inline post-failure diagnosis no longer advises building later stories first, which cannot run because they depend on the failed story.
 

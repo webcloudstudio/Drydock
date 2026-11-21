@@ -38,8 +38,8 @@ if TYPE_CHECKING:
 STAGES = ("init", "import", "analyze", "plan", "verify", "build")
 
 DEFAULT_MAX_BUILD_PASSES = 25
-#: ``drydock run builder`` repairs unfinished work with ``diagnose --apply`` up to this many
-#: times per run. ``drydock uat`` measures the build alone and sets zero.
+#: ``drydock run builder`` and ``drydock uat`` repair unfinished work with ``diagnose --apply``
+#: up to this many times per run.
 DEFAULT_DIAGNOSE_ATTEMPTS = 3
 #: ``BLOCKERS.md`` settlements one ``BuildRun`` may make before it stops asking.
 MAX_BLOCKER_ROUNDS = 10

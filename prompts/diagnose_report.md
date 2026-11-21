@@ -61,7 +61,11 @@ Blocks are self-contained: a story's criteria may use only what its own block or
 builds. A criterion whose input or call needs a capability that a later story provides fails
 however its own story is written. Examples: a criterion in a contract story that feeds a parser
 syntax a later parser story implements; a criterion that calls a command a later story adds.
-The build agent's report often names this ("belongs to a later story", "intentional stub").
+Under Failure classes, Drydock classifies each failed criterion from its recorded log. Only a
+`refused` criterion is a candidate: the product exited with an error where the criterion required
+success, so the capability its input needs is not built yet. A `mismatch` criterion means the
+product answered and was wrong; repair that by specification, never by moving it. Drydock
+refuses a move whose criterion is not recorded as `refused`.
 
 Repair it by moving the criterion to the earliest later story, listed under Story build order,
 that provides every capability it needs. Never repair it by deleting or weakening the criterion,

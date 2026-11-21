@@ -42,7 +42,7 @@ the plan still cannot run.
 
 `2026-10-25` · **UAT is a pure extraction.** `run_fixture` drives `Lifecycle` with its own
 `execute` (sequence numbers, evidence, `to_step`, halt raising) and `halt` (degraded line plus
-`declare_stop`). Policy: unattended, `diagnose_attempts=0`, and its own build-failure explanation.
+`declare_stop`). Policy: unattended, `diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS` (2026-11-20), and its own build-failure explanation.
 Seven fake-runner scenarios produced byte-identical child sequences before and after the
 extraction. `test_uat_lifecycle_sequence_is_unchanged` pins the happy path.
 
@@ -75,9 +75,7 @@ parent transcript receives their output through the step console.
 
 ## Questions
 
-- `2026-10-25` · UAT runs with `diagnose_attempts=0`; `run builder` defaults to 3, carrying over
-  the retired loop's `diagnose --apply` recovery. Should UAT diagnose too? Either answer is a
-  `Policy` value in `run_fixture`. It changes UAT step sequences and cost, so it needs Ed's call.
+- `2026-10-25` · UAT runs with `diagnose_attempts=0`; should UAT diagnose too? *Closed 2026-11-20*: Ed decided yes; UAT uses `DEFAULT_DIAGNOSE_ATTEMPTS`.
 
 ## Actions
 

@@ -8,7 +8,9 @@ move; this module decides whether the move is legal and performs it.
 Whether a criterion needs a later capability is a model judgment and is not proved here. What is
 proved is that the move cannot weaken anything: the criterion's text is carried byte for byte,
 its id survives, its destination builds strictly later, its source keeps at least one criterion
-and its Commander-governed gate, and both Blueprints still parse. A wrong judgment costs one
+and its Commander-governed gate, and both Blueprints still parse. The criterion's recorded failure
+must be a refusal (:mod:`drydock.failure_class`): the product exited with an error where success
+was required. A wrong answer means the capability exists and is a product defect. A wrong judgment costs one
 block of delay, because the destination story grades the criterion when it builds.
 """
 
@@ -172,6 +174,7 @@ def _plan_move(move: CriterionMove, target_dir: Path) -> tuple[str, str]:
     if len(before) < 2:
         raise ValueError(f"{move.file} would keep no acceptance criterion")
     _refuse_governed_gate(moving.code, owners, target_dir)
+    _require_refusal(target_dir, source_name, move.check_id)
 
     source_after, destination_after = moved_texts(move, source_text, destination_text)
     after_source = parse_programmatic_acceptance_text(source_after, source=source_name)
@@ -215,6 +218,23 @@ def _refuse_governed_gate(code: str, owners, target_dir: Path) -> None:
                     f"the criterion runs story `{story.block_id}`'s governed gate, which stays "
                     "with its story"
                 )
+
+
+def _require_refusal(target_dir: Path, blueprint: str, check_id: str) -> None:
+    """Only a criterion the product refused with an error moves; a wrong answer is a defect."""
+    from drydock.failure_class import REFUSED, classify_criterion
+
+    found = classify_criterion(target_dir, blueprint, check_id)
+    if found.kind != REFUSED:
+        reason = (
+            "no recorded failure log"
+            if found.kind == "unknown"
+            else f"its recorded failure is an assertion mismatch ({found.detail})"
+        )
+        raise ValueError(
+            f"{check_id} has {reason}; a criterion moves only when the product refused its "
+            "input with an error, which shows the capability is not yet built"
+        )
 
 
 def _covers(story) -> tuple[str, ...]:

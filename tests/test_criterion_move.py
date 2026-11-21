@@ -246,3 +246,129 @@ def test_diagnose_apply_moves_verbatim_resets_both_stories_and_rebuild_inputs_ho
     ).stdout
     assert log.startswith("Apply drydock diagnose repairs: Move dc-table-nesting")
     assert output.rstrip().endswith("Next: drydock build toml")
+
+
+# ── failure classes ──────────────────────────────────────────────────────────────────
+
+REFUSED_LOG = """
+
+--- stderr ---
+toml-decoder: line 2: unsupported value for key "key"
+
+--- drydock: values at failure ---
+  code = 1
+  EXIT_OK = 0
+  out = ''
+  err = 'toml-decoder: line 2: unsupported value for key "key"\\n'
+--- drydock: end values ---
+Traceback (most recent call last):
+  File "x.py", line 13, in <module>
+    assert code == EXIT_OK, (code, out, err)
+           ^^^^^^^^^^^^^^^
+AssertionError: (1, '', 'toml-decoder: line 2: unsupported value for key "key"\\n')
+"""
+
+MISMATCH_LOG = """
+--- drydock: values at failure ---
+  code = 0
+  out = '{"a": {"type": "integer", "value": "41"}}'
+  expected = {'a': {'type': 'integer', 'value': '42'}}
+--- drydock: end values ---
+Traceback (most recent call last):
+  File "x.py", line 15, in <module>
+    assert json.loads(out) == expected
+AssertionError
+"""
+
+
+def test_a_product_error_where_success_was_required_is_a_refusal():
+    from drydock.failure_class import REFUSED, classify_log
+
+    found = classify_log(REFUSED_LOG)
+    assert found.kind == REFUSED
+    assert found.detail == 'toml-decoder: line 2: unsupported value for key "key"'
+
+
+def test_a_completed_process_error_with_a_diagnostic_is_a_refusal():
+    from drydock.failure_class import REFUSED, classify_log
+
+    log = (
+        "--- drydock: values at failure ---\n"
+        "  result = CompletedProcess(args=['./app'], returncode=2, stdout='', "
+        "stderr='app: feature not available\\n')\n"
+        "--- drydock: end values ---\n"
+        "Traceback (most recent call last):\n"
+        '  File "x.py", line 9, in <module>\n'
+        "    assert result.returncode == 0, result.returncode\n"
+        "AssertionError: 2\n"
+    )
+    assert classify_log(log).kind == REFUSED
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        MISMATCH_LOG,
+        # A silent non-zero exit names no missing capability.
+        REFUSED_LOG.replace(
+            "  err = 'toml-decoder: line 2: unsupported value for key \"key\"\\n'\n", "  err = ''\n"
+        ),
+        # An expected rejection that succeeded is a wrong answer, not a refusal.
+        REFUSED_LOG.replace("assert code == EXIT_OK", "assert code == EXIT_FAILURE").replace(
+            "  EXIT_OK = 0", "  EXIT_FAILURE = 1"
+        ),
+    ],
+)
+def test_wrong_answers_and_silent_exits_are_mismatches(log):
+    from drydock.failure_class import MISMATCH, classify_log
+
+    assert classify_log(log).kind == MISMATCH
+
+
+def test_recorded_toml_logs_classify_by_criterion(workspace):
+    from drydock.failure_class import classify_criterion
+
+    target = _target(workspace)
+    kinds = {
+        check_id: classify_criterion(target, "FEATURE-DecoderContract.md", check_id).kind
+        for check_id in (*MOVES, "dc-valid-exit", "dc-stage-gate", "dc-invalid-exit")
+    }
+    assert kinds == {
+        **dict.fromkeys(MOVES, "refused"),
+        "dc-valid-exit": "refused",
+        "dc-stage-gate": "mismatch",
+        "dc-invalid-exit": "unknown",
+    }
+
+
+def test_a_criterion_without_a_recorded_refusal_never_moves(workspace):
+    from drydock.specification_lineage import criterion_id
+
+    target = _target(workspace)
+    log = (
+        target
+        / "evidence"
+        / "repair"
+        / "block-2"
+        / (criterion_id("20c8dcba-9bd7-4cb4-b395-ec089fef55b1", "dc-bool-tag") + ".log")
+    )
+    log.write_text(MISMATCH_LOG, encoding="utf-8")
+    assert "assertion mismatch" in validate_move(
+        _move("dc-bool-tag", "FEATURE-LexicalScalars.md"), target
+    )
+    log.unlink()
+    assert "no recorded failure log" in validate_move(
+        _move("dc-bool-tag", "FEATURE-LexicalScalars.md"), target
+    )
+
+
+def test_prompt_carries_the_failure_classes(workspace):
+    target = _target(workspace)
+    rendered = assemble(
+        collect("toml", workspace, target), load_prompt("diagnose_report").body
+    ).rendered_text
+    assert (
+        "- FEATURE-DecoderContract.md [dc-table-nesting]: refused — toml-decoder: decode: "
+        "parser not built" in rendered
+    )
+    assert "- FEATURE-DecoderContract.md [dc-stage-gate]: mismatch" in rendered

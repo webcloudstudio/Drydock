@@ -39,6 +39,7 @@ from drydock.config import DEFAULT_REPAIR_ATTEMPTS
 from drydock.decisions import Decision, load_decisions, write_decisions
 from drydock.errors import DrydockError, SpecificationError
 from drydock.lifecycle import (
+    DEFAULT_DIAGNOSE_ATTEMPTS,
     DEFAULT_MAX_BUILD_PASSES,
     Lifecycle,
     Policy,
@@ -1637,6 +1638,8 @@ def run_fixture(
         Policy(
             repair_attempts=repair_attempts,
             max_build_passes=max_build_passes,
+            # A failed build gets the same ``diagnose --apply`` recovery as ``run builder``.
+            diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS,
             unattended=True,
             plan_model=plan_model,
         ),
