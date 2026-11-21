@@ -978,6 +978,7 @@ exist.
 
 ## Actions
 
+- `2026-11-20` · **Availability rule is prompt-only.** `plan_continue.md` ("A story's criteria exercise only capabilities available in its own build block or earlier") has no enforcing check beyond `plan_verify.cli_order_findings` (CLI subcommands named in `provides`). Toml run 20261121.012912 (TOML-07): five decoder-contract criteria fed TOML constructs owned by blocks 4–8 and passed verify. Input-language constructs are not detectable from free-text `provides`/`consumes`; closing it needs a structured capability declaration or a model review step, which is a design decision for Ed. Kit-side mitigation in Toml kit `cff4d1b`.
 - `2026-11-18` · **Reduce Stage 2 prompt size — recovered implementation plan.** Optimize
   Blueprint authoring for ordinary applications first; CommonMark is one verification case with
   an unusually large executable test corpus. Aim for many small, reliable calls and retain existing

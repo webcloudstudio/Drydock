@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-20 V4 |
+| Version | 2026-11-20 V5 |
 | Description | TOML decoder stage selection and release conformance |
 | Target | Toml (CLI Target toml) |
 | Evidence root | /home/barlo/projects/drydock/uat/Toml |
@@ -29,12 +29,13 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 | 2 | Import and seed | uat.py:seed_acceptance_contract / import | sources, stages | governed inputs | 02 and generated scalar AC | passed 20261120.020307 |
 | 3 | Analyze | analyze | inputs | analyzed stories | 03 | passed 20261120.020307 |
 | 4 | Plan | plan | analysis, stage contract | Manifest, Blueprints | 04 | passed 20261120.171530 |
-| 4a | Plan declaration gate | planning_session.py:_repair_declaration, _declaration_implements_defect | TOPOLOGY.md | sound declaration | 04; test_planning_session.py Toml topology replay; haiku replay 47edd009 | fixed-unverified TOML-06 (failed 20261120.221453) |
-| 5 | Verify plan | plan_verify.py:verify, acceptance_scripts.py | plan | verified plan | 05; test_plan_verify.py Toml replay | passed 20261120.171530 (TOML-03 fixed) |
+| 4a | Plan declaration gate | planning_session.py:_repair_declaration, _declaration_implements_defect | TOPOLOGY.md | sound declaration | 04; test_planning_session.py Toml topology replay; haiku replay 47edd009 | passed 20261121.012912 (no defect drawn; TOML-06 fix not exercised) |
+| 5 | Verify plan | plan_verify.py:verify, acceptance_scripts.py | plan | verified plan | 05; test_plan_verify.py Toml replay | passed 20261121.012912; admitted TOML-07 criteria (availability rule unenforced) |
 | 6 | Readiness | status | Target | ready frontier | 06–09 | passed 20261120.020307 |
 | 7 | Architecture | build_run.py:_build_target | block 1 | verified base | 10, 3/3 | passed 20261120.020307 |
 | 8 | Lexical scalars | build_run.py:_build_target, stage_test.sh | block 2 and stage selector | scalar conformance evidence | 10 | passed 20261120.171530 (TOML-01 fixed) |
-| 9a | Decoder contract, strings, datetimes | build_run.py:_build_target, stage gates | blocks 2–4 | verified stories | 10 | passed 20261120.171530 |
+| 9a | Decoder contract | build_run.py:_build_target, stage_contract.sh decoder | block 2 | verified boundary | 10; plan replay kit cff4d1b (4 block-2-satisfiable criteria) | fixed-unverified TOML-07 (failed 20261121.012912) |
+| 9a' | Strings, scalars, datetimes | build_run.py:_build_target, stage_test.sh | blocks 3–4 | verified stories | 10 | passed 20261120.171530 |
 | 9b | Lexical boundaries | build_run.py:_build_target, stage_test.sh | block 5, boundaries selector | boundary evidence | 10, 46/46 invalid, 5/7 valid | fixed-unverified TOML-04 |
 | 9c | Keys, tables, arrays-inline | build_run.py:_build_target | blocks 6–8 | built decoder | kit stages | not reached |
 | 10 | Full conformance | sources/full_test.sh | decoder, pinned suite | suite tally | uat.json test_command | not reached |
@@ -44,6 +45,7 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261121.012912 | 432666bd / 0.9.0 | claude / haiku | architecture (block 1) | 9a decoder contract (block 2), gate 9 of 14 | TOML-07 | failed, not clean. Build exit 1, 1/8 on initial and two repairs; plan 0 warnings |
 | 20261120.221453 | 6142cef0 / 0.9.0 | claude / haiku | analyze (gate 3) | 4a plan declaration gate | TOML-06 | failed, not clean. Plan exit 1 before Stage 2; 5 plan calls (1 prose-only refusal, 1 retry, 3 oscillating repairs) |
 | 20261120.171530 | b3cbeb35 / 0.9.0 | claude / haiku, sonnet | datetimes (block 4) | 9b lexical boundaries | TOML-04, TOML-05 | failed, not clean. Build exit 1, 3 build calls at 6/7 |
 | 20261120.023905 | 8adbbc0d / 0.9.0 | claude / haiku, sonnet | architecture (block 1) | 5/11 verify plan admitted it; surfaced at 8/11 | TOML-03; TOML-01 still open; TOML-02 predates fix | failed, not clean. Build exit 1, acceptance NOT_RUN, 3 build calls spent |
@@ -61,6 +63,10 @@ Prove the decoder against the kit's staged cases and the full upstream TOML 1.0 
 
 6. **TOML-06 · Drydock (Plan declaration repair) · unverified.** Run 20261120.221453 (kit 7382361 selectors, Drydock 6142cef0), gate 4a. Topology call 1 returned prose only, offering to inspect the workspace first; the retry emitted TOPOLOGY.md with `architecture` implementing `COMPASS.md`, `decoder-contract` implementing `ARCHITECTURE.md` and `conformance` implementing `ACCEPTANCE.json`. Declaration repair pass 1 was told every input story should name ARCHITECTURE.md "for a foundation story"; it moved `architecture` there, creating a shared specification. Pass 2 was given only the bare shared-specification defect and moved `decoder-contract` back to `COMPASS.md`. Pass 3 got the input hint again and returned it to ARCHITECTURE.md; passes exhausted, Plan stopped. Cause: two hints with no common owner assignment, and the split rule ("a file listed by several stories gets exactly one new story") has no legal move for two single-file claimants. Fix: `_blueprint_reassignments` gives both hints one exact assignment (`decoder-contract` -> `FEATURE-DecoderContract.md`, `conformance` -> `FEATURE-Conformance.md`, `architecture` keeps ARCHITECTURE.md); the split rules defer to it. Regression replays all three recorded declarations and runs the hinted one through `_declaration_defect` with the run's ANALYSIS.md (empty). Replay (scratch copy of run workspace, Target at 47c925a, `drydock plan toml --override --llm-provider claude --model haiku` on 47edd009): topology emitted `decoder-contract` -> `COMPASS.md`; one declaration repair received `set implements: FEATURE-DecoderContract.md`, applied it, Plan completed 10 stories; `plan verify` passed 50 criteria (gate 5). A Codex replay also passed but drew no defect, so it does not exercise the fix. The initial prose-only reply is an independent provider behavior recovered by the existing retry; not repaired.
 
+7. **TOML-07 · kit source (contributing Drydock Plan) · unverified.** Run 20261121.012912 (kit 7382361, Drydock 432666bd, claude/haiku), block 2, gate 9 of 14. Plan authored eight decoder-contract criteria (`FEATURE-DecoderContract.md`); five feed the CLI TOML that later stories decode: `dc-table-nesting` (`[tbl]`, parser-tables block 7), `dc-array-tags` and `dc-empty-array` (parser-arrays-inline block 8), `dc-bool-tag` (parser-lexical-scalars block 4). They copy the kit's Tagged JSON table rows, which sit under the Interface Contract that the `decoder-contract` boundary owns. Build (block-2.md:340-389) stubbed `internal/toml.Decode` entirely, declined `AC_BROKEN`, and scored 1/8 on initial and two repairs; only `dc-invalid-exit` passed, because the stub rejects everything. The stub also failed the kit gate `stage_contract.sh decoder`, which needs `answer = 42`; run 171530's 4-criterion decoder Blueprint (gate, empty, integer, malformed) passed with a minimal decoder at the same block position. Plan prompts are unchanged between the runs (`plan_continue.md` already says criteria use only capabilities of the story's block or earlier), so this is model nondeterminism against a prompt-only rule. No deterministic detector is possible for input-language constructs: `provides`/`consumes` are free text. Diagnose's handoff ("run the parser stories first, then rerun block-2") is impossible because every parser story depends on decoder-contract; recorded, not repaired. Fix: kit `cff4d1b`, `sources/INSTRUCTIONS.md` Governed Stage Boundaries: decoder-contract decodes only the empty document and one bare-key integer; its acceptance uses only those inputs and invalid TOML; it never asserts rejection of valid TOML a later stage decodes; tagged encoding of other types is proven by their parser stages, and here only through the encoder's Go test. Replay (scratch copy of run workspace, Target reset to 637b30e with the patched INSTRUCTIONS committed in place of import, `drydock plan toml --override --llm-provider claude --model haiku` then `plan verify` on 432666bd): first wording ("rejects all other input") produced `decoder-contract-unsupported-rejected` asserting `answer = 1.5` fails, which block 4 must later break; wording corrected. Second replay: Plan exit 0, verify 66 criteria, decoder-contract has 4 criteria (stage gate, empty document, bare integer, `answer = [` rejected). Lineage "dropped unknown story id" lines in the replay come from skipping `drydock import`; they are absent from the run. One replay per wording is weak evidence. Fresh UAT required (governed source changed).
+
+Run 20261121.012912 recovered observations: topology call 1 was prose-only again (offered to inspect the workspace first), recovered by retry; four criteria (ArraysInline, Datetimes, Keys, Tables `*-conformance-slice`) called `sources/run_conformance.sh` without `TOML_TEST`, caught by the staged-asset check and fixed in one artifact repair. Plan reported 0 warnings (TOML-05 behavior observed). No declaration repair occurred, so TOML-06 was not exercised.
+
 Reporting fix `2b8f03e3`. A scratch copy of the failed Target, its command history and receipt reproduced the operator handoff through the CLI. Diagnose inspected the blocked Target without a model call, named the frozen scalar gate and its kit source, saved both reports, and printed the fresh-run command. Build now emits the zero-case cause and workspace-qualified diagnosis command on stderr for the UAT wrapper. Live affected-stage verification remains open.
 
 Plan recovered a missing-artifact reply on retry and used declaration and artifact repairs. Its 17 warnings comprised ten undeclared shell executable advisories and seven grouped-story advisories. Status reported missing METADATA short_description. The malformed selector is already present in the kit, independent of those observations.
@@ -75,6 +81,8 @@ Plan recovered a missing-artifact reply on retry and used declaration and artifa
 
 ## Actions
 
+- `2026-11-20` · TOML-07, block 2. Close after a fresh run on kit cff4d1b builds decoder-contract with only block-2-satisfiable criteria.
+- `2026-11-20` · TOML-05, command 04. Run 20261121.012912 planned with 0 advisories; mark fixed at next diagnosis if it holds.
 - `2026-11-20` · TOML-06, command 04. Close after a fresh run passes the Plan declaration gate with no oscillating repair.
 - `2026-11-20` · TOML-04, block 5. Close after the corrected boundaries and arrays-inline selectors pass in a fresh run.
 - `2026-11-20` · TOML-05, command 04. Close after a Commander-declared kit plans with no advisories on its own gates and groupings.
