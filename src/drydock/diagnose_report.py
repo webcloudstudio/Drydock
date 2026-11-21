@@ -161,6 +161,20 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         )
     )
 
+    order = story_order_lines(bundle.target_dir)
+    if order:
+        parts.append(
+            lines_part(
+                "Story build order",
+                [
+                    "Computed block order. A criterion may move only to a story in a strictly "
+                    "later block.",
+                    *order,
+                ],
+                role="deterministic",
+            )
+        )
+
     parts.append(section_heading_part("Amendable Files"))
     parts.append(
         lines_part(
@@ -177,6 +191,33 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         parts.append(_numbered_part(excerpt))
 
     return PromptAssembly(parts=tuple(parts))
+
+
+def story_order_lines(target_dir: Path) -> list[str]:
+    """``block N · story · implements · provides · state`` per Manifest story, in build order."""
+    from drydock.build_plan import parse_build_plan
+    from drydock.plan_verify import implements_of
+
+    try:
+        plan = parse_build_plan(target_dir / "MANIFEST.md")
+    except Exception:  # noqa: BLE001 — the order is a convenience; its absence is not a failure
+        return []
+    stories = [
+        block
+        for block in plan.blocks
+        if block.block_type == "story" and block.computed_block is not None
+    ]
+    lines = []
+    for story in sorted(stories, key=lambda item: (item.computed_block, item.block_id)):
+        provides = story.fields.get("provides", "")
+        if not isinstance(provides, str):
+            provides = ", ".join(str(item) for item in provides)
+        lines.append(
+            f"- block {story.computed_block} · {story.block_id} · implements "
+            f"{', '.join(implements_of(story)) or 'none'} · provides {provides or 'none'} · "
+            f"{story.state or 'pending'}"
+        )
+    return lines
 
 
 def diagnose_run(
@@ -230,10 +271,13 @@ def verify(text: str, bundle: Bundle) -> Diagnosis:
     sections = split_sections(text)
     problems = [f"Missing section: {name}" for name in REQUIRED_SECTIONS if name not in sections]
 
+    from drydock.criterion_move import parse_moves, validate_move, with_review_diff
+
     amendments = parse_amendments(sections.get("Repair Proposal", ""))
+    moves = parse_moves(sections.get("Repair Proposal", ""))
     proposal = sections.get("Repair Proposal", "").strip()
-    if proposal and not amendments and not proposal.lower().startswith("none"):
-        problems.append("Repair Proposal contains no parseable repair diffs.")
+    if proposal and not amendments and not moves and not proposal.lower().startswith("none"):
+        problems.append("Repair Proposal contains no parseable repair diffs or criterion moves.")
     current = {excerpt.name: excerpt for excerpt in (*bundle.governed, *bundle.blueprints)}
     applicable: list[Amendment] = []
     unapplicable: list[Amendment] = []
@@ -266,6 +310,12 @@ def verify(text: str, bundle: Bundle) -> Diagnosis:
                 unapplicable.append(amendment.rejected(error))
                 continue
         applicable.append(amendment)
+    for move in moves:
+        error = validate_move(move, bundle.target_dir)
+        if error:
+            unapplicable.append(move.rejected(error))
+            continue
+        applicable.append(with_review_diff(move, bundle.target_dir))
 
     return Diagnosis(
         ok=not problems,

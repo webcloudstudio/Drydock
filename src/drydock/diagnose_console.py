@@ -206,6 +206,11 @@ def render_amendment(index: int, total: int, amendment: Amendment, style: Style)
     lines = ["", style.rule(f"Amendment {index} of {total}", codes=(CYAN, BOLD))]
     lines += [style.paint(line, BOLD) for line in style.wrap(amendment.summary)]
     lines.append(f"{INDENT}{style.paint('File', DIM)}  {amendment.file}   {_diff_size(amendment)}")
+    destination = getattr(amendment, "destination", "")
+    if destination:
+        lines.append(
+            f"{INDENT}{style.paint('To', DIM)}    {destination}   (criterion moved verbatim)"
+        )
     if amendment.why:
         wrapped = style.wrap(amendment.why, first=INDENT + "Why   ", rest=INDENT + " " * 6)
         lines += [style.code(line) for line in wrapped]

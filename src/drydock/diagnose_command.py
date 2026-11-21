@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from drydock.diagnose import should_diagnose
-from drydock.diagnose_apply import Outcome, resolve
+from drydock.diagnose_apply import Outcome, amendment_files, resolve
 from drydock.diagnose_console import (
     BOLD,
     DIM,
@@ -206,9 +206,10 @@ def run(
     from drydock.diagnose_repair import retire_repaired_decisions
 
     applied_sources = {
-        item.file.removeprefix(BLUEPRINT_PREFIX)
+        file.removeprefix(BLUEPRINT_PREFIX)
         for item in outcome.applied
-        if item.file.startswith(BLUEPRINT_PREFIX)
+        for file in amendment_files(item)
+        if file.startswith(BLUEPRINT_PREFIX)
     }
     retired = retire_repaired_decisions(
         target_dir, {name: body for name, body in originals.items() if name in applied_sources}
@@ -377,11 +378,14 @@ def _rebuild_repaired_blueprints(outcome: Outcome, target_dir: Path) -> tuple[st
     from drydock.config import blueprint_dir_for
     from drydock.refit import reset_blueprint_consumers
 
-    names = [
-        amendment.file.removeprefix(BLUEPRINT_PREFIX)
-        for amendment in outcome.applied
-        if amendment.file.startswith(BLUEPRINT_PREFIX)
-    ]
+    names = list(
+        dict.fromkeys(
+            file.removeprefix(BLUEPRINT_PREFIX)
+            for amendment in outcome.applied
+            for file in amendment_files(amendment)
+            if file.startswith(BLUEPRINT_PREFIX)
+        )
+    )
     if not names:
         return ()
     blueprint_dir = blueprint_dir_for(target_dir)

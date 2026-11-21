@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-11-20 V2 |
 | Description | Explain why the latest run stopped, separate a real defect from retry exhaustion, and hand back a repair-grade Incident Report plus applyable amendments. |
 | Route | diagnose |
-| Modules | `diagnose_command.py`, `diagnose.py`, `diagnose_evidence.py`, `diagnose_report.py`, `diagnose_apply.py`, `diagnose_repair.py`, `diagnose_ladder.py`, `diagnose_console.py`, `diagnose_html.py`, `ac_repair.py` |
+| Modules | `criterion_move.py`, `diagnose_command.py`, `diagnose.py`, `diagnose_evidence.py`, `diagnose_report.py`, `diagnose_apply.py`, `diagnose_repair.py`, `diagnose_ladder.py`, `diagnose_console.py`, `diagnose_html.py`, `ac_repair.py` |
 | Prompts | `diagnose_report.md`, `diagnose_ac_repair.md`, `diagnose.md` (inline post-failure) |
-| Tests | `tests/test_diagnose*.py`, `tests/test_ac_repair.py` |
+| Tests | `tests/test_diagnose*.py`, `tests/test_ac_repair.py`, `tests/test_criterion_move.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md) |
 | Pending spec | 0 |
 | Pending impl | 0 |
@@ -26,6 +26,8 @@ post-failure diagnosis in `diagnose.py`.
 ## Details
 
 ### Current contract
+
+- 2026-11-20: Out-of-order criterion move (Toml TOML-07). `criterion_move.py`: `parse_moves` reads `Move:`/`From:`/`To:` entries in Repair Proposal; `CriterionMove` subclasses `Amendment` (always `important`, `files` = source and destination) so `resolve`, decision recording and commits are unchanged. `validate_move` (run in `diagnose_report.verify` and again in `apply_move` against current files) requires: distinct top-level Blueprints implemented by Manifest stories; every destination story's computed block strictly later than every source story's; the id present in source and absent in destination; source keeps ≥1 criterion; the criterion does not contain every argv token of a source story's governed gate (`story_guidance.governed_gates`, by id or `covers`); both files parse with no malformed criteria; only the moved id changes sets; code, Intent lines and Requires arrive identical. Insertion is at the end of the destination's `## Programmatic Acceptance`. `diagnose_apply.amendment_files` feeds `_rebuild_repaired_blueprints`, which deletes both compacts and resets both owners. `diagnose_report.assemble` adds a deterministic "Story build order" part (block · story · implements · provides · state). The model's out-of-order judgment is not proved; a wrong move delays the criterion to a later block where it is still graded. Prompts: `diagnose_report.md` V4 (Out-of-order criteria section, move shape), `diagnose.md` V3 (never advise building later stories first). Proof: `tests/test_criterion_move.py` on fixture `tests/fixtures/toml_out_of_order/` (run 20261121.012912): four moves apply verbatim, decoder-contract and receivers reset to pending, `cli_order_findings` clean, decoder-contract is the next pending story; refusals for earlier destination, governed gate, missing id, same file, non-Blueprint, duplicate id, last criterion.
 
 - 2026-11-19: Run Diagnosis and Code/Blueprint Repair use the timestamped Markdown and HTML reports for evidence, verified proposals and per-invocation repair history. Recorded deterministic stops also produce reports without calling a provider. Deferred, failed and applied edits are distinguished. Reports link the previous Target diagnosis. The inspection command (--no-apply) can read a blocked Target. A failed kit receipt and frozen story gate identify the owning kit selector and fresh-run boundary. A later plain --apply still diagnoses current state.
 

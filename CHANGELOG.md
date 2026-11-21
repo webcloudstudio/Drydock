@@ -27,6 +27,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-20: `drydock diagnose` repairs out-of-order acceptance criteria by moving them. A criterion whose input or call needs a capability a later story provides fails however its own story is written; the diagnosis now proposes `Move: <check-id>` / `From: blueprint/<file>` / `To: blueprint/<file>` and receives the computed story build order to choose the destination. Drydock applies a move only when the criterion arrives byte for byte under its own id, the destination story builds in a strictly later block, the source keeps at least one criterion and its Commander-governed stage gate, and both Blueprints still parse; it then resets both stories for rebuild. Moves are always `important` and reviewed per amendment like diffs. The inline post-failure diagnosis no longer advises building later stories first, which cannot run because they depend on the failed story.
+
 - 2026-11-18: Documentation: reconstructed the Analyze and Plan prompt-reduction implementation plan, including source coverage, stage-specific context, routing and verification requirements.
 - `drydock plan` reports estimated Blueprint batch prompt size before dispatch and warns above 80,000 tokens, identifying the largest components against a 50,000-token target.
 

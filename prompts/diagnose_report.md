@@ -1,10 +1,10 @@
 ---
 name: diagnose_report
 description: Find the root cause of a stopped Drydock run and propose verified diffs to the Blueprints and governed inputs that repair it.
-version: 3
+version: 4
 intent: Produce a diagnosis a reader who never saw the run can act on — the root cause, the facts it rests on, what the Commander must do next, and unified diffs that repair the defect by specifying the inputs more precisely.
 command: drydock diagnose
-output: Four fixed sections; repairs as unified diffs against named files.
+output: Four fixed sections; repairs as unified diffs against named files or verbatim criterion moves.
 ---
 
 # Diagnose a Drydock Run
@@ -55,6 +55,33 @@ defect, say so under Root Cause and propose no repair; the report is the bug rec
 Applying a Blueprint repair resets every Manifest block that consumes that Blueprint so the next
 build rebuilds it. Repair the narrowest Blueprint that fixes the defect.
 
+## Out-of-order criteria
+
+Blocks are self-contained: a story's criteria may use only what its own block or an earlier block
+builds. A criterion whose input or call needs a capability that a later story provides fails
+however its own story is written. Examples: a criterion in a contract story that feeds a parser
+syntax a later parser story implements; a criterion that calls a command a later story adds.
+The build agent's report often names this ("belongs to a later story", "intentional stub").
+
+Repair it by moving the criterion to the earliest later story, listed under Story build order,
+that provides every capability it needs. Never repair it by deleting or weakening the criterion,
+by telling the story to implement the later capability, or by advising that later stories be
+built first: a later story depends on this one and cannot build before it. Keep in place every
+criterion this story can satisfy, including its governed stage gate. Move each out-of-order
+criterion with its own repair, in addition to any diff, using exactly this shape:
+
+```
+#### <n>. Move <check-id> to <story id>
+
+Move: <check-id>
+From: blueprint/<file the criterion is in>
+To: blueprint/<file the receiving story implements>
+Why: <the later capability it needs and the story that provides it>
+```
+
+Drydock carries the criterion byte for byte, refuses a destination that does not build in a
+strictly later block, and resets both stories. Do not reproduce a moved criterion in a diff.
+
 ## Distinguish the failure from its wreckage
 
 A stopped run leaves failures that are not defects. Name them explicitly, because a Commander
@@ -97,7 +124,7 @@ under Details and associate them with repairs. Write `None.` when applying repai
 
 Zero or more repairs. Write `None.` when the cause is a Drydock defect.
 
-Each repair is exactly this shape and nothing else:
+Each repair is a criterion move (shape above) or exactly this shape and nothing else:
 
 ```
 #### <n>. <one-line summary>

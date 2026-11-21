@@ -45,9 +45,15 @@ class Outcome:
     def changed_files(self) -> tuple[str, ...]:
         seen: list[str] = []
         for amendment in self.applied:
-            if amendment.file not in seen:
-                seen.append(amendment.file)
+            for file in amendment_files(amendment):
+                if file not in seen:
+                    seen.append(file)
         return tuple(seen)
+
+
+def amendment_files(amendment: Amendment) -> tuple[str, ...]:
+    """Every file an amendment writes; a criterion move writes two."""
+    return tuple(getattr(amendment, "files", (amendment.file,)))
 
 
 def resolve(
@@ -117,6 +123,10 @@ def apply_one(amendment: Amendment, target_dir: Path) -> str:
     diagnosis read it. An earlier amendment in the same run may have moved the lines this one
     expects, and a stale application would corrupt a file the operator owns.
     """
+    from drydock.criterion_move import CriterionMove, apply_move
+
+    if isinstance(amendment, CriterionMove):
+        return apply_move(amendment, target_dir)
     path = target_dir / amendment.file
     try:
         current = path.read_text(encoding="utf-8")
