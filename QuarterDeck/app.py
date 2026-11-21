@@ -771,6 +771,20 @@ def _status_badge(value: Any, compact: bool) -> str:
 _RECORD_CACHE: dict[str, tuple[int, int, dict[str, Any] | None, str]] = {}
 
 
+def _record_suffix(item: dict[str, Any]) -> str:
+    return ".json" if item.get("record_format") == "json" else ".md"
+
+
+def _json_card(raw: str, path: Path) -> dict[str, Any]:
+    try:
+        card = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid JSON card: {path.name}") from exc
+    if not isinstance(card, dict) or not isinstance(card.get("body"), str):
+        raise HTTPException(status_code=422, detail=f"Expected a Markdown body in {path.name}")
+    return card
+
+
 def _read_record(path: Path) -> tuple[dict[str, Any] | None, str]:
     """Return (frontmatter, body) for ``path``, cached on (mtime_ns, size)."""
     st = path.stat()
@@ -778,7 +792,12 @@ def _read_record(path: Path) -> tuple[dict[str, Any] | None, str]:
     hit = _RECORD_CACHE.get(key)
     if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
         return hit[2], hit[3]
-    meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        meta = _json_card(raw, path)
+        body = meta.pop("body")
+    else:
+        meta, body = _split_frontmatter(raw)
     _RECORD_CACHE[key] = (st.st_mtime_ns, st.st_size, meta, body)
     return meta, body
 
@@ -791,7 +810,7 @@ def _backlink_index(item: dict[str, Any]) -> dict[str, list[tuple[str, str]]]:
             directory = resolve_path(rel)
         except HTTPException:
             continue
-        for path in sorted(directory.rglob("*.md")):
+        for path in sorted(directory.rglob("*" + _record_suffix(item))):
             meta, _ = _read_record(path)
             links = (meta or {}).get("links")
             if not isinstance(links, dict):
@@ -860,7 +879,10 @@ def _render_frontmatter_card(
 
 def _render_md_document(item: dict[str, Any], raw: str) -> str:
     """Render markdown source honouring the item's ``frontmatter`` option (``strip`` default, ``card``)."""
-    meta, body = _split_frontmatter(raw)
+    return _render_record(item, *_split_frontmatter(raw))
+
+
+def _render_record(item: dict[str, Any], meta: dict[str, Any] | None, body: str) -> str:
     body = _strip_leading_h1(body)
     card = ""
     if meta and item.get("frontmatter") == "card":
@@ -1072,7 +1094,7 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
     if not directory.is_dir():
         raise HTTPException(status_code=404, detail=f"Missing directory: {item['path']}")
     files = sorted(
-        path.relative_to(directory).as_posix() for path in directory.rglob("*.md") if path.is_file()
+        path.relative_to(directory).as_posix() for path in directory.rglob("*" + _record_suffix(item)) if path.is_file()
     )
     item_id = html.escape(item["id"], quote=True)
     options = ["<option value=''>Select a filename…</option>"] + [
@@ -1080,16 +1102,19 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
         for name in files
     ]
     selected = str(item.get("selected_file", ""))
+    if selected.endswith(".md") and _record_suffix(item) == ".json":
+        # Existing bookmarks carry the previous filename.
+        selected = selected[:-3] + ".json"
     if item.get("table"):
         return _render_directory_table(item, directory, files, selected)
     body = "<p class='empty'>Select a filename to view it.</p>"
     if selected:
         candidate = (directory / selected).resolve()
-        if directory not in candidate.parents or candidate.suffix.lower() != ".md":
+        if directory not in candidate.parents or candidate.suffix.lower() != _record_suffix(item):
             raise HTTPException(status_code=400, detail="Invalid Markdown filename")
         if not candidate.is_file():
             raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
-        body = _render_md_document(item, candidate.read_text(encoding="utf-8"))
+        body = _render_record(item, *_read_record(candidate))
     return (
         f"<h1>{html.escape(item.get('label', 'Documents'))}</h1>"
         f"<label class='directory-selector' for='directory-file-{item_id}'>Filename</label>"
@@ -1125,12 +1150,12 @@ def _render_directory_table(
     label = html.escape(item.get("label", "Documents"))
     if selected:
         candidate = (directory / selected).resolve()
-        if directory not in candidate.parents or candidate.suffix.lower() != ".md":
+        if directory not in candidate.parents or candidate.suffix.lower() != _record_suffix(item):
             raise HTTPException(status_code=400, detail="Invalid Markdown filename")
         if not candidate.is_file():
             raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
         back = f"<p><a href='#' onclick=\"loadDirectory('{item_id}', '');return false;\">&larr; {label}</a></p>"
-        return back + _render_md_document(item, candidate.read_text(encoding="utf-8"))
+        return back + _render_record(item, *_read_record(candidate))
     config = item["table"] if isinstance(item["table"], dict) else {}
     columns = [str(c) for c in config.get("columns") or ["id", "title", "status"]]
     sort_key = str(config.get("sort") or columns[0])
@@ -3381,7 +3406,7 @@ def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], 
     """Manuscript view: a scene picker on the left, one formatted page at a time on the right."""
     heading = str(item.get("text_section", "Text"))
     picks, pages = [], []
-    for i, (_, m, b) in enumerate(scenes):
+    for i, (path, m, b) in enumerate(scenes):
         text, words = _st_written(b, heading)
         sid = str(m.get("id", ""))
         title = html.escape(str(m.get("title", sid)))
@@ -3391,7 +3416,7 @@ def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], 
         cur = str(m.get("status", ""))
         bar_status = (_st_status_select(html.escape(item["id"]), sid, cur, workflow)
                       if workflow and _st_fmt(item, "status_cmd") else html.escape(labels.get(cur, cur)))
-        link = (f"<a href='/?item={quote(scene_item)}&file={quote(sid)}.md' target='_blank' rel='noopener'>open record</a>"
+        link = (f"<a href='/?item={quote(scene_item)}&file={quote(path.name)}' target='_blank' rel='noopener'>open record</a>"
                 if scene_item else "")
         if text:
             body = f"<div class='st-ms-body'>{_md(text)}</div>"
@@ -3432,8 +3457,8 @@ def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
     directory = resolve_path(_st_fmt(item, "scenes_dir"))
     story = str(item.get("story", ""))
     out = []
-    for path in directory.glob("*.md"):
-        meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+    for path in directory.glob("*" + _record_suffix(item)):
+        meta, body = _read_record(path)
         if not meta or story in (meta.get("excluded_stories") or []):
             continue
         extra = meta.get("additional_stories") or {}
@@ -3465,9 +3490,9 @@ def _st_entity_links(item: dict[str, Any], rendered: str) -> str:
             titles[key] = ""
             if target and target.get("path"):
                 try:
-                    f = resolve_path(target["path"]) / f"{rid}.md"
+                    f = resolve_path(target["path"]) / (rid + _record_suffix(target))
                     if f.is_file():
-                        meta, _ = _split_frontmatter(f.read_text(encoding="utf-8"))
+                        meta, _ = _read_record(f)
                         titles[key] = str((meta or {}).get("title") or rid)
                 except HTTPException:
                     pass
@@ -3486,7 +3511,7 @@ def _st_entity_links(item: dict[str, Any], rendered: str) -> str:
         title = title_of(etype, rid, target)
         if not title:
             return f"<span class='{cls} st-ent-missing' title='{etype}: {rid} (no record)'>{text}</span>"
-        href = f"/?item={quote(target_id)}&file={quote(rid)}.md"
+        href = f"/?item={quote(target_id)}&file={quote(rid)}{_record_suffix(target)}"
         tip = html.escape(f"{etype}: {title}", quote=True)
         return f"<a class='{cls}' href='{href}' target='_blank' rel='noopener' title='{tip}'>{text}</a>"
 
@@ -3524,7 +3549,7 @@ def _st_section_editor(item_id: str, heading: str, content: str, checklist: bool
 
 def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str = "",
                  story: str = "", card_mode: bool = False,
-                 story_options: list[tuple[str, str]] | None = None) -> str:
+                 story_options: list[tuple[str, str]] | None = None, suffix: str = ".md") -> str:
     """Aligned grid row: Year | Status | Tags | Location | Summary. Click to expand the editor."""
     sid = html.escape(str(meta.get("id", "")), quote=True)
     desc, _ = _st_scene_body(body)
@@ -3536,7 +3561,7 @@ def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str 
             chip = f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>"
             (locs if ltype == "location" else tags).append(chip)
     order = html.escape(str(meta.get("order", "")))
-    link = (f"<a href='/?item={quote(scene_item)}&file={quote(str(meta.get('id', '')))}.md' target='_blank' "
+    link = (f"<a href='/?item={quote(scene_item)}&file={quote(str(meta.get('id', '')))}{suffix}' target='_blank' "
             f"rel='noopener'>Link</a>") if scene_item else ""
     fragment = (meta.get("story_fragments") or {}).get(story) or {}
     if fragment and not card_mode:
@@ -3606,8 +3631,7 @@ def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str 
 
 def render_story_thread(item: dict[str, Any]) -> str:
     item_id = html.escape(item["id"])
-    raw = resolve_path(item["path"]).read_text(encoding="utf-8")
-    meta, body = _split_frontmatter(raw)
+    meta, body = _read_record(resolve_path(item["path"]))
     sections = dict(_st_sections(body))
     intent_h = str(item.get("intent_section", "Ed's Direction"))
     questions_h = str(item.get("questions_section", "Open Questions"))
@@ -3623,12 +3647,12 @@ def render_story_thread(item: dict[str, Any]) -> str:
     story_options = [(str(entry.get("story")), str(entry.get("label") or entry.get("story")))
                      for entry in items() if entry.get("type") == "story_thread" and entry.get("story") != "UNPLACED"] if card_mode else []
     beats_parts, band = [], None
-    for _, m, b in scenes:
+    for path, m, b in scenes:
         bnd = int(m.get("order") or 0) // 1000
         if bnd != band:
             band = bnd
             beats_parts.append(f"<h3 class='st-band'>{ {0: 'Prologue / Unplaced', 9: 'Conclusion'}.get(bnd, f'Act {bnd}') }</h3>")
-        beats_parts.append(_st_beat_row(item_id, m, b, scene_item, str(item.get("story", "")), card_mode, story_options))
+        beats_parts.append(_st_beat_row(item_id, m, b, scene_item, str(item.get("story", "")), card_mode, story_options, path.suffix))
     add_card = (f"<details><summary>Add a beat</summary><div class='st-add'>"
                 "<label>Title <input class='st-add-title'></label> "
                 "<label>Existing card ID (optional) <input class='st-add-id'></label> "
@@ -3960,6 +3984,7 @@ def _find_q_path_by_id(q_id: str) -> Path | None:
 #: read-modify-write the same questionnaire concurrently and leave a truncated write's tail
 #: appended to a longer one ("Extra data" on the next read). Serialize the whole cycle and
 #: replace the file atomically.
+_STORY_RECORD_LOCK = threading.Lock()
 _Q_WRITE_LOCK = threading.Lock()
 _TS_WRITE_LOCK = threading.Lock()
 
@@ -3993,7 +4018,7 @@ def _git_save(path: Path) -> None:
             raise HTTPException(status_code=500, detail=f"File saved but Git save failed: {exc}") from exc
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def _atomic_write_text(path: Path, text: str, *, preserve_mode: bool = False) -> None:
     """Write ``text`` to ``path`` via a same-directory temp file and ``os.replace``."""
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
@@ -4002,6 +4027,8 @@ def _atomic_write_text(path: Path, text: str) -> None:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
+        if preserve_mode:
+            tmp.chmod(path.stat().st_mode & 0o777)
         os.replace(tmp, path)
         _git_save(path)
     except BaseException:
@@ -4259,9 +4286,15 @@ def api_story_section(item_id: str, update: StorySection, request: Request = Non
     with _request_context(request):
         item = _story_item(item_id)
         path = resolve_write_path(item["path"])
-        path.write_text(st_replace_section(path.read_text(encoding="utf-8"), update.heading, update.content),
-                        encoding="utf-8")
-        _git_save(path)
+        with _STORY_RECORD_LOCK:
+            raw = path.read_text(encoding="utf-8")
+            if path.suffix == ".json":
+                card = _json_card(raw, path)
+                card["body"] = st_replace_section(card["body"], update.heading, update.content)
+                raw = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+            else:
+                raw = st_replace_section(raw, update.heading, update.content)
+            _atomic_write_text(path, raw, preserve_mode=True)
         return {"ok": True}
 
 
@@ -4340,11 +4373,19 @@ def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> 
         path, meta = hit
         if str(meta.get("story")) != str(item.get("story")) and int(meta.get("order") or 0) != update.order:
             raise HTTPException(status_code=400, detail="Reordering a shared card requires story-specific ordering")
-        raw = path.read_text(encoding="utf-8")
-        new = st_replace_scene_body(raw, update.description, date.today().isoformat())
-        if new != raw:
-            path.write_text(new, encoding="utf-8")
-            _git_save(path)
+        with _STORY_RECORD_LOCK:
+            raw = path.read_text(encoding="utf-8")
+            today = date.today().isoformat()
+            if path.suffix == ".json":
+                card = _json_card(raw, path)
+                _, notes = _st_scene_body(card["body"])
+                card["body"] = update.description.strip() + "\n" + ("\n" + notes if notes else "")
+                card["updated"] = today
+                new = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+            else:
+                new = st_replace_scene_body(raw, update.description, today)
+            if new != raw:
+                _atomic_write_text(path, new, preserve_mode=True)
         out = []
         if int(meta.get("order") or 0) != update.order:
             tmpl = _st_fmt(item, "reorder_cmd")

@@ -29,6 +29,8 @@ page types and `console.yaml`.
 
 QuarterDeck's `story_thread` view reads each scene's primary and additional story memberships, respects exclusions, and displays the selected story's independent order. UNPLACED cards can be assigned to a destination story through the same project-owned command. An optional project-owned `story_cards_cmd` receives JSON requests for card text, separators, character and cast links, ordering, addition, adoption, removal, and sharing; it returns changed project-relative paths for Git autosave. QuarterDeck does not infer story content or own the project records. Failed commands retain project-owned inputs and return the reported error. Story edits preserve the supplied text exactly in card mode. Focused tests cover shared memberships, story-specific order, controls, path containment, and JSON dispatch.
 
+QuarterDeck directory and thread items support `record_format: json` for project-owned cards with a Markdown `body`. The existing thread and scene editors write that format directly.
+
 ### Syntax
 
 ```text

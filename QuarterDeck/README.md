@@ -444,3 +444,7 @@ proposing one is the correct move, not an exception.
 - The QuarterDeck renders whatever you create — it will not invent content or config. To roll
   out a QuarterDeck for a project, author a `console.yaml` (copy `console.yaml.sample`) and the
   files it references; `drydock init <Target>` seeds the standard set.
+
+### JSON corpus cards
+
+A `markdown_directory` or `story_thread` item can set `record_format: json`. Each record is one UTF-8 JSON object with top-level metadata and a Markdown string named `body`. A thread points `path` to its JSON thread card and `scenes_dir` to the scene directory. Directory tables, backlinks, and thread editors use the configured format. Old directory bookmarks ending in `.md` open the corresponding JSON card. Markdown remains the default.

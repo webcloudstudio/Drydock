@@ -171,3 +171,51 @@ def test_unimported_shared_story_displays_stored_fragment_without_overwriting_ba
     assert "Author wording." in output
     assert "import this story to edit and regenerate it" in output
     assert "class='st-desc'" not in output
+
+
+def test_json_directory_and_story_edits_preserve_card_metadata(tmp_path, monkeypatch):
+    app = load_app()
+    scenes = tmp_path / "scenes"
+    scenes.mkdir()
+    card = {
+        "id": "FIRST",
+        "story": "A",
+        "order": 10,
+        "title": "First encounter",
+        "links": {"cast": ["CREW"]},
+        "body": "Old.\n\n## Notes\n\nRetain me.\n",
+        "story_fragments": {"A": {"text": "Exact.", "after": "\n\n"}},
+    }
+    path = scenes / "FIRST.json"
+    path.write_text(json.dumps(card))
+    thread = tmp_path / "A.json"
+    thread.write_text(json.dumps({"id": "A", "title": "A", "body": "## Intent\n\nOld intent.\n"}))
+    item = {"path": str(thread), "scenes_dir": str(scenes), "story": "A", "record_format": "json"}
+    monkeypatch.setattr(app, "resolve_path", Path)
+    monkeypatch.setattr(app, "resolve_write_path", Path)
+    monkeypatch.setattr(app, "_story_item", lambda _: item)
+    saved = []
+    monkeypatch.setattr(app, "_git_save", saved.append)
+
+    directory = {
+        "id": "scenes",
+        "path": str(scenes),
+        "table": {"columns": ["title"]},
+        "record_format": "json",
+        "frontmatter": "card",
+    }
+    assert "First encounter" in app.render_markdown_directory(directory)
+    assert "Retain me." in app.render_markdown_directory({**directory, "selected_file": "FIRST.md"})
+    assert "FIRST.json" in app._st_text_tab({"id": "A"}, app._st_scenes(item), "scenes")
+    app.api_story_beat("A", app.StoryBeat(id="FIRST", order=10, description="New encounter."))
+    result = json.loads(path.read_text())
+    assert result.pop("updated")
+    assert result.pop("body") == "New encounter.\n\n## Notes\n\nRetain me.\n"
+    assert result == {k: v for k, v in card.items() if k != "body"}
+    app.api_story_section("A", app.StorySection(heading="Intent", content="New intent."))
+    assert json.loads(thread.read_text()) == {
+        "id": "A",
+        "title": "A",
+        "body": "## Intent\n\nNew intent.\n\n",
+    }
+    assert saved == [path, thread]
