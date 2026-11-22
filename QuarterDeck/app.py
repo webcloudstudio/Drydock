@@ -841,40 +841,125 @@ def _record_backlinks(
     return found
 
 
+#: Record keys shown in the card header or footer rather than as fields.
+_FM_HEAD_KEYS = ("id", "title", "type", "status", "links", "source", "updated")
+
+
+def _fm_label(key: str) -> str:
+    """Humanise a record key: ``good_trait_1`` -> ``Good trait 1``, ``links.timeline`` -> ``Links › timeline``."""
+    text = " \u203a ".join(part.replace("_", " ").strip() for part in str(key).split("."))
+    return text[:1].upper() + text[1:]
+
+
+def _fm_value(value: Any) -> str:
+    """Render one field value; ``(proposed)`` values are flagged for review."""
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(map(str, value))
+    text = str(value)
+    cls = " class='fm-proposed'" if text.startswith("(proposed)") or text.startswith("[SUGGESTED]") else ""
+    return f"<dd{cls}>{html.escape(text)}</dd>"
+
+
+def _entity_item_map(item: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Map a record type to the markdown_directory item holding it.
+
+    Uses the item's ``entity_items`` when configured; otherwise a directory named ``<type>`` or
+    ``<type>s`` holds records of that type.
+    """
+    configured = (item or {}).get("entity_items") or {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        all_items = items()
+    except Exception:  # noqa: BLE001 - card rendering must not fail on config lookup
+        return out
+    by_id = {str(i.get("id")): i for i in all_items}
+    for etype, target_id in configured.items():
+        if str(target_id) in by_id:
+            out[str(etype)] = by_id[str(target_id)]
+    for candidate in all_items:
+        if candidate.get("type") != "markdown_directory" or not candidate.get("path"):
+            continue
+        name = Path(str(candidate["path"])).name
+        for etype in (name, name[:-1] if name.endswith("s") else name):
+            out.setdefault(etype, candidate)
+    return out
+
+
+def _fm_chip(etype: str, rid: str, entities: dict[str, dict[str, Any]]) -> str:
+    """Link chip showing the target record's title; plain ID chip when the record is unknown."""
+    target = entities.get(etype)
+    if target:
+        try:
+            path = resolve_path(target["path"]) / (rid + _record_suffix(target))
+            if path.is_file():
+                meta, _ = _read_record(path)
+                title = str((meta or {}).get("title") or rid)
+                href = f"/?item={quote(str(target['id']))}&file={quote(rid + _record_suffix(target))}"
+                return (f"<a class='fm-chip' href='{html.escape(href, quote=True)}' "
+                        f"title='{html.escape(f'{etype}: {rid}', quote=True)}'>{html.escape(title)}</a>")
+        except HTTPException:
+            pass
+    return f"<span class='fm-chip fm-chip-missing' title='{html.escape(etype, quote=True)}'>{html.escape(rid)}</span>"
+
+
+def _fm_group(heading: str, fields: list[str]) -> str:
+    if not fields:
+        return ""
+    return (f"<section class='fm-group'><h4>{html.escape(heading)}</h4>"
+            f"<dl class='fm-grid'>{''.join(fields)}</dl></section>")
+
+
 def _render_frontmatter_card(
-    meta: dict[str, Any], compact_status: bool = False, backlinks: dict[str, list[str]] | None = None
+    meta: dict[str, Any],
+    backlinks: dict[str, list[str]] | None = None,
+    item: dict[str, Any] | None = None,
 ) -> str:
-    """Render record frontmatter as a header card: title, badges, field table, link chips."""
+    """Render record frontmatter as a card: title, badges and ID, grouped fields, link chips, provenance."""
     esc = lambda v: html.escape(str(v))  # noqa: E731
+    empty = (None, "", [], {})
     badges = ""
-    if meta.get("type") not in (None, ""):
+    if meta.get("type") not in empty:
         badges += f"<span class='fm-badge fm-type fm-v-{esc(meta['type'])}'>{esc(meta['type'])}</span>"
-    if meta.get("status") not in (None, ""):
-        badges += _status_badge(meta["status"], compact_status)
-    rows = []
+    if meta.get("status") not in empty:
+        badges += _status_badge(meta["status"], False)
+    if meta.get("id") not in empty:
+        badges += f"<code class='fm-id'>{esc(meta['id'])}</code>"
+    field = lambda k, v: f"<div class='fm-field'><dt>{esc(_fm_label(k))}</dt>{_fm_value(v)}</div>"  # noqa: E731
+    details: list[str] = []
+    groups: list[str] = []
     for key, value in meta.items():
-        if key in ("title", "type", "status", "links") or value in (None, "", [], {}):
+        if key in _FM_HEAD_KEYS or value in empty:
             continue
         if isinstance(value, dict):
-            for k, v in value.items():
-                if v not in (None, "", [], {}):
-                    rows.append(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>")
-            continue
-        if isinstance(value, list):
-            value = ", ".join(map(str, value))
-        rows.append(f"<tr><th>{esc(key)}</th><td>{esc(value)}</td></tr>")
-    chip = lambda t: f"<span class='fm-chip'>{esc(t)}</span>"  # noqa: E731
+            groups.append(_fm_group(_fm_label(key), [field(k, v) for k, v in value.items() if v not in empty]))
+        else:
+            details.append(field(key, value))
+    entities = _entity_item_map(item) if (meta.get("links") or backlinks) else {}
+    link_fields: list[str] = []
     links = meta.get("links") if isinstance(meta.get("links"), dict) else {}
     for ltype, targets in links.items():
         targets = targets if isinstance(targets, list) else [targets]
-        chips = "".join(chip(t) for t in targets if t not in (None, ""))
+        chips = "".join(_fm_chip(str(ltype), str(t), entities) for t in targets if t not in empty)
         if chips:
-            rows.append(f"<tr><th>{esc(ltype)}</th><td>{chips}</td></tr>")
-    for stype, ids in (backlinks or {}).items():
-        rows.append(f"<tr><th>&larr; {esc(stype)}</th><td>{''.join(chip(i) for i in ids)}</td></tr>")
+            link_fields.append(f"<div class='fm-field fm-wide'><dt>{esc(_fm_label(ltype))}</dt><dd>{chips}</dd></div>")
+    back_fields = [
+        f"<div class='fm-field fm-wide'><dt>{esc(_fm_label(stype))}</dt>"
+        f"<dd>{''.join(_fm_chip(stype, i, entities) for i in ids)}</dd></div>"
+        for stype, ids in (backlinks or {}).items()
+    ]
+    foot = []
+    if meta.get("source") not in empty:
+        foot.append(f"Source <span>{esc(meta['source'])}</span>")
+    if meta.get("updated") not in empty:
+        foot.append(f"Updated <span>{esc(meta['updated'])}</span>")
     title = f"<h2 class='fm-title'>{esc(meta['title'])}</h2>" if meta.get("title") else ""
-    table = f"<table class='fm-table'>{''.join(rows)}</table>" if rows else ""
-    return f"<div class='fm-card'>{title}<div class='fm-badges'>{badges}</div>{table}</div>"
+    return (
+        f"<div class='fm-card'><div class='fm-head'>{title}<div class='fm-badges'>{badges}</div></div>"
+        f"{_fm_group('Details', details)}{''.join(groups)}"
+        f"{_fm_group('Links', link_fields)}{_fm_group('Linked from', back_fields)}"
+        + (f"<div class='fm-foot'>{' &middot; '.join(foot)}</div>" if foot else "")
+        + "</div>"
+    )
 
 
 def _render_md_document(item: dict[str, Any], raw: str) -> str:
@@ -887,7 +972,7 @@ def _render_record(item: dict[str, Any], meta: dict[str, Any] | None, body: str)
     card = ""
     if meta and item.get("frontmatter") == "card":
         back = _record_backlinks(item, str(meta.get("id")), str(meta.get("type") or "")) if item.get("backlinks") and meta.get("id") else None
-        card = _render_frontmatter_card(meta, bool(item.get("compact_status")), back)
+        card = _render_frontmatter_card(meta, back, item)
     rendered = _render_markdown_tabbed(item, body) if item.get("tabs") else _md(body)
     return card + rendered
 
@@ -5017,10 +5102,23 @@ _STYLE = """
                                  text-transform:uppercase; color:#64748b; }
   .sea-trials-doc .doc-note table { font-size:13px; }
   .sea-trials-doc .doc-note > *:last-child { margin-bottom:10px; }
-  .fm-card { margin:0 0 18px; padding:12px 16px; background:#f8fafc; border:1px solid #e2e8f0;
-             border-left:4px solid #7c3aed; border-radius:6px; }
-  .fm-title { margin:0 0 6px; font-size:1.25em; }
-  .fm-badges { margin-bottom:8px; }
+  .fm-card { margin:0 0 20px; padding:16px 18px 12px; background:#fff; border:1px solid #e2e8f0;
+             border-left:4px solid #7c3aed; border-radius:8px; box-shadow:0 1px 2px rgba(15,23,42,.05); }
+  .fm-head { padding-bottom:10px; margin-bottom:4px; border-bottom:1px solid #f1f5f9; }
+  .fm-title { margin:0 0 6px; font-size:1.35em; line-height:1.25; }
+  .fm-badges { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .fm-badges .fm-badge { margin:0; }
+  .fm-id { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:#64748b; background:none; padding:0; }
+  .fm-group { margin-top:12px; }
+  .fm-group h4 { margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.07em; text-transform:uppercase;
+                 color:#7c3aed; }
+  .fm-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px 18px; margin:0; }
+  .fm-field { min-width:0; } .fm-wide { grid-column:1 / -1; }
+  .fm-field dt { font-size:11px; color:#64748b; margin:0 0 1px; }
+  .fm-field dd { margin:0; font-size:13.5px; color:#0f172a; overflow-wrap:anywhere; }
+  .fm-field dd.fm-proposed { color:#92400e; font-style:italic; }
+  .fm-foot { margin-top:12px; padding-top:8px; border-top:1px solid #f1f5f9; font-size:11.5px; color:#94a3b8; }
+  .fm-foot span { color:#64748b; font-family:ui-monospace,Consolas,monospace; }
   .fm-badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:9px; margin-right:4px;
               background:#e2e8f0; color:#334155; text-transform:uppercase; letter-spacing:.04em; }
   .fm-status { background:#dbeafe; color:#1e40af; }
@@ -5033,11 +5131,10 @@ _STYLE = """
   .dir-sort { cursor:pointer; user-select:none; white-space:nowrap; } .dir-sort:hover { background:#e2e8f0; }
   .dir-arrow { font-size:10px; margin-left:3px; color:#475569; }
   .dir-table td { vertical-align:top; font-size:13px; } .dir-row { cursor:pointer; } .dir-row:hover { background:#f1f5f9; }
-  .fm-table { width:auto; font-size:13px; margin:0; } .fm-table th { text-align:left; color:#64748b;
-              font-weight:500; padding:2px 14px 2px 0; vertical-align:top; white-space:nowrap; }
-  .fm-table td { padding:2px 0; }
-  .fm-chip { display:inline-block; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; padding:0 6px;
-             margin:1px 4px 1px 0; border-radius:4px; background:#ede9fe; color:#5b21b6; }
+  .fm-chip { display:inline-block; font-size:12.5px; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px;
+             background:#ede9fe; color:#5b21b6; text-decoration:none; }
+  a.fm-chip:hover { background:#ddd6fe; text-decoration:none; }
+  .fm-chip-missing { background:#f1f5f9; color:#64748b; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; }
   .page-note { margin:0 0 14px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe;
                border-radius:6px; color:#1e3a8a; font-size:13px; line-height:1.45; }
   .page-note code { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; font-size:.95em; }

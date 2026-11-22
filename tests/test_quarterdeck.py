@@ -172,7 +172,22 @@ def test_markdown_directory_backlinks_and_compact_status(tmp_path, monkeypatch):
     table = quarterdeck.render_markdown_directory(item)
     assert "<td>ANN</td>" in table and "title='accepted'>A<" in table
     card = quarterdeck.render_markdown_directory({**item, "selected_file": "CREW.md"})
-    assert "&larr; character" in card and "ANN" in card
+    assert "Linked from" in card and "<dt>Character</dt>" in card and "ANN" in card
+    assert "fm-table" not in card and "<dt>Status</dt>" not in card
+
+
+def test_frontmatter_card_groups_fields_and_humanises_labels():
+    quarterdeck = _load_quarterdeck()
+    card = quarterdeck._render_frontmatter_card({
+        "id": "ANN", "title": "Ann", "type": "character", "status": "accepted", "year": "2018",
+        "attributes": {"good_trait_1": "Brave"}, "notes": {"links.timeline": "(proposed) ERA_2"},
+        "source": "x.csv", "updated": "2026-11-22",
+    })
+    assert "<h4>Details</h4>" in card and "<dt>Year</dt>" in card
+    assert "<h4>Attributes</h4>" in card and "<dt>Good trait 1</dt>" in card
+    assert "<dt>Links › timeline</dt><dd class='fm-proposed'>" in card
+    assert "<code class='fm-id'>ANN</code>" in card and "title='accepted'>accepted<" in card
+    assert "fm-foot" in card and "x.csv" in card and "<dt>Source</dt>" not in card
 
 
 def test_markdown_directory_rejects_path_traversal(tmp_path, monkeypatch):
