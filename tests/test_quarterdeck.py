@@ -2773,3 +2773,32 @@ def test_story_thread_workflow_status_select():
     sel = quarterdeck._st_status_select("t", "S_0010_x", "revised", wf)
     assert "value='revised' selected" in sel and "2nd Draft" in sel
     assert "value='parked' selected" in quarterdeck._st_status_select("t", "S", "parked", wf)
+
+
+def test_editable_markdown_view_path_renders_generated_view_and_flags_stale(tmp_path, monkeypatch):
+    import os
+
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "BASE_DIR", tmp_path / "QuarterDeck")
+    monkeypatch.setattr(quarterdeck, "PROJECT_ROOT", tmp_path)
+    source = tmp_path / "rows.md"
+    view = tmp_path / "view.md"
+    source.write_text("# Rows\n\n+, A, 0001, 1999, 1, Raw row.\n", encoding="utf-8")
+    view.write_text("# Rows\n\n> *scene #0002*\n>\n> A scene.\n\nA story card.\n", encoding="utf-8")
+    os.utime(source, (1, 1))
+    item = {"id": "rows", "type": "editable_markdown", "path": "../rows.md",
+            "view_path": "../view.md", "style": "reader", "regen": "./sync.sh"}
+
+    rendered = quarterdeck.render_editable_markdown(item)
+    view_html = rendered.split("<div class='doc-edit'")[0]
+    assert "<div class='reader-doc'>" in view_html
+    assert "<blockquote>" in view_html and "A story card." in view_html
+    assert "Raw row." not in view_html            # the view, not the source
+    assert "+, A, 0001, 1999, 1, Raw row." in rendered  # the editor still holds the source
+    assert "edited after this view" not in rendered
+
+    os.utime(view, (0, 0))
+    assert "./sync.sh" in quarterdeck.render_editable_markdown(item)
+
+    view.unlink()
+    assert "Raw row." in quarterdeck.render_editable_markdown(item).split("<div class='doc-edit'")[0]

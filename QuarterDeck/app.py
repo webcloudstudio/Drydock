@@ -1060,9 +1060,31 @@ def render_markdown_item(item: dict[str, Any]) -> str:
         return helper + f"<div class='analysis-doc'>{rendered}</div>"
     if item.get("id") == "sea_trials":
         return helper + f"<div class='sea-trials-doc'>{_render_sea_trials(text)}</div>"
-    if item.get("tabs"):
-        return helper + _render_markdown_tabbed(item, text)
-    return helper + _md(text)
+    rendered = _render_markdown_tabbed(item, text) if item.get("tabs") else _md(text)
+    return helper + _styled(item, rendered)
+
+
+def _styled(item: dict[str, Any], rendered: str) -> str:
+    """Wrap rendered markdown in the item's optional ``style`` (``reader``: prose with quoted asides)."""
+    style = str(item.get("style") or "").strip()
+    if not style:
+        return rendered
+    return f"<div class='{html.escape(style, quote=True)}-doc'>{rendered}</div>"
+
+
+def _render_view_path(item: dict[str, Any], source: Path) -> str | None:
+    """Render ``view_path``, a generated reading view of an editable source, or None when absent."""
+    try:
+        view = resolve_path(str(item["view_path"]))
+    except HTTPException:
+        return None
+    rendered = _md(_strip_leading_h1(_strip_frontmatter(view.read_text(encoding="utf-8"))))
+    note = ""
+    if source.exists() and source.stat().st_mtime > view.stat().st_mtime:
+        regen = str(item.get("regen") or "").strip()
+        hint = f" Run <code>{html.escape(regen)}</code> to refresh it." if regen else ""
+        note = f"<div class='page-note'>The source was edited after this view was generated.{hint}</div>"
+    return note + rendered
 
 
 #: ``- [ ] Ed: text`` / ``- [x] Prompt: `text` `` / ``- [ ] Run: `cmd` `` with optional trailing ``(ID)``.
@@ -1152,10 +1174,12 @@ def render_editable_markdown(item: dict[str, Any]) -> str:
     toggle; Save POSTs the raw source back to the file (creates the file if absent)."""
     item_id = html.escape(item["id"])
     try:
-        raw = resolve_path(item["path"]).read_text(encoding="utf-8")
-        rendered = _render_checklist_document(item, raw) or _render_md_document(
-            {**item, "tabs": False}, raw
-        )
+        source = resolve_path(item["path"])
+        raw = source.read_text(encoding="utf-8")
+        rendered = (item.get("view_path") and _render_view_path(item, source)) or _render_checklist_document(
+            item, raw
+        ) or _render_md_document({**item, "tabs": False}, raw)
+        rendered = _styled(item, rendered)
     except HTTPException:
         raw = ""
         rendered = "<p><em>File not yet created — edit and save to create it.</em></p>"
@@ -5250,6 +5274,11 @@ _STYLE = """
   .md-tab-btn.active { background:#fff; color:#111827; font-weight:700; margin-bottom:-2px; border-bottom:2px solid #fff; }
   .md-tab-btn:hover:not(.active) { background:#eef2f7; }
   .md-tab-pane { display:none; } .md-tab-pane.active { display:block; }
+  .reader-doc { max-width:780px; line-height:1.6; }
+  .reader-doc blockquote { margin:14px 0; padding:8px 16px; border-left:3px solid #0d9488; background:#f0fdfa;
+    border-radius:0 6px 6px 0; color:#115e59; font-family:Georgia,'Times New Roman',serif; font-style:italic; }
+  .reader-doc blockquote p { margin:6px 0; }
+  .reader-doc blockquote em { font-style:normal; font-family:system-ui,sans-serif; font-size:12.5px; color:#0f766e; }
   .doc-frame { width:100%; height:80vh; border:1px solid #d7dde5; border-radius:4px; }
   .pdf-open-btn { display:inline-block; padding:10px 20px; background:#111827; color:#fff;
                   text-decoration:none; border-radius:3px; font-size:14px; margin:12px 0; }

@@ -179,6 +179,8 @@ items:
 | `order` | No | Sort order within its section (default config order) |
 | `help_text` | No | Short explanation rendered as a note at the top of the page |
 | `tabs` | No | `markdown` only: `true` splits `##` headings into clickable tabs |
+| `style` | No | `markdown`/`editable_markdown`: `reader` renders prose at reading width with block quotes as highlighted asides |
+| `view_path` | No | `editable_markdown`: generated reading view shown instead of the raw source; Edit still edits `path` |
 | `path` | For file types | File path relative to `QuarterDeck/` |
 | `path_md` / `path_html` / `path_pdf` | For `document` | Format variants; html > pdf > md priority |
 | `href` | For `link` | URL, or local path relative to `QuarterDeck/` |
@@ -257,6 +259,11 @@ rendered view to a textarea holding the raw markdown; **Save** writes the edited
 back to the file (`POST /api/document/{item_id}/source`, write-confined to the project). If the
 file does not exist yet, the page offers to create it on first save. Use it for steering docs a
 human and the agent co-edit — `COMPASS.md`, `BLOCKERS.md`, per-command compass files.
+
+Set `view_path` when the editable source is a data format (for example CSV-like rows) and a
+project command generates a readable rendering of it. The page shows the rendering; Edit and Save
+still act on `path`. When `path` is newer than `view_path`, a note asks for the item's `regen`
+command. A missing `view_path` falls back to rendering the source.
 
 ### `document`
 
