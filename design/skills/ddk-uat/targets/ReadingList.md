@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-22 V1 |
+| Version | 2026-11-22 V2 |
 | Description | Reading-list service built against one full-suite acceptance command |
 | Target | ReadingList |
 | Evidence root | /home/barlo/projects/drydock/uat/ReadingList |
@@ -20,16 +20,57 @@ Prove a small service Target end to end against the kit's `sources/full_test.sh`
 ### Current contract
 
 The kit seeds `ACCEPTANCE.json` with one `full` command (`sh sources/full_test.sh`) and no per-story
-governed commands. [UAT](../../../commands/uat.md) owns the kit checkpoint.
+governed commands. [UAT](../../../commands/uat.md) owns the kit checkpoint. The build-agent store
+guard is owned by [build](../../../commands/build.md) (`2026-10-27`: logically identical SQLite
+state, including harmless WAL checkpointing, proceeds; changed or unreadable state stops).
 
-### Run 20261122.231053
+### Gates
 
-- Build passed 9/9 stories. Every story closed `closed/implemented` with `ADVISORY: implemented, not
-  verified — no governed acceptance command covers this story` (`build_run.py:178`).
-- `status --complete` (command 12) returned INCOMPLETE. Diagnose (command 13) found no defect and
-  no frontier, so the run stopped `diagnosis did not restore progress`. Score never ran.
-- The kit checkpoint then hit a stale empty `.git/index.lock` from 2026-10-30, so the run was not
-  committed. Fixed in `uat_git` (lock cleared and retried); run committed as kit `7e81b92`.
+| # | Stage / gate | Owner | Consumes | Produces | Proof | Status |
+|---|---|---|---|---|---|---|
+| 1 | init | `init_target.py` | kit name | Target workspace | — | passed 20261123.013953 |
+| 2 | import | `import_*.py` | `sources/` | Blueprint sources | — | passed 20261123.013953 |
+| 3 | analyze | `analyze.py` | sources | `ANALYSIS.md`, Sea Trials | — | passed 20261123.013953 |
+| 4 | plan / plan verify | `planning_session.py`, `plan_verify.py` | analysis | Blueprints, `MANIFEST.md` | — | passed 20261123.013953 |
+| 5 | status --ready | `status.py` | Manifest | frontier | — | passed 20261123.013953 |
+| 6 | build block scheduler, blocks 1–2 | `build_run.py` | Manifest | foundation, database stories | — | passed 20261123.013953 |
+| 7 | AgentStore enter (pre-call snapshot) | `build_state.py:AgentStore.__enter__` | `data/app.db` | snapshot, disposable store | — | passed 20261123.013953 |
+| 8 | AgentStore exit (managed-state guard) | `build_state.py:AgentStore.__exit__` | snapshot, `data/app.db` | violation or pass | none for WAL-mode stores | failing RL-001 |
+| 9 | post-call governed checks / step close | `build_run.py` | candidate tree | story states | — | not reached |
+| 10 | status --complete | `status.py` | Manifest | completion verdict | — | not reached (see Question) |
+| 11 | score / `full_test.sh` | `score*.py`, kit oracle | build | verdict | — | not reached |
+
+### Run history
+
+| Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
+|---|---|---|---|---|---|---|
+| 20261123.013953 | cb61aeca | claude / haiku | 7 | 8 | RL-001 | open |
+| 20261122.231053 | — | — | build 9/9 | status --complete | completion Question | open |
+
+### RL-001 · Managed-state guard false positive on a read of a WAL-mode store
+
+- Run 20261123.013953, `initial-build-1` rc=1, block-3 (books-add, books-remove, test-runner,
+  books-list) `closed/failed: managed-state violation`; diagnose (cmd 11) rc=1, no LLM call.
+  Kit commit `b59c901`. Owner layer: Drydock.
+- Agent action: `sqlite3.connect('data/app.db')` row count before and after its tests (0 → 0;
+  39 passed). `evidence/provider_raw/20261123.014648.588Z_readinglist_build_claude.raw.jsonl`,
+  last Bash call. No write occurred.
+- Retained snapshot and published `build/ReadingList/data/app.db` are logically identical
+  (`_logical_state`: same schema `books(id,title,author)`, 0 rows, same pragmas). Both are WAL-mode
+  (header bytes 18/19 = 2).
+- Mechanism (proved by replay): `__enter__` opens the canonical store `?mode=ro`, which creates an
+  empty `app.db-wal`/`-shm` that a read-only connection cannot remove; `_before` records
+  `(main, sha256(b""))`. The agent's read-write connection closes cleanly and SQLite deletes the
+  sidecars, so `_fingerprint` becomes `(main, None)` → `changed`. In `__exit__`, `before_check` is
+  taken (`wal=None`), then `_logical_state(canonical)` opens `?mode=ro` and recreates the empty
+  WAL, so `stable` is false and the guard reports "changed or could not be verified" although
+  `same` is true. The guard's own read destabilizes its stability check.
+- Reproduction: `scratchpad/rl/repro.py final.db touch` (session 477569e7) — copy of the real
+  store, AgentStore enter, subprocess `sqlite3.connect(...).execute('select count(*) ...')`,
+  exit → exact violation text. Without the subprocess read → no violation.
+- Existing tests (`tests/test_build_state.py`) use rollback-journal stores only, so this path is
+  untested.
+- Fix: none. Outcome: open.
 
 ## Decisions
 
@@ -44,9 +85,16 @@ governed commands. [UAT](../../../commands/uat.md) owns the kit checkpoint.
 
 ## Actions
 
-- `2026-11-22` · Kit lock fix unverified live. Closes on the next ReadingList run committing
-  without a WARNING.
+- `2026-11-22` · RL-001 proposed repair: in `build_state._fingerprint`, treat a zero-length `-wal`
+  as absent (an empty WAL holds no committed frames), so verifier-created empty sidecars neither
+  trigger `changed` nor break `stable`. Regression in `tests/test_build_state.py`: WAL-mode
+  canonical, subprocess read-only query during the block → no violation, snapshot discarded,
+  canonical unchanged; neighbor: WAL-mode subprocess INSERT → violation "has different schema or
+  data", snapshot retained. Closes on a ReadingList run passing gate 8.
+- `2026-11-22` · Kit lock fix: run 20261123.013953 committed as kit `b59c901`; the UAT console
+  is not preserved, so absence of the WARNING is unverified. Closes on an observed clean commit.
 
 ## Working Notes
 
-- None.
+- 20261123.013953 plan warnings: three `FEATURE-TestRunner.md` criteria use undeclared
+  `executable=sh`. Informational; no causal link to RL-001.
