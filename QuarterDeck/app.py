@@ -646,6 +646,48 @@ def _item_label(item: dict[str, Any]) -> str:
     return str(item.get("label", item.get("id", "")))
 
 
+def _story_tags() -> dict[str, dict[str, str]]:
+    """Return console.yaml ``stories``: code -> {label, color, icon}, for story badges."""
+    try:
+        stories = require_config().get("stories") or {}
+    except HTTPException:
+        return {}
+    return {str(code): dict(cfg) for code, cfg in stories.items() if isinstance(cfg, dict)}
+
+
+def _story_badge(tag: dict[str, str], *, label: bool = False) -> str:
+    """Render one story's color/icon badge; with ``label``, a chip that also names the story."""
+    color = html.escape(str(tag.get("color") or _DEFAULT_DOT), quote=True)
+    icon = html.escape(str(tag.get("icon") or ""))
+    name = html.escape(str(tag.get("label") or ""))
+    if label:
+        return (f"<span class='story-chip' style='--story:{color}'>"
+                f"<span class='story-icon'>{icon}</span>{name}</span>")
+    return (f"<span class='story-badge' style='--story:{color}' title='{name}' aria-hidden='true'>"
+            f"{icon}</span>")
+
+
+#: A card's story line in a generated reading view: ``<p><em>1771 · Frooth · Team Red</em></p>``.
+_STORY_LINE_RE = re.compile(r"<p><em>([^<]*)</em></p>")
+
+
+def _decorate_story_lines(rendered: str) -> str:
+    """Replace configured story names in card story lines with their color/icon chips."""
+    by_label = {str(t.get("label")): t for t in _story_tags().values() if t.get("label")}
+    if not by_label:
+        return rendered
+
+    def chips(match: re.Match[str]) -> str:
+        parts = match.group(1).split(" · ")
+        if not any(html.unescape(part) in by_label for part in parts):
+            return match.group(0)
+        shown = [_story_badge(by_label[html.unescape(part)], label=True)
+                 if html.unescape(part) in by_label else f"<span>{part}</span>" for part in parts]
+        return f"<p class='story-line'>{''.join(shown)}</p>"
+
+    return _STORY_LINE_RE.sub(chips, rendered)
+
+
 def nav_model() -> list[dict[str, Any]]:
     """Group items into sidebar sections, config order first.
 
@@ -1066,6 +1108,7 @@ def render_markdown_item(item: dict[str, Any]) -> str:
 
 def _styled(item: dict[str, Any], rendered: str) -> str:
     """Wrap rendered markdown in the item's optional ``style`` (``reader``: prose with quoted asides)."""
+    rendered = _decorate_story_lines(rendered)
     style = str(item.get("style") or "").strip()
     if not style:
         return rendered
@@ -4934,6 +4977,7 @@ def render_target_switcher() -> str:
 def render_nav() -> str:
     """Render the sidebar from the current on-disk item state."""
     nav_parts = []
+    story_tags = _story_tags()
     fleet_html = render_target_switcher()
     fleet_placed = False
     for section in nav_model():
@@ -4944,6 +4988,9 @@ def render_nav() -> str:
                 iid = html.escape(item["id"])
                 icon = _NAV_STATUS_HTML.get(item_nav_status(item) or "", "")
                 item_flag = _ITEM_FLAGS.get(item["id"], "")
+                story_tag = story_tags.get(str(item.get("story") or ""))
+                if story_tag:
+                    item_flag += _story_badge(story_tag)
                 blockers_btn_cls = " blockers-btn" if item.get("id") == "blockers_doc" else ""
                 if item.get("type") == "link":
                     href = item.get("href", "")
@@ -5064,6 +5111,16 @@ _STYLE = """
              background:#fff; text-align:left; cursor:pointer; font-size:13px; color:#1b2430; border-radius:3px;
              display:flex; align-items:center; }
   .doc-btn:hover { background:#eef2f7; }
+  .story-badge { display:inline-flex; align-items:center; justify-content:center; flex:none;
+                 width:18px; height:18px; margin-right:7px; border-radius:50%; font-size:11px; line-height:1;
+                 border:2px solid var(--story); background:color-mix(in srgb, var(--story) 18%, #fff); }
+  .story-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:18px 0 4px;
+                font-family:system-ui,sans-serif; font-size:12.5px; color:#64748b; }
+  .story-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 8px 1px 3px; border-radius:999px;
+                border:1px solid var(--story); background:color-mix(in srgb, var(--story) 12%, #fff);
+                color:color-mix(in srgb, var(--story) 75%, #000); font-weight:600; }
+  .story-chip .story-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;
+                            border-radius:50%; background:var(--story); font-size:10px; }
   .doc-btn.active { background:#1F7A55; color:#fff; }
   .section-empty { padding:4px 24px; font-size:12px; color:#cbd5e1; }
   article { padding:24px 32px; max-width:1100px; overflow-x:auto; }

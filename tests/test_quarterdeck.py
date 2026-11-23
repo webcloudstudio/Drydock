@@ -2802,3 +2802,46 @@ def test_editable_markdown_view_path_renders_generated_view_and_flags_stale(tmp_
 
     view.unlink()
     assert "Raw row." in quarterdeck.render_editable_markdown(item).split("<div class='doc-edit'")[0]
+
+
+def _story_config():
+    return {
+        "stories": {
+            "TEAMRED": {"label": "Team Red", "color": "#dc2626", "icon": "R"},
+            "FROOTH": {"label": "Frooth", "color": "#16a34a", "icon": "F"},
+        },
+        "sections": [{"id": "timeline", "label": "Timeline", "dot": "#2563eb"}],
+        "items": [
+            {"id": "tl_red", "label": "Team Red", "section": "timeline", "type": "markdown",
+             "path": "red.md", "story": "TEAMRED"},
+            {"id": "tl_plain", "label": "Plain", "section": "timeline", "type": "markdown", "path": "p.md"},
+        ],
+    }
+
+
+def test_render_nav_shows_configured_story_badge(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+    monkeypatch.setattr(quarterdeck, "_item_file_exists", lambda _item: True)
+
+    rendered = quarterdeck.render_nav()
+
+    assert rendered.count("story-badge") == 1
+    assert "--story:#dc2626" in rendered
+
+
+def test_story_lines_render_one_chip_per_configured_story(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+
+    rendered = quarterdeck._styled(
+        {"style": "reader"},
+        "<p><em>1787 · Frooth · Team Red</em></p><p><em>Just emphasis</em></p>",
+    )
+
+    assert "<p class='story-line'><span>1787</span>" in rendered
+    assert rendered.count("story-chip") == 2
+    assert "<p><em>Just emphasis</em></p>" in rendered
+    assert rendered.startswith("<div class='reader-doc'>")
