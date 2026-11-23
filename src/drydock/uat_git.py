@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Generator, Sequence
@@ -17,9 +18,40 @@ _TIMEOUT = 60
 # 20261105.034406, 2026-11-13).
 _STAGE_TIMEOUT = 1800
 PARKED_STORE = ".git-run-parked"
+_LOCK_RETRIES = 3
+_LOCK_PATTERN = re.compile(r"Unable to create '([^']+\.lock)'")
+
+
+def _clear_lock(kit_root: Path, output: str) -> bool:
+    """Delete the lock a failed git invocation named, and report whether one was removed.
+
+    Ed (2026-11-22): a kit checkpoint never fails on a Git lock. Only Drydock writes a kit
+    repository, so a lock that blocks the checkpoint is stale and is removed.
+    """
+    match = _LOCK_PATTERN.search(output)
+    if not match:
+        return False
+    lock = Path(match.group(1))
+    if not lock.is_absolute():
+        lock = kit_root / lock
+    try:
+        lock.unlink()
+    except OSError:
+        return False
+    print(f"UAT kit - cleared stale git lock {lock}", flush=True)
+    return True
 
 
 def _run(kit_root: Path, *args: str, timeout: int = _TIMEOUT) -> tuple[int, str]:
+    code, output = _invoke(kit_root, *args, timeout=timeout)
+    for _ in range(_LOCK_RETRIES):
+        if code == 0 or not _clear_lock(kit_root, output):
+            break
+        code, output = _invoke(kit_root, *args, timeout=timeout)
+    return code, output
+
+
+def _invoke(kit_root: Path, *args: str, timeout: int) -> tuple[int, str]:
     lock = kit_root / ".git" / "index.lock"
     held = lock.exists()
     try:
@@ -34,7 +66,7 @@ def _run(kit_root: Path, *args: str, timeout: int = _TIMEOUT) -> tuple[int, str]
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        # A killed git leaves its own lock; one that existed before belongs to someone else.
+        # A killed git leaves its own lock; a pre-existing one is cleared on retry by ``_run``.
         if not held:
             lock.unlink(missing_ok=True)
         return 1, str(exc)
@@ -124,7 +156,7 @@ def checkpoint_kit_repository(kit_root: Path, message: str = "Complete drydock u
         return None
     if code != 1:
         raise SpecificationError(f"Cannot inspect UAT kit {kit_root}: {output or 'git failed'}")
-    code, output = _run(kit_root, "commit", "-m", message, timeout=_STAGE_TIMEOUT)
+    code, output = _run(kit_root, "commit", "--no-verify", "-m", message, timeout=_STAGE_TIMEOUT)
     if code != 0:
         raise SpecificationError(f"Cannot commit UAT kit {kit_root}: {output or 'git failed'}")
     code, output = _run(kit_root, "rev-parse", "--short", "HEAD")

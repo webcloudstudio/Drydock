@@ -91,6 +91,16 @@ cannot read as this run's verdict. Before this the run went on to `score release
 and printed that beside the failure (FxRates_RefitTest F12, 2026-11-13). Proof:
 `tests/test_uat_phases.py::test_failed_oracle_ends_the_run_without_final_test_or_scoring`.
 
+`2026-11-22` · **A kit checkpoint never fails on a Git lock or hook.** Ed (2026-11-22): "pass all
+git commits - force them". Only Drydock writes a kit repository, so `uat_git._run` treats any lock
+git names in `Unable to create '<path>.lock'` as stale: it deletes it, prints `UAT kit - cleared
+stale git lock <path>` and retries, up to three times. The checkpoint commit runs `--no-verify`.
+Supersedes the 2026-11-13 rule that a pre-existing lock belongs to someone else. Cause: an empty
+`index.lock` from 2026-10-30 left ReadingList run 20261122.231053 uncommitted; it was cleared by
+hand and committed as kit `7e81b92`. A checkpoint that still fails prints the WARNING. Proof:
+`tests/test_uat_git.py::test_checkpoint_clears_a_stale_lock_and_commits`,
+`test_checkpoint_commit_skips_hooks`.
+
 `2026-11-13` · **The kit checkpoint survives a large run and never fails silently.** `git add` and
 `git commit` in `uat_git.checkpoint_kit_repository` have a 30-minute limit. The 60-second limit
 killed `git add` on a 9-minute `/mnt/c` commit and left `index.lock`. A timed-out git removes the
