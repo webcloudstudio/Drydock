@@ -5313,11 +5313,16 @@ def test_repair_loop_sends_measured_case_losses_to_the_next_agent(tmp_path):
     assert "3 -> 2 passing cases (-1)" in prompts[2]
 
 
-@pytest.mark.parametrize("tamper", [False, True])
+@pytest.mark.parametrize("tamper", [False, True, "wal-read"])
 def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
     tmp_path, monkeypatch, tamper
 ):
+    """``wal-read``: ReadingList 20261123.013953 (RL-001) — an agent that only reads a WAL-mode
+    canonical store must reach the post-call checks instead of a managed-state violation."""
     import sqlite3
+    import subprocess
+    import sys
+    from contextlib import closing
 
     from drydock.database_apply import SchemaApplication
     from drydock.errors import read_error_record
@@ -5330,6 +5335,9 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
     with sqlite3.connect(canonical) as db:
         db.execute("CREATE TABLE records (value TEXT)")
         db.execute("INSERT INTO records VALUES ('existing')")
+    if tamper == "wal-read":
+        with closing(sqlite3.connect(canonical)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
     (build / ".drydock-persistence.json").write_text('{"source":"DATABASE.md"}')
 
     def provision(build_dir, *, env):
@@ -5351,13 +5359,17 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
             assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
             db.execute("INSERT INTO records VALUES ('test')")
         _write_markers(prompt, working_directory)
-        if tamper:
+        if tamper == "wal-read":
+            count = "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+            count += "c.execute('SELECT COUNT(*) FROM records').fetchall(); c.close()"
+            subprocess.run([sys.executable, "-c", count, str(canonical)], check=True)
+        elif tamper:
             canonical.unlink()
         return FakeResult(text=_success_report(changed=("db.built",)))
 
     result = build_target("Demo", target, build_dir=build, runner=runner, step_id="foundation")
     assert len(calls) == 1
-    if tamper:
+    if tamper is True:
         assert result.exit_code() == 1
         step = result.steps[0]
         assert step.error == "managed-state violation"
@@ -5371,6 +5383,8 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
     else:
         assert result.exit_code() == 0
+        assert result.steps[0].status == "built"
+        assert not list((target / "evidence/managed-state").glob("*/app.db"))
         with sqlite3.connect(canonical) as db:
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
 

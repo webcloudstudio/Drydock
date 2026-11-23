@@ -1,6 +1,7 @@
 """Real SQLite state isolation and preservation; all resources belong to tmp_path."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -192,6 +193,43 @@ def test_wal_checkpoint_without_logical_change_does_not_stop(store):
         writer.close()
     assert not state.violation
     assert rows(canonical) == [("existing",), ("wal row",)]
+
+
+def _wal_store(canonical):
+    """Convert the fixture store to WAL mode, as generated persistence does (ReadingList)."""
+    with closing(sqlite3.connect(canonical)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+
+
+def _agent_sql(canonical, sql):
+    """The agent is a separate process; only its clean close can delete the WAL sidecars."""
+    import subprocess
+    import sys
+
+    script = "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\n"
+    script += f"c.execute({sql!r}).fetchall()\nc.commit()\nc.close()\n"
+    subprocess.run([sys.executable, "-c", script, str(canonical)], check=True)
+
+
+def test_agent_read_of_a_wal_store_is_not_a_managed_change(store):
+    """RL-001: the guard's own read-only open must not turn an agent read into a violation."""
+    build, target, canonical = store
+    _wal_store(canonical)
+    with AgentStore(build, target) as state:
+        _agent_sql(canonical, "SELECT count(*) FROM records")
+    assert not state.violation
+    assert not state.backup_path.parent.exists()
+    assert rows(canonical) == [("existing",)]
+
+
+def test_agent_write_to_a_wal_store_still_stops_and_retains_backup(store):
+    build, target, canonical = store
+    _wal_store(canonical)
+    with AgentStore(build, target) as state:
+        _agent_sql(canonical, "INSERT INTO records VALUES ('agent')")
+    assert "has different schema or data" in state.violation
+    assert rows(state.backup_path) == [("existing",)]
+    assert rows(canonical) == [("agent",), ("existing",)]
 
 
 def test_agent_receives_the_acceptance_helper(store):

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-17 V6 |
+| Version | 2026-11-23 V7 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
 | Modules | `build.py`, `build_run.py`, `build_baseline.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
@@ -32,6 +32,8 @@ spends a bounded repair budget on model signal and hands the verdict to independ
   opening the store no longer fails resume with `Application files differ from passing baseline`.
 
 ### Current contract
+
+- 2026-11-23: The managed SQLite guard (`build_state.AgentStore`) fingerprints the main file and a non-empty `-wal`. An empty or absent WAL fingerprints identically, because a read-only open (including the guard's own) creates one and the next clean read-write close deletes it. An agent read of the canonical store proceeds. Schema, row, rowid or pragma changes still stop with the snapshot retained. Proof: `tests/test_build_state.py` WAL read/write cases and the `wal-read` case in `tests/test_build_run.py`. Origin: ReadingList RL-001.
 
 - 2026-11-19: Failed block summaries identify empty scoped selection and end with a copyable workspace-bound Diagnose command in stdout and stderr. Structured Blueprint decisions stay outside the blocker text. Acceptance classification and candidate publication are governed by the existing checks.
 

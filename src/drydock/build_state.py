@@ -25,11 +25,13 @@ from drydock.paths import get_language_dir
 
 
 def _fingerprint(path: Path) -> tuple[str | None, str | None]:
-    # WAL contains committed writes that need not have reached the main file yet.
-    return tuple(
-        sha256(item.read_bytes()).hexdigest() if item.is_file() else None
-        for item in (path, Path(str(path) + "-wal"))
-    )
+    # WAL contains committed writes that need not have reached the main file yet. An empty WAL
+    # holds no frames, so it equals an absent one: a read-only open (including this guard's own)
+    # creates it and the next clean read-write close deletes it, with no state change (RL-001).
+    wal = Path(str(path) + "-wal")
+    frames = wal.read_bytes() if wal.is_file() else b""
+    main = sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    return main, sha256(frames).hexdigest() if frames else None
 
 
 def _logical_state(path: Path) -> tuple[tuple[str, ...], tuple[int, ...], tuple[str, ...]]:
