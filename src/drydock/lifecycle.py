@@ -182,6 +182,27 @@ def _finished_unverified(target_dir: Path | None) -> bool:
     )
 
 
+def _awaiting_oracle(target_dir: Path | None) -> bool:
+    """True when finished work lacks only a governed oracle that no repair can supply.
+
+    Every executable block is ``closed/verified`` or ``closed/implemented`` with exactly the
+    ungoverned advisory, and nothing is disputed. The oracle (``ACCEPTANCE.json`` ``full``, or a
+    story gate) is Commander-owned, so ``diagnose`` has nothing to repair; ``full`` runs at score
+    (RL-002). Broken-criteria advisories stay diagnosable.
+    """
+    if not _finished_unverified(target_dir):
+        return False
+    from drydock.build_plan import parse_build_plan
+    from drydock.build_run import UNGOVERNED_FINDING
+
+    plan = parse_build_plan(target_dir / "MANIFEST.md")
+    return all(
+        block.state == "closed/verified" or block.fields.get("finding") == UNGOVERNED_FINDING
+        for block in plan.blocks
+        if block.block_type in {"story", "spike"}
+    )
+
+
 class Lifecycle:
     """The steps from an empty Target to a complete build, issued through ``execute``."""
 
@@ -324,6 +345,9 @@ class Lifecycle:
                         "status", self.target, "--check", label=f"{stage}-complete", required=False
                     )
                 return COMPLETE
+            if _awaiting_oracle(self.target_dir):
+                # Built, and only the Commander's oracle can verify it: score, do not diagnose.
+                return INCOMPLETE
             recovered = self._diagnose(stage)
             if recovered is not None and recovered.returncode == 0:
                 continue

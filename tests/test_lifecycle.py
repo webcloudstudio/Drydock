@@ -527,6 +527,48 @@ def test_a_stage_arriving_built_but_unverified_is_incomplete_not_halted(tmp_path
     assert halts == []
 
 
+def _ungoverned_manifest(service_finding: str) -> str:
+    from drydock.build_run import UNGOVERNED_FINDING
+
+    text = _FINISHED_MANIFEST.format(service="closed/implemented")
+    text = text.replace("id: foundation\n", f"id: foundation\nfinding: {UNGOVERNED_FINDING}\n")
+    return text.replace("id: service\n", f"id: service\nfinding: {service_finding}\n")
+
+
+def test_a_finished_build_awaiting_only_the_full_oracle_goes_to_score_not_diagnose(
+    tmp_path: Path,
+) -> None:
+    """RL-002 (ReadingList 20261123.045737): a ``full``-only kit cannot verify any story before
+    score. Diagnose cannot write the Commander-owned oracle, so asking it halts a finished build."""
+    from drydock.build_run import UNGOVERNED_FINDING
+
+    (tmp_path / "MANIFEST.md").write_text(
+        _ungoverned_manifest(UNGOVERNED_FINDING), encoding="utf-8"
+    )
+    lifecycle, calls, halts = _lifecycle(
+        {"-ready": [0, 1], "-complete": [1]}, Policy(repair_attempts=1, diagnose_attempts=3)
+    )
+    lifecycle.target_dir = tmp_path
+    assert lifecycle.build("initial") == INCOMPLETE
+    assert calls == ["initial-ready", "initial-build-1", "initial-ready", "initial-complete"]
+    assert halts == []
+
+
+def test_a_finished_build_with_repairable_criteria_is_still_diagnosed(tmp_path: Path) -> None:
+    from drydock.build_run import UNEXAMINED_FINDING
+
+    (tmp_path / "MANIFEST.md").write_text(
+        _ungoverned_manifest(UNEXAMINED_FINDING), encoding="utf-8"
+    )
+    lifecycle, calls, _halts = _lifecycle(
+        {"-ready": [0, 1], "-complete": [1], "-diagnose-1": [1]},
+        Policy(repair_attempts=1, diagnose_attempts=3),
+    )
+    lifecycle.target_dir = tmp_path
+    assert lifecycle.build("initial") == HALTED
+    assert calls[-1] == "initial-diagnose-1"
+
+
 def test_a_stage_arriving_with_unbuildable_pending_work_still_halts(tmp_path: Path) -> None:
     (tmp_path / "MANIFEST.md").write_text(
         _FINISHED_MANIFEST.format(service="pending"), encoding="utf-8"

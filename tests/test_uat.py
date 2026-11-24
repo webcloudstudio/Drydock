@@ -1647,6 +1647,40 @@ def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
     assert halt.blockers[0].blocker_class == "uat stage"
 
 
+def test_a_full_only_kit_built_but_ungoverned_is_scored_not_diagnosed(tmp_path: Path) -> None:
+    """RL-002: ReadingList 20261123.045737 built 9/9 stories that only ``full`` can verify. UAT
+    must take that INCOMPLETE to test and score instead of halting it in diagnose."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    manifest = Path(__file__).parent / "fixtures/readinglist_ungoverned_MANIFEST.md"
+    base_runner, seen = _staged_runner(tmp_path, failing=("initial-complete", "initial-diagnose"))
+
+    def runner(argv, cwd, env, output_dir, label):
+        if label.endswith("initial-build-1"):
+            target_dir = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / "ReadingList"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(manifest, target_dir / "MANIFEST.md")
+        return base_runner(argv, cwd, env, output_dir, label)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="claude",
+        runner=runner,
+        now=datetime(2026, 11, 23, tzinfo=UTC),
+    )
+
+    result = results[0]
+    assert any(label.endswith("initial-complete") for label in seen)
+    assert not any("initial-diagnose" in label for label in seen)
+    assert any(label.endswith("-test") for label in seen)
+    assert any("score-release" in label for label in seen)
+    assert not any("diagnosis did not restore progress" in item for item in result.degraded)
+    assert result.status == "passed"
+
+
 def test_incomplete_status_snapshot_does_not_gate_an_empty_frontier(tmp_path: Path) -> None:
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
