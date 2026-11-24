@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-23 V4 |
+| Version | 2026-11-23 V5 |
 | Description | Reading-list service built against one full-suite acceptance command |
 | Target | ReadingList |
 | Evidence root | /home/barlo/projects/drydock/uat/ReadingList |
@@ -37,14 +37,14 @@ state, including harmless WAL checkpointing, proceeds; changed or unreadable sta
 | 7 | AgentStore enter (pre-call snapshot) | `build_state.py:AgentStore.__enter__` | `data/app.db` | snapshot, disposable store | — | passed 20261123.013953 |
 | 8 | AgentStore exit (managed-state guard) | `build_state.py:AgentStore.__exit__` | snapshot, `data/app.db` | violation or pass | `tests/test_build_state.py` WAL read/write; `tests/test_build_run.py` `[wal-read]`; scratch replay 2026-11-23 | fixed-unverified RL-001 |
 | 9 | post-call governed checks / step close | `build_run.py` | candidate tree | story states | — | passed 20261123.045737 |
-| 10 | build-stage completion: `status --check` → diagnose or INCOMPLETE | `lifecycle.py:Lifecycle.build`, `status.py` | Manifest | `complete` / `incomplete` / `halted` | `tests/test_lifecycle.py` (no all-ungoverned case) | failing RL-002 |
+| 10 | build-stage completion: `status --check` → diagnose or INCOMPLETE | `lifecycle.py:Lifecycle.build`, `status.py` | Manifest | `complete` / `incomplete` / `halted` | `tests/test_lifecycle.py` full_oracle/repairable; `tests/test_uat.py` full_only_kit (real Manifest) | fixed-unverified RL-002 |
 | 11 | test, score / `full_test.sh` | `uat.py`, `score.py:run_gate("full")`, kit oracle | build | verdict | — | not reached |
 
 ### Run history
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
-| 20261123.045737 | 5feb5bca | claude / haiku | 9 | 10 | RL-002 | open |
+| 20261123.045737 | 5feb5bca | claude / haiku | 9 | 10 | RL-002 | unverified |
 | 20261123.013953 | cb61aeca | claude / haiku | 7 | 8 | RL-001 | unverified |
 | 20261122.231053 | — | — | build 9/9 | 10 | RL-002 (first occurrence) | open |
 
@@ -113,7 +113,15 @@ state, including harmless WAL checkpointing, proceeds; changed or unreadable sta
   with budget → INCOMPLETE, no `-diagnose-` call; neighbor with one `UNEXAMINED` block → diagnose
   runs. Downstream: `run_fixture` fake-runner sequence reaches `test` and `score` (CommonMark
   sequence). Rerun: resume from build or a fresh run.
-- Fix: none. Outcome: open.
+- Fix `5c9968b2`: `lifecycle._awaiting_oracle` checked before `_diagnose` in `Lifecycle.build`.
+  Outcome: unverified.
+- Verification 2026-11-23: three new tests red before the fix (downstream UAT test confirmed red with
+  the fix stashed), green after; lifecycle + UAT suites 128 passed; full suite 5166 passed with the
+  4 known pre-existing failures. `test_build_blocker_retains_child_error_and_explains_the_stop`
+  fails serially with or without the fix and passes under xdist (environmental, pre-existing).
+- Replay: the failing step is UAT's lifecycle loop, which may not be run. Equivalent proof:
+  `_awaiting_oracle` is true on a scratch copy of this run's Target and on the RL-001 replay
+  Target; the downstream test drives `run_uat` with this run's real `MANIFEST.md` to score.
 
 ## Decisions
 
@@ -128,7 +136,7 @@ state, including harmless WAL checkpointing, proceeds; changed or unreadable sta
 
 - `2026-11-23` · RL-001 fix unverified live: run 20261123.045737 used `5feb5bca` (pre-fix) and its
   agents did not read the store. Closes on a run at or after `55211e46` passing gate 8.
-- `2026-11-23` · RL-002 repair awaiting authorization. Closes on a ReadingList run reaching score.
+- `2026-11-23` · RL-002 fix unverified live. Closes on a ReadingList run reaching score.
 - `2026-11-22` · Kit lock fix: run 20261123.013953 committed as kit `b59c901`; the UAT console
   is not preserved, so absence of the WARNING is unverified. Closes on an observed clean commit.
 
