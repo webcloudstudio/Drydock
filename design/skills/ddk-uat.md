@@ -76,7 +76,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 
 ### Target diagnosis memories
 
-- [ReadingList](ddk-uat/targets/ReadingList.md) — full-suite-only kit cannot pass the completion gate; stale kit lock.
+- [ReadingList](ddk-uat/targets/ReadingList.md) — WAL store guard false positive (RL-001); finished ungoverned build halted in diagnose instead of scored (RL-002).
 - [Toml](ddk-uat/targets/Toml.md) — empty scoped conformance selection and Build recovery guidance.
 
 - [jq](ddk-uat/targets/jq.md) — scoped corpus probe declaration failure.
