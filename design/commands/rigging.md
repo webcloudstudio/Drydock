@@ -27,6 +27,8 @@ catalogs new Rigging files for Analyze.
 
 ### Current contract
 
+`2026-11-24` · Shipped language guidance includes reusable Python and Go startup environment checks.
+
 `2026-10-27` · SQLite and persistence full/compact references provide matching task-oriented Python setup, DDL paths, initialization, test isolation and inspection instructions. Compact provenance hashes match source.
 
 

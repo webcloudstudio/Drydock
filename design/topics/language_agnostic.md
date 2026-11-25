@@ -22,6 +22,8 @@ Drydock remains Python. It generates a Target in the language selected in
 
 ### Current contract
 
+`2026-11-24` · Python and Go Targets receive startup environment-check examples; Python launchers select the project interpreter before imports. Compiled Go binaries check only declared runtime resources.
+
 `2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
 Core/ticket governing set and runs it in a private application repository. The existing build
 loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
@@ -172,6 +174,8 @@ checks for Python and Go, with correct existing Python calls unchanged.
 - None.
 
 ## Actions
+
+- `2026-11-24` · Startup-check changes: focused Python/Go tests, lint, and wheel resource inspection pass. Full suite showed failures in the sandbox and did not finish; identify failures and complete regression verification. The FxRates launcher remains unchanged until its Target is rebuilt and independently verified.
 
 - None.
 

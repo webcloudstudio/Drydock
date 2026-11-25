@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/languages/go/go.md sha256=7b0b6a4c62cc322dcb2bbb50769f47aefc74574e1ca06c3429e28e2f0f20544f on 2026-11-01 by Rigging maintenance -->
+<!-- Compacted from Rigging/languages/go/go.md sha256=8895589596b3f46194bfbf99438793a29adbac60fa7c3840f56b7b930a83f0d0 on 2026-11-24 by Rigging maintenance -->
 
 ## Foundation Contract
 
@@ -36,6 +36,13 @@ For a CLI, expose `Run(args []string, stdout, stderr io.Writer) int`, use a loca
 Use `httptest.NewRecorder` and `httptest.NewRequest` for handler tests, or
 `httptest.NewServer` with `t.Cleanup(server.Close)` when testing a real HTTP client.
 Keep business logic in application packages and persistence access in the shipped library.
+
+### Startup environment check
+
+Copy `Rigging/languages/go/check_environment.go` to `internal/environment/` and call
+`environment.Report` before application startup with the external programs and files actually
+required by that invocation. Stop on failure. A compiled application does not require the Go
+compiler at runtime. Report missing requirements without installing or changing them.
 
 ### How do we execute and measure Acceptance Criteria in this language?
 

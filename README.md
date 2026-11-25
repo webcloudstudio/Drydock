@@ -108,6 +108,10 @@ uv tool install drydock-sdd     # or: pipx install drydock-sdd
 drydock --version
 ```
 
+Drydock checks its Python runtime dependencies at startup and reports how to repair a missing
+installation. Language Rigging supplies Python and Go startup-check examples for new Targets;
+Python launchers must select the Target environment before importing application dependencies.
+
 **Configure Drydock**
 
 ```bash

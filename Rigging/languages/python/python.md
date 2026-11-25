@@ -19,6 +19,16 @@ Prerequisite: `stack/common.md`
 The language foundation owns the project root, environment, dependency manifest, and test runner.
 Later foundations add their packages to this tree without replacing those contracts.
 
+### Startup environment check
+
+Copy `Rigging/languages/python/check_environment.py` into the application and call
+`require_environment` before third-party imports, passing the import names required for startup.
+Stop with its diagnostic on failure. Root executables as well as `bin/` launchers must select
+`.venv/bin/python` (Windows: `.venv\Scripts\python.exe`) before starting Python; do not rely
+on the caller's PATH. If the environment is missing, explain how to install the declared
+project dependencies. Check the actual entry point with an unrelated Python on PATH. Do not
+install dependencies automatically at application startup.
+
 ### How do we execute and measure Acceptance Criteria in this language?
 
 An Acceptance Criterion (AC) is an executable check of Blueprint-required behavior. Use the

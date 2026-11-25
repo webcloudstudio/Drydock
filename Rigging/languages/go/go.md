@@ -50,6 +50,13 @@ Use `httptest.NewRecorder` and `httptest.NewRequest` for handler tests, or
 `httptest.NewServer` with `t.Cleanup(server.Close)` when testing a real HTTP client.
 Keep business logic in application packages and persistence access in the shipped library.
 
+### Startup environment check
+
+Copy `Rigging/languages/go/check_environment.go` to `internal/environment/` and call
+`environment.Report` before application startup with the external programs and files actually
+required by that invocation. Stop on failure. A compiled application does not require the Go
+compiler at runtime. Report missing requirements without installing or changing them.
+
 ### How do we execute and measure Acceptance Criteria in this language?
 
 An Acceptance Criterion (AC) is an executable check of Blueprint-required behavior. Native tests

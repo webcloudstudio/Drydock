@@ -47,7 +47,7 @@ Repository = "https://github.com/webcloudstudio/Drydock"
 Issues = "https://github.com/webcloudstudio/Drydock/issues"
 
 [project.scripts]
-drydock = "drydock.cli:main"
+drydock = "drydock.entrypoint:main"
 
 [project.optional-dependencies]
 pdf = [

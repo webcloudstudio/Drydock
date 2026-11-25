@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/languages/python/python.md sha256=d893ee0e50b8e8fc14354cace3f52fce2be77f94bc0826452f1d9684d38693ef on 2026-11-01 by Rigging maintenance -->
+<!-- Compacted from Rigging/languages/python/python.md sha256=b25b6649d6fe1d57e285ad76f8845adc57b8bfe99849dedd2710adf20fea6b4a on 2026-11-24 by Rigging maintenance -->
 
 ## Foundation Contract
 
@@ -9,6 +9,16 @@
 
 The language foundation owns the project root, environment, dependency manifest, and test runner.
 Later foundations add their packages to this tree without replacing those contracts.
+
+### Startup environment check
+
+Copy `Rigging/languages/python/check_environment.py` into the application and call
+`require_environment` before third-party imports, passing the import names required for startup.
+Stop with its diagnostic on failure. Root executables as well as `bin/` launchers must select
+`.venv/bin/python` (Windows: `.venv\Scripts\python.exe`) before starting Python; do not rely
+on the caller's PATH. If the environment is missing, explain how to install the declared
+project dependencies. Check the actual entry point with an unrelated Python on PATH. Do not
+install dependencies automatically at application startup.
 
 ### How do we execute and measure Acceptance Criteria in this language?
 

@@ -1,5 +1,5 @@
 """Allow `python -m drydock` execution."""
 
-from drydock.cli import main
+from drydock.entrypoint import main
 
 main()

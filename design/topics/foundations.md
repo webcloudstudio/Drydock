@@ -28,6 +28,8 @@ was given.
 
 ### Current contract
 
+`2026-11-24` · Language foundations own startup environment diagnostics and Python launcher interpreter selection; no startup dependency installation is authorized.
+
 `2026-11-02` · Build reconstructs private Python environments from `pyproject.toml` and `uv.lock`
 through `uv sync --locked`; it never copies or relocates `.venv`. Application synchronization is
 journaled before passing state advances. See [Build's environment recovery contract](../commands/build.md).
