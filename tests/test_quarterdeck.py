@@ -2845,3 +2845,17 @@ def test_story_lines_render_one_chip_per_configured_story(monkeypatch):
     assert rendered.count("story-chip") == 2
     assert "<p><em>Just emphasis</em></p>" in rendered
     assert rendered.startswith("<div class='reader-doc'>")
+
+
+def test_story_line_keeps_people_icons_on_the_same_line(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+    people = '<span class="people"><strong>Cast:</strong> <span class="icon" title="Crew">⚓</span></span>'
+
+    rendered = quarterdeck._styled({}, f"<p><em>1787 · Frooth · Team Red</em> {people}</p>"
+                                       "<p><em>Just emphasis</em> <span>x</span></p>")
+
+    assert rendered.count("story-chip") == 2
+    assert f"Team Red</span>{people}</p>" in rendered
+    assert "<p><em>Just emphasis</em> <span>x</span></p>" in rendered

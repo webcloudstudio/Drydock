@@ -667,12 +667,14 @@ def _story_badge(tag: dict[str, str], *, label: bool = False) -> str:
             f"{icon}</span>")
 
 
-#: A card's story line in a generated reading view: ``<p><em>1771 · Frooth · Team Red</em></p>``.
-_STORY_LINE_RE = re.compile(r"<p><em>([^<]*)</em></p>")
+#: A card's story line in a generated reading view: ``<p><em>1771 · Frooth · Team Red</em></p>``,
+#: optionally followed by a ``<span class="people">`` of cast and character icons.
+_STORY_LINE_RE = re.compile(r'<p><em>([^<]*)</em>\s*(<span class="people">.*?)?</p>', re.S)
 
 
 def _decorate_story_lines(rendered: str) -> str:
-    """Replace configured story names in card story lines with their color/icon chips."""
+    """Replace configured story names in card story lines with their color/icon chips; the card's
+    cast and character icons stay on the same line, right-aligned."""
     by_label = {str(t.get("label")): t for t in _story_tags().values() if t.get("label")}
     if not by_label:
         return rendered
@@ -683,7 +685,7 @@ def _decorate_story_lines(rendered: str) -> str:
             return match.group(0)
         shown = [_story_badge(by_label[html.unescape(part)], label=True)
                  if html.unescape(part) in by_label else f"<span>{part}</span>" for part in parts]
-        return f"<p class='story-line'>{''.join(shown)}</p>"
+        return f"<p class='story-line'>{''.join(shown)}{match.group(2) or ''}</p>"
 
     return _STORY_LINE_RE.sub(chips, rendered)
 
@@ -5119,6 +5121,8 @@ _STYLE = """
   .story-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 8px 1px 3px; border-radius:999px;
                 border:1px solid var(--story); background:color-mix(in srgb, var(--story) 12%, #fff);
                 color:color-mix(in srgb, var(--story) 75%, #000); font-weight:600; }
+  .story-line .people { margin-left:auto; text-align:right; }
+  .story-line .people .icon { font-size:15px; }
   .story-chip .story-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;
                             border-radius:50%; background:var(--story); font-size:10px; }
   .doc-btn.active { background:#1F7A55; color:#fff; }
