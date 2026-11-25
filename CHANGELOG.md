@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-11-24: `drydock report uat_summary` includes passed receipts of any age, so historical kit passes remain visible.
+
 - 2026-11-22: `drydock uat` kit checkpoints no longer fail on a Git lock or commit hook. A lock git reports as blocking the checkpoint is deleted (`UAT kit - cleared stale git lock <path>`) and the git step is retried, and the checkpoint commit skips hooks. Previously a lock left by an earlier killed process was never removed and the run's evidence stayed uncommitted.
 
 - 2026-11-20: `drydock uat` recovers a failed build with `drydock diagnose <Target> --apply` and rebuilds, up to three times per stage, the same recovery `drydock run builder` uses (step labels `<stage>-diagnose-<n>`). The run stops only when a diagnosis fails or the budget is spent. Previously UAT measured the build alone and stopped at the first failed build.

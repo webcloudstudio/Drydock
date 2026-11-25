@@ -3864,7 +3864,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock report --all <Target>   — write every report for one Target\n"
             "drydock report uat_report       — print passed UAT runs: Drydock LLM calls,\n"
             "                                  tokens by type, tool calls, LLM time\n"
-            "drydock report uat_summary      — print 30-day UAT passes by Claude and Codex"
+            "drydock report uat_summary      — print UAT passes by Claude and Codex"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

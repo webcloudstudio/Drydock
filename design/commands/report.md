@@ -24,6 +24,9 @@ Present existing Target state and evidence through a common, named report interf
 
 ### Current contract
 
+`2026-11-24` · `report uat_summary` marks any recorded passed receipt for Claude or Codex, regardless of completion date. It reads only kit `runs/*/result.json` receipts and leaves evidence unchanged. The master specification still describes a 30-day window; that difference requires a separately approved specification edit.
+
+
 `2026-11-01` · Stage 4 extends the shared `refit_build.projection` with per-copy
 `superseded=<count>`. Active Core radii use committed supersession evidence plus that copy's
 adopted versions and permanent retirement set, so lagging copies retain their historical scope.
@@ -112,17 +115,7 @@ stage, call, model, prompt bytes, estimated prompt tokens, run time, and status.
 failed and incomplete calls, since a failed call still spent the prompt. Cost when broken: the
 largest prompts and slowest calls hide inside per-stage roll-ups.
 
-`2026-10-23` · **`report uat_summary` prints a 30-day passed-kit matrix.** The first line is
-`# 30 Day UAT Summary Report`; every table line starts with `#`. Sorted kit directories form
-rows, with fixed Claude and Codex columns. A cell is `Y` when any `passed` receipt for that
-`environment.provider` completed in the inclusive UTC interval `[now - 30 days, now]`; it is
-blank otherwise. `environment.finished_at` supplies completion time; receipts without it use
-`run_id` (or the run directory name) as a UTC timestamp. Invalid dates, malformed receipts,
-other providers, and future runs do not qualify. Later failures do not erase a qualifying pass.
-Files such as `README.md` are excluded. Only result receipts are read, with no transcript scans,
-UAT execution, or writes. Like `uat_report`, it takes no Target, is excluded from `--all`, and
-exits `1` when the UAT root is absent. Cost when broken: stale or failed runs appear as recent
-passes, or a summary changes the evidence it describes.
+`2026-11-24` · **`report uat_summary` prints an all-time passed-kit matrix.** Sorted kit directories form rows with Claude and Codex columns. A cell is `Y` when any receipt has `status: passed` and the corresponding `environment.provider`; later failures do not erase a pass. Malformed receipts and other providers are ignored. The report reads receipts only and writes nothing.
 
 ### Mechanism
 
@@ -141,7 +134,7 @@ passes, or a summary changes the evidence it describes.
 
 ### Spec divergence
 
-- —
+- The master specification describes a 30-day UAT summary; the implemented report includes all recorded passes.
 
 ## Decisions
 

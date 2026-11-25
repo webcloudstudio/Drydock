@@ -248,7 +248,7 @@ WORKSPACE_REPORTS = (
     (
         "uat_summary",
         "drydock report uat_summary",
-        "30-day UAT summary: passed kits by Claude and Codex",
+        "UAT summary: passed kits by Claude and Codex",
     ),
     (
         "uat_report",
