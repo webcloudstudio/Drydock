@@ -75,7 +75,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   and no bytecode writes, passed the unmodified `sh sources/run.sh` 35/35 with local loopback;
   this does not establish that the standalone launcher works without activation. Tests: 123 passed,
   one unrelated pre-existing blocker-banner test failed equally on the previous implementation.
-  Fix commit: see following git history. Outcome: unverified until Ed runs the affected UAT stage.
+  Fix commit: `4ab7d96c`. Outcome: unverified until Ed runs the affected UAT stage.
 
 - R04 split succeeded and R09 derived the three FEATURE-ECB contracts and built successfully;
   this is affected-stage evidence for RS-17 and RS-15/16, not the previously required fresh clean
