@@ -602,6 +602,23 @@ def _pump(
     return threading.Thread(target=drain, daemon=True)
 
 
+def _application_environment(build_dir: Path, env: dict[str, str]) -> dict[str, str]:
+    """Select the existing Target Python for final application observations."""
+    venv = build_dir / ".venv"
+    if not venv.exists() and not venv.is_symlink():
+        return env.copy()
+    from drydock.target_environment import resolve_target_environment
+
+    selected = resolve_target_environment(build_dir)
+    if selected.detail != "Target .venv selected" or selected.interpreter is None:
+        raise DrydockError(
+            f"Target environment is incomplete: {venv}; "
+            "restore it from the project's declared dependencies before testing"
+        )
+    executable_dir = str(selected.interpreter.parent.absolute())
+    return {**env, "PATH": os.pathsep.join((executable_dir, env.get("PATH", "")))}
+
+
 def subprocess_runner(
     argv: Sequence[str],
     cwd: Path,
@@ -1433,7 +1450,12 @@ def run_fixture(
         if on_event:
             on_event(f"{fixture.name}: {label}")
         before = len(execution_ids(llm_records))
-        result = runner(argv, workspace, env, command_logs, f"{sequence:02d}-{label}")
+        child_env = (
+            _application_environment(build_root / fixture.target, env)
+            if label.startswith("score-")
+            else env
+        )
+        result = runner(argv, workspace, child_env, command_logs, f"{sequence:02d}-{label}")
         result = replace(
             result,
             llm_executions=execution_ids(llm_records)[before:],
@@ -1522,7 +1544,7 @@ def run_fixture(
         result = runner(
             fixture.test_command,
             work_dir,
-            env,
+            _application_environment(work_dir, env),
             command_logs,
             f"{sequence:02d}-test",
         )

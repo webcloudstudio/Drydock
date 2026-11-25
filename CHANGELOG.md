@@ -44,6 +44,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-11-24: `drydock uat` runs final fixture tests and scoring with the Target’s existing Python environment on PATH, consistent with its application checks. An incomplete Target environment stops with an actionable error rather than falling back to the host interpreter.
+
 - 2026-11-23: `drydock uat` and `drydock run builder` no longer halt a finished build in `drydock diagnose` when its stories are unverified only because no governed acceptance command covers them. A kit that declares just `ACCEPTANCE.json` `full` cannot verify a story before scoring, and the oracle is Commander-owned, so diagnose had nothing to repair and the run stopped with `diagnosis did not restore progress` after the 2026-11-20 change. Such a build now returns INCOMPLETE and UAT proceeds to test and score. Stories with unexamined, non-binding or failed criteria are still diagnosed.
 
 - 2026-11-23: `drydock build` no longer stops a block with `managed-state violation` when the agent only reads a WAL-mode managed SQLite store. The store guard's own read-only open left an empty `-wal` sidecar that the agent's clean close then deleted, and re-opening the store to compare it recreated the sidecar, so an unchanged store read as "changed or could not be verified". An empty WAL now fingerprints as absent, so a read proceeds and a real write is reported as `has different schema or data` with the pre-call snapshot retained.

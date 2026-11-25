@@ -32,16 +32,17 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 | 1 | Original build and baseline | [build](../../../commands/build.md), FxRates source | Original run | Copied application | Original run receipt | passed original; environment differs |
 | 2 | R01–R12 route, split, write, verify, plan, Manifest and graph | [refit](../../../commands/refit.md), kit scenario | Changes and ownership | Scheduled work | Commands 01–111 and oracles | passed 20261105.034406 resume |
 | 3 | Scheduler, version preflight, persistence and build | [build](../../../commands/build.md) | Refit work | Published candidate | Commands 38, 88, 100; R07 isolated negative | passed 20261105.034406 resume |
-| 4 | Final external oracle and acceptance | kit sources/run.sh; [score](../../../commands/score.md) | Published application | 35 checks and acceptance verdict | Commands 112–113 | failing RS-18 |
+| 4 | Final external oracle and acceptance | kit sources/run.sh; [score](../../../commands/score.md) | Published application | 35 checks and acceptance verdict | Commands 112–113 | fixed-unverified RS-18 |
 | 5 | Release score | [score](../../../commands/score.md) | Sea Trials and acceptance | Release verdict | Command 115 | failed, consequence RS-18 |
 
 ### Run history
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261105.034406, 2026-11-24 21:50 EST resume | 734b31ff | claude / claude-haiku-5-5 | R12 no-op | Final external oracle | RS-18 recurred | unverified fix |
 | 20261105.034406, 2026-11-24 resume | c933b208 | claude / claude-haiku-5-5 | R12 no-op | Final external oracle | RS-18 | open |
 
-### RS-18 — Original launcher depends on ambient Python (open, product)
+### RS-18 — Final grader lacks Target environment (unverified, orchestrator and product launcher)
 
 - The resumed suite completed R01–R12; command 112 failed the supplied grader at server startup,
   `No module named uvicorn`. Acceptance 45/46 and release 8/10 consequently fail. Command 115
@@ -65,6 +66,17 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   R05 unknown owner and R07 contradictory criteria are isolated expected negative cases. The
   historical Block 5 repair in command 114 belongs to inherited original evidence, not this run's
   refit build. Fix: none. Outcome: open.
+- 2026-11-24 21:50 EST resume on `734b31ff` repeats the same error. Earlier language
+  guidance cannot repair the copied original launcher. `uat.run_fixture` passed its host PATH to
+  the final test and score children, while scenario.py prepended the Target environment.
+  Fix: UAT selects the existing Target `.venv` on PATH for final test and scoring only, and
+  reports an incomplete environment before execution; build and other children remain unchanged.
+  An untouched scratch copy of this run's application, with its existing `.venv` linked read-only
+  and no bytecode writes, passed the unmodified `sh sources/run.sh` 35/35 with local loopback;
+  this does not establish that the standalone launcher works without activation. Tests: 123 passed,
+  one unrelated pre-existing blocker-banner test failed equally on the previous implementation.
+  Fix commit: see following git history. Outcome: unverified until Ed runs the affected UAT stage.
+
 - R04 split succeeded and R09 derived the three FEATURE-ECB contracts and built successfully;
   this is affected-stage evidence for RS-17 and RS-15/16, not the previously required fresh clean
   full-run proof. Run is not clean due to RS-18.

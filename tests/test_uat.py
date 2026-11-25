@@ -2469,3 +2469,55 @@ def test_plan_model_is_passed_to_plan_steps_only(tmp_path: Path) -> None:
     assert all(model == "haiku-model" for _, model in calls)
     assert results[0].environment["plan_model"] == "sonnet-model"
     assert results[0].environment["requested_model"] == "haiku-model"
+
+
+def test_final_test_and_scoring_use_target_python_environment(tmp_path: Path) -> None:
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    base, _ = _staged_runner(tmp_path, failing=())
+    environments = {}
+
+    def runner(argv, cwd, env, output_dir, label):
+        environments[label.split("-", 1)[1]] = env.copy()
+        if "initial-build-1" in label:
+            python = Path(env["DRYDOCK_BUILD_DIRECTORY"]) / "ReadingList/.venv/bin/python"
+            python.parent.mkdir(parents=True)
+            python.touch()
+        return base(argv, cwd, env, output_dir, label)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 8, 10, tzinfo=UTC),
+    )
+    assert results[0].status == "passed"
+    target_bin = str(Path(results[0].output_dir) / "build/ReadingList/.venv/bin")
+    for label in ("test", "score-acceptance", "score-build-report", "score-release"):
+        assert environments[label]["PATH"].split(os.pathsep)[0] == target_bin
+    assert environments["initial-build-1"]["PATH"].split(os.pathsep)[0] != target_bin
+
+
+def test_application_environment_rejects_incomplete_target_venv(tmp_path: Path) -> None:
+    from drydock.errors import DrydockError
+    from drydock.uat import _application_environment
+
+    env = {"PATH": "system-path"}
+    assert _application_environment(tmp_path, env) == env
+    (tmp_path / ".venv").mkdir()
+    with pytest.raises(DrydockError, match="Target environment is incomplete"):
+        _application_environment(tmp_path, env)
+
+
+def test_application_environment_uses_windows_venv_layout(tmp_path: Path) -> None:
+    from drydock.uat import _application_environment
+
+    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    env = _application_environment(tmp_path, {"PATH": "system-path"})
+    assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
+    assert env["PATH"].split(os.pathsep)[1] == "system-path"

@@ -34,6 +34,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-11-24` · Final fixture testing and scoring use the existing Target `.venv` interpreter directory first on PATH. A present but incomplete environment stops with a repair message; no environment is installed automatically. Build and other Drydock children keep their original environment. Targets without `.venv` retain the inherited PATH. Proof: `tests/test_uat.py` final test/scoring environment and missing/Windows layout checks. FxRates RS-18 scratch grader passed 35/35; UAT proof remains pending.
+
 `2026-11-17` · Status gate probes (labels ending `-ready`, `-unstarted-check`, `-complete`) are
 colored by the verdict the child prints, not by exit code. `READY TO BUILD`, `BUILD COMPLETE`,
 `NOT READY`, `COMPLETE` and `INCOMPLETE` on exit 0/1 with no stderr close with a green rule
