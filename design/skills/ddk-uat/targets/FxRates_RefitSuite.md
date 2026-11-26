@@ -32,17 +32,18 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
 | 1 | Original build and baseline | [build](../../../commands/build.md), FxRates source | Original run | Copied application | Original run receipt | passed original; environment differs |
 | 2 | R01–R12 route, split, write, verify, plan, Manifest and graph | [refit](../../../commands/refit.md), kit scenario | Changes and ownership | Scheduled work | Commands 01–111 and oracles | passed 20261105.034406 resume |
 | 3 | Scheduler, version preflight, persistence and build | [build](../../../commands/build.md) | Refit work | Published candidate | Commands 38, 88, 100; R07 isolated negative | passed 20261105.034406 resume |
-| 4 | Final external oracle and acceptance | kit sources/run.sh; [score](../../../commands/score.md) | Published application | 35 checks and acceptance verdict | Commands 112–113 | fixed-unverified RS-18 |
-| 5 | Release score | [score](../../../commands/score.md) | Sea Trials and acceptance | Release verdict | Command 115 | failed, consequence RS-18 |
+| 4 | Final external oracle and acceptance | kit sources/run.sh; [score](../../../commands/score.md) | Published application | 35 checks and acceptance verdict | Commands 112–113 | passed 6d61f57b resume |
+| 5 | Release score | [score](../../../commands/score.md) | Sea Trials and acceptance | Release verdict | Command 115 | passed 6d61f57b resume |
 
 ### Run history
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261105.034406, 2026-11-24 22:32 EST refit resume | 6d61f57b | claude / claude-haiku-5-5 | Gate 5, release 10/10 | None | RS-18 fixed at final grader | passed, clean refit execution |
 | 20261105.034406, 2026-11-24 21:50 EST resume | 734b31ff | claude / claude-haiku-5-5 | R12 no-op | Final external oracle | RS-18 recurred | unverified fix |
 | 20261105.034406, 2026-11-24 resume | c933b208 | claude / claude-haiku-5-5 | R12 no-op | Final external oracle | RS-18 | open |
 
-### RS-18 — Final grader lacks Target environment (unverified, orchestrator and product launcher)
+### RS-18 — Final grader lacks Target environment (fixed at UAT grader, orchestrator and product launcher)
 
 - The resumed suite completed R01–R12; command 112 failed the supplied grader at server startup,
   `No module named uvicorn`. Acceptance 45/46 and release 8/10 consequently fail. Command 115
@@ -76,6 +77,14 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   this does not establish that the standalone launcher works without activation. Tests: 123 passed,
   one unrelated pre-existing blocker-banner test failed equally on the previous implementation.
   Fix commit: `4ab7d96c`. Outcome: unverified until Ed runs the affected UAT stage.
+- Verified on the 22:32 EST refit resume. Command 112 passed 35/35, 113 recorded 45 PASS and one
+  already-green full-verification criterion, 115 exited zero at 10/10. Outcome: fixed for UAT.
+  The isolated failures at 46 (unowned Slack bot) and 71 (blue/orange conflict, two unsuccessful
+  repairs, no publication per oracle 72) match the kit. Nine pairs of readiness/completion probes
+  report an empty build frontier and implemented stories awaiting verification. Command 114's
+  Block 5 repair is inherited. Command 115 normalized earlier-turn text and a JSON fence;
+  execution 20261125.034536.769Z-bf2984cc records no payload repair or defect.
+
 
 - R04 split succeeded and R09 derived the three FEATURE-ECB contracts and built successfully;
   this is affected-stage evidence for RS-17 and RS-15/16, not the previously required fresh clean
