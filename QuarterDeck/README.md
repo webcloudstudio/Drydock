@@ -181,6 +181,7 @@ items:
 | `tabs` | No | `markdown` only: `true` splits `##` headings into clickable tabs |
 | `style` | No | `markdown`/`editable_markdown`: `reader` renders prose at reading width with block quotes as highlighted asides |
 | `view_path` | No | `editable_markdown`: generated reading view shown instead of the raw source; Edit still edits `path` |
+| `views` | No | `markdown`/`editable_markdown`: header toggle of alternate views, `[{id, label, path?, view_path?, style?, tabs?}]`; see below |
 | `path` | For file types | File path relative to `QuarterDeck/` |
 | `path_md` / `path_html` / `path_pdf` | For `document` | Format variants; html > pdf > md priority |
 | `href` | For `link` | URL, or local path relative to `QuarterDeck/` |
@@ -264,6 +265,14 @@ Set `view_path` when the editable source is a data format (for example CSV-like 
 project command generates a readable rendering of it. The page shows the rendering; Edit and Save
 still act on `path`. When `path` is newer than `view_path`, a note asks for the item's `regen`
 command. A missing `view_path` falls back to rendering the source.
+
+Set `views` to offer a header toggle between alternate renderings of one item, for example
+`Beats | Manuscript | Both`. Each view's keys other than `id` and `label` override the item's, so
+a view can switch `path` (what Edit and Save act on), `view_path`, `style`, and `tabs`. The first
+view is the default. The chosen view id is remembered in the browser and shared by every item
+that offers a view with that id, so the toggle persists while moving between items. Style
+`manuscript` renders prose at reading width; block quotes holding `.ms-beat` render as indented
+beat summaries and those holding `.ms-gap` as highlighted gaps, and `.ms-none` is a badge.
 
 ### `document`
 

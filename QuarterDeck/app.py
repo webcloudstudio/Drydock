@@ -639,6 +639,19 @@ def find_item(item_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"No item {item_id!r}")
 
 
+def with_view(item: dict[str, Any], view_id: str | None) -> dict[str, Any]:
+    """Apply one of the item's ``views`` (a toggle such as Beats | Manuscript | Both).
+
+    Each view is ``{id, label, ...}``; its other keys (``path``, ``view_path``, ``style``,
+    ``tabs``) override the item's. An unknown or missing ``view_id`` selects the first view."""
+    views = [v for v in item.get("views") or [] if isinstance(v, dict) and v.get("id")]
+    if not views:
+        return item
+    view = next((v for v in views if str(v["id"]) == str(view_id or "")), views[0])
+    overrides = {k: v for k, v in view.items() if k not in ("id", "label")}
+    return {**item, **overrides, "active_view": str(view["id"])}
+
+
 def _item_label(item: dict[str, Any]) -> str:
     """Return the displayed item label, including compatibility overrides."""
     if item.get("id") == "build_compass":
@@ -1229,8 +1242,9 @@ def render_editable_markdown(item: dict[str, Any]) -> str:
         raw = ""
         rendered = "<p><em>File not yet created — edit and save to create it.</em></p>"
     helper = _render_help_note(item)
+    view = html.escape(str(item.get("active_view") or ""), quote=True)
     return (
-        f"<div class='editable' data-item='{item_id}'>"
+        f"<div class='editable' data-item='{item_id}' data-view='{view}'>"
         f"{helper}"
         f"<div class='doc-view'>{rendered}</div>"
         f"<div class='doc-edit' style='display:none'>"
@@ -4087,6 +4101,13 @@ def _wrap_page(item: dict[str, Any], body: str) -> str:
     fname_html = f"<span class='ph-filename'>{html.escape(fname)}</span>" if fname else ""
 
     btns: list[str] = []
+    views = [v for v in item.get("views") or [] if isinstance(v, dict) and v.get("id")]
+    if views:
+        active = str(item.get("active_view") or views[0]["id"])
+        btns.append("<div class='ph-views' role='group'>" + "".join(
+            f"<button class='ph-view{' active' if str(v['id']) == active else ''}' "
+            f"onclick=\"setView('{iid}', '{html.escape(str(v['id']), quote=True)}')\">"
+            f"{html.escape(str(v.get('label') or v['id']))}</button>" for v in views) + "</div>")
     if t == "editable_markdown":
         btns.append(f"<button class='ph-btn ph-edit' onclick=\"editDoc('{iid}')\">Edit</button>")
     # Approvable items clear their own action icon. Editing them is one way to say
@@ -4255,6 +4276,7 @@ class StateUpdate(BaseModel):
 
 class SourceUpdate(BaseModel):
     content: str
+    view: str | None = None
 
 
 class TechnologyStackUpdate(BaseModel):
@@ -4314,6 +4336,7 @@ def api_document(item_id: str, request: Request = None) -> dict[str, Any]:
         item = find_item(item_id)
         if item.get("type") == "markdown_directory":
             item = {**item, "selected_file": request.query_params.get("file", "")}
+        item = with_view(item, request.query_params.get("view") if request else None)
         return {"item": item, "type": item.get("type"), "html": render_item(item)}
 
 
@@ -4354,6 +4377,7 @@ def api_set_source(item_id: str, update: SourceUpdate, request: Request = None) 
         item = find_item(item_id)
         if item.get("type") != "editable_markdown":
             raise HTTPException(status_code=400, detail=f"Item {item_id!r} is not editable")
+        item = with_view(item, update.view)
         path = resolve_write_path(item["path"])
         path.write_text(update.content, encoding="utf-8")
         _git_save(path)
@@ -5336,6 +5360,21 @@ _STYLE = """
   .md-tab-btn:hover:not(.active) { background:#eef2f7; }
   .md-tab-pane { display:none; } .md-tab-pane.active { display:block; }
   .reader-doc { max-width:780px; line-height:1.6; }
+  .ph-views { display:inline-flex; border:1px solid #cbd5e1; border-radius:4px; overflow:hidden; margin-right:6px; }
+  .ph-view { padding:5px 12px; border:none; border-right:1px solid #cbd5e1; background:#f8fafc; color:#475569;
+             cursor:pointer; font-size:13px; font-weight:600; }
+  .ph-view:last-child { border-right:none; }
+  .ph-view.active { background:#111827; color:#fff; }
+  .ms-none { font-family:system-ui,sans-serif; font-size:11px; font-style:normal; font-weight:600; color:#92400e;
+             background:#fde68a; border-radius:3px; padding:0 5px; white-space:nowrap; }
+  .manuscript-doc { max-width:760px; line-height:1.7; font-family:Georgia,'Times New Roman',serif; font-size:16px; }
+  .manuscript-doc blockquote { font-family:system-ui,sans-serif; font-size:13.5px; line-height:1.5; }
+  .manuscript-doc blockquote:has(.ms-beat) { margin:22px 0 10px 28px; padding:6px 14px; border-left:3px solid #94a3b8;
+    background:#f1f5f9; color:#334155; border-radius:0 6px 6px 0; }
+  .manuscript-doc blockquote:has(.ms-gap) { margin:14px 0; padding:6px 14px; border-left:3px solid #f59e0b;
+    background:#fffbeb; color:#78350f; font-style:italic; border-radius:0 6px 6px 0; }
+  .ms-beat { display:block; font-size:11.5px; font-weight:700; color:#64748b; font-style:normal; }
+  .ms-gap { font-family:system-ui,sans-serif; font-size:11.5px; font-weight:700; font-style:normal; color:#b45309; }
   .reader-doc blockquote { margin:14px 0; padding:8px 16px; border-left:3px solid #0d9488; background:#f0fdfa;
     border-radius:0 6px 6px 0; color:#115e59; font-family:Georgia,'Times New Roman',serif; font-style:italic; }
   .reader-doc blockquote p { margin:6px 0; }
@@ -5602,6 +5641,9 @@ def index(request: Request = None) -> str:
     const defaultItemId = {json.dumps(default_id)};
     const activeTarget = {json.dumps(_current_active_target())};
     const lastItemKey = `quarterdeck:last-item:${{activeTarget}}`;
+    // One view choice (e.g. Beats | Manuscript | Both) shared by every item that offers views.
+    const viewKey = `quarterdeck:view:${{activeTarget}}`;
+    function setView(itemId, view) {{ localStorage.setItem(viewKey, view); loadDoc(itemId); }}
 
     function setActive(itemId) {{
       document.querySelectorAll('.doc-btn').forEach(b =>
@@ -5622,7 +5664,8 @@ def index(request: Request = None) -> str:
     }}
     async function loadDoc(itemId) {{
       setActive(itemId);
-      const res = await fetch(`/api/document/${{itemId}}`);
+      const view = localStorage.getItem(viewKey) || '';
+      const res = await fetch(`/api/document/${{itemId}}` + (view ? `?view=${{encodeURIComponent(view)}}` : ''));
       const data = await res.json();
       if (!res.ok) {{
         // ERRORS.md is removed after recovery. A restored browser tab must fall
@@ -5902,9 +5945,10 @@ def index(request: Request = None) -> str:
     async function saveDoc(itemId) {{
       const e = _editable(itemId); if (!e) return;
       const content = e.querySelector('.doc-source').value;
+      const view = e.dataset.view || null;
       const r = await fetch(`/api/document/${{itemId}}/source`, {{
         method: 'POST', headers: {{'Content-Type': 'application/json'}},
-        body: JSON.stringify({{content}})
+        body: JSON.stringify({{content, view}})
       }});
       if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Save failed: ' + (d.detail || r.status)); return; }}
       loadDoc(itemId);

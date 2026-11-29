@@ -2804,6 +2804,43 @@ def test_editable_markdown_view_path_renders_generated_view_and_flags_stale(tmp_
     assert "Raw row." in quarterdeck.render_editable_markdown(item).split("<div class='doc-edit'")[0]
 
 
+def test_views_toggle_switches_source_view_and_save_target(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "BASE_DIR", tmp_path / "QuarterDeck")
+    monkeypatch.setattr(quarterdeck, "PROJECT_ROOT", tmp_path)
+    for name, text in {"beats.md": "+, A, 0001, Beat row.\n", "beats_view.md": "Beat view.\n",
+                       "ms.md": "<!-- beat 0001 -->\nProse source.\n", "ms_view.md": "Prose view.\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    item = {"id": "tl", "label": "Frooth", "type": "editable_markdown", "path": "../beats.md",
+            "view_path": "../beats_view.md", "style": "reader",
+            "views": [{"id": "beats", "label": "Beats"},
+                      {"id": "manuscript", "label": "Manuscript", "path": "../ms.md",
+                       "view_path": "../ms_view.md", "style": "manuscript"}]}
+
+    beats = quarterdeck.with_view(item, None)
+    assert beats["active_view"] == "beats" and beats["path"] == "../beats.md"
+    assert quarterdeck.with_view(item, "nope")["active_view"] == "beats"
+    manuscript = quarterdeck.with_view(item, "manuscript")
+    assert manuscript["path"] == "../ms.md" and manuscript["style"] == "manuscript"
+    assert quarterdeck.with_view({"id": "plain", "path": "x"}, "manuscript") == {"id": "plain", "path": "x"}
+
+    rendered = quarterdeck.render_editable_markdown(manuscript)
+    assert "data-view='manuscript'" in rendered
+    assert "<div class='manuscript-doc'>" in rendered and "Prose view." in rendered
+    assert "Prose source." in rendered            # the editor holds the manuscript source
+    page = quarterdeck._wrap_page(manuscript, rendered)
+    assert "class='ph-view active' onclick=\"setView('tl', 'manuscript')\">Manuscript" in page
+    assert "class='ph-view' onclick=\"setView('tl', 'beats')\">Beats" in page
+
+    monkeypatch.setattr(quarterdeck, "find_item", lambda item_id: item)
+    monkeypatch.setattr(quarterdeck, "_git_save", lambda path: None)
+    quarterdeck.api_set_source("tl", quarterdeck.SourceUpdate(content="new prose\n", view="manuscript"))
+    assert (tmp_path / "ms.md").read_text(encoding="utf-8") == "new prose\n"
+    assert (tmp_path / "beats.md").read_text(encoding="utf-8") == "+, A, 0001, Beat row.\n"
+    quarterdeck.api_set_source("tl", quarterdeck.SourceUpdate(content="new beats\n"))
+    assert (tmp_path / "beats.md").read_text(encoding="utf-8") == "new beats\n"
+
+
 def _story_config():
     return {
         "stories": {
