@@ -5407,6 +5407,7 @@ _STYLE = """
     background:#f1f5f9; color:#334155; border-radius:0 6px 6px 0; }
   .manuscript-doc blockquote:has(.ms-gap) { margin:14px 0; padding:6px 14px; border-left:3px solid #f59e0b;
     background:#fffbeb; color:#78350f; font-style:italic; border-radius:0 6px 6px 0; }
+  .manuscript-doc .ms-opening { font-size:18px; font-style:italic; line-height:1.5; margin:4px 0 22px; color:#111827; }
   .ms-beat { display:block; font-size:11.5px; font-weight:700; color:#64748b; font-style:normal; }
   .ms-gap { font-family:system-ui,sans-serif; font-size:11.5px; font-weight:700; font-style:normal; color:#b45309; }
   .reader-doc blockquote { margin:14px 0; padding:8px 16px; border-left:3px solid #0d9488; background:#f0fdfa;
