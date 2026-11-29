@@ -33,6 +33,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-11-29: QuarterDeck supports opt-in sidebar expanders and nested groups by item type. Opening a document reveals its sidebar entry, and sidebar refreshes preserve expanded sections.
+
 - 2026-11-24: Python and Go language foundations provide startup environment checks with actionable diagnostics. Python launchers select the project interpreter; Drydock checks its own runtime dependencies before dispatch.
 
 - 2026-11-20: `drydock diagnose` classifies every failed criterion from its recorded log (`evidence/repair/<block>/<criterion>.log`). `refused`: the criterion required success and the product exited non-zero with a diagnostic, such as `toml-decoder: line 2: unsupported value for key "key"`, so the capability its input needs is not built. `mismatch`: the product answered and was wrong, or the gate failed silently. The diagnosis receives these classes as established facts, and a criterion move is applied only to a criterion recorded as `refused`; a mismatch is never postponed to a later story.

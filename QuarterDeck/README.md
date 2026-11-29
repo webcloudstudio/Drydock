@@ -146,9 +146,14 @@ sections:
 | Section field | Description |
 |---------------|-------------|
 | `id` | Unique section id — items reference this |
-| `label` | Sidebar heading text |
+| `label` | Sidebar heading text. An explicit empty string hides the heading. |
 | `dot` | CSS colour for the section dot (non-phase sections) |
-| `collapsed` / `pinned` | Accepted and carried through the nav model; reserved — no current rendering effect |
+| `expandable` | Render the section as an expander. Default `false`. |
+| `collapsed` | Start an expandable section closed. Default `false`. |
+| `pinned` | Keep a section open if `expandable` is set. |
+| `groups` | Optional list of nested expanders, each with an item `type`, a `label`, and an optional `icon`. Each group starts closed and appears before ungrouped items. |
+
+Opening a document reveals its section and group. Sidebar refreshes preserve the current expander states.
 
 Sections render in the order listed. An item whose `section` id is not in the list gets a
 title-cased label and grey dot, appended after the configured sections. The SAIL sections

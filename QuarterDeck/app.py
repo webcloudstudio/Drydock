@@ -740,7 +740,7 @@ def nav_model() -> list[dict[str, Any]]:
         label = sec_cfg.get("label", sid.replace("_", " ").title())
         if sid in {"implement", "plan"} and str(label).casefold() == "implement":
             label = "Build"
-        if sid == "core":
+        if sid == "core" and label != "":
             label = _current_project_name()
         sections.append({
             "id": sid,
@@ -748,6 +748,8 @@ def nav_model() -> list[dict[str, Any]]:
             "dot": sec_cfg.get("dot", _DEFAULT_DOT),
             "collapsed": sec_cfg.get("collapsed", False),
             "pinned": sec_cfg.get("pinned", False),
+            "expandable": sec_cfg.get("expandable", False),
+            "groups": sec_cfg.get("groups", []),
             "items": docs,
         })
     return sections
@@ -5007,6 +5009,8 @@ def render_nav() -> str:
     fleet_html = render_target_switcher()
     fleet_placed = False
     for section in nav_model():
+        groups = {group["type"]: group for group in section["groups"]}
+        grouped_rows = {item_type: [] for item_type in groups}
         if section["items"]:
             item_htmls = []
             for item in section["items"]:
@@ -5031,8 +5035,22 @@ def render_nav() -> str:
                         f"<button class='doc-btn{blockers_btn_cls}' data-item='{iid}'>"
                         f"{icon}{item_flag}{lbl}</button>"
                     )
-                item_htmls.append(f"<div class='nav-item-row'>{btn}</div>")
-            btns = "".join(item_htmls)
+                rows = grouped_rows.get(item.get("type"), item_htmls)
+                rows.append(f"<div class='nav-item-row'>{btn}</div>")
+            group_html = []
+            for item_type, group in groups.items():
+                rows = grouped_rows[item_type]
+                if rows:
+                    group_id = html.escape(f"{section['id']}/{item_type}")
+                    label = html.escape(group["label"])
+                    icon = html.escape(group.get("icon", ""))
+                    group_html.append(
+                        f"<details class='nav-expander nav-subgroup' data-expander='{group_id}'>"
+                        f"<summary class='section-head'><span aria-hidden='true'>{icon}</span>"
+                        f"<span class='section-label'>{label}</span></summary>"
+                        f"{''.join(rows)}</details>"
+                    )
+            btns = "".join(group_html + item_htmls)
         else:
             btns = "<div class='section-empty'>— empty —</div>"
         blockers_cls = " sec-blockers" if section["id"] == "blockers" else ""
@@ -5063,14 +5081,20 @@ def render_nav() -> str:
         if section["id"] == "setup" and fleet_html:
             btns = fleet_html + (btns if section["items"] else "")
             fleet_placed = True
-        nav_parts.append(
-            f"<div class='nav-section{blockers_cls}' "
-            f"data-sec='{html.escape(section['id'])}'>"
-            f"<div class='section-head{target_cls}{phase_cls}'>"
-            f"{heading}"
-            "</div>"
-            f"{btns}</div>"
-        )
+        sid = html.escape(section["id"])
+        head_cls = f"section-head{target_cls}{phase_cls}"
+        if section["expandable"] and not section["pinned"] and section["label"]:
+            initially_open = "" if section["collapsed"] else " open"
+            nav_parts.append(
+                f"<details class='nav-section nav-expander{blockers_cls}' "
+                f"data-sec='{sid}' data-expander='{sid}'{initially_open}>"
+                f"<summary class='{head_cls}'>{heading}</summary>{btns}</details>"
+            )
+        else:
+            header = f"<div class='{head_cls}'>{heading}</div>" if section["label"] else ""
+            nav_parts.append(
+                f"<div class='nav-section{blockers_cls}' data-sec='{sid}'>{header}{btns}</div>"
+            )
     prefix = (
         f"<div class='target-dock'>{fleet_html}</div>" if fleet_html and not fleet_placed else ""
     )
@@ -5133,6 +5157,16 @@ _STYLE = """
   .section-target-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.15; }
   .section-phase-name { justify-self:end; text-align:right; line-height:1.15; }
   .section-head .dot { width:8px; height:8px; border-radius:50%; flex:none; }
+  .nav-section.nav-expander { margin-bottom:6px; }
+  .nav-expander > summary { cursor:pointer; list-style:none; margin:0; padding:8px;
+    border:1px solid #d7dde5; border-radius:5px; background:#f8fafc; text-transform:none; font-size:13px; }
+  .nav-expander > summary::-webkit-details-marker { display:none; }
+  .nav-expander > summary:hover { background:#eef2f7; }
+  .nav-expander > summary::after { content:""; width:6px; height:6px; margin-left:auto; flex:none;
+    border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg); }
+  .nav-expander[open] > summary { margin-bottom:4px; }
+  .nav-expander[open] > summary::after { transform:rotate(45deg); }
+  .nav-subgroup { margin:4px 0 4px 10px; }
   .doc-btn { width:100%; margin:0 0 3px; padding:7px 10px 7px 8px; border:1px solid transparent;
              background:#fff; text-align:left; cursor:pointer; font-size:13px; color:#1b2430; border-radius:3px;
              display:flex; align-items:center; }
@@ -5645,9 +5679,17 @@ def index(request: Request = None) -> str:
     const viewKey = `quarterdeck:view:${{activeTarget}}`;
     function setView(itemId, view) {{ localStorage.setItem(viewKey, view); loadDoc(itemId); }}
 
-    function setActive(itemId) {{
-      document.querySelectorAll('.doc-btn').forEach(b =>
-        b.classList.toggle('active', b.dataset.item === itemId));
+    function setActive(itemId, reveal = true) {{
+      navEl.querySelectorAll('.doc-btn').forEach(btn => {{
+        const active = btn.dataset.item === itemId;
+        btn.classList.toggle('active', active);
+        if (active && reveal) {{
+          for (let group = btn.closest('.nav-expander'); group;
+               group = group.parentElement.closest('.nav-expander')) {{
+            group.open = true;
+          }}
+        }}
+      }});
     }}
     function bindNavButtons() {{
       document.querySelectorAll('button.doc-btn[data-item]').forEach(btn => {{
@@ -5658,9 +5700,14 @@ def index(request: Request = None) -> str:
       const res = await fetch('/api/nav');
       const data = await res.json();
       if (!res.ok) return;
+      const openStates = new Map(Array.from(navEl.querySelectorAll('.nav-expander'),
+        group => [group.dataset.expander, group.open]));
       navEl.innerHTML = data.html;
+      navEl.querySelectorAll('.nav-expander').forEach(group => {{
+        if (openStates.has(group.dataset.expander)) group.open = openStates.get(group.dataset.expander);
+      }});
       bindNavButtons();
-      if (activeItemId) setActive(activeItemId);
+      if (activeItemId) setActive(activeItemId, false);
     }}
     async function loadDoc(itemId) {{
       setActive(itemId);
