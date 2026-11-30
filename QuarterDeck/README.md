@@ -214,7 +214,8 @@ slug of the filename, the label a title-cased form of it, and the rule's remaini
 item defaults (`section` defaults to `project_pages`, `type` to `markdown`). Explicit `items:`
 take priority — a generated item is dropped when its id or its path is already covered.
 `overrides` adjust individual source-generated items by project-root-relative path before they
-are added.
+are added. A source-generated item's `view_path` may use `{stem}` for the discovered file's
+name without its extension.
 
 ### Per-type schema
 

@@ -807,6 +807,23 @@ def test_expand_sources_adds_discovered_files(tmp_path):
         quarterdeck.BASE_DIR = base_dir_orig
 
 
+def test_expand_sources_resolves_view_path_for_each_file(tmp_path):
+    quarterdeck = _load_quarterdeck()
+    manuscript = tmp_path / "manuscript"
+    manuscript.mkdir()
+    (manuscript / "01.1.md").touch()
+    (manuscript / "01.2.md").touch()
+    config = {"sources": [{"glob": "manuscript/*.md", "type": "editable_markdown",
+                           "view_path": "../reports/chapters/{stem}.md"}]}
+
+    quarterdeck._expand_sources(config, project_root=tmp_path, base_dir=tmp_path / "QuarterDeck")
+
+    assert [(item["path"], item["view_path"]) for item in config["items"]] == [
+        ("../manuscript/01.1.md", "../reports/chapters/01.1.md"),
+        ("../manuscript/01.2.md", "../reports/chapters/01.2.md"),
+    ]
+
+
 def test_expand_sources_skips_files_covered_by_explicit_items(tmp_path):
     quarterdeck = _load_quarterdeck()
     docs = tmp_path / "docs"

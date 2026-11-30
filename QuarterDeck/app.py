@@ -439,6 +439,8 @@ def _expand_sources(
             ov = override_map.get(str(rel_from_root), {})
             if ov:
                 item.update(ov)
+            if isinstance(item.get("view_path"), str):
+                item["view_path"] = item["view_path"].replace("{stem}", stem)
             if item.get("type") == "document" and "path" in item:
                 item["path_md"] = item.pop("path")
 
