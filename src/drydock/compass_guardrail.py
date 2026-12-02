@@ -13,7 +13,12 @@ HEADING = "## Build Write Guardrail"
 
 
 def guardrail_text(target: str, target_dir: Path, *, build_dir: Path | None = None) -> str:
-    """Render the managed guardrail with fully resolved active paths."""
+    """Render the managed guardrail with fully resolved active paths.
+
+    A candidate step gets the same guardrail with the candidate as its build directory. The
+    published application is never named: it lies outside the authorized directories, and an
+    absolute path to it in the prompt invites the agent to write there (FxRates FX-014).
+    """
     resolved_target = target_dir.expanduser().resolve()
     resolved_build = (build_dir or build_dir_for(target)).expanduser().resolve()
     lines = [
@@ -59,6 +64,21 @@ def apply_guardrail(
         body = (body[:start].rstrip() + "\n\n" + body[end:].lstrip()).rstrip()
     managed = guardrail_text(target, target_dir, build_dir=build_dir)
     return f"{body}\n\n{managed}\n" if body else managed + "\n"
+
+
+def rebind_guardrail(content: str, target: str, target_dir: Path, *, build_dir: Path) -> str:
+    """Re-render an existing managed section in place for the active build directory.
+
+    Compass is frozen at analyze time with the published application path; a candidate step
+    must authorize only its candidate. Content without the managed markers is unchanged.
+    """
+    start = content.find(START_MARKER)
+    end = content.find(END_MARKER)
+    if start < 0 or end < start:
+        return content
+    end += len(END_MARKER)
+    managed = guardrail_text(target, target_dir, build_dir=build_dir)
+    return content[:start] + managed + content[end:]
 
 
 def strip_guardrail(content: str) -> str:

@@ -27,6 +27,8 @@ catalogs new Rigging files for Analyze.
 
 ### Current contract
 
+`2026-11-24` · Shipped language guidance includes reusable Python and Go startup environment checks.
+
 `2026-10-27` · SQLite and persistence full/compact references provide matching task-oriented Python setup, DDL paths, initialization, test isolation and inspection instructions. Compact provenance hashes match source.
 
 
@@ -107,6 +109,10 @@ Rigging file whose purpose was invented.
 only when that sha matches the current source bytes; mtime cannot override it (checkout, copy or
 same-second edits leave changed bytes older than the derivative). A derivative without provenance
 keeps the mtime test. `compact` and `status` share `_is_stale`. Stabilization F23.
+
+`2026-11-12` · **Hand edits restamp.** A source edit mirrored by hand into its compact must update
+the compact's `sha256=` stamp (or regenerate). `test_shipped_compacts_record_their_current_source`
+fails on any shipped compact whose recorded hash no longer matches its source (RT-016).
 
 ### Exit codes
 

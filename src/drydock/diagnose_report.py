@@ -35,6 +35,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompts import load_prompt
+from drydock.recovery_templates import REPAIR, RUN_DIAGNOSIS
 
 PROMPT_NAME = "diagnose_report"
 DIAGNOSE_TIMEOUT_SECONDS = 900.0
@@ -68,6 +69,8 @@ class Diagnosis:
     unapplicable: tuple[Amendment, ...]
     raw: str
     problems: tuple[str, ...] = ()
+    repair_history: tuple[str, ...] = ()
+    previous_report: str = ""
 
 
 def assemble(bundle: Bundle, body: str) -> PromptAssembly:
@@ -158,6 +161,34 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         )
     )
 
+    classes = failure_class_lines(bundle)
+    if classes:
+        parts.append(
+            lines_part(
+                "Failure classes",
+                [
+                    "From each failed criterion's recorded log. `refused`: the product exited "
+                    "with an error where success was required, so the capability is not built; "
+                    "only these may move. `mismatch`: the product answered and was wrong.",
+                    *classes,
+                ],
+                role="deterministic",
+            )
+        )
+    order = story_order_lines(bundle.target_dir)
+    if order:
+        parts.append(
+            lines_part(
+                "Story build order",
+                [
+                    "Computed block order. A criterion may move only to a story in a strictly "
+                    "later block.",
+                    *order,
+                ],
+                role="deterministic",
+            )
+        )
+
     parts.append(section_heading_part("Amendable Files"))
     parts.append(
         lines_part(
@@ -174,6 +205,52 @@ def assemble(bundle: Bundle, body: str) -> PromptAssembly:
         parts.append(_numbered_part(excerpt))
 
     return PromptAssembly(parts=tuple(parts))
+
+
+def failure_class_lines(bundle: Bundle) -> list[str]:
+    """``file [check]: class — detail`` for each amendable Blueprint criterion with a failure log."""
+    from drydock.acceptance import parse_programmatic_acceptance_text
+    from drydock.failure_class import UNKNOWN, classify_criterion
+
+    lines = []
+    for excerpt in bundle.blueprints:
+        name = excerpt.name.removeprefix(BLUEPRINT_PREFIX)
+        try:
+            checks = parse_programmatic_acceptance_text(excerpt.text, source=name)
+        except ValueError:
+            continue
+        for check in checks:
+            found = classify_criterion(bundle.target_dir, name, check.check_id)
+            if found.kind != UNKNOWN:
+                lines.append(f"- {name} [{check.check_id}]: {found.kind} — {found.detail}")
+    return lines
+
+
+def story_order_lines(target_dir: Path) -> list[str]:
+    """``block N · story · implements · provides · state`` per Manifest story, in build order."""
+    from drydock.build_plan import parse_build_plan
+    from drydock.plan_verify import implements_of
+
+    try:
+        plan = parse_build_plan(target_dir / "MANIFEST.md")
+    except Exception:  # noqa: BLE001 — the order is a convenience; its absence is not a failure
+        return []
+    stories = [
+        block
+        for block in plan.blocks
+        if block.block_type == "story" and block.computed_block is not None
+    ]
+    lines = []
+    for story in sorted(stories, key=lambda item: (item.computed_block, item.block_id)):
+        provides = story.fields.get("provides", "")
+        if not isinstance(provides, str):
+            provides = ", ".join(str(item) for item in provides)
+        lines.append(
+            f"- block {story.computed_block} · {story.block_id} · implements "
+            f"{', '.join(implements_of(story)) or 'none'} · provides {provides or 'none'} · "
+            f"{story.state or 'pending'}"
+        )
+    return lines
 
 
 def diagnose_run(
@@ -227,10 +304,13 @@ def verify(text: str, bundle: Bundle) -> Diagnosis:
     sections = split_sections(text)
     problems = [f"Missing section: {name}" for name in REQUIRED_SECTIONS if name not in sections]
 
+    from drydock.criterion_move import parse_moves, validate_move, with_review_diff
+
     amendments = parse_amendments(sections.get("Repair Proposal", ""))
+    moves = parse_moves(sections.get("Repair Proposal", ""))
     proposal = sections.get("Repair Proposal", "").strip()
-    if proposal and not amendments and not proposal.lower().startswith("none"):
-        problems.append("Repair Proposal contains no parseable repair diffs.")
+    if proposal and not amendments and not moves and not proposal.lower().startswith("none"):
+        problems.append("Repair Proposal contains no parseable repair diffs or criterion moves.")
     current = {excerpt.name: excerpt for excerpt in (*bundle.governed, *bundle.blueprints)}
     applicable: list[Amendment] = []
     unapplicable: list[Amendment] = []
@@ -263,6 +343,12 @@ def verify(text: str, bundle: Bundle) -> Diagnosis:
                 unapplicable.append(amendment.rejected(error))
                 continue
         applicable.append(amendment)
+    for move in moves:
+        error = validate_move(move, bundle.target_dir)
+        if error:
+            unapplicable.append(move.rejected(error))
+            continue
+        applicable.append(with_review_diff(move, bundle.target_dir))
 
     return Diagnosis(
         ok=not problems,
@@ -327,6 +413,12 @@ def write_report(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str = "") -> Wr
     directory = bundle.target_dir
     directory.mkdir(parents=True, exist_ok=True)
     markdown = directory / f"{REPORT_PREFIX}_{stamp}.md"
+    earlier = (
+        path.stem
+        for path in directory.glob(f"{REPORT_PREFIX}_*.md")
+        if path.name < markdown.name and re.fullmatch(r"DIAGNOSE_\d{8}\.\d{6}\.\d{3}Z", path.stem)
+    )
+    diagnosis = replace(diagnosis, previous_report=max(earlier, default=""))
     markdown.write_text(
         render_report(bundle, diagnosis, stamp=stamp), encoding="utf-8", newline="\n"
     )
@@ -344,13 +436,15 @@ def render_report(bundle: Bundle, diagnosis: Diagnosis, *, stamp: str) -> str:
     from drydock import __version__
 
     blocks: list[str] = []
-    title = f"# Drydock Diagnosis: {bundle.target}"
+    title = f"# {RUN_DIAGNOSIS} · {bundle.target}"
     if not diagnosis.ok:
         title += "\n\n> **MALFORMED** — the diagnosis did not satisfy the output contract. "
         title += (
             "The recorded facts below stand; the model's answer is reproduced verbatim at the end."
         )
     blocks.append(title)
+    if diagnosis.previous_report:
+        blocks.append(f"[Previous Target diagnosis]({diagnosis.previous_report}.md)")
 
     blocks.append(
         "\n".join([
@@ -409,7 +503,11 @@ def _log_table(bundle: Bundle) -> str:
 
 def _amendment_block(diagnosis: Diagnosis) -> str:
     """The amendments section, with unapplicable proposals reported rather than hidden."""
-    blocks = ["## Repair Proposal"]
+    blocks = [f"## {REPAIR}"]
+    if diagnosis.repair_history:
+        blocks.append(
+            "### Repair history\n\n" + "\n".join(f"- {row}" for row in diagnosis.repair_history)
+        )
     if not diagnosis.amendments:
         blocks.append("None applicable.")
     for index, amendment in enumerate(diagnosis.amendments, start=1):

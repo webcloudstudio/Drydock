@@ -17,7 +17,7 @@ import sys
 import tempfile
 import tokenize
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
@@ -34,7 +34,7 @@ from drydock.child_sandbox import child_limits, kill_process_group
 from drydock.config import get_sandbox_mem_limit_mb
 from drydock.paths import get_language_dir
 from drydock.proof_integrity import analyze_proof
-from drydock.target_environment import resolve_target_environment
+from drydock.target_environment import TargetEnvironment, resolve_target_environment
 
 SECTION_RE = re.compile(r"^## (?P<name>[^\n]+)\n", re.MULTILINE)
 PYTHON_FENCE_RE = re.compile(r"```python\s*\n(?P<code>.*?)\n```", re.DOTALL)
@@ -55,7 +55,7 @@ AC_META_RE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9 _-]*):[ \t]*(?P<value>.*?)
 
 
 @contextlib.contextmanager
-def captured_syntax_warnings() -> Iterator[list[warnings.WarningMessage]]:
+def captured_syntax_warnings() -> Generator[list[warnings.WarningMessage], None, None]:
     """Capture compile-time warnings from criterion text instead of printing them.
 
     A criterion is authored text that Drydock compiles on the operator's behalf, so a warning
@@ -136,6 +136,11 @@ TERMINAL_FAILURE_PREFIXES = (
 def is_terminal_check_failure(error: str | None) -> bool:
     """True when a failed check names a kit fault that no repair pass can turn green."""
     return bool(error) and error.startswith(TERMINAL_FAILURE_PREFIXES)
+
+
+def is_resource_limit_failure(error: str | None) -> bool:
+    """True when a check was killed at a time or memory limit, whatever caused the overrun."""
+    return bool(error) and error.startswith((MEMORY_FAILURE_PREFIX, TIMEOUT_FAILURE_PREFIX))
 
 
 #: Enough of a runner's summary to show its tally without pasting a whole suite log. A check
@@ -490,7 +495,8 @@ def _timeout_failure_text(check: ProgrammaticAcceptance) -> str:
     return (
         f"{budget}: the built code did not terminate within its budget and was stopped by the "
         f"harness. Look first for a non-terminating loop or unbounded work in the code under "
-        f"test. This is not a missed expectation."
+        f"test, but harness overhead and host load produce the same kill, so the cause is not "
+        f"established. This is not a missed expectation."
     )
 
 
@@ -2344,6 +2350,16 @@ def dynamic_selector_advisory(check: ProgrammaticAcceptance, *, blueprint_dir: P
     return None
 
 
+def numbered_case_selection(check: ProgrammaticAcceptance, blueprint_dir: Path):
+    """Identify the staged corpus and case executed by an individual acceptance check."""
+    for runner, command, index, _ in _recognized_staged_calls(check.code, blueprint_dir):
+        options = _option_values(command[index + 1 :])
+        number = options.get("--number", options.get("-n"))
+        if number is not None:
+            return runner, options.get("--spec", options.get("-s")), number
+    return None
+
+
 def selection_probe_reason(
     check: ProgrammaticAcceptance, *, blueprint_dir: Path
 ) -> tuple[str, str] | None:
@@ -2406,7 +2422,7 @@ def selection_probe_reason(
             capture_output=True,
             text=True,
             encoding="utf-8",
-            env={"PATH": os.environ.get("PATH", "")},
+            env={"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"},
             timeout=_PROBE_TIMEOUT_SECONDS,
             shell=False,
         )
@@ -2427,6 +2443,35 @@ def selection_probe_reason(
         if not isinstance(cases, list):
             return ("probe-failed", f"{where}: probe output must be a JSON array of cases")
         count = len(cases)
+        options = _option_values(arguments)
+        number = options.get("--number", options.get("-n"))
+        corpus = options.get("--spec", options.get("-s"))
+        if corpus and number and not count and (options.get("--pattern") or options.get("-P")):
+            return (
+                "example-identity",
+                f"{where}: the numbered example and section together selected zero cases. "
+                "Use the original number and citation for the intended example.",
+            )
+        if corpus and number and cases and isinstance(cases[0], dict):
+            case = cases[0]
+            if {"section", "example", "start_line", "end_line"} <= case.keys():
+                citation = f"{corpus}:{case['start_line']}-{case['end_line']}"
+                if "--pattern" in _runner_regex_options(source) and not (
+                    options.get("--pattern") or options.get("-P")
+                ):
+                    return (
+                        "example-identity",
+                        f"{where}: select both the intended section (--pattern) and the original "
+                        "example number. Keep one acceptance check per example.",
+                    )
+                citations = re.split(r"\s+(?=sources/)", check.cite.strip())
+                if count != 1 or str(case["example"]) != number or citation not in citations:
+                    return (
+                        "example-identity",
+                        f"{where}: selected example {case['example']} in {case['section']!r}. "
+                        "Use the original number and Cite range printed with the intended example. "
+                        "Keep each example as a separate check.",
+                    )
     elif check.probe_count == "lines":
         try:
             structured = json.loads(result.stdout)
@@ -2660,13 +2705,28 @@ def _unbuilt_foundation_failure(
     )
 
 
-def run_programmatic_acceptance(
+def run_programmatic_acceptance(*args, **kwargs):
+    """Snapshot the store, run every criterion, roll the store back."""
+    from drydock.acceptance_contract import store_snapshot
+    from drydock.run_stats import timed_checks
+
+    checks = args[0] if args else kwargs.get("checks", ())
+    build_dir = kwargs.get("build_dir")
+    with timed_checks(len(checks)):
+        if build_dir is None:
+            return _run_programmatic_acceptance(*args, **kwargs)
+        with store_snapshot(Path(build_dir)):
+            return _run_programmatic_acceptance(*args, **kwargs)
+
+
+def _run_programmatic_acceptance(
     checks: tuple[ProgrammaticAcceptance, ...],
     *,
     build_dir: Path,
     target_dir: Path,
     blueprint_dir: Path,
     strict_target: bool = False,
+    environment: TargetEnvironment | None = None,
     on_item: Callable[[ProgrammaticAcceptance, int, int, bool], None] | None = None,
 ) -> tuple[AcceptanceRunResult, ...]:
     """Execute Python acceptance snippets from the build directory.
@@ -2676,7 +2736,7 @@ def run_programmatic_acceptance(
     pass or fail is not worth the line.
     """
     results: list[AcceptanceRunResult] = []
-    environment = resolve_target_environment(build_dir)
+    environment = environment or resolve_target_environment(build_dir)
     if environment.interpreter is None:
         # No interpreter means not one assertion ran. That is a fault in the kit, so every
         # check is UNVERIFIED rather than a fleet of product failures.
@@ -2765,7 +2825,12 @@ def run_programmatic_acceptance(
         # ``File "<string>", line N`` with no source text, so a failing assertion names
         # neither the assertion nor the expectation it asserted. Written to a file, the
         # traceback carries the offending line and the failure is diagnosable in one pass.
-        with tempfile.TemporaryDirectory(prefix="drydock-acceptance-") as tmp:
+        from drydock.build_state import criterion_store_snapshot
+
+        with (
+            tempfile.TemporaryDirectory(prefix="drydock-acceptance-") as tmp,
+            criterion_store_snapshot(Path(tmp), build_dir, env),
+        ):
             script = Path(tmp) / f"{check.check_id or 'acceptance'}.py"
             script.write_text(check.code + "\n", encoding="utf-8")
             # The criterion runs through the value-capture harness rather than directly, so a
@@ -2785,42 +2850,48 @@ def run_programmatic_acceptance(
             )
             # Own session so the timeout can reap the whole tree, and a bounded address
             # space so a runaway is stopped by the kernel long before the timeout.
-            process = subprocess.Popen(
-                [str(environment.interpreter), str(runner), str(script)],
-                cwd=build_dir,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                start_new_session=os.name == "posix",
-                preexec_fn=preexec,
-            )
-            try:
-                stdout, stderr = process.communicate(timeout=check.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                kill_process_group(process)
-                stdout, stderr = process.communicate()
-                results.append(
-                    AcceptanceRunResult(
-                        check_id=check.check_id,
-                        source=check.source,
-                        intent=check.intent,
-                        intent_lines=check.intent_lines,
-                        passed=False,
-                        return_code=None,
-                        stdout=_timeout_output_text(stdout),
-                        stderr=_scrub_script_path(_timeout_output_text(stderr), script),
-                        error=_timeout_failure_text(check),
-                        interpreter=str(environment.interpreter),
-                        provisioning_result=environment.provisioning_result,
-                        binding=check.binding,
-                    )
+            from drydock.refit_measurement import measure
+
+            check_env = dict(env)
+            with measure(
+                check, build_dir=build_dir, target_dir=target_dir, environment=check_env
+            ) as measured_env:
+                process = subprocess.Popen(
+                    [str(environment.interpreter), str(runner), str(script)],
+                    cwd=build_dir,
+                    env=measured_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    start_new_session=os.name == "posix",
+                    preexec_fn=preexec,
                 )
-                if on_item is not None:
-                    on_item(check, index, len(checks), False)
-                continue
+                try:
+                    stdout, stderr = process.communicate(timeout=check.timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    kill_process_group(process)
+                    stdout, stderr = process.communicate()
+                    results.append(
+                        AcceptanceRunResult(
+                            check_id=check.check_id,
+                            source=check.source,
+                            intent=check.intent,
+                            intent_lines=check.intent_lines,
+                            passed=False,
+                            return_code=None,
+                            stdout=_timeout_output_text(stdout),
+                            stderr=_scrub_script_path(_timeout_output_text(stderr), script),
+                            error=_timeout_failure_text(check),
+                            interpreter=str(environment.interpreter),
+                            provisioning_result=environment.provisioning_result,
+                            binding=check.binding,
+                        )
+                    )
+                    if on_item is not None:
+                        on_item(check, index, len(checks), False)
+                    continue
             return_code = process.returncode
             scrubbed = _scrub_script_path(stderr, script)
             verdict = (
@@ -2883,6 +2954,7 @@ def observe_programmatic_acceptance(
     target_dir: Path,
     blueprint_dir: Path,
     strict_target: bool = False,
+    environment: TargetEnvironment | None = None,
     on_item: Callable[[ProgrammaticAcceptance, int, int, bool], None] | None = None,
 ) -> tuple[AcceptanceObservation, ...]:
     """Execute checks and annotate whether a passing proof is integrity-valid or vacuous."""
@@ -2894,6 +2966,7 @@ def observe_programmatic_acceptance(
         target_dir=target_dir,
         blueprint_dir=blueprint_dir,
         strict_target=strict_target,
+        **({"environment": environment} if environment is not None else {}),
         on_item=on_item,
     )
     observations: list[AcceptanceObservation] = []

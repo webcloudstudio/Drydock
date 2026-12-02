@@ -39,11 +39,14 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -63,6 +66,16 @@ try:
     from drydock import __copyright__ as DRYDOCK_COPYRIGHT
 except Exception:  # pragma: no cover - QuarterDeck can run outside the package tree.
     DRYDOCK_COPYRIGHT = "Copyright (c) 2026 Web Cloud Studio. All rights reserved."
+
+_LOG = logging.getLogger("quarterdeck")
+if not _LOG.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s [QuarterDeck] %(message)s", "%H:%M:%S"))
+    _LOG.addHandler(_h)
+    _LOG.setLevel(logging.INFO)
+    _LOG.propagate = False
+#: Requests at or above this many milliseconds are tagged SLOW in the log.
+SLOW_REQUEST_MS = float(os.environ.get("QUARTERDECK_SLOW_MS", "500"))
 
 # The console runtime may live in the package while its state lives in a Target
 # tree. ``QUARTERDECK_DIR`` overrides the state directory (holding console.yaml,
@@ -426,6 +439,8 @@ def _expand_sources(
             ov = override_map.get(str(rel_from_root), {})
             if ov:
                 item.update(ov)
+            if isinstance(item.get("view_path"), str):
+                item["view_path"] = item["view_path"].replace("{stem}", stem)
             if item.get("type") == "document" and "path" in item:
                 item["path_md"] = item.pop("path")
 
@@ -446,6 +461,20 @@ app = FastAPI(title=CONFIG.get("console", {}).get("name", "Project Console"))
 # browser may reuse a cached response after a target switch — showing one Target's
 # Commanders Chair, and its BIG ERRORS banner, under another Target's name.
 _NO_STORE_HEADERS = {"Cache-Control": "no-store, must-revalidate", "Vary": "Cookie"}
+
+
+@app.middleware("http")
+async def _log_request_timing(request: Request, call_next):
+    """Log each /api request duration and expose it as a Server-Timing header."""
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
+    if request.url.path.startswith("/api/"):
+        flag = " SLOW" if elapsed_ms >= SLOW_REQUEST_MS else ""
+        _LOG.info("%s %s?%s %d %.0fms%s", request.method, request.url.path,
+                  request.url.query, response.status_code, elapsed_ms, flag)
+    return response
 
 
 @app.middleware("http")
@@ -612,11 +641,68 @@ def find_item(item_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"No item {item_id!r}")
 
 
+def with_view(item: dict[str, Any], view_id: str | None) -> dict[str, Any]:
+    """Apply one of the item's ``views`` (a toggle such as Beats | Manuscript | Both).
+
+    Each view is ``{id, label, ...}``; its other keys (``path``, ``view_path``, ``style``,
+    ``tabs``) override the item's. An unknown or missing ``view_id`` selects the first view."""
+    views = [v for v in item.get("views") or [] if isinstance(v, dict) and v.get("id")]
+    if not views:
+        return item
+    view = next((v for v in views if str(v["id"]) == str(view_id or "")), views[0])
+    overrides = {k: v for k, v in view.items() if k not in ("id", "label")}
+    return {**item, **overrides, "active_view": str(view["id"])}
+
+
 def _item_label(item: dict[str, Any]) -> str:
     """Return the displayed item label, including compatibility overrides."""
     if item.get("id") == "build_compass":
         return "MANIFEST"
     return str(item.get("label", item.get("id", "")))
+
+
+def _story_tags() -> dict[str, dict[str, str]]:
+    """Return console.yaml ``stories``: code -> {label, color, icon}, for story badges."""
+    try:
+        stories = require_config().get("stories") or {}
+    except HTTPException:
+        return {}
+    return {str(code): dict(cfg) for code, cfg in stories.items() if isinstance(cfg, dict)}
+
+
+def _story_badge(tag: dict[str, str], *, label: bool = False) -> str:
+    """Render one story's color/icon badge; with ``label``, a chip that also names the story."""
+    color = html.escape(str(tag.get("color") or _DEFAULT_DOT), quote=True)
+    icon = html.escape(str(tag.get("icon") or ""))
+    name = html.escape(str(tag.get("label") or ""))
+    if label:
+        return (f"<span class='story-chip' style='--story:{color}'>"
+                f"<span class='story-icon'>{icon}</span>{name}</span>")
+    return (f"<span class='story-badge' style='--story:{color}' title='{name}' aria-hidden='true'>"
+            f"{icon}</span>")
+
+
+#: A card's story line in a generated reading view: ``<p><em>1771 · Frooth · Team Red</em></p>``,
+#: optionally followed by a ``<span class="people">`` of cast and character icons.
+_STORY_LINE_RE = re.compile(r'<p><em>([^<]*)</em>\s*(<span class="people">.*?)?</p>', re.S)
+
+
+def _decorate_story_lines(rendered: str) -> str:
+    """Replace configured story names in card story lines with their color/icon chips; the card's
+    cast and character icons stay on the same line, right-aligned."""
+    by_label = {str(t.get("label")): t for t in _story_tags().values() if t.get("label")}
+    if not by_label:
+        return rendered
+
+    def chips(match: re.Match[str]) -> str:
+        parts = match.group(1).split(" · ")
+        if not any(html.unescape(part) in by_label for part in parts):
+            return match.group(0)
+        shown = [_story_badge(by_label[html.unescape(part)], label=True)
+                 if html.unescape(part) in by_label else f"<span>{part}</span>" for part in parts]
+        return f"<p class='story-line'>{''.join(shown)}{match.group(2) or ''}</p>"
+
+    return _STORY_LINE_RE.sub(chips, rendered)
 
 
 def nav_model() -> list[dict[str, Any]]:
@@ -656,7 +742,7 @@ def nav_model() -> list[dict[str, Any]]:
         label = sec_cfg.get("label", sid.replace("_", " ").title())
         if sid in {"implement", "plan"} and str(label).casefold() == "implement":
             label = "Build"
-        if sid == "core":
+        if sid == "core" and label != "":
             label = _current_project_name()
         sections.append({
             "id": sid,
@@ -664,6 +750,8 @@ def nav_model() -> list[dict[str, Any]]:
             "dot": sec_cfg.get("dot", _DEFAULT_DOT),
             "collapsed": sec_cfg.get("collapsed", False),
             "pinned": sec_cfg.get("pinned", False),
+            "expandable": sec_cfg.get("expandable", False),
+            "groups": sec_cfg.get("groups", []),
             "items": docs,
         })
     return sections
@@ -714,6 +802,240 @@ def _strip_frontmatter(text: str) -> str:
         if end != -1:
             return text[end + 4 :].lstrip("\n")
     return text
+
+
+def _split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
+    """Return (parsed YAML frontmatter or None, body). Unparseable frontmatter yields None."""
+    if text.startswith("---\n") or text.startswith("---\r\n"):
+        end = text.find("\n---", 4)
+        if end != -1:
+            try:
+                meta = yaml.safe_load(text[4:end])
+            except yaml.YAMLError:
+                meta = None
+            return (meta if isinstance(meta, dict) else None), text[end + 4 :].lstrip("\n")
+    return None, text
+
+
+STATUS_SHORT = {"accepted": "A", "draft": "D", "revised": "V", "final": "F", "parked": "P",
+                "rejected": "X", "inbox": "I", "triaged": "T"}
+
+
+def _status_badge(value: Any, compact: bool) -> str:
+    """Status badge; ``compact`` shows a one-letter code with the full state as tooltip."""
+    v = html.escape(str(value))
+    text = STATUS_SHORT.get(str(value), v[:1].upper()) if compact else v
+    return f"<span class='fm-badge fm-status fm-v-{v}' title='{v}'>{html.escape(text)}</span>"
+
+
+#: Parsed-record cache: path -> (mtime_ns, size, meta, body). Re-parsed only when the file changes.
+_RECORD_CACHE: dict[str, tuple[int, int, dict[str, Any] | None, str]] = {}
+
+
+def _record_suffix(item: dict[str, Any]) -> str:
+    return ".json" if item.get("record_format") == "json" else ".md"
+
+
+def _json_card(raw: str, path: Path) -> dict[str, Any]:
+    try:
+        card = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid JSON card: {path.name}") from exc
+    if not isinstance(card, dict) or not isinstance(card.get("body"), str):
+        raise HTTPException(status_code=422, detail=f"Expected a Markdown body in {path.name}")
+    return card
+
+
+def _read_record(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """Return (frontmatter, body) for ``path``, cached on (mtime_ns, size)."""
+    st = path.stat()
+    key = str(path)
+    hit = _RECORD_CACHE.get(key)
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2], hit[3]
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        meta = _json_card(raw, path)
+        body = meta.pop("body")
+    else:
+        meta, body = _split_frontmatter(raw)
+    _RECORD_CACHE[key] = (st.st_mtime_ns, st.st_size, meta, body)
+    return meta, body
+
+
+def _backlink_index(item: dict[str, Any]) -> dict[str, list[tuple[str, str]]]:
+    """Return {target_id: [(source_type, source_id), ...]} over ``item['backlinks']`` dirs."""
+    index: dict[str, list[tuple[str, str]]] = {}
+    for rel in item.get("backlinks") or []:
+        try:
+            directory = resolve_path(rel)
+        except HTTPException:
+            continue
+        for path in sorted(directory.rglob("*" + _record_suffix(item))):
+            meta, _ = _read_record(path)
+            links = (meta or {}).get("links")
+            if not isinstance(links, dict):
+                continue
+            stype = str(meta.get("type") or directory.name)
+            sid = str(meta.get("id") or path.stem)
+            targets: set[str] = set()
+            for t in links.values():
+                targets.update(str(x) for x in (t if isinstance(t, list) else [t]) if x not in (None, ""))
+            for target in targets:
+                index.setdefault(target, []).append((stype, sid))
+    return index
+
+
+def _record_backlinks(
+    item: dict[str, Any],
+    record_id: str,
+    self_type: str = "",
+    index: dict[str, list[tuple[str, str]]] | None = None,
+) -> dict[str, list[str]]:
+    """Return {source_type: [ids]} of records in ``item['backlinks']`` dirs that link to record_id."""
+    index = _backlink_index(item) if index is None else index
+    found: dict[str, list[str]] = {}
+    for stype, sid in index.get(record_id, []):
+        if sid == record_id and stype == self_type:
+            continue
+        found.setdefault(stype, []).append(sid)
+    return found
+
+
+#: Record keys shown in the card header or footer rather than as fields.
+_FM_HEAD_KEYS = ("id", "title", "type", "status", "links", "source", "updated")
+
+
+def _fm_label(key: str) -> str:
+    """Humanise a record key: ``good_trait_1`` -> ``Good trait 1``, ``links.timeline`` -> ``Links › timeline``."""
+    text = " \u203a ".join(part.replace("_", " ").strip() for part in str(key).split("."))
+    return text[:1].upper() + text[1:]
+
+
+def _fm_value(value: Any) -> str:
+    """Render one field value; ``(proposed)`` values are flagged for review."""
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(map(str, value))
+    text = str(value)
+    cls = " class='fm-proposed'" if text.startswith("(proposed)") or text.startswith("[SUGGESTED]") else ""
+    return f"<dd{cls}>{html.escape(text)}</dd>"
+
+
+def _entity_item_map(item: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Map a record type to the markdown_directory item holding it.
+
+    Uses the item's ``entity_items`` when configured; otherwise a directory named ``<type>`` or
+    ``<type>s`` holds records of that type.
+    """
+    configured = (item or {}).get("entity_items") or {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        all_items = items()
+    except Exception:  # noqa: BLE001 - card rendering must not fail on config lookup
+        return out
+    by_id = {str(i.get("id")): i for i in all_items}
+    for etype, target_id in configured.items():
+        if str(target_id) in by_id:
+            out[str(etype)] = by_id[str(target_id)]
+    for candidate in all_items:
+        if candidate.get("type") != "markdown_directory" or not candidate.get("path"):
+            continue
+        name = Path(str(candidate["path"])).name
+        for etype in (name, name[:-1] if name.endswith("s") else name):
+            out.setdefault(etype, candidate)
+    return out
+
+
+def _fm_chip(etype: str, rid: str, entities: dict[str, dict[str, Any]]) -> str:
+    """Link chip showing the target record's title; plain ID chip when the record is unknown."""
+    target = entities.get(etype)
+    if target:
+        try:
+            path = resolve_path(target["path"]) / (rid + _record_suffix(target))
+            if path.is_file():
+                meta, _ = _read_record(path)
+                title = str((meta or {}).get("title") or rid)
+                href = f"/?item={quote(str(target['id']))}&file={quote(rid + _record_suffix(target))}"
+                return (f"<a class='fm-chip' href='{html.escape(href, quote=True)}' "
+                        f"title='{html.escape(f'{etype}: {rid}', quote=True)}'>{html.escape(title)}</a>")
+        except HTTPException:
+            pass
+    return f"<span class='fm-chip fm-chip-missing' title='{html.escape(etype, quote=True)}'>{html.escape(rid)}</span>"
+
+
+def _fm_group(heading: str, fields: list[str]) -> str:
+    if not fields:
+        return ""
+    return (f"<section class='fm-group'><h4>{html.escape(heading)}</h4>"
+            f"<dl class='fm-grid'>{''.join(fields)}</dl></section>")
+
+
+def _render_frontmatter_card(
+    meta: dict[str, Any],
+    backlinks: dict[str, list[str]] | None = None,
+    item: dict[str, Any] | None = None,
+) -> str:
+    """Render record frontmatter as a card: title, badges and ID, grouped fields, link chips, provenance."""
+    esc = lambda v: html.escape(str(v))  # noqa: E731
+    empty = (None, "", [], {})
+    badges = ""
+    if meta.get("type") not in empty:
+        badges += f"<span class='fm-badge fm-type fm-v-{esc(meta['type'])}'>{esc(meta['type'])}</span>"
+    if meta.get("status") not in empty:
+        badges += _status_badge(meta["status"], False)
+    if meta.get("id") not in empty:
+        badges += f"<code class='fm-id'>{esc(meta['id'])}</code>"
+    field = lambda k, v: f"<div class='fm-field'><dt>{esc(_fm_label(k))}</dt>{_fm_value(v)}</div>"  # noqa: E731
+    details: list[str] = []
+    groups: list[str] = []
+    for key, value in meta.items():
+        if key in _FM_HEAD_KEYS or value in empty:
+            continue
+        if isinstance(value, dict):
+            groups.append(_fm_group(_fm_label(key), [field(k, v) for k, v in value.items() if v not in empty]))
+        else:
+            details.append(field(key, value))
+    entities = _entity_item_map(item) if (meta.get("links") or backlinks) else {}
+    link_fields: list[str] = []
+    links = meta.get("links") if isinstance(meta.get("links"), dict) else {}
+    for ltype, targets in links.items():
+        targets = targets if isinstance(targets, list) else [targets]
+        chips = "".join(_fm_chip(str(ltype), str(t), entities) for t in targets if t not in empty)
+        if chips:
+            link_fields.append(f"<div class='fm-field fm-wide'><dt>{esc(_fm_label(ltype))}</dt><dd>{chips}</dd></div>")
+    back_fields = [
+        f"<div class='fm-field fm-wide'><dt>{esc(_fm_label(stype))}</dt>"
+        f"<dd>{''.join(_fm_chip(stype, i, entities) for i in ids)}</dd></div>"
+        for stype, ids in (backlinks or {}).items()
+    ]
+    foot = []
+    if meta.get("source") not in empty:
+        foot.append(f"Source <span>{esc(meta['source'])}</span>")
+    if meta.get("updated") not in empty:
+        foot.append(f"Updated <span>{esc(meta['updated'])}</span>")
+    title = f"<h2 class='fm-title'>{esc(meta['title'])}</h2>" if meta.get("title") else ""
+    return (
+        f"<div class='fm-card'><div class='fm-head'>{title}<div class='fm-badges'>{badges}</div></div>"
+        f"{_fm_group('Details', details)}{''.join(groups)}"
+        f"{_fm_group('Links', link_fields)}{_fm_group('Linked from', back_fields)}"
+        + (f"<div class='fm-foot'>{' &middot; '.join(foot)}</div>" if foot else "")
+        + "</div>"
+    )
+
+
+def _render_md_document(item: dict[str, Any], raw: str) -> str:
+    """Render markdown source honouring the item's ``frontmatter`` option (``strip`` default, ``card``)."""
+    return _render_record(item, *_split_frontmatter(raw))
+
+
+def _render_record(item: dict[str, Any], meta: dict[str, Any] | None, body: str) -> str:
+    body = _strip_leading_h1(body)
+    card = ""
+    if meta and item.get("frontmatter") == "card":
+        back = _record_backlinks(item, str(meta.get("id")), str(meta.get("type") or "")) if item.get("backlinks") and meta.get("id") else None
+        card = _render_frontmatter_card(meta, back, item)
+    rendered = _render_markdown_tabbed(item, body) if item.get("tabs") else _md(body)
+    return card + rendered
 
 
 def _strip_leading_h1(text: str) -> str:
@@ -788,19 +1110,125 @@ def _render_sea_trials(text: str) -> str:
 
 
 def render_markdown_item(item: dict[str, Any]) -> str:
-    text = _strip_leading_h1(
-        _strip_frontmatter(resolve_path(item["path"]).read_text(encoding="utf-8"))
-    )
+    raw = resolve_path(item["path"]).read_text(encoding="utf-8")
+    text = _strip_leading_h1(_strip_frontmatter(raw))
     helper = _render_help_note(item)
+    if item.get("frontmatter") == "card":
+        return helper + _render_md_document(item, raw)
     if item.get("id") == "analysis":
         text = re.sub(r"(?m)^\|\s*ID\s*\|\s*Story\s*\|", "| Story ID | Story |", text)
         rendered = _render_markdown_tabbed(item, text) if item.get("tabs") else _md(text)
         return helper + f"<div class='analysis-doc'>{rendered}</div>"
     if item.get("id") == "sea_trials":
         return helper + f"<div class='sea-trials-doc'>{_render_sea_trials(text)}</div>"
-    if item.get("tabs"):
-        return helper + _render_markdown_tabbed(item, text)
-    return helper + _md(text)
+    rendered = _render_markdown_tabbed(item, text) if item.get("tabs") else _md(text)
+    return helper + _styled(item, rendered)
+
+
+def _styled(item: dict[str, Any], rendered: str) -> str:
+    """Wrap rendered markdown in the item's optional ``style`` (``reader``: prose with quoted asides)."""
+    rendered = _decorate_story_lines(rendered)
+    style = str(item.get("style") or "").strip()
+    if not style:
+        return rendered
+    return f"<div class='{html.escape(style, quote=True)}-doc'>{rendered}</div>"
+
+
+def _render_view_path(item: dict[str, Any], source: Path) -> str | None:
+    """Render ``view_path``, a generated reading view of an editable source, or None when absent."""
+    try:
+        view = resolve_path(str(item["view_path"]))
+    except HTTPException:
+        return None
+    rendered = _md(_strip_leading_h1(_strip_frontmatter(view.read_text(encoding="utf-8"))))
+    note = ""
+    if source.exists() and source.stat().st_mtime > view.stat().st_mtime:
+        regen = str(item.get("regen") or "").strip()
+        hint = f" Run <code>{html.escape(regen)}</code> to refresh it." if regen else ""
+        note = f"<div class='page-note'>The source was edited after this view was generated.{hint}</div>"
+    return note + rendered
+
+
+#: ``- [ ] Ed: text`` / ``- [x] Prompt: `text` `` / ``- [ ] Run: `cmd` `` with optional trailing ``(ID)``.
+_TASK_RE = re.compile(r"^(\s*[-*] \[)([ xX])(\] )(?:(Ed|Prompt|Run):\s*)?(.*?)\s*$")
+_TASK_REF_RE = re.compile(r"\s+\(([A-Z][A-Z0-9]*-\d+)\)$")
+
+
+def _checklist_section(raw: str, heading: str) -> tuple[int, int] | None:
+    """Return [start, end) line indexes of the body under ``heading`` (exact line), or None."""
+    lines = raw.split("\n")
+    level = len(heading) - len(heading.lstrip("#"))
+    for i, line in enumerate(lines):
+        if line.strip() == heading.strip():
+            end = len(lines)
+            for j in range(i + 1, len(lines)):
+                m = re.match(r"^(#{1,6}) ", lines[j])
+                if m and len(m.group(1)) <= level:
+                    end = j
+                    break
+            return i + 1, end
+    return None
+
+
+def _render_task_row(item_id: str, index: int, line: str) -> str:
+    m = _TASK_RE.match(line)
+    checked = m.group(2).lower() == "x"
+    kind = (m.group(4) or "Ed").lower()
+    text = m.group(5)
+    ref = ""
+    rm = _TASK_REF_RE.search(text)
+    if rm:
+        ref, text = rm.group(1), text[: rm.start()]
+    copy_text = text.strip().strip("`") if kind in ("prompt", "run") else ""
+    body = _inline_md(text) if text else ""
+    copy_btn = (
+        f"<button class='ck-copy' data-copy='{html.escape(copy_text, quote=True)}' "
+        "onclick=\"qdCopy(this)\">copy</button>" if copy_text else ""
+    )
+    return (
+        f"<li class='ck-row ck-{kind}{' ck-done' if checked else ''}'>"
+        f"<input type='checkbox' class='ck-box'{' checked' if checked else ''} "
+        f"data-line='{index}' data-text='{html.escape(line, quote=True)}' "
+        f"onchange=\"toggleTask('{item_id}', this)\">"
+        f"<span class='ck-kind'>{kind.upper()}</span>"
+        f"<span class='ck-text'>{body}</span>{copy_btn}"
+        f"<span class='ck-ref'>{html.escape(ref)}</span></li>"
+    )
+
+
+def _render_checklist_document(item: dict[str, Any], raw: str) -> str | None:
+    """Render ``raw`` with the configured ``checklist`` section as interactive task rows."""
+    heading = str(item.get("checklist") or "").strip()
+    span = _checklist_section(raw, heading) if heading else None
+    if not span:
+        return None
+    lines = raw.split("\n")
+    start, end = span
+    rows, extra = [], []
+    for idx in range(start, end):
+        if _TASK_RE.match(lines[idx]):
+            rows.append(_render_task_row(html.escape(item["id"]), idx, lines[idx]))
+        elif lines[idx].strip():
+            extra.append(lines[idx])
+    pre = "\n".join(lines[: start - 1])
+    post = "\n".join(lines[end:])
+    title = html.escape(heading.lstrip("#").strip())
+    return (
+        _render_md_document(item, pre)
+        + f"<h2>{title}</h2><ul class='checklist'>{''.join(rows)}</ul>"
+        + (_md("\n".join(extra)) if extra else "")
+        + _md(post)
+    )
+
+
+def toggle_task_line(raw: str, line: int, expected: str, checked: bool) -> str:
+    """Flip one task checkbox. Refuses if the line moved or is not a task."""
+    lines = raw.split("\n")
+    if not 0 <= line < len(lines) or lines[line] != expected or not _TASK_RE.match(expected):
+        raise HTTPException(status_code=409, detail="Checklist changed on disk; reload and retry")
+    m = _TASK_RE.match(expected)
+    lines[line] = m.group(1) + ("x" if checked else " ") + expected[m.end(2):]
+    return "\n".join(lines)
 
 
 def render_editable_markdown(item: dict[str, Any]) -> str:
@@ -808,14 +1236,19 @@ def render_editable_markdown(item: dict[str, Any]) -> str:
     toggle; Save POSTs the raw source back to the file (creates the file if absent)."""
     item_id = html.escape(item["id"])
     try:
-        raw = resolve_path(item["path"]).read_text(encoding="utf-8")
-        rendered = _md(_strip_leading_h1(_strip_frontmatter(raw)))
+        source = resolve_path(item["path"])
+        raw = source.read_text(encoding="utf-8")
+        rendered = (item.get("view_path") and _render_view_path(item, source)) or _render_checklist_document(
+            item, raw
+        ) or _render_md_document({**item, "tabs": False}, raw)
+        rendered = _styled(item, rendered)
     except HTTPException:
         raw = ""
         rendered = "<p><em>File not yet created — edit and save to create it.</em></p>"
     helper = _render_help_note(item)
+    view = html.escape(str(item.get("active_view") or ""), quote=True)
     return (
-        f"<div class='editable' data-item='{item_id}'>"
+        f"<div class='editable' data-item='{item_id}' data-view='{view}'>"
         f"{helper}"
         f"<div class='doc-view'>{rendered}</div>"
         f"<div class='doc-edit' style='display:none'>"
@@ -833,7 +1266,7 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
     if not directory.is_dir():
         raise HTTPException(status_code=404, detail=f"Missing directory: {item['path']}")
     files = sorted(
-        path.relative_to(directory).as_posix() for path in directory.rglob("*.md") if path.is_file()
+        path.relative_to(directory).as_posix() for path in directory.rglob("*" + _record_suffix(item)) if path.is_file()
     )
     item_id = html.escape(item["id"], quote=True)
     options = ["<option value=''>Select a filename…</option>"] + [
@@ -841,19 +1274,132 @@ def render_markdown_directory(item: dict[str, Any]) -> str:
         for name in files
     ]
     selected = str(item.get("selected_file", ""))
+    if selected.endswith(".md") and _record_suffix(item) == ".json":
+        # Existing bookmarks carry the previous filename.
+        selected = selected[:-3] + ".json"
+    if item.get("table"):
+        return _render_directory_table(item, directory, files, selected)
     body = "<p class='empty'>Select a filename to view it.</p>"
     if selected:
         candidate = (directory / selected).resolve()
-        if directory not in candidate.parents or candidate.suffix.lower() != ".md":
+        if directory not in candidate.parents or candidate.suffix.lower() != _record_suffix(item):
             raise HTTPException(status_code=400, detail="Invalid Markdown filename")
         if not candidate.is_file():
             raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
-        body = _md(_strip_leading_h1(_strip_frontmatter(candidate.read_text(encoding="utf-8"))))
+        body = _render_record(item, *_read_record(candidate))
     return (
         f"<h1>{html.escape(item.get('label', 'Documents'))}</h1>"
         f"<label class='directory-selector' for='directory-file-{item_id}'>Filename</label>"
         f"<select id='directory-file-{item_id}' onchange=\"loadDirectory('{item_id}', this.value)\">"
         f"{''.join(options)}</select><div class='directory-document'>{body}</div>"
+    )
+
+
+def _directory_cell(meta: dict[str, Any], body: str, column: str, stem: str) -> str:
+    """Return one table cell value: frontmatter key, ``id`` (falls back to stem), or ``text`` (body)."""
+    if column == "text":
+        flat = " ".join(body.split())
+        return flat if len(flat) <= 160 else flat[:157] + "..."
+    if column == "id":
+        return str(meta.get("id") or stem)
+    value: Any = meta
+    for part in column.split("."):
+        value = value.get(part, "") if isinstance(value, dict) else ""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def _render_directory_table(
+    item: dict[str, Any], directory: Path, files: list[str], selected: str
+) -> str:
+    """Render a markdown_directory as a sortable record table (``table:`` config).
+
+    Config: ``table: {columns: [id, date, text], sort: date}``. Columns are frontmatter keys;
+    ``text`` is the body. Rows open the record; a selected record shows with a back link.
+    """
+    item_id = html.escape(item["id"], quote=True)
+    label = html.escape(item.get("label", "Documents"))
+    if selected:
+        candidate = (directory / selected).resolve()
+        if directory not in candidate.parents or candidate.suffix.lower() != _record_suffix(item):
+            raise HTTPException(status_code=400, detail="Invalid Markdown filename")
+        if not candidate.is_file():
+            raise HTTPException(status_code=404, detail=f"Missing file: {selected}")
+        back = f"<p><a href='#' onclick=\"loadDirectory('{item_id}', '');return false;\">&larr; {label}</a></p>"
+        return back + _render_record(item, *_read_record(candidate))
+    config = item["table"] if isinstance(item["table"], dict) else {}
+    columns = [str(c) for c in config.get("columns") or ["id", "title", "status"]]
+    sort_key = str(config.get("sort") or columns[0])
+    filter_key = str(config.get("filter") or "")
+    filter_cols = [str(c) for c in config.get("filters") or ["story", "status"] if str(c) in columns]
+    index = _backlink_index(item) if any(c.startswith("backlinks.") for c in columns) else None
+    rows = []
+    for name in files:
+        meta, body = _read_record(directory / name)
+        meta = meta or {}
+        stem = Path(name).stem
+        if index is not None:
+            meta = {**meta, "backlinks": _record_backlinks(item, str(meta.get("id") or stem), str(meta.get("type") or ""), index)}
+        cells = [_directory_cell(meta, body, col, stem) for col in columns]
+        group = _directory_cell(meta, body, filter_key, stem) if filter_key else ""
+        rows.append((_directory_cell(meta, body, sort_key, stem), cells, name, group))
+
+    def _sort_key(row: tuple[str, list[str], str, str]) -> tuple[bool, int, float, str, str]:
+        value = row[0]
+        try:
+            return (value == "", 0, float(value), "", row[2])
+        except ValueError:
+            return (value == "", 1, 0.0, value, row[2])
+
+    rows.sort(key=_sort_key)
+    head = "".join(
+        f"<th class='dir-sort' data-col='{i}' title='Sort by {html.escape(c)}' "
+        "onclick=\"qdSortTable(this)\">"
+        f"{html.escape(c.split('.')[-1])}<span class='dir-arrow'></span></th>"
+        for i, c in enumerate(columns)
+    )
+    col_index = {c: i for i, c in enumerate(columns)}
+    trs = "".join(
+        f"<tr class='dir-row' data-group='{html.escape(group, quote=True)}'"
+        + "".join(
+            f" data-f-{html.escape(fc.replace('.', '-'), quote=True)}='{html.escape(cells[col_index[fc]], quote=True)}'"
+            for fc in filter_cols
+        )
+        + f" onclick=\"loadDirectory('{item_id}', '{html.escape(name, quote=True)}')\">"
+        + "".join(
+            f"<td data-v='{html.escape(c, quote=True)}'>{_status_badge(c, True)}</td>"
+            if col == "status" and item.get("compact_status") and c
+            else f"<td>{html.escape(c)}</td>"
+            for col, c in zip(columns, cells)
+        )
+        + "</tr>"
+        for _, cells, name, group in rows
+    )
+    selects = []
+    for key in ([filter_key] if filter_key else []) + filter_cols:
+        attr = "group" if key == filter_key else "f-" + key.replace(".", "-")
+        if key == filter_key:
+            values = sorted({row[3] for row in rows if row[3]})
+        else:
+            values = sorted({row[1][col_index[key]] for row in rows if row[1][col_index[key]]})
+        if len(values) < 2:
+            continue
+        opts = "<option value=''>All</option>" + "".join(
+            f"<option value='{html.escape(v, quote=True)}'>{html.escape(v)}</option>" for v in values
+        )
+        selects.append(
+            f"<label class='directory-selector'>{html.escape(key.split('.')[-1])} "
+            f"<select data-attr='{html.escape(attr, quote=True)}' onchange='qdFilterTable(this)'>{opts}</select></label>"
+        )
+    toolbar = (
+        "<div class='dir-toolbar'>"
+        "<input type='search' class='dir-search' placeholder='Filter text…' oninput='qdFilterTable(this)'>"
+        f"{''.join(selects)}<span class='dir-count'>{len(rows)} of {len(rows)}</span></div>"
+    )
+    return (
+        f"<h1>{label}</h1>{_render_help_note(item)}<div class='dir-wrap'>{toolbar}"
+        f"<table class='dir-table'><thead><tr>{head}</tr></thead><tbody>{trs}</tbody></table></div>"
     )
 
 
@@ -2961,6 +3507,458 @@ def render_ticket_detail(item: dict[str, Any], ticket_id: str) -> str:
 # ── Type registry ───────────────────────────────────────────────────────────────
 
 
+# ── Story thread (tabbed: Story / Intent / Questions / Beats / Reports) ─────────────────
+
+_ST_TAG_COLORS = ("character", "cast", "location", "timeline", "lore", "lines")
+
+
+def _st_fmt(item: dict[str, Any], key: str) -> str:
+    """Config value with ``{story}`` substituted from the item's ``story`` field."""
+    return str(item.get(key) or "").replace("{story}", str(item.get("story", "")))
+
+
+def _st_sections(body: str) -> list[tuple[str, str]]:
+    """Split a story page body into (heading, content); the preamble has heading ''."""
+    parts = re.split(r"(?m)^## (.+?)\s*$", body)
+    out = [("", parts[0])]
+    out += [(parts[i].strip(), parts[i + 1]) for i in range(1, len(parts), 2)]
+    return out
+
+
+def _st_scene_body(body: str) -> tuple[str, str]:
+    """Split a scene body into (description, tail). The description is the preamble before the
+    first ``## `` heading, so beat edits never touch ``## Text``, ``## Notes``, or other sections."""
+    m = re.search(r"(?m)^## ", body)
+    return (body[: m.start()].strip(), body[m.start():]) if m else (body.strip(), "")
+
+
+#: Headings that end a scene's ``## Text`` section. Text may contain its own ``#``/``##`` headings.
+_ST_TEXT_STOP = ("Notes", "Revision Notes", "Editorial placement", "Purpose")
+
+
+def _st_scene_text(body: str, heading: str = "Text", stops: tuple[str, ...] = _ST_TEXT_STOP) -> str | None:
+    """Return the manuscript text under ``## <heading>`` up to the next stop heading, or None."""
+    m = re.search(rf"(?m)^## {re.escape(heading)}\s*$", body)
+    if not m:
+        return None
+    rest = body[m.end():]
+    stop = re.search(r"(?m)^## (" + "|".join(re.escape(h) for h in stops) + r")\b.*$", rest)
+    return (rest[: stop.start()] if stop else rest).strip()
+
+
+def _st_written(body: str, heading: str = "Text") -> tuple[str | None, int]:
+    """Return (text, word count) for a scene's ``## Text``; text is None when absent or NA."""
+    text = _st_scene_text(body, heading)
+    if not text or text.upper() == "NA" or text.upper().startswith("NA "):
+        return None, 0
+    return text, len(re.findall(r"[A-Za-z0-9']+", text))
+
+
+def _st_workflow(item: dict[str, Any]) -> list[tuple[str, str]]:
+    """Ordered (status, label) pairs from ``workflow:`` config; empty when not configured."""
+    out = []
+    for w in item.get("workflow") or []:
+        if isinstance(w, dict) and w.get("status"):
+            out.append((str(w["status"]), str(w.get("label") or w["status"])))
+    return out
+
+
+def _st_status_select(item_id: str, sid: str, current: str, workflow: list[tuple[str, str]]) -> str:
+    """Status picker for one scene; posts the new state through the configured ``status_cmd``."""
+    opts = [(st, lb) for st, lb in workflow]
+    if current not in {st for st, _ in opts}:
+        opts.insert(0, (current, current or "(none)"))
+    options = "".join(f"<option value='{html.escape(st, quote=True)}'{' selected' if st == current else ''}>"
+                      f"{html.escape(lb)}</option>" for st, lb in opts)
+    return (f"<select class='st-status-sel' onchange=\"stSetStatus('{item_id}', "
+            f"'{html.escape(sid, quote=True)}', this)\">{options}</select>")
+
+
+def _st_text_tab(item: dict[str, Any], scenes: list[tuple[Path, dict[str, Any], str]], scene_item: str) -> str:
+    """Manuscript view: a scene picker on the left, one formatted page at a time on the right."""
+    heading = str(item.get("text_section", "Text"))
+    picks, pages = [], []
+    for i, (path, m, b) in enumerate(scenes):
+        text, words = _st_written(b, heading)
+        sid = str(m.get("id", ""))
+        title = html.escape(str(m.get("title", sid)))
+        status = _status_badge(m.get("status", ""), compact=True)
+        workflow = _st_workflow(item)
+        labels = dict(workflow)
+        cur = str(m.get("status", ""))
+        bar_status = (_st_status_select(html.escape(item["id"]), sid, cur, workflow)
+                      if workflow and _st_fmt(item, "status_cmd") else html.escape(labels.get(cur, cur)))
+        link = (f"<a href='/?item={quote(scene_item)}&file={quote(path.name)}' target='_blank' rel='noopener'>open record</a>"
+                if scene_item else "")
+        if text:
+            body = f"<div class='st-ms-body'>{_md(text)}</div>"
+        else:
+            desc, _ = _st_scene_body(b)
+            body = f"<p class='empty'>Not written. {html.escape(re.sub(chr(10) + '+', ' ', desc)[:300])}</p>"
+        active = " active" if i == 0 else ""
+        picks.append(f"<button class='st-pick{active}{'' if text else ' st-pick-empty'}' data-id='{html.escape(sid, quote=True)}' onclick='stPage(this,{i})'>"
+                     f"{status} <span>{title}</span><small>{words}w</small></button>")
+        pages.append(f"<section class='st-ms-page{active}' data-page='{i}'>"
+                     f"<div class='st-ms-bar'><b>{title}</b><span>{bar_status}</span><span>{words} words</span>"
+                     f"<span>{link}</span></div><div class='st-ms'>{body}</div></section>")
+    if not scenes:
+        return "<p class='empty'>No scenes.</p>"
+    return (f"<div class='st-text'><nav class='st-picks'>{''.join(picks)}</nav>"
+            f"<div class='st-pages'>{''.join(pages)}</div></div>")
+
+
+def _st_header(scenes: list[tuple[Path, dict[str, Any], str]], heading: str, filename: str, edited: bool,
+               labels: dict[str, str] | None = None) -> str:
+    """Standard thread header: N Scenes · W written · E empty · words [· filename] [EDITED]."""
+    counts = [_st_written(b, heading)[1] for _, _, b in scenes]
+    written = sum(1 for _, _, b in scenes if _st_written(b, heading)[0])
+    statuses: dict[str, int] = {}
+    for _, m, _ in scenes:
+        statuses[str(m.get("status", ""))] = statuses.get(str(m.get("status", "")), 0) + 1
+    total = max(len(scenes), 1)
+    bar = "".join(f"<span class='st-bar-seg st-bar-{html.escape(k)}' style='width:{v * 100 / total:.1f}%' "
+                  f"title='{html.escape(k)}: {v}'>{html.escape((labels or {}).get(k, k))} {v}</span>" for k, v in statuses.items())
+    tag = " <span class='st-edited'>EDITED</span>" if edited else ""
+    fn = f" · <code>{html.escape(filename)}</code>" if filename else ""
+    return (f"<div class='st-header'><div class='st-counts'>{len(scenes)} Scenes · {written} written · "
+            f"{len(scenes) - written} empty · {sum(counts)} words{fn}{tag}</div>"
+            f"<div class='st-bar'>{bar}</div></div>")
+
+
+def _st_scenes(item: dict[str, Any]) -> list[tuple[Path, dict[str, Any], str]]:
+    directory = resolve_path(_st_fmt(item, "scenes_dir"))
+    story = str(item.get("story", ""))
+    out = []
+    for path in directory.glob("*" + _record_suffix(item)):
+        meta, body = _read_record(path)
+        if not meta or story in (meta.get("excluded_stories") or []):
+            continue
+        extra = meta.get("additional_stories") or {}
+        if str(meta.get("story")) != story and story not in extra:
+            continue
+        meta = dict(meta)
+        fragment = (meta.get("story_fragments") or {}).get(story) or {}
+        meta["order"] = fragment.get("order", (meta.get("story_orders") or {}).get(
+            story, meta.get("order") if meta.get("story") == story else extra[story]))
+        out.append((path, meta, body))
+    return sorted(out, key=lambda t: (int(t[1].get("order") or 0), str(t[1].get("id") or "")))
+
+
+_ST_ENTITY_RE = re.compile(r'<a href="([a-z_]+):([A-Za-z0-9_]+)">(.*?)</a>')
+
+
+def _st_entity_links(item: dict[str, Any], rendered: str) -> str:
+    """Turn ``[text](type:ID)`` links into coloured entity links opening the record in a new tab.
+
+    ``entity_items`` maps a link type to the markdown_directory item that holds its records.
+    Unknown types or missing records render as plain highlighted text.
+    """
+    mapping = item.get("entity_items") or {}
+    titles: dict[tuple[str, str], str] = {}
+
+    def title_of(etype: str, rid: str, target: dict[str, Any] | None) -> str | None:
+        key = (etype, rid)
+        if key not in titles:
+            titles[key] = ""
+            if target and target.get("path"):
+                try:
+                    f = resolve_path(target["path"]) / (rid + _record_suffix(target))
+                    if f.is_file():
+                        meta, _ = _read_record(f)
+                        titles[key] = str((meta or {}).get("title") or rid)
+                except HTTPException:
+                    pass
+        return titles[key] or None
+
+    def sub(m: re.Match) -> str:
+        etype, rid, text = m.group(1), m.group(2), m.group(3)
+        cls = f"st-ent st-ent-{etype if etype in _ST_TAG_COLORS + ('scene',) else 'other'}"
+        target_id = mapping.get(etype)
+        target = None
+        if target_id:
+            try:
+                target = find_item(target_id)
+            except HTTPException:
+                target = None
+        title = title_of(etype, rid, target)
+        if not title:
+            return f"<span class='{cls} st-ent-missing' title='{etype}: {rid} (no record)'>{text}</span>"
+        href = f"/?item={quote(target_id)}&file={quote(rid)}{_record_suffix(target)}"
+        tip = html.escape(f"{etype}: {title}", quote=True)
+        return f"<a class='{cls}' href='{href}' target='_blank' rel='noopener' title='{tip}'>{text}</a>"
+
+    return _ST_ENTITY_RE.sub(sub, rendered)
+
+
+def _st_cmd_strip(item_id: str, label: str, cmd: str) -> str:
+    if not cmd:
+        return ""
+    c = html.escape(cmd, quote=True)
+    return (
+        f"<div class='regen-strip'><span class='regen-label'>{html.escape(label)}</span>"
+        f"<code class='regen-cmd'>{html.escape(cmd)}</code>"
+        f"<button class='ck-copy' data-copy='{c}' onclick=\"qdCopy(this)\">copy</button>"
+        f"<button class='ck-copy' onclick=\"stRun('{item_id}', this.dataset.cmd)\" data-cmd='{c}'>run</button></div>"
+    )
+
+
+def _st_section_editor(item_id: str, heading: str, content: str, checklist: bool) -> str:
+    text = content.strip()
+    view = _md(text) if text else "<p class='empty'>(empty)</p>"
+    if checklist:
+        view = re.sub(r"<li>\[ \]", "<li class='st-q'>☐", view)
+        view = re.sub(r"<li>\[[xX]\]", "<li class='st-q st-q-done'>☑", view)
+    h = html.escape(heading, quote=True)
+    return (
+        f"<div class='st-section' data-heading='{h}'>"
+        f"<div class='st-view'>{view}</div>"
+        f"<div class='st-edit' style='display:none'><textarea class='doc-source st-src'>{html.escape(text)}</textarea>"
+        f"<div class='doc-edit-actions'><button class='save-btn' onclick=\"stSaveSection('{item_id}', this)\">Save</button>"
+        f"<button class='cancel-btn' onclick=\"stToggle(this, false)\">Cancel</button></div></div>"
+        f"<button class='ph-btn ph-edit st-edit-btn' onclick=\"stToggle(this, true)\">Edit</button></div>"
+    )
+
+
+def _st_beat_row(item_id: str, meta: dict[str, Any], body: str, scene_item: str = "",
+                 story: str = "", card_mode: bool = False,
+                 story_options: list[tuple[str, str]] | None = None, suffix: str = ".md") -> str:
+    """Aligned grid row: Year | Status | Tags | Location | Summary. Click to expand the editor."""
+    sid = html.escape(str(meta.get("id", "")), quote=True)
+    desc, _ = _st_scene_body(body)
+    flat = re.sub(r"\s+", " ", desc).strip()
+    tags, locs = [], []
+    for ltype, targets in (meta.get("links") or {}).items():
+        cls = ltype if ltype in _ST_TAG_COLORS else "other"
+        for t in targets if isinstance(targets, list) else [targets]:
+            chip = f"<span class='st-tag st-tag-{cls}' title='{html.escape(ltype)}'>{html.escape(str(t))}</span>"
+            (locs if ltype == "location" else tags).append(chip)
+    order = html.escape(str(meta.get("order", "")))
+    link = (f"<a href='/?item={quote(scene_item)}&file={quote(str(meta.get('id', '')))}{suffix}' target='_blank' "
+            f"rel='noopener'>Link</a>") if scene_item else ""
+    fragment = (meta.get("story_fragments") or {}).get(story) or {}
+    if fragment and not card_mode:
+        flat = re.sub(r"\s+", " ", str(fragment.get("text", ""))).strip()
+        return (f"<div class='st-beat' data-id='{sid}'><div class='st-line'>"
+                f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
+                f"<span>{_status_badge(meta.get('status', ''), compact=True)}</span>"
+                f"<span class='st-cell-tags'>{''.join(tags)}</span><span class='st-cell-tags'>{''.join(locs)}</span>"
+                f"<span class='st-sum'><span class='st-ttl'>{html.escape(str(meta.get('title', sid)))}</span> "
+                f"<span class='st-dsc'>{html.escape(flat)}</span> "
+                "<small>Story text saved; import this story to edit and regenerate it.</small></span></div></div>")
+    story_fields = ""
+    if card_mode:
+        fragment_text = str(fragment.get("text", ""))
+        flat = re.sub(r"\s+", " ", fragment_text).strip()
+        text = html.escape(fragment_text)
+        after = str(fragment.get("after", ""))
+        choices = [("\n\n", "Paragraph break"), ("\n", "New line"), (" ", "Space"), ("", "None")]
+        if after not in {value for value, _ in choices}:
+            choices.append((after, "Existing separator"))
+        options = "".join(f"<option value='{html.escape(json.dumps(value), quote=True)}'"
+                          f"{' selected' if value == after else ''}>{label}</option>" for value, label in choices)
+        memberships = {str(meta.get("story", "")), *(meta.get("additional_stories") or {}).keys()}
+        memberships.difference_update(meta.get("excluded_stories") or [])
+        membership_text = html.escape(", ".join(sorted(m for m in memberships if m)))
+        links = meta.get("links") or {}
+        char_links, cast_links = links.get("character") or [], links.get("cast") or []
+        characters = html.escape(", ".join(char_links if isinstance(char_links, list) else [str(char_links)]), quote=True)
+        casts = html.escape(", ".join(cast_links if isinstance(cast_links, list) else [str(cast_links)]), quote=True)
+        if story_options:
+            choices = "".join(f"<option value='{html.escape(code, quote=True)}'>{html.escape(label)}</option>"
+                              for code, label in story_options if code != story)
+            destination = f"<select class='st-share-story'><option value=''>Select story</option>{choices}</select>"
+        else:
+            destination = "<input class='st-share-story' placeholder='TEAMRED'>"
+        share_label = "Place in story" if story == "UNPLACED" else "Add to story"
+        unshare = ("" if story == "UNPLACED" else
+                   f"<button onclick=\"stUnshareBeat('{item_id}', this)\">Remove from that story</button>")
+        story_fields = (f"<p>Stories: {membership_text}</p>"
+                        f"<label>Characters (IDs, comma-separated) <input class='st-characters' value='{characters}'></label>"
+                        f"<label>Cast (IDs, comma-separated) <input class='st-casts' value='{casts}'></label>"
+                        f"<label>Story text<textarea class='st-frag' rows='4'>{text}</textarea></label>"
+                        f"<label>After this beat <select class='st-after'>{options}</select></label>"
+                        f"<div><label>Destination story {destination}</label> "
+                        f"<label>Order there <input class='st-share-order' type='number' min='0' max='9999'></label> "
+                        f"<button onclick=\"stShareBeat('{item_id}', this)\">{share_label}</button> {unshare}</div>")
+    remove = (f"<button class='cancel-btn' onclick=\"stRemoveBeat('{item_id}', this)\">"
+              "Remove from story</button>" if card_mode else "")
+    return (
+        f"<div class='st-beat' data-id='{sid}'>"
+        f"<div class='st-line' onclick=\"stBeatOpen(this)\">"
+        f"<span class='st-yr'>{html.escape(str(meta.get('year') or ''))}</span>"
+        f"<span>{_status_badge(meta.get('status', ''), compact=True)}</span>"
+        f"<span class='st-cell-tags'>{''.join(tags)}</span>"
+        f"<span class='st-cell-tags'>{''.join(locs)}</span>"
+        f"<span class='st-sum'><span class='st-ttl'>{html.escape(str(meta.get('title', '')))}</span> "
+        f"<span class='st-dsc'>{html.escape(flat)}</span></span></div>"
+        f"<div class='st-beat-edit' style='display:none'>"
+        f"<div class='st-beat-head'><input class='st-order' type='number' step='1' value='{order}' title='order'>"
+        f"<code class='st-id'>[{sid}]</code>{link}</div>"
+        f"{story_fields}<label>Background / description<textarea class='st-desc' rows='4'>{html.escape(desc)}</textarea></label>"
+        f"<div class='st-beat-foot'><span>{remove}</span><span>"
+        f"<button class='save-btn' onclick=\"stSaveBeat('{item_id}', this)\">Save</button>"
+        f"<button class='cancel-btn' onclick=\"stBeatOpen(this)\">Cancel</button></span></div></div></div>"
+    )
+
+
+def render_story_thread(item: dict[str, Any]) -> str:
+    item_id = html.escape(item["id"])
+    meta, body = _read_record(resolve_path(item["path"]))
+    sections = dict(_st_sections(body))
+    intent_h = str(item.get("intent_section", "Ed's Direction"))
+    questions_h = str(item.get("questions_section", "Open Questions"))
+    role = _md(sections.get("", "").strip())
+
+    intent = f"<div class='st-role'>{role}</div><h3>{html.escape(intent_h)}</h3>" + _st_section_editor(
+        item_id, intent_h, sections.get(intent_h, ""), False)
+    questions = _st_section_editor(item_id, questions_h, sections.get(questions_h, ""), True)
+
+    scenes = _st_scenes(item)
+    scene_item = str((item.get("entity_items") or {}).get("scene", ""))
+    card_mode = bool(_st_fmt(item, "story_cards_cmd"))
+    story_options = [(str(entry.get("story")), str(entry.get("label") or entry.get("story")))
+                     for entry in items() if entry.get("type") == "story_thread" and entry.get("story") != "UNPLACED"] if card_mode else []
+    beats_parts, band = [], None
+    for path, m, b in scenes:
+        bnd = int(m.get("order") or 0) // 1000
+        if bnd != band:
+            band = bnd
+            beats_parts.append(f"<h3 class='st-band'>{ {0: 'Prologue / Unplaced', 9: 'Conclusion'}.get(bnd, f'Act {bnd}') }</h3>")
+        beats_parts.append(_st_beat_row(item_id, m, b, scene_item, str(item.get("story", "")), card_mode, story_options, path.suffix))
+    add_card = (f"<details><summary>Add a beat</summary><div class='st-add'>"
+                "<label>Title <input class='st-add-title'></label> "
+                "<label>Existing card ID (optional) <input class='st-add-id'></label> "
+                "<label>Order <input class='st-add-order' type='number' min='0' max='9999'></label>"
+                "<label>Characters (IDs, comma-separated) <input class='st-add-characters'></label>"
+                "<label>Cast (IDs, comma-separated) <input class='st-add-casts'></label>"
+                "<label>Story text<textarea class='st-add-text' rows='3'></textarea></label>"
+                f"<button class='save-btn' onclick=\"stAddBeat('{item_id}', this)\">Add beat</button></div></details>"
+                if card_mode else "")
+    guidance = (("Click a card to edit it or place it in another story. Removed cards remain in the corpus."
+                 if item.get("story") == "UNPLACED" else
+                 "Click a card to edit its story text, background, separator, or order. "
+                 "Removing a beat parks its text in Unplaced while preserving other story memberships.") if card_mode else
+                "Click a line to edit order or description; order changes re-key the scene.")
+    beats = (
+        f"<p class='subtle'>{len(scenes)} beats. {guidance}</p>{add_card}<div class='st-beats'><div class='st-line st-head'><span>Year</span><span title='Status'>St</span><span>Tags</span><span>Location</span><span>Summary</span></div>"
+        + ("".join(beats_parts) or "<p class='empty'>No scenes.</p>") + "</div>"
+    )
+
+    prompt = _st_fmt(item, "assemble_prompt")
+    story_html = (
+        f"<div class='regen-strip'><span class='regen-label'>⟳ Prompt</span><code class='regen-cmd'>"
+        f"{html.escape(prompt)}</code><button class='ck-copy' data-copy='{html.escape(prompt, quote=True)}' "
+        "onclick=\"qdCopy(this)\">copy</button></div>" if prompt else ""
+    )
+    edited_raw, edited_note = None, ""
+    if _st_fmt(item, "assembled_edited"):
+        try:
+            edited_raw = resolve_path(_st_fmt(item, "assembled_edited")).read_text(encoding="utf-8")
+        except HTTPException:
+            edited_raw = None
+    try:
+        apath = resolve_path(_st_fmt(item, "assembled"))
+        text = edited_raw if edited_raw is not None else apath.read_text(encoding="utf-8")
+        if edited_raw is not None:
+            sync = _st_fmt(item, "sync_cmd")
+            edited_note = ("<p class='st-stale'><span class='st-edited'>EDITED</span> Your edited version supersedes the "
+                           "generated summary. Click <b>Discard edits</b> to see the regenerated summary, or Apply to Beats. "
+                           + (f"<button class='save-btn' onclick=\"stRun('{item_id}', "
+                              f"'{html.escape(sync, quote=True)}', this)\">Apply to Beats</button> " if sync else "")
+                           + f"<button class='cancel-btn' onclick=\"stDiscardStory('{item_id}', this)\">Discard edits</button></p>")
+        stamp = datetime.fromtimestamp(apath.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        m = re.search(r"(?m)^\*Assembled [^\n]*\*\s*$", text)
+        info = html.escape(m.group(0).strip("* ")) if m else f"Assembled {stamp}"
+        newest = max((p.stat().st_mtime for p, _, _ in scenes), default=0)
+        stale = " <span class='st-stale'>scenes changed since; re-assemble</span>" if newest > apath.stat().st_mtime else ""
+        body_md = re.sub(r"(?m)^(# .*|\*Assembled [^\n]*\*)\s*$", "", text)
+        legend = ("<div class='st-legend'><span class='st-ent st-ent-scene'>scene</span>"
+                  "<span class='st-ent st-ent-character'>character</span><span class='st-ent st-ent-cast'>cast</span>"
+                  "<span class='st-ent st-ent-location'>location</span><span class='st-ent st-ent-timeline'>event</span></div>")
+        build = _st_fmt(item, "build_cmd")
+        tools = ("<div class='st-story-tools'>"
+                 "<button class='st-edit-btn' onclick='stStoryEdit(this, true)'>Edit</button>"
+                 + (f" <button class='st-edit-btn' onclick=\"stRun('{item_id}', '{html.escape(build, quote=True)}', this)\">"
+                    "Regenerate from beats</button>" if build else "") + "</div>"
+                 if _st_fmt(item, "assembled_edited") else "")
+        editor = (f"<div class='st-story-edit' style='display:none'><textarea class='st-story-src' rows='30' "
+                  f"style='width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px'>{html.escape(text)}</textarea>"
+                  f"<div><button class='save-btn' onclick=\"stSaveStory('{item_id}', this)\">Save</button>"
+                  "<button class='cancel-btn' onclick='stStoryEdit(this, false)'>Cancel</button></div></div>")
+        story_html += (f"<p class='subtle'>{info}{stale}</p>{edited_note}{tools}{legend}<div class='st-story-view'><div class='st-sheet'>"
+                       + _st_entity_links(item, _md(body_md)) + f"</div></div>{editor}")
+    except HTTPException:
+        story_html += "<p class='empty'>Not assembled yet. Paste the prompt above into Claude Code.</p>"
+
+    rep_parts = []
+    root = _current_base_dir()
+    for pattern in item.get("reports") or []:
+        pat = Path(pattern.replace("{story}", str(item.get("story", ""))))
+        rdir = (root / pat.parent).resolve()
+        if _current_project_root() not in rdir.parents and rdir != _current_project_root():
+            continue
+        for rp in sorted(rdir.glob(pat.name)) if rdir.is_dir() else []:
+            stamp = datetime.fromtimestamp(rp.stat().st_mtime).strftime("%Y-%m-%d")
+            rep_parts.append(
+                f"<details class='st-report'><summary>{html.escape(rp.name)} <span class='subtle'>{stamp}</span></summary>"
+                f"{_md(_strip_frontmatter(rp.read_text(encoding='utf-8')))}</details>")
+    analyze = _st_fmt(item, "analyze_prompt")
+    reports = (
+        (f"<div class='regen-strip'><span class='regen-label'>⟳ Prompt</span><code class='regen-cmd'>"
+         f"{html.escape(analyze)}</code><button class='ck-copy' data-copy='{html.escape(analyze, quote=True)}' "
+         "onclick=\"qdCopy(this)\">copy</button></div>" if analyze else "")
+        + ("".join(rep_parts) or "<p class='empty'>No reports for this thread yet.</p>")
+    )
+
+    text_tab = _st_text_tab(item, scenes, scene_item)
+    sum_file = _st_fmt(item, "assembled_edited") if edited_raw is not None else _st_fmt(item, "assembled")
+    header = _st_header(scenes, str(item.get("text_section", "Text")), Path(sum_file).name if sum_file else "",
+                        edited_raw is not None, dict(_st_workflow(item)))
+    tabs = [("Summary", story_html), ("Text", text_tab), ("Intent", intent), ("Questions", questions),
+            ("Beats", beats), ("Reports", reports)]
+    btns = "".join(f"<button class='md-tab-btn{' active' if i == 0 else ''}' onclick='mdTab(this,{i})'>{t}</button>"
+                   for i, (t, _) in enumerate(tabs))
+    panes = "".join(f"<div class='md-tab-pane{' active' if i == 0 else ''}' data-tab='{i}'>{c}</div>"
+                    for i, (_, c) in enumerate(tabs))
+    return (f"{_render_help_note(item)}{header}<div class='story-thread md-tabs' data-item='{item_id}'>"
+            f"<div class='md-tab-bar'>{btns}</div><div class='md-tab-body'>{panes}</div></div>")
+
+
+def st_replace_section(raw: str, heading: str, content: str) -> str:
+    pattern = re.compile(rf"(?ms)^(## {re.escape(heading)}[ \t]*\n)(.*?)(?=^## |\Z)")
+    if not pattern.search(raw):
+        raise HTTPException(status_code=404, detail=f"No '## {heading}' section")
+    return pattern.sub(lambda m: m.group(1) + "\n" + content.strip() + "\n\n", raw, count=1)
+
+
+def st_replace_scene_body(raw: str, description: str, today_str: str) -> str:
+    end = raw.find("\n---", 4)
+    if not raw.startswith("---") or end == -1:
+        raise HTTPException(status_code=400, detail="Scene has no frontmatter")
+    head, body = raw[: end + 4], raw[end + 4 :]
+    _, notes = _st_scene_body(body)
+    head = re.sub(r"(?m)^updated:.*$", f"updated: '{today_str}'", head, count=1)
+    return head + "\n\n" + description.strip() + "\n" + ("\n" + notes if notes else "")
+
+
+def _st_run(item: dict[str, Any], cmd: str) -> str:
+    import subprocess
+
+    allowed = {_st_fmt(item, k) for k in ("refresh_cmd", "build_cmd", "sync_cmd")} - {""}
+    prefixes = [_st_fmt(item, k).split("{")[0] for k in ("reorder_cmd", "status_cmd") if _st_fmt(item, k)]
+    if cmd not in allowed and not any(cmd.startswith(p) for p in prefixes):
+        raise HTTPException(status_code=400, detail="Command not configured for this item")
+    cwd = resolve_path(str(item.get("cwd", "..")))
+    long_run = cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}
+    r = subprocess.run(shlex.split(cmd), cwd=cwd, capture_output=True, text=True, timeout=1800 if long_run else 120,
+                       input="" if _st_fmt(item, "story_cards_cmd") and long_run else None)
+    if r.returncode:
+        raise HTTPException(status_code=500, detail=(r.stderr or r.stdout).strip()[-800:])
+    if _st_fmt(item, "story_cards_cmd") and cmd in {_st_fmt(item, "build_cmd"), _st_fmt(item, "sync_cmd")}:
+        _st_saved_paths(r.stdout)
+    return r.stdout.strip()
+
+
 @dataclass(frozen=True)
 class TypeDef:
     required: tuple[str, ...]
@@ -2971,6 +3969,7 @@ TYPES: dict[str, TypeDef] = {
     "markdown": TypeDef(("path",), render_markdown_item),
     "document": TypeDef((), render_document_item),
     "editable_markdown": TypeDef(("path",), render_editable_markdown),
+    "story_thread": TypeDef(("path", "story", "scenes_dir"), render_story_thread),
     "jsonl": TypeDef(("path",), render_jsonl_item),
     "kanban": TypeDef(("path",), render_kanban),
     "decisions": TypeDef(("path",), render_decisions),
@@ -3079,8 +4078,19 @@ _H1_RE = re.compile(r"^\s*<h1[^>]*>.*?</h1>\s*", re.DOTALL | re.IGNORECASE)
 
 def _wrap_page(item: dict[str, Any], body: str) -> str:
     """Wrap rendered body with the standard page header: title, filename, action buttons."""
+    regen = str(item.get("regen") or "").strip()
+    regen_html = ""
+    if regen:
+        kind = str(item.get("regen_kind") or "run").lower()
+        regen_html = (
+            f"<div class='regen-strip'><span class='regen-label'>"
+            f"{'⟳ Prompt' if kind == 'prompt' else '⟳ Regenerate'}</span>"
+            f"<code class='regen-cmd'>{html.escape(regen)}</code>"
+            f"<button class='ck-copy' data-copy='{html.escape(regen, quote=True)}' "
+            "onclick=\"qdCopy(this)\">copy</button></div>"
+        )
     if item.get("id") == "commanders_chair":
-        return body
+        return regen_html + body
 
     label = html.escape(_item_label(item))
     iid = html.escape(item["id"])
@@ -3095,6 +4105,13 @@ def _wrap_page(item: dict[str, Any], body: str) -> str:
     fname_html = f"<span class='ph-filename'>{html.escape(fname)}</span>" if fname else ""
 
     btns: list[str] = []
+    views = [v for v in item.get("views") or [] if isinstance(v, dict) and v.get("id")]
+    if views:
+        active = str(item.get("active_view") or views[0]["id"])
+        btns.append("<div class='ph-views' role='group'>" + "".join(
+            f"<button class='ph-view{' active' if str(v['id']) == active else ''}' "
+            f"onclick=\"setView('{iid}', '{html.escape(str(v['id']), quote=True)}')\">"
+            f"{html.escape(str(v.get('label') or v['id']))}</button>" for v in views) + "</div>")
     if t == "editable_markdown":
         btns.append(f"<button class='ph-btn ph-edit' onclick=\"editDoc('{iid}')\">Edit</button>")
     # Approvable items clear their own action icon. Editing them is one way to say
@@ -3114,7 +4131,7 @@ def _wrap_page(item: dict[str, Any], body: str) -> str:
     return (
         f"<div class='page-header'>"
         f"<div class='ph-title-row'><h1 class='ph-title'>{label}</h1>{fname_html}</div>"
-        f"{acts_html}"
+        f"{acts_html}{regen_html}"
         f"<hr class='ph-divider'>"
         f"</div>" + body
     )
@@ -3146,11 +4163,41 @@ def _find_q_path_by_id(q_id: str) -> Path | None:
 #: read-modify-write the same questionnaire concurrently and leave a truncated write's tail
 #: appended to a longer one ("Extra data" on the next read). Serialize the whole cycle and
 #: replace the file atomically.
+_STORY_RECORD_LOCK = threading.Lock()
 _Q_WRITE_LOCK = threading.Lock()
 _TS_WRITE_LOCK = threading.Lock()
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+_GIT_SAVE_LOCK = threading.Lock()
+
+
+def _git_save(path: Path) -> None:
+    """Commit a configured project file without including other staged changes."""
+    if not require_config().get("project", {}).get("git_autosave", False):
+        return
+    path = path.resolve()
+    with _GIT_SAVE_LOCK:
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", str(path.parent), *args],
+                                  text=True, capture_output=True, check=True)
+        try:
+            root = Path(git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
+            rel = str(path.relative_to(root))
+            # Ignored runtime data is deliberately outside version control.
+            ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", rel])
+            tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", rel],
+                                     capture_output=True)
+            if ignored.returncode == 0 and tracked.returncode != 0:
+                return
+            if not git("status", "--porcelain", "--", rel).stdout:
+                return
+            git("add", "-A", "--", rel)
+            git("commit", "--only", "-m", f"Save QuarterDeck edit: {rel}", "--", rel)
+        except (subprocess.CalledProcessError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"File saved but Git save failed: {exc}") from exc
+
+
+def _atomic_write_text(path: Path, text: str, *, preserve_mode: bool = False) -> None:
     """Write ``text`` to ``path`` via a same-directory temp file and ``os.replace``."""
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
@@ -3159,7 +4206,10 @@ def _atomic_write_text(path: Path, text: str) -> None:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
+        if preserve_mode:
+            tmp.chmod(path.stat().st_mode & 0o777)
         os.replace(tmp, path)
+        _git_save(path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -3230,6 +4280,7 @@ class StateUpdate(BaseModel):
 
 class SourceUpdate(BaseModel):
     content: str
+    view: str | None = None
 
 
 class TechnologyStackUpdate(BaseModel):
@@ -3289,6 +4340,7 @@ def api_document(item_id: str, request: Request = None) -> dict[str, Any]:
         item = find_item(item_id)
         if item.get("type") == "markdown_directory":
             item = {**item, "selected_file": request.query_params.get("file", "")}
+        item = with_view(item, request.query_params.get("view") if request else None)
         return {"item": item, "type": item.get("type"), "html": render_item(item)}
 
 
@@ -3329,9 +4381,248 @@ def api_set_source(item_id: str, update: SourceUpdate, request: Request = None) 
         item = find_item(item_id)
         if item.get("type") != "editable_markdown":
             raise HTTPException(status_code=400, detail=f"Item {item_id!r} is not editable")
+        item = with_view(item, update.view)
         path = resolve_write_path(item["path"])
         path.write_text(update.content, encoding="utf-8")
+        _git_save(path)
         return {"ok": True, "item_id": item_id}
+
+
+class TaskToggle(BaseModel):
+    line: int
+    text: str
+    checked: bool
+
+
+@app.post("/api/document/{item_id}/task")
+def api_toggle_task(item_id: str, update: TaskToggle, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = find_item(item_id)
+        if item.get("type") != "editable_markdown" or not item.get("checklist"):
+            raise HTTPException(status_code=400, detail=f"Item {item_id!r} has no checklist")
+        path = resolve_write_path(item["path"])
+        raw = path.read_text(encoding="utf-8")
+        path.write_text(toggle_task_line(raw, update.line, update.text, update.checked), encoding="utf-8")
+        _git_save(path)
+        return {"ok": True, "item_id": item_id}
+
+
+class StorySection(BaseModel):
+    heading: str
+    content: str
+
+
+class StoryBeat(BaseModel):
+    id: str
+    order: int
+    description: str
+    text: str | None = None
+    after: str | None = None
+    characters: list[str] | None = None
+    casts: list[str] | None = None
+
+
+class StoryCardAdd(BaseModel):
+    title: str
+    order: int
+    text: str
+    after: str = "\n\n"
+    characters: list[str] | None = None
+    casts: list[str] | None = None
+
+
+class StoryCardAdopt(BaseModel):
+    id: str
+    order: int
+    text: str
+    after: str = "\n\n"
+
+
+class StoryCardRemove(BaseModel):
+    id: str
+
+
+class StoryCardShare(BaseModel):
+    id: str
+    story: str
+    order: int
+
+
+class StoryRun(BaseModel):
+    cmd: str
+
+
+class StoryText(BaseModel):
+    content: str
+
+
+def _story_item(item_id: str) -> dict[str, Any]:
+    item = find_item(item_id)
+    if item.get("type") != "story_thread":
+        raise HTTPException(status_code=400, detail=f"Item {item_id!r} is not a story thread")
+    return item
+
+
+@app.post("/api/story/{item_id}/section")
+def api_story_section(item_id: str, update: StorySection, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = _story_item(item_id)
+        path = resolve_write_path(item["path"])
+        with _STORY_RECORD_LOCK:
+            raw = path.read_text(encoding="utf-8")
+            if path.suffix == ".json":
+                card = _json_card(raw, path)
+                card["body"] = st_replace_section(card["body"], update.heading, update.content)
+                raw = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+            else:
+                raw = st_replace_section(raw, update.heading, update.content)
+            _atomic_write_text(path, raw, preserve_mode=True)
+        return {"ok": True}
+
+
+def _st_saved_paths(result: str) -> None:
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("changed"), list):
+        return
+    root = _current_project_root().resolve()
+    for entry in data["changed"]:
+        if not isinstance(entry, str):
+            raise HTTPException(status_code=500, detail="Invalid changed path")
+        path = (root / entry).resolve()
+        if root not in path.parents:
+            raise HTTPException(status_code=500, detail="Changed path outside project")
+        _git_save(path)
+
+
+def _st_card(item: dict[str, Any], action: str, payload: dict[str, Any]) -> str:
+    command = _st_fmt(item, "story_cards_cmd")
+    story = str(item.get("story", ""))
+    if not command or action not in {"update", "add", "adopt", "remove", "share", "unshare"} or not re.fullmatch(r"[A-Z][A-Z0-9_]*", story):
+        raise HTTPException(status_code=400, detail="Story card operation not configured")
+    cwd = resolve_path(str(item.get("cwd", "..")))
+    result = subprocess.run([*shlex.split(command), action, story], cwd=cwd,
+                            input=json.dumps(payload), capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip()[-800:])
+    _st_saved_paths(result.stdout)
+    return result.stdout
+
+
+@app.post("/api/story/{item_id}/card/add")
+def api_story_card_add(item_id: str, update: StoryCardAdd, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "add", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/adopt")
+def api_story_card_adopt(item_id: str, update: StoryCardAdopt, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "adopt", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/remove")
+def api_story_card_remove(item_id: str, update: StoryCardRemove, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "remove", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/share")
+def api_story_card_share(item_id: str, update: StoryCardShare, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "share", update.model_dump())}
+
+
+@app.post("/api/story/{item_id}/card/unshare")
+def api_story_card_unshare(item_id: str, update: StoryCardShare, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_card(_story_item(item_id), "unshare", update.model_dump(exclude={"order"}))}
+
+
+@app.post("/api/story/{item_id}/beat")
+def api_story_beat(item_id: str, update: StoryBeat, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        item = _story_item(item_id)
+        if _st_fmt(item, "story_cards_cmd"):
+            if update.text is None or update.after is None:
+                raise HTTPException(status_code=400, detail="Story text and separator are required")
+            return {"ok": True, "output": _st_card(item, "update", update.model_dump())}
+        hit = next(((p, m) for p, m, _ in _st_scenes(item) if str(m.get("id")) == update.id), None)
+        if not hit:
+            raise HTTPException(status_code=404, detail=f"No scene {update.id}")
+        path, meta = hit
+        if str(meta.get("story")) != str(item.get("story")) and int(meta.get("order") or 0) != update.order:
+            raise HTTPException(status_code=400, detail="Reordering a shared card requires story-specific ordering")
+        with _STORY_RECORD_LOCK:
+            raw = path.read_text(encoding="utf-8")
+            today = date.today().isoformat()
+            if path.suffix == ".json":
+                card = _json_card(raw, path)
+                _, notes = _st_scene_body(card["body"])
+                card["body"] = update.description.strip() + "\n" + ("\n" + notes if notes else "")
+                card["updated"] = today
+                new = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+            else:
+                new = st_replace_scene_body(raw, update.description, today)
+            if new != raw:
+                _atomic_write_text(path, new, preserve_mode=True)
+        out = []
+        if int(meta.get("order") or 0) != update.order:
+            tmpl = _st_fmt(item, "reorder_cmd")
+            if not tmpl:
+                raise HTTPException(status_code=400, detail="reorder_cmd not configured")
+            out.append(_st_run(item, tmpl.replace("{id}", update.id).replace("{order}", str(update.order))))
+        if _st_fmt(item, "refresh_cmd"):
+            out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
+        return {"ok": True, "output": "\n".join(out)}
+
+
+class StoryStatus(BaseModel):
+    id: str
+    status: str
+
+
+@app.post("/api/story/{item_id}/status")
+def api_story_status(item_id: str, update: StoryStatus, request: Request = None) -> dict[str, Any]:
+    """Move one scene to a workflow state via the configured ``status_cmd``."""
+    with _request_context(request):
+        item = _story_item(item_id)
+        tmpl = _st_fmt(item, "status_cmd")
+        if not tmpl:
+            raise HTTPException(status_code=400, detail="status_cmd not configured")
+        if update.status not in {st for st, _ in _st_workflow(item)}:
+            raise HTTPException(status_code=400, detail=f"Status {update.status!r} not in workflow")
+        if not any(str(m.get("id")) == update.id for _, m, _ in _st_scenes(item)):
+            raise HTTPException(status_code=404, detail=f"No scene {update.id}")
+        out = [_st_run(item, tmpl.replace("{id}", update.id).replace("{status}", update.status))]
+        if _st_fmt(item, "refresh_cmd"):
+            out.append(_st_run(item, _st_fmt(item, "refresh_cmd")))
+        return {"ok": True, "output": "\n".join(out)}
+
+
+@app.post("/api/story/{item_id}/story")
+def api_story_text(item_id: str, update: StoryText, request: Request = None) -> dict[str, Any]:
+    """Save (or, with empty content, discard) Ed's edit of the assembled story."""
+    with _request_context(request):
+        item = _story_item(item_id)
+        if not _st_fmt(item, "assembled_edited"):
+            raise HTTPException(status_code=400, detail="assembled_edited not configured")
+        path = resolve_write_path(_st_fmt(item, "assembled_edited"))
+        if update.content.strip():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(update.content if _st_fmt(item, "story_cards_cmd") else update.content.rstrip() + "\n", encoding="utf-8")
+        elif path.exists():
+            path.unlink()
+        _git_save(path)
+        return {"ok": True}
+
+
+@app.post("/api/story/{item_id}/run")
+def api_story_run(item_id: str, update: StoryRun, request: Request = None) -> dict[str, Any]:
+    with _request_context(request):
+        return {"ok": True, "output": _st_run(_story_item(item_id), update.cmd)}
 
 
 @app.post("/api/technology-stack/{item_id}")
@@ -3716,9 +5007,12 @@ def render_target_switcher() -> str:
 def render_nav() -> str:
     """Render the sidebar from the current on-disk item state."""
     nav_parts = []
+    story_tags = _story_tags()
     fleet_html = render_target_switcher()
     fleet_placed = False
     for section in nav_model():
+        groups = {group["type"]: group for group in section["groups"]}
+        grouped_rows = {item_type: [] for item_type in groups}
         if section["items"]:
             item_htmls = []
             for item in section["items"]:
@@ -3726,6 +5020,9 @@ def render_nav() -> str:
                 iid = html.escape(item["id"])
                 icon = _NAV_STATUS_HTML.get(item_nav_status(item) or "", "")
                 item_flag = _ITEM_FLAGS.get(item["id"], "")
+                story_tag = story_tags.get(str(item.get("story") or ""))
+                if story_tag:
+                    item_flag += _story_badge(story_tag)
                 blockers_btn_cls = " blockers-btn" if item.get("id") == "blockers_doc" else ""
                 if item.get("type") == "link":
                     href = item.get("href", "")
@@ -3740,8 +5037,22 @@ def render_nav() -> str:
                         f"<button class='doc-btn{blockers_btn_cls}' data-item='{iid}'>"
                         f"{icon}{item_flag}{lbl}</button>"
                     )
-                item_htmls.append(f"<div class='nav-item-row'>{btn}</div>")
-            btns = "".join(item_htmls)
+                rows = grouped_rows.get(item.get("type"), item_htmls)
+                rows.append(f"<div class='nav-item-row'>{btn}</div>")
+            group_html = []
+            for item_type, group in groups.items():
+                rows = grouped_rows[item_type]
+                if rows:
+                    group_id = html.escape(f"{section['id']}/{item_type}")
+                    label = html.escape(group["label"])
+                    icon = html.escape(group.get("icon", ""))
+                    group_html.append(
+                        f"<details class='nav-expander nav-subgroup' data-expander='{group_id}'>"
+                        f"<summary class='section-head'><span aria-hidden='true'>{icon}</span>"
+                        f"<span class='section-label'>{label}</span></summary>"
+                        f"{''.join(rows)}</details>"
+                    )
+            btns = "".join(group_html + item_htmls)
         else:
             btns = "<div class='section-empty'>— empty —</div>"
         blockers_cls = " sec-blockers" if section["id"] == "blockers" else ""
@@ -3772,14 +5083,20 @@ def render_nav() -> str:
         if section["id"] == "setup" and fleet_html:
             btns = fleet_html + (btns if section["items"] else "")
             fleet_placed = True
-        nav_parts.append(
-            f"<div class='nav-section{blockers_cls}' "
-            f"data-sec='{html.escape(section['id'])}'>"
-            f"<div class='section-head{target_cls}{phase_cls}'>"
-            f"{heading}"
-            "</div>"
-            f"{btns}</div>"
-        )
+        sid = html.escape(section["id"])
+        head_cls = f"section-head{target_cls}{phase_cls}"
+        if section["expandable"] and not section["pinned"] and section["label"]:
+            initially_open = "" if section["collapsed"] else " open"
+            nav_parts.append(
+                f"<details class='nav-section nav-expander{blockers_cls}' "
+                f"data-sec='{sid}' data-expander='{sid}'{initially_open}>"
+                f"<summary class='{head_cls}'>{heading}</summary>{btns}</details>"
+            )
+        else:
+            header = f"<div class='{head_cls}'>{heading}</div>" if section["label"] else ""
+            nav_parts.append(
+                f"<div class='nav-section{blockers_cls}' data-sec='{sid}'>{header}{btns}</div>"
+            )
     prefix = (
         f"<div class='target-dock'>{fleet_html}</div>" if fleet_html and not fleet_placed else ""
     )
@@ -3842,10 +5159,32 @@ _STYLE = """
   .section-target-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.15; }
   .section-phase-name { justify-self:end; text-align:right; line-height:1.15; }
   .section-head .dot { width:8px; height:8px; border-radius:50%; flex:none; }
+  .nav-section.nav-expander { margin-bottom:6px; }
+  .nav-expander > summary { cursor:pointer; list-style:none; margin:0; padding:8px;
+    border:1px solid #d7dde5; border-radius:5px; background:#f8fafc; text-transform:none; font-size:13px; }
+  .nav-expander > summary::-webkit-details-marker { display:none; }
+  .nav-expander > summary:hover { background:#eef2f7; }
+  .nav-expander > summary::after { content:""; width:6px; height:6px; margin-left:auto; flex:none;
+    border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg); }
+  .nav-expander[open] > summary { margin-bottom:4px; }
+  .nav-expander[open] > summary::after { transform:rotate(45deg); }
+  .nav-subgroup { margin:4px 0 4px 10px; }
   .doc-btn { width:100%; margin:0 0 3px; padding:7px 10px 7px 8px; border:1px solid transparent;
              background:#fff; text-align:left; cursor:pointer; font-size:13px; color:#1b2430; border-radius:3px;
              display:flex; align-items:center; }
   .doc-btn:hover { background:#eef2f7; }
+  .story-badge { display:inline-flex; align-items:center; justify-content:center; flex:none;
+                 width:18px; height:18px; margin-right:7px; border-radius:50%; font-size:11px; line-height:1;
+                 border:2px solid var(--story); background:color-mix(in srgb, var(--story) 18%, #fff); }
+  .story-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:18px 0 4px;
+                font-family:system-ui,sans-serif; font-size:12.5px; color:#64748b; }
+  .story-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 8px 1px 3px; border-radius:999px;
+                border:1px solid var(--story); background:color-mix(in srgb, var(--story) 12%, #fff);
+                color:color-mix(in srgb, var(--story) 75%, #000); font-weight:600; }
+  .story-line .people { margin-left:auto; text-align:right; }
+  .story-line .people .icon { font-size:15px; }
+  .story-chip .story-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;
+                            border-radius:50%; background:var(--story); font-size:10px; }
   .doc-btn.active { background:#1F7A55; color:#fff; }
   .section-empty { padding:4px 24px; font-size:12px; color:#cbd5e1; }
   article { padding:24px 32px; max-width:1100px; overflow-x:auto; }
@@ -3908,9 +5247,129 @@ _STYLE = """
                                  text-transform:uppercase; color:#64748b; }
   .sea-trials-doc .doc-note table { font-size:13px; }
   .sea-trials-doc .doc-note > *:last-child { margin-bottom:10px; }
+  .fm-card { margin:0 0 20px; padding:16px 18px 12px; background:#fff; border:1px solid #e2e8f0;
+             border-left:4px solid #7c3aed; border-radius:8px; box-shadow:0 1px 2px rgba(15,23,42,.05); }
+  .fm-head { padding-bottom:10px; margin-bottom:4px; border-bottom:1px solid #f1f5f9; }
+  .fm-title { margin:0 0 6px; font-size:1.35em; line-height:1.25; }
+  .fm-badges { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .fm-badges .fm-badge { margin:0; }
+  .fm-id { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:#64748b; background:none; padding:0; }
+  .fm-group { margin-top:12px; }
+  .fm-group h4 { margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.07em; text-transform:uppercase;
+                 color:#7c3aed; }
+  .fm-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px 18px; margin:0; }
+  .fm-field { min-width:0; } .fm-wide { grid-column:1 / -1; }
+  .fm-field dt { font-size:11px; color:#64748b; margin:0 0 1px; }
+  .fm-field dd { margin:0; font-size:13.5px; color:#0f172a; overflow-wrap:anywhere; }
+  .fm-field dd.fm-proposed { color:#92400e; font-style:italic; }
+  .fm-foot { margin-top:12px; padding-top:8px; border-top:1px solid #f1f5f9; font-size:11.5px; color:#94a3b8; }
+  .fm-foot span { color:#64748b; font-family:ui-monospace,Consolas,monospace; }
+  .fm-badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:9px; margin-right:4px;
+              background:#e2e8f0; color:#334155; text-transform:uppercase; letter-spacing:.04em; }
+  .fm-status { background:#dbeafe; color:#1e40af; }
+  .fm-v-draft { background:#cffafe; color:#155e75; } .fm-v-inbox { background:#fef3c7; color:#92400e; }
+  .fm-v-final, .fm-v-revised { background:#dcfce7; color:#166534; }
+  .fm-v-parked { background:#f1f5f9; color:#64748b; } .fm-v-rejected { background:#fee2e2; color:#991b1b; }
+  .dir-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px; }
+  .dir-search { flex:1 1 220px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; }
+  .dir-count { font-size:12px; color:#64748b; }
+  .dir-sort { cursor:pointer; user-select:none; white-space:nowrap; } .dir-sort:hover { background:#e2e8f0; }
+  .dir-arrow { font-size:10px; margin-left:3px; color:#475569; }
+  .dir-table td { vertical-align:top; font-size:13px; } .dir-row { cursor:pointer; } .dir-row:hover { background:#f1f5f9; }
+  .fm-chip { display:inline-block; font-size:12.5px; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px;
+             background:#ede9fe; color:#5b21b6; text-decoration:none; }
+  a.fm-chip:hover { background:#ddd6fe; text-decoration:none; }
+  .fm-chip-missing { background:#f1f5f9; color:#64748b; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; }
   .page-note { margin:0 0 14px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe;
                border-radius:6px; color:#1e3a8a; font-size:13px; line-height:1.45; }
   .page-note code { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; font-size:.95em; }
+  .st-role { color:#475569; font-size:13.5px; margin-bottom:8px; }
+  .st-section { position:relative; } .st-edit-btn { margin-top:6px; }
+  .st-q { list-style:none; margin-left:-18px; } .st-q-done { color:#94a3b8; text-decoration:line-through; }
+  .st-band { margin:18px 0 8px; color:#334155; border-bottom:1px solid #e2e8f0; padding-bottom:4px; }
+  .st-beats { border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; }
+  .st-beat { border-top:1px solid #f1f5f9; } .st-beat:first-child { border-top:none; }
+  .st-line { display:grid; grid-template-columns:48px 28px minmax(140px,22%) minmax(110px,14%) 1fr; gap:10px;
+             align-items:start; padding:5px 10px; cursor:pointer; font-size:13px; line-height:1.45; }
+  .st-line:hover { background:#f8fafc; } .st-line .fm-badge { margin:0; }
+  .st-head { cursor:default; font-size:11.5px; font-weight:600; color:#64748b; text-transform:uppercase;
+             background:#f8fafc; border-bottom:1px solid #e2e8f0; } .st-head:hover { background:#f8fafc; }
+  .st-cell-tags { display:flex; flex-wrap:wrap; gap:3px; min-width:0; }
+  .st-ttl { font-weight:600; color:#0f172a; } .st-yr { color:#64748b; font-size:12.5px; font-family:ui-monospace,Consolas,monospace; }
+  .st-sum { min-width:0; } .st-dsc { color:#475569; }
+  .st-beat-edit { padding:8px 12px 10px 12px; background:#f8fafc; }
+  .st-beat-head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .st-order { width:6ch; box-sizing:content-box; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; padding:2px 4px;
+              border:1px solid #cbd5e1; border-radius:4px; }
+  .st-beat-title { flex:1; font-weight:600; } .st-year { color:#64748b; font-size:12.5px; }
+  .st-tags { margin:6px 0; display:flex; flex-wrap:wrap; gap:4px; }
+  .st-tag { font-size:11.5px; padding:1px 8px; border-radius:10px; background:#f1f5f9; color:#334155; }
+  .st-tag-character { background:#dbeafe; color:#1e40af; } .st-tag-cast { background:#ede9fe; color:#5b21b6; }
+  .st-tag-location { background:#dcfce7; color:#166534; } .st-tag-timeline { background:#fef3c7; color:#92400e; }
+  .st-tag-lore { background:#fce7f3; color:#9d174d; } .st-notag { font-size:11.5px; color:#cbd5e1; }
+  .st-desc, .st-frag, .st-add-text { width:100%; box-sizing:border-box; font:inherit; font-size:13.5px; line-height:1.45; border:1px solid #e2e8f0;
+             border-radius:4px; padding:6px 8px; resize:vertical; }
+  .st-beat-edit label, .st-add label { display:block; margin:6px 0; }
+  .st-add { padding:8px 12px; background:#f8fafc; }
+  .st-beat-foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+  .st-id { font-size:11px; color:#94a3b8; }
+  .st-header { margin:4px 0 10px; } .st-counts { font-size:13px; color:#334155; margin-bottom:4px; }
+  .st-bar { display:flex; height:16px; border-radius:4px; overflow:hidden; background:#e2e8f0; font-size:10px; }
+  .st-bar-seg { color:#fff; padding:0 6px; line-height:16px; white-space:nowrap; overflow:hidden; background:#64748b; }
+  .st-bar-draft { background:#d97706; } .st-bar-revised { background:#2563eb; } .st-bar-final { background:#059669; }
+  .st-bar-accepted { background:#7c3aed; } .st-bar-parked, .st-bar-rejected { background:#94a3b8; }
+  .st-edited { background:#dc2626; color:#fff; font-weight:700; font-size:11px; padding:1px 7px; border-radius:4px; letter-spacing:.05em; }
+  .st-text { display:flex; gap:16px; align-items:flex-start; }
+  .st-picks { display:flex; flex-direction:column; gap:4px; min-width:200px; max-width:240px; position:sticky; top:8px; }
+  .st-pick { display:flex; gap:6px; align-items:center; text-align:left; border:1px solid #e2e8f0; background:#fff; border-radius:6px; padding:6px 8px; cursor:pointer; font-size:13px; }
+  .st-pick span { flex:1; } .st-pick small { color:#94a3b8; } .st-pick.active { border-color:#7c3aed; background:#f5f3ff; }
+  .st-pick-empty span { color:#94a3b8; font-style:italic; }
+  .st-pages { flex:1; min-width:0; } .st-ms-page { display:none; } .st-ms-page.active { display:block; }
+  .st-ms-bar { display:flex; gap:14px; align-items:center; background:#7c3aed; color:#fff; padding:6px 12px; border-radius:6px; font-size:13px; margin-bottom:14px; }
+  .st-ms-bar a { color:#fff; text-decoration:underline; }
+  .st-status-sel { font-size:12px; border-radius:4px; border:0; padding:2px 4px; }
+  .st-bar-done { background:#0f766e; }
+  .st-ms-body blockquote blockquote { margin:10px 0 10px 28px; }
+  .st-ms { max-width:760px; margin:0 auto; font-family:Georgia,'Times New Roman',serif; font-size:16px; line-height:1.6; color:#1e293b; }
+  .st-ms-body h1 { font-size:26px; text-align:center; letter-spacing:.06em; margin:10px 0 6px; }
+  .st-ms-body h2 { font-size:18px; margin:22px 0 6px; border-bottom:1px solid #e2e8f0; }
+  .st-ms-body h3 { font-size:16px; margin:16px 0 4px; text-align:center; font-style:italic; }
+  .st-ms-body blockquote { margin:14px 24px; padding-left:14px; border-left:3px solid #cbd5e1; }
+  .st-ms-body table { border-collapse:collapse; margin:10px 0; font-size:14px; }
+  .st-ms-body th, .st-ms-body td { border:1px solid #cbd5e1; padding:4px 10px; text-align:left; }
+  .st-ms-body hr { border:0; border-top:1px solid #cbd5e1; margin:20px 30%; }
+  .st-sheet { max-width:980px; font-size:14px; line-height:1.45; }
+  .st-sheet h2 { font-size:15px; margin:16px 0 4px; padding-bottom:3px; border-bottom:1px solid #e2e8f0; color:#0f172a; }
+  .st-sheet ul { list-style:none; padding:0; margin:0; } .st-sheet li { padding:2px 0; }
+  .st-sheet strong { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#64748b; font-weight:500; }
+  .st-sheet em { color:#64748b; font-style:normal; font-size:12.5px; }
+  .st-ent { text-decoration:none; padding:0 3px; border-radius:3px; }
+  .st-ent:hover { text-decoration:underline; }
+  .st-ent-scene { color:#0f172a; font-weight:600; background:#f1f5f9; }
+  .st-ent-character { color:#1e40af; background:#dbeafe; } .st-ent-cast { color:#5b21b6; background:#ede9fe; }
+  .st-ent-location { color:#166534; background:#dcfce7; } .st-ent-timeline { color:#92400e; background:#fef3c7; }
+  .st-ent-other { color:#334155; background:#f1f5f9; } .st-ent-missing { opacity:.6; border-bottom:1px dashed; }
+  .st-legend { display:flex; gap:6px; margin:4px 0 8px; font-size:12px; }
+  .st-stale { color:#b45309; font-weight:600; }
+  .st-report { border:1px solid #e2e8f0; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  .st-report summary { cursor:pointer; font-weight:600; }
+  .regen-strip { display:flex; align-items:center; gap:10px; margin:0 0 10px; padding:6px 10px; background:#f8fafc;
+                 border:1px solid #e2e8f0; border-radius:6px; font-size:12.5px; }
+  .regen-label { color:#0f766e; font-weight:600; white-space:nowrap; }
+  .regen-cmd { font-family:ui-monospace,'Cascadia Code',Consolas,monospace; color:#334155; flex:1; overflow-x:auto; white-space:nowrap; }
+  .checklist { list-style:none; padding:0; margin:6px 0 18px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; }
+  .ck-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border-top:1px solid #f1f5f9; }
+  .ck-row:first-child { border-top:none; } .ck-row:hover { background:#f8fafc; }
+  .ck-box { width:17px; height:17px; flex:none; cursor:pointer; accent-color:#0d9488; }
+  .ck-kind { flex:none; width:58px; text-align:center; font-size:10.5px; font-weight:700; letter-spacing:.04em;
+             padding:2px 0; border-radius:4px; }
+  .ck-ed .ck-kind { background:#fef3c7; color:#92400e; } .ck-prompt .ck-kind { background:#ede9fe; color:#5b21b6; }
+  .ck-run .ck-kind { background:#ccfbf1; color:#115e59; }
+  .ck-text { flex:1; line-height:1.4; } .ck-text code { font-size:.92em; }
+  .ck-done .ck-text { text-decoration:line-through; color:#94a3b8; } .ck-done .ck-kind { opacity:.45; }
+  .ck-ref { flex:none; font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:#94a3b8; }
+  .ck-copy { flex:none; font-size:11px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px;
+             cursor:pointer; color:#475569; } .ck-copy:hover { background:#f1f5f9; }
   .ph-title-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:6px; }
   .ph-title { margin:0; line-height:1.2; font-size:1.5em; }
   .ph-filename { font-size:12px; color:#94a3b8; font-family:ui-monospace,'Cascadia Code',Consolas,monospace; white-space:nowrap; }
@@ -3936,6 +5395,27 @@ _STYLE = """
   .md-tab-btn.active { background:#fff; color:#111827; font-weight:700; margin-bottom:-2px; border-bottom:2px solid #fff; }
   .md-tab-btn:hover:not(.active) { background:#eef2f7; }
   .md-tab-pane { display:none; } .md-tab-pane.active { display:block; }
+  .reader-doc { max-width:780px; line-height:1.6; }
+  .ph-views { display:inline-flex; border:1px solid #cbd5e1; border-radius:4px; overflow:hidden; margin-right:6px; }
+  .ph-view { padding:5px 12px; border:none; border-right:1px solid #cbd5e1; background:#f8fafc; color:#475569;
+             cursor:pointer; font-size:13px; font-weight:600; }
+  .ph-view:last-child { border-right:none; }
+  .ph-view.active { background:#111827; color:#fff; }
+  .ms-none { font-family:system-ui,sans-serif; font-size:11px; font-style:normal; font-weight:600; color:#92400e;
+             background:#fde68a; border-radius:3px; padding:0 5px; white-space:nowrap; }
+  .manuscript-doc { max-width:760px; line-height:1.7; font-family:Georgia,'Times New Roman',serif; font-size:16px; }
+  .manuscript-doc blockquote { font-family:system-ui,sans-serif; font-size:13.5px; line-height:1.5; }
+  .manuscript-doc blockquote:has(.ms-beat) { margin:22px 0 10px 28px; padding:6px 14px; border-left:3px solid #94a3b8;
+    background:#f1f5f9; color:#334155; border-radius:0 6px 6px 0; }
+  .manuscript-doc blockquote:has(.ms-gap) { margin:14px 0; padding:6px 14px; border-left:3px solid #f59e0b;
+    background:#fffbeb; color:#78350f; font-style:italic; border-radius:0 6px 6px 0; }
+  .manuscript-doc .ms-opening { font-size:18px; font-style:italic; line-height:1.5; margin:4px 0 22px; color:#111827; }
+  .ms-beat { display:block; font-size:11.5px; font-weight:700; color:#64748b; font-style:normal; }
+  .ms-gap { font-family:system-ui,sans-serif; font-size:11.5px; font-weight:700; font-style:normal; color:#b45309; }
+  .reader-doc blockquote { margin:14px 0; padding:8px 16px; border-left:3px solid #0d9488; background:#f0fdfa;
+    border-radius:0 6px 6px 0; color:#115e59; font-family:Georgia,'Times New Roman',serif; font-style:italic; }
+  .reader-doc blockquote p { margin:6px 0; }
+  .reader-doc blockquote em { font-style:normal; font-family:system-ui,sans-serif; font-size:12.5px; color:#0f766e; }
   .doc-frame { width:100%; height:80vh; border:1px solid #d7dde5; border-radius:4px; }
   .pdf-open-btn { display:inline-block; padding:10px 20px; background:#111827; color:#fff;
                   text-decoration:none; border-radius:3px; font-size:14px; margin:12px 0; }
@@ -4198,10 +5678,21 @@ def index(request: Request = None) -> str:
     const defaultItemId = {json.dumps(default_id)};
     const activeTarget = {json.dumps(_current_active_target())};
     const lastItemKey = `quarterdeck:last-item:${{activeTarget}}`;
+    // One view choice (e.g. Beats | Manuscript | Both) shared by every item that offers views.
+    const viewKey = `quarterdeck:view:${{activeTarget}}`;
+    function setView(itemId, view) {{ localStorage.setItem(viewKey, view); loadDoc(itemId); }}
 
-    function setActive(itemId) {{
-      document.querySelectorAll('.doc-btn').forEach(b =>
-        b.classList.toggle('active', b.dataset.item === itemId));
+    function setActive(itemId, reveal = true) {{
+      navEl.querySelectorAll('.doc-btn').forEach(btn => {{
+        const active = btn.dataset.item === itemId;
+        btn.classList.toggle('active', active);
+        if (active && reveal) {{
+          for (let group = btn.closest('.nav-expander'); group;
+               group = group.parentElement.closest('.nav-expander')) {{
+            group.open = true;
+          }}
+        }}
+      }});
     }}
     function bindNavButtons() {{
       document.querySelectorAll('button.doc-btn[data-item]').forEach(btn => {{
@@ -4212,13 +5703,19 @@ def index(request: Request = None) -> str:
       const res = await fetch('/api/nav');
       const data = await res.json();
       if (!res.ok) return;
+      const openStates = new Map(Array.from(navEl.querySelectorAll('.nav-expander'),
+        group => [group.dataset.expander, group.open]));
       navEl.innerHTML = data.html;
+      navEl.querySelectorAll('.nav-expander').forEach(group => {{
+        if (openStates.has(group.dataset.expander)) group.open = openStates.get(group.dataset.expander);
+      }});
       bindNavButtons();
-      if (activeItemId) setActive(activeItemId);
+      if (activeItemId) setActive(activeItemId, false);
     }}
     async function loadDoc(itemId) {{
       setActive(itemId);
-      const res = await fetch(`/api/document/${{itemId}}`);
+      const view = localStorage.getItem(viewKey) || '';
+      const res = await fetch(`/api/document/${{itemId}}` + (view ? `?view=${{encodeURIComponent(view)}}` : ''));
       const data = await res.json();
       if (!res.ok) {{
         // ERRORS.md is removed after recovery. A restored browser tab must fall
@@ -4245,6 +5742,34 @@ def index(request: Request = None) -> str:
       if (!res.ok) {{ contentEl.innerHTML = `<p style="color:#991b1b">${{data.detail || 'Error'}}</p>`; return; }}
       localStorage.setItem(lastItemKey, itemId);
       contentEl.innerHTML = data.html;
+    }}
+    function qdSortTable(th) {{
+      const table = th.closest('table'), col = +th.dataset.col, tbody = table.tBodies[0];
+      const dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
+      table.querySelectorAll('th.dir-sort').forEach(h => {{ delete h.dataset.dir; h.querySelector('.dir-arrow').textContent = ''; }});
+      th.dataset.dir = dir; th.querySelector('.dir-arrow').textContent = dir === 'asc' ? '\u25B2' : '\u25BC';
+      const val = r => {{ const c = r.cells[col]; return (c.dataset.v ?? c.textContent).trim(); }};
+      const rows = Array.from(tbody.rows), sign = dir === 'asc' ? 1 : -1;
+      rows.sort((a, b) => {{
+        const x = val(a), y = val(b);
+        if (!x !== !y) return x ? -1 : 1;
+        const nx = Number(x), ny = Number(y);
+        const c = (x !== '' && y !== '' && !isNaN(nx) && !isNaN(ny)) ? nx - ny
+          : x.localeCompare(y, undefined, {{numeric: true, sensitivity: 'base'}});
+        return c * sign;
+      }});
+      rows.forEach(r => tbody.appendChild(r));
+    }}
+    function qdFilterTable(el) {{
+      const wrap = el.closest('.dir-wrap'), q = wrap.querySelector('.dir-search').value.trim().toLowerCase();
+      const sels = Array.from(wrap.querySelectorAll('select[data-attr]')).filter(s => s.value);
+      let shown = 0; const rows = wrap.querySelectorAll('tr.dir-row');
+      rows.forEach(r => {{
+        const ok = sels.every(s => r.getAttribute('data-' + s.dataset.attr) === s.value)
+          && (!q || q.split(/\\s+/).every(t => r.textContent.toLowerCase().includes(t)));
+        r.style.display = ok ? '' : 'none'; if (ok) shown++;
+      }});
+      wrap.querySelector('.dir-count').textContent = shown + ' of ' + rows.length;
     }}
     async function loadTicket(itemId, ticketId) {{
       const res = await fetch(`/api/ticket/${{itemId}}/${{ticketId}}`);
@@ -4367,12 +5892,113 @@ def index(request: Request = None) -> str:
       if (!confirm('Reorder all groups into canonical layer-band order?')) return;
       compassEdit(itemId, {{kind: 'normalize'}});
     }}
+    function qdCopy(btn) {{
+      navigator.clipboard.writeText(btn.dataset.copy).then(() => {{
+        const t = btn.textContent; btn.textContent = 'copied'; setTimeout(() => btn.textContent = t, 1200);
+      }});
+    }}
+    function _stTab(el) {{
+      const t = el.closest('.md-tabs'); return t ? [...t.querySelectorAll('.md-tab-btn')].findIndex(b => b.classList.contains('active')) : 0;
+    }}
+    async function _stReload(itemId, tab) {{
+      await loadDoc(itemId);
+      const b = contentEl.querySelectorAll('.story-thread .md-tab-btn')[tab]; if (b) b.click();
+    }}
+    async function _stPost(itemId, kind, body, el) {{
+      const tab = _stTab(el);
+      const r = await fetch(`/api/story/${{itemId}}/${{kind}}`, {{
+        method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify(body)
+      }});
+      if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Failed: ' + (d.detail || r.status)); return; }}
+      await _stReload(itemId, tab);
+    }}
+    function stToggle(btn, on) {{
+      const s = btn.closest('.st-section');
+      s.querySelector('.st-view').style.display = on ? 'none' : '';
+      s.querySelector('.st-edit-btn').style.display = on ? 'none' : '';
+      s.querySelector('.st-edit').style.display = on ? '' : 'none';
+    }}
+    function stSaveSection(itemId, btn) {{
+      const s = btn.closest('.st-section');
+      _stPost(itemId, 'section', {{heading: s.dataset.heading, content: s.querySelector('.st-src').value}}, btn);
+    }}
+    function stBeatOpen(el) {{
+      const e = el.closest('.st-beat').querySelector('.st-beat-edit');
+      e.style.display = e.style.display === 'none' ? '' : 'none';
+    }}
+    function stSaveBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      const payload = {{id: c.dataset.id, order: +c.querySelector('.st-order').value,
+        description: c.querySelector('.st-desc').value}};
+      if (c.querySelector('.st-frag')) {{
+        payload.text = c.querySelector('.st-frag').value;
+        payload.characters = c.querySelector('.st-characters').value.split(',').map(x => x.trim()).filter(Boolean);
+        payload.casts = c.querySelector('.st-casts').value.split(',').map(x => x.trim()).filter(Boolean);
+        try {{ payload.after = JSON.parse(c.querySelector('.st-after').value); }}
+        catch (_) {{ alert('Separator must be a JSON string, such as "\\n\\n".'); return; }}
+      }}
+      _stPost(itemId, 'beat', payload, btn);
+    }}
+    function stAddBeat(itemId, btn) {{
+      const c = btn.closest('.st-add');
+      const existing = c.querySelector('.st-add-id').value.trim();
+      if (!c.querySelector('.st-add-order').value) {{ alert('Enter the beat order.'); return; }}
+      const payload = {{order: +c.querySelector('.st-add-order').value,
+        text: c.querySelector('.st-add-text').value, after: '\\n\\n'}};
+      if (existing) payload.id = existing;
+      else {{
+        payload.title = c.querySelector('.st-add-title').value;
+        payload.characters = c.querySelector('.st-add-characters').value.split(',').map(x => x.trim()).filter(Boolean);
+        payload.casts = c.querySelector('.st-add-casts').value.split(',').map(x => x.trim()).filter(Boolean);
+      }}
+      _stPost(itemId, existing ? 'card/adopt' : 'card/add', payload, btn);
+    }}
+    function stRemoveBeat(itemId, btn) {{
+      _stPost(itemId, 'card/remove', {{id: btn.closest('.st-beat').dataset.id}}, btn);
+    }}
+    function stShareBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      if (!c.querySelector('.st-share-order').value) {{ alert('Enter the order in the other story.'); return; }}
+      _stPost(itemId, 'card/share', {{id: c.dataset.id,
+        story: c.querySelector('.st-share-story').value.trim().toUpperCase(),
+        order: +c.querySelector('.st-share-order').value}}, btn);
+    }}
+    function stUnshareBeat(itemId, btn) {{
+      const c = btn.closest('.st-beat');
+      _stPost(itemId, 'card/unshare', {{id: c.dataset.id,
+        story: c.querySelector('.st-share-story').value.trim().toUpperCase(), order: 0}}, btn);
+    }}
+    function stRun(itemId, cmd, btn) {{
+      if (btn) {{ btn.disabled = true; btn.textContent = 'Running...'; }}
+      _stPost(itemId, 'run', {{cmd}}, contentEl.querySelector('.story-thread .md-tab-btn.active'));
+    }}
+    function stStoryEdit(btn, on) {{
+      const p = btn.closest('.md-tab-pane');
+      p.querySelector('.st-story-view').style.display = on ? 'none' : '';
+      p.querySelector('.st-story-tools').style.display = on ? 'none' : '';
+      p.querySelector('.st-story-edit').style.display = on ? '' : 'none';
+    }}
+    function stSaveStory(itemId, btn) {{
+      _stPost(itemId, 'story', {{content: btn.closest('.md-tab-pane').querySelector('.st-story-src').value}}, btn);
+    }}
+    function stDiscardStory(itemId, btn) {{
+      if (confirm('Discard your story edits?')) _stPost(itemId, 'story', {{content: ''}}, btn);
+    }}
+    async function toggleTask(itemId, box) {{
+      const r = await fetch(`/api/document/${{itemId}}/task`, {{
+        method: 'POST', headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{line: +box.dataset.line, text: box.dataset.text, checked: box.checked}})
+      }});
+      if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Update failed: ' + (d.detail || r.status)); }}
+      loadDoc(itemId);
+    }}
     async function saveDoc(itemId) {{
       const e = _editable(itemId); if (!e) return;
       const content = e.querySelector('.doc-source').value;
+      const view = e.dataset.view || null;
       const r = await fetch(`/api/document/${{itemId}}/source`, {{
         method: 'POST', headers: {{'Content-Type': 'application/json'}},
-        body: JSON.stringify({{content}})
+        body: JSON.stringify({{content, view}})
       }});
       if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); alert('Save failed: ' + (d.detail || r.status)); return; }}
       loadDoc(itemId);
@@ -4546,6 +6172,16 @@ def index(request: Request = None) -> str:
       const p = document.querySelector('.fleet-popout');
       if (p) p.hidden = true;
     }});
+    async function stSetStatus(itemId, sceneId, sel) {{
+      sel.disabled = true;
+      await _stPost(itemId, 'status', {{id: sceneId, status: sel.value}}, sel);
+      const b = contentEl.querySelector(`.st-pick[data-id="${{sceneId}}"]`); if (b) b.click();
+    }}
+    function stPage(btn, index) {{
+      const t = btn.closest('.st-text');
+      t.querySelectorAll('.st-pick').forEach((b, i) => b.classList.toggle('active', i === index));
+      t.querySelectorAll('.st-ms-page').forEach((p, i) => p.classList.toggle('active', i === index));
+    }}
     function mdTab(btn, index) {{
       const t = btn.closest('.md-tabs');
       t.querySelectorAll('.md-tab-btn').forEach((b, i) => b.classList.toggle('active', i === index));
@@ -4553,8 +6189,10 @@ def index(request: Request = None) -> str:
     }}
     bindNavButtons();
     const requestedItem = new URLSearchParams(window.location.search).get('item');
+    const _qp = new URLSearchParams(window.location.search);
     const initialItem = requestedItem || localStorage.getItem(lastItemKey) || defaultItemId;
-    loadDoc(initialItem || defaultItemId);
+    if (requestedItem && _qp.get('file')) loadDirectory(requestedItem, _qp.get('file'));
+    else loadDoc(initialItem || defaultItemId);
   </script>
 </body></html>"""
 

@@ -1,7 +1,7 @@
 set -x
 export PROJECT=ReadingList
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
-export DRYDOCK_DIR=/mnt/c/Users/barlo/projects/drydock
+export PROJECT_DIR=/home/barlo/projects
+export DRYDOCK_DIR=/home/barlo/projects/drydock
 export SOURCE=./reading-list.md
 
 export OPTS="--llm-provider codex --model gpt-5.6-luna"

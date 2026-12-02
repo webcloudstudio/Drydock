@@ -263,6 +263,7 @@ def test_the_emitted_package_runs_against_sqlite(tmp_path: Path):
         "db.py",
         "sqlite.py",
         "postgres.py",
+        "builder.py",
         "schema.py",
         "__init__.py",
         "testing.py",
@@ -933,3 +934,149 @@ def test_product_init_can_initialize_scratch_store_inside_acceptance_fixture(tmp
     )
     assert result.returncode == 0, result.stderr
     assert not (build / "new.db").exists()
+
+
+def test_generated_initializer_stops_on_a_differing_table_and_changes_nothing(tmp_path):
+    build = _emitted_build(tmp_path)
+    result = _run_in_build(
+        build,
+        "import sqlite3\n"
+        "from persistence import initialize_database, PersistenceError\n"
+        "c = sqlite3.connect('data.db')\n"
+        "c.execute('CREATE TABLE tickets (id INTEGER PRIMARY KEY, legacy TEXT)')\n"
+        "c.execute(\"INSERT INTO tickets (legacy) VALUES ('kept')\")\n"
+        "c.commit(); c.close()\n"
+        "try:\n"
+        "    initialize_database('data.db')\n"
+        "except PersistenceError as error:\n"
+        "    assert 'tickets' in str(error) and 'legacy' in str(error), error\n"
+        "else:\n"
+        "    raise AssertionError('differing table was accepted')\n"
+        "c = sqlite3.connect('data.db')\n"
+        "assert c.execute('SELECT legacy FROM tickets').fetchall() == [('kept',)]\n",
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def _builder(build: Path, *arguments: str):
+    return subprocess.run(
+        [sys.executable, "-m", "persistence.builder", *arguments],
+        cwd=build,
+        env={"PYTHONPATH": str(build), "DATABASE_URL": "data/app.db"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _titles(build: Path) -> list[str]:
+    result = _run_in_build(
+        build,
+        "from persistence import open_database\n"
+        "with open_database('data/app.db') as db:\n"
+        "    print(','.join(r.title for r in db.tickets.list(status='open')))\n",
+    )
+    assert result.returncode == 0, result.stderr
+    return [item for item in result.stdout.strip().split(",") if item]
+
+
+def _seed(build: Path, title: str) -> None:
+    result = _run_in_build(
+        build,
+        "from persistence import open_database\n"
+        "with open_database('data/app.db') as db:\n"
+        f"    db.tickets.create(status='open', title={title!r})\n",
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_builder_snapshot_restore_round_trips_through_an_uncheckpointed_wal(tmp_path):
+    build = _emitted_build(tmp_path)
+    assert apply_schema(build).applied
+    snapshot = tmp_path / "snapshots" / "step.db"
+    # A writer holds the store open so its rows stay in the -wal file, not the .db file.
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from persistence import open_database\n"
+            "db = open_database('data/app.db')\n"
+            "db.tickets.create(status='open', title='In WAL')\n"
+            "db.driver.connect().execute('PRAGMA wal_autocheckpoint=0')\n"
+            "print('ready', flush=True)\n"
+            "sys.stdin.readline()\n",
+        ],
+        cwd=build,
+        env={"PYTHONPATH": str(build)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "ready"
+        assert (build / "data" / "app.db-wal").stat().st_size > 0
+        taken = _builder(build, "snapshot", str(snapshot))
+        assert taken.returncode == 0, taken.stderr
+    finally:
+        holder.communicate("\n", timeout=30)
+    _seed(build, "After snapshot")
+    assert _titles(build) == ["In WAL", "After snapshot"]
+    restored = _builder(build, "restore", str(snapshot))
+    assert restored.returncode == 0, restored.stderr
+    assert _titles(build) == ["In WAL"]
+
+
+def test_builder_reset_empties_data_and_reapplies_schema(tmp_path):
+    build = _emitted_build(tmp_path)
+    assert apply_schema(build).applied
+    _seed(build, "Gone")
+    reset = _builder(build, "reset")
+    assert reset.returncode == 0, reset.stderr
+    assert _titles(build) == []
+
+
+def test_builder_usage_and_missing_inputs_fail_with_exit_codes(tmp_path):
+    build = _emitted_build(tmp_path)
+    assert _builder(build).returncode == 2
+    assert _builder(build, "snapshot").returncode == 2
+    missing = _builder(build, "restore", str(tmp_path / "absent.db"))
+    assert missing.returncode == 1 and "does not exist" in missing.stderr
+    absent_store = _builder(build, "snapshot", str(tmp_path / "s.db"))
+    assert absent_store.returncode == 1 and "does not exist" in absent_store.stderr
+
+
+def test_builder_operations_are_unreachable_from_application_operations(tmp_path):
+    build = _emitted_build(tmp_path)
+    assert apply_schema(build).applied
+    result = _run_in_build(
+        build,
+        "from persistence import open_database, UnknownOperation\n"
+        "import persistence\n"
+        "assert not {'snapshot_store', 'restore_store', 'reset_store'} & set(persistence.__all__)\n"
+        "with open_database('data/app.db') as db:\n"
+        "    for name in ('snapshot', 'restore', 'reset'):\n"
+        "        try:\n"
+        "            getattr(db.tickets, name)\n"
+        "        except UnknownOperation:\n"
+        "            continue\n"
+        "        raise AssertionError(name + ' reachable as a table operation')\n",
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_builder_operations_refuse_inside_the_acceptance_transaction(tmp_path):
+    build = _emitted_build(tmp_path)
+    assert apply_schema(build).applied
+    result = _run_criterion(
+        build,
+        tmp_path,
+        "from persistence.db import PersistenceError, snapshot_store\n"
+        "try:\n"
+        "    snapshot_store('data/app.db', 'x.db')\n"
+        "except PersistenceError as error:\n"
+        "    assert 'acceptance transaction' in str(error)\n"
+        "else:\n"
+        "    raise AssertionError('snapshot ran inside the acceptance transaction')\n",
+    )
+    assert result.returncode == 0, result.stderr

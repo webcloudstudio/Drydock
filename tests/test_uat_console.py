@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 from datetime import datetime
 
 import pytest
@@ -243,12 +244,53 @@ def test_status_views_keep_summary_and_box_blocker_without_raw_file_dump() -> No
     assert "raw duplicated blocker" not in output
 
 
-def test_ready_failure_is_not_presented_as_a_command_error() -> None:
+@pytest.mark.parametrize(
+    ("argv", "label", "verdict"),
+    [
+        (("drydock", "status", "Toml", "--ready"), "09-initial-ready", "NOT READY"),
+        (("drydock", "status", "Toml", "--check"), "10-initial-complete", "INCOMPLETE"),
+        (("drydock", "status", "Toml", "--check"), "10-initial-unstarted-check", "INCOMPLETE"),
+    ],
+)
+def test_status_gate_verdict_exit_1_is_a_green_answer(argv, label, verdict) -> None:
+    console, stream = _console()
+    console.step(argv, label)
+    console.chunk("stdout", f"{verdict}: Toml  (23 closed/implemented)\n")
+    console.finish(1, 100)
+    output = stream.getvalue()
+    assert f"{verdict}   0.1s" in output
+    assert "STEP ERROR:" not in output and "Command exited" not in output
+
+
+def test_status_gate_blocked_keeps_a_warning_box() -> None:
     console, stream = _console()
     console.step(("drydock", "status", "Toml", "--ready"), "09-initial-ready")
+    console.chunk("stdout", "BLOCKED: Toml  (blocker-001; see BLOCKERS.md)\n")
     console.finish(1, 100)
-    assert "NOT READY:" in stream.getvalue()
-    assert "STEP ERROR:" not in stream.getvalue()
+    assert "BLOCKED: DRYDOCK STATUS TOML" in stream.getvalue()
+
+
+def test_status_gate_without_a_verdict_is_a_step_error() -> None:
+    console, stream = _console()
+    console.step(("drydock", "status", "Toml", "--check"), "10-initial-complete")
+    console.chunk("stderr", "error: Target not found\n")
+    console.finish(2, 100)
+    assert "STEP ERROR: DRYDOCK STATUS TOML" in stream.getvalue()
+
+
+def test_status_gate_verdict_rule_is_green(monkeypatch) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    stream = Terminal()
+    console = StepConsole(stream, width=60)
+    console.step(("drydock", "status", "Toml", "--ready"), "09-initial-ready")
+    console.chunk("stdout", "NOT READY: Toml  (no buildable frontier)\n")
+    console.finish(1, 100)
+    assert "\x1b[32m── DRYDOCK STATUS TOML" in stream.getvalue()
 
 
 def test_result_box_wraps_long_diagnostics_and_degrades_to_ascii() -> None:
@@ -361,3 +403,110 @@ def test_passing_expected_failure_keeps_recorded_verdict_and_manual_checks(
     destination = io.StringIO()
     monkeypatch.setattr("drydock.console.color_enabled", lambda stream: stream is destination)
     assert render_result(result, stream=destination).startswith("\x1b[32m")
+
+
+def test_final_result_preserves_campaign_stop_before_later_scoring_failure(tmp_path):
+    from drydock.uat import CommandResult, UATResult
+    from drydock.uat_console import render_result
+
+    (tmp_path / "oracle.stderr").write_text("FAIL: missing execution record\n")
+    (tmp_path / "score.stderr").write_text("error: old count expected 100\n")
+    result = UATResult(
+        fixture="RefitKit",
+        target="Demo",
+        run_id="fake",
+        status="failed",
+        elapsed_ms=100,
+        build_passes=1,
+        output_dir=str(tmp_path),
+        score_exit_codes={"acceptance": 1, "release": 0},
+        usage={},
+        release_verdict="PASSED",
+        error="RefitKit: refit-F03-5-oracle exited 1",
+        commands=(
+            CommandResult(
+                ("python", "scenario.py", "limit-pass"),
+                1,
+                1,
+                "",
+                "oracle.stderr",
+                "46-refit-F03-5-oracle",
+            ),
+            CommandResult(
+                ("drydock", "score", "ac", "Demo"), 1, 1, "", "score.stderr", "48-score-acceptance"
+            ),
+            CommandResult(
+                ("drydock", "score", "release", "Demo"), 0, 1, "", "", "50-score-release"
+            ),
+        ),
+    )
+    output = render_result(result)
+    assert "Campaign stopped: step 46" in output
+    assert "FAIL: missing execution record" in output
+    assert "Last failed command: step 48" in output
+    assert "error: old count expected 100" in output
+    assert "Release Sea Trials: PASSED" in output
+
+
+def test_refit_phase_and_step_breadcrumbs_print_plain_titles() -> None:
+    console, stream = _console()
+    console.event("Kit: phase F03 — Route lookup, refit add, build")
+    console.event("Kit: step F03.1 — Find the Blueprint that owns GET /history")
+    console.event("Kit: refit-F03-1-oracle")
+    text = stream.getvalue()
+    assert "== F03 — Route lookup, refit add, build ==" in text
+    assert "-- F03.1 — Find the Blueprint that owns GET /history" in text
+    assert "refit-F03-1-oracle" not in text
+
+
+def test_failed_refit_step_names_its_phase_title_and_purpose(tmp_path) -> None:
+    """RT-REPORT-01: the failure box says what the failing kit step was checking."""
+    from drydock.uat import CommandResult, UATResult
+    from drydock.uat_console import render_result
+
+    kit = tmp_path / "Kit"
+    run = kit / "runs" / "r1"
+    run.mkdir(parents=True)
+    (kit / "uat.json").write_text(
+        json.dumps({
+            "refit_phases": [
+                {
+                    "id": "F00",
+                    "title": "Copied run: confirm the passing build needs no rebuild",
+                    "steps": [
+                        {"purpose": "a"},
+                        {"purpose": "b"},
+                        {"purpose": "c"},
+                        {"purpose": "Check the copy carries the original passing record"},
+                    ],
+                }
+            ]
+        }),
+        encoding="utf-8",
+    )
+    result = UATResult(
+        fixture="Kit",
+        target="Demo",
+        run_id="r1",
+        status="failed",
+        elapsed_ms=1,
+        build_passes=0,
+        output_dir=str(run),
+        score_exit_codes={},
+        usage={},
+        error="Kit: refit-F00-4-oracle exited 1",
+        commands=(
+            CommandResult(("python3", "scenario.py"), 1, 1, "", "", "08-refit-F00-4-oracle"),
+        ),
+    )
+    output = render_result(result)
+    assert "Phase F00: Copied run: confirm the passing build needs no rebuild" in output
+    assert "Step 4 checks: Check the copy carries the original passing record" in output
+
+
+def test_copying_the_original_run_is_announced():
+    import io
+
+    buffer = io.StringIO()
+    StepConsole(buffer, quiet=False).event("FxRates_RefitTest: copying original run /runs/a")
+    assert "Copying original run /runs/a ..." in buffer.getvalue()

@@ -34,10 +34,13 @@ and `SHA256SUMS` attest to completed builds. Any write under it invalidates that
 
 - No LLM runs `drydock uat` in any form: no run, resume, `--run`, `--stage`, `--from-step`,
   `--report`, or diagnostic invocation. Ed alone runs UAT.
-- No LLM writes, stages, commits, deletes, or runs git commands under `uat/`, including clearing
-  lock files. Read-only inspection occurs only when Ed requests it.
-- A test, script, or command that reaches `uat/` is a defect. Report it and stop; do not run it
-  to find out.
+- Authoring is not execution. When Ed asks to write or update a kit, UAT tooling or the runner,
+  the assistant has full authority under `uat/`: write, delete, commit and run git in that kit,
+  including clearing stale lock files. Do not stop or ask on that ground.
+- Execution may not change the rules. A task that runs or diagnoses a kit never rewrites its tests,
+  conditions, framework or scoring, and never edits a completed run under `uat/<Kit>/runs/`.
+- Never alter tests to accommodate product-code changes during a product task.
+  Ordinary packaging and private unit/integration checks may proceed.
 - `/ddk-uat` keeps one diagnosis memory per Target under `design/skills/ddk-uat/targets/`,
   resolving actual Target identity and filename casing before creation/update.
   `design/skills/ddk-uat.md` defines the contract, indexes these memories and retains the historical
@@ -204,6 +207,12 @@ complete or explanatory.
 | Command | `design/commands/<command>.md` | One per `drydock` command |
 | Skill | `design/skills/<skill>.md` | What a skill keeps across runs |
 | Topic | `design/topics/<topic>.md` | Subjects and plans spanning several commands |
+| Completed plan | `design/<topic>_done.md` | Archived topic whose implementation is complete; not indexed |
+
+When a topic or plan is completely implemented, move it from `design/topics/<topic>.md` to
+`design/<topic>_done.md`, remove its index row, and repoint links to it. `design/topics/` holds
+only unimplemented or partly implemented work. Pending live validation alone does not keep a
+topic open.
 
 Find the file by command, skill, or module. A topic governs several commands. Read it with any
 command whose file links it. A module shared by several commands (`llm.py`, `cli.py`, `paths.py`)
@@ -233,12 +242,10 @@ row here or breaks the format.
 | `survey` | `design/commands/survey.md` | `survey.py` |
 | `uat` | `design/commands/uat.md` | `uat*.py`, `blockers.py` |
 | `validate` | `design/commands/validate.md` | `validate_specification.py` |
-| *Plan: AC intent and TDD* | `design/topics/plan_ac_intent_and_tdd.md` | AC intent, fixture authority, and repair context plan (implemented) |
 | *Acceptance criteria* | `design/topics/acceptance_criteria.md` | `acceptance*.py`, `ac_repair.py`, `proof_integrity.py` |
 | *Foundations* | `design/topics/foundations.md` | `rigging_contract.py`, `technology_stack.py` |
-| *Process stops* | `design/topics/process_stops.md` | `blockers.py`, `llm.py` (`fatal_stop`), `cli.py` (stop gate) |
 | *Language-agnostic Targets* | `design/topics/language_agnostic.md` | `technology_stack.py`, `Rigging/languages/` |
-| *Planner step validation* | `design/topics/planner_step_validation.md` | `planning_session.py` |
+| *Native Spec Kit Blueprints* | `design/topics/speckit.md` | Native Spec Kit inputs, Manifest tasks, additive acceptance, database adaptation and Refit reconciliation (proposed) |
 | *Reddit posts* | `design/topics/reddit_posts.md` | `docs/posts/20261029.specdrivendevelopment.md`, provider-specific Reddit drafts |
 | *Stabilization* | `design/topics/stabilization.md` | Reusable contracts, state inventory, frozen regression cases and staged release validation |
 | *Build lifecycle* | `design/topics/lifecycle.md` | `lifecycle.py`, `uat.py` (`run_fixture`) |

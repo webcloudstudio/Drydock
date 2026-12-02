@@ -5,7 +5,7 @@
 | Version | 2026-10-15 V1 |
 | Description | Turn imported sources into Blueprints and a Manifest Build can execute without further interpretation. |
 | Route | plan |
-| Modules | `planning_session.py`, `plan_verify.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
+| Modules | `planning_session.py`, `plan_verify.py`, `acceptance_scripts.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
 | Prompts | `plan_create.md`, `plan_continue.md`, `plan_conform.md`, `plan_reuse.md`, `plan_repair.md`, `plan_artifact_waiver.md`, `BLUEPRINTS_CONTRACT.md`, `MANIFEST_CONTRACT.md` |
 | Tests | `tests/test_plan*.py`, `tests/test_planning_session.py`, `tests/test_database_*.py` |
 | Topics | [foundations](../topics/foundations.md), [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -26,6 +26,42 @@ written.
 ## Details
 
 ### Current contract
+
+2026-11-20 · Declaration repair reassignment (Toml TOML-06). `planning_session._blueprint_reassignments` is the single source for both `implements:` hints in `_declaration_implements_defect`: a Target-input story and every non-keeper claimant of a shared single file get `set implements: <file>`. Keeper: foundational, else first with empty `depends:`, else first declared. A foundational Target-input story claims `ARCHITECTURE.md`; others get `_story_blueprint_name` (`decoder-contract` -> `FEATURE-DecoderContract.md`). Multi-file stories stay with `_ONE_SPECIFICATION_REPAIR_RULES`, which now defer to an exact `set implements:` line. Only the declaration gate carries the hint; the post-Stage-2 topology repair still receives the bare graph defect. Proof: `test_every_recorded_toml_repair_hint_names_the_same_owner`, `test_the_toml_declaration_with_hints_applied_passes_the_declaration_gate` (fixtures `tests/fixtures/toml_topology/` from run `20261120.221453`). Cost when broken: three repair calls oscillating COMPASS.md <-> ARCHITECTURE.md, Plan stopped before Stage 2.
+
+2026-11-20 · Advisories skip Commander-declared inputs (Toml TOML-05). `acceptance_requirements.visible_external_usage` omits the interpreter when argv[1] is a literal `sources/` path. `plan_topology.coverage_defects(..., commander_ids)` omits the multi-cover advisory for Commander guidance story ids; `planning_session` passes its existing `binding_ids`. Fatal coverage rules are unchanged. Proof: `test_the_interpreter_of_a_staged_script_is_not_reported`, `test_a_commander_declared_grouping_draws_no_confirmation_advisory`; replay of Toml `20261120.171530` artifacts emits none of its 18 advisories.
+
+2026-11-20 · `unprovided-script` (`acceptance_scripts.unprovided_script_reasons`, wired in `plan_verify.verify`). A criterion's literal subprocess argv or shell string whose interpreter is `sys.executable` or a basename in python/python3/sh/bash/node/ruby/perl passes a script operand. That operand must be a staged `sources/` file under `blueprint/`, or its exact path must appear in Blueprint prose outside `## Programmatic Acceptance` or in `MANIFEST.md`. A criterion naming its runner only in its own code does not provide it. Not judged: computed operands, absolute/`$`/`~` paths, globs, `-m`/`-c`/`-e`, calls with `cwd=`. Mechanical `plan repair` scope; the detail lists staged runners. Proof: `tests/test_plan_verify.py` replays Toml `20261120.023905` Blueprints (5 defects across Lexical-Scalars, Strings, Lexical-Boundaries) and `20261120.020307` (none), fixtures in `tests/fixtures/toml_runner/`. Cost when broken: Toml TOML-03, three Build calls at 0/3 on a missing `tests/run_suite.py`.
+
+2026-11-19 · When a Stage 2 reply contains only prose, the first console warning states whether Plan is retrying the same Blueprint batch and how many retries remain, or that retries are exhausted. The count respects both the consecutive-stall allowance and the total pass limit.
+
+2026-11-19 · Selector probes suppress Python bytecode generation in the child interpreter. Probe arguments, selection counts, and citation checks retain their existing contract. Imported-source enumeration filters Python cache paths before lineage attribution. See [Import](import.md).
+
+2026-11-19 · Iterative corpus acceptance (CommonMark CM-NUMBER-001). Implementation plan and proof:
+1. Number fenced examples and compute their source ranges before batch selection. Send these identities with retained examples and with an example-identity correction.
+2. Author one AC per implementable numbered case. With a numbered JSON listing that reports source spans, check the executed number and cited corpus range during authoring and plan verification. Require the section option when the runner exposes the applicable pattern interface.
+3. Preserve AC identifiers and distinct numbered selections through example-identity correction. Build measures each accepted AC on each repair. Integration owns cases that require later capabilities and terminal verification runs the full suite.
+4. Replay the failed selectors against the supplied listing and the corrected checks on the last passing parser. Live convergence and complete assignment of implementable cases require review of the new plan.
+
+`2026-11-19` · Blueprint Intent guidance asks for operator-facing behavior descriptions and excludes runner exit-status mechanics; assertions retain the runner return-code contract.
+
+Stage 2 reports its estimated first-request size before each Blueprint batch, with a 50,000-token target and an 80,000-token warning listing the largest prompt parts. The estimate includes configured text-mode overhead, and both lines are visible without debug. Stage 2 shares the Blueprint contract, authoring instructions, and frozen graph across batches. Its suffix carries selected evidence, database context and the current ledger. Explicit realization table associations can exclude unrelated feature files. Unmapped sources and ambiguous associations remain available. A staged example corpus with a runner and literal section selectors supplies applicable sections and the original asset path. DATABASE receives complete topology instructions. Other batches receive current instructions in the ledger.
+
+`2026-11-04` · `persistence-order` (`plan_verify._persistence_order_defects`) also flags a
+story built before the DATABASE.md story whose `consumes` names `persistence.*` or whose `stack`
+lists `persistence.md`, on each of its criteria, directing `depends: <database story>`. It is an
+authoring defect (replan), not in-session AC repair (FxRates FX-020).
+
+`2026-10-31` · `change_ticket_directory` accepts absolute and Target-relative paths, including
+`..`. External directories are read-only inboxes: Refit imports immutable path/content-addressed
+copies into `blueprint/changes/`, with source/hash receipts under `refit/inbox/`. Repeated input
+reuses its snapshot; edited input creates new work. Missing or altered captured inputs stop intake.
+Configured internal directories retain their location. Plan reads the configured inbox; Refit
+prompts, artifact keys, story `implements:` and change context use the actual Blueprint-relative
+reference. Refit owns imported copies and Git commits; it never stamps external originals.
+No backwards compatibility is required. The master specification remains unchanged.
+
+`2026-10-31` · Plan runs `refit.version_preflight` before any model, with the same register-or-refuse rules as Build. A replanned Blueprint that loses its metadata keeps its Core identity by path at the next sync and receives a new revision when its authored content changed. Preservation fingerprints ignore machine-owned metadata.
 
 `2026-11-05` · The `speckit-translate` mode and `plan_create_speckit` prompt are removed. Spec Kit
 Targets are planned by [`drydock speckit`](speckit.md); the model-authored Manifest carrier remains
@@ -131,7 +167,7 @@ never checks it, so existing Blueprints without intent still verify and build.
 fixtures and expected results without source citation.
 
 `2026-10-26` · `decimal_provenance_advisories` and its `plan verify` warning are removed
-([plan_ac_intent_and_tdd](../topics/plan_ac_intent_and_tdd.md), Slice A). Plan-selected decimal
+([plan_ac_intent_and_tdd](../plan_ac_intent_and_tdd_done.md), Slice A). Plan-selected decimal
 text such as LayersTesting `csv-format-cents-values` is admitted with no warning. Citation
 resolution, ordered-oracle and dependency defects are unchanged.
 
@@ -222,6 +258,12 @@ and preserve end-to-end CLI checks on later consumers. Go function checks use ex
 through `drydock_go.run_test`. Mechanical `plan repair` leaves an ordering defect unchanged: moving
 coverage or changing topology requires replanning, not a criterion rewrite or dependency cycle.
 DrydockStats `20261026.011913` supplies the filter/report regression; no UAT evidence is modified.
+
+`2026-11-03` · Plan's in-session artifact repair also raises `acceptance-order`, through the shared
+pure `plan_verify.cli_order_findings(plan, checks_for)` that terminal verification uses, so the
+authoring model moves forward-CLI coverage while its batch can be re-emitted. `plan repair` is
+unchanged and still leaves this kind for replanning. FxRates `20261104.001056` (FX-015);
+regression `test_plan_artifact_repair_raises_acceptance_order_from_emitted_text`.
 Verification: 227 targeted tests pass; the full suite reports 4512 passed, 2 skipped and two
 environment failures (Drydock/drydock path spelling; a shell child selecting Python 3.10). Both
 failures pass when rerun from the installed lowercase checkout with `.venv/bin` first on PATH.
@@ -485,7 +527,7 @@ verify-and-repair stage, so six repairable criteria were never repaired. The ear
 unanswered required questionnaire stops Plan before any call. `2026-10-24` `--override` waives
 the questionnaire and an `analyze`-owned decision-only `BLOCKERS.md` (with its `Quality:
 Blocked`), recording one `analysis-blocker` waiver per decision; it never waives an environmental
-blocker or a `Quality: Blocked` with no file ([process_stops](../topics/process_stops.md)). The only stack gate is Python relational persistence without its Rigging.
+blocker or a `Quality: Blocked` with no file ([process_stops](../process_stops_done.md)). The only stack gate is Python relational persistence without its Rigging.
 
 `2026-09-22` · **Analyze owns `COMPASS.md`; the Commander owns `PLAN_COMPASS.md`.** Plan never
 appends sources to the Compass and never overwrites `PLAN_COMPASS.md`. *Broken:* stale pages
@@ -865,6 +907,9 @@ the oracle. Cost when broken: output criteria accept any successful command with
    owners, database interfaces, standalone imports, factory bindings, foundation imports,
    published clients (see [foundations](../topics/foundations.md)). Each is taken only when
    unambiguous; anything else is left for step 8.
+   The foundation-import rewrite applies only to an invented package: an import already from
+   any selected foundation's package (`from app_server import main`) is never retargeted, even
+   when the name matches another foundation's entry callable (`cli.main`) (FxRates FX-018).
 5. **Grade and repair** — weak criteria → warning and `material` decision; malformed criteria and
    database defects → artifact repair by defect kind.
 6. **Integrity** — refuse only what makes the plan unbuildable.
@@ -937,6 +982,58 @@ exist.
 
 ## Actions
 
+- `2026-11-20` · **Availability rule is prompt-only at Plan.** `plan_continue.md` ("A story's criteria exercise only capabilities available in its own build block or earlier") is enforced only for CLI subcommands (`plan_verify.cli_order_findings`). Ed (2026-11-20): Plan need not catch it; the repair location is Diagnose, which now moves an out-of-order criterion to the later story (see [Diagnose](diagnose.md) Current contract, TOML-07). Close when a live run shows the Diagnose move recovering the block.
+- `2026-11-18` · **Reduce Stage 2 prompt size — recovered implementation plan.** Optimize
+  Blueprint authoring for ordinary applications first; CommonMark is one verification case with
+  an unusually large executable test corpus. Aim for many small, reliable calls and retain existing
+  prompts and contracts where useful. Current source discovery deliberately supplies every readable
+  source to Plan (`planning_session.py:_source_evidence_bundle`); Stage 2 selection requires an
+  explicit, tested rule and does not change what Analyze can see.
+
+  1. Measure recorded Stage 2 prompt parts across a normal multi-feature application, an application
+     with separate feature sources, and CommonMark. Attribute size to sources, repeated planning
+     instructions, contracts, and topology.
+  2. Report each batch's model-aware estimated request size, including escalation overhead, against
+     a 50,000-token target; above 80,000 report the largest components. Neither threshold truncates
+     or blocks; existing price-limit routing applies. `0e352e80` implemented the reporting portion,
+     and normal CLI output now displays it. Verify the estimator against routing.
+  3. Reduce repeated Stage 1 planning instructions only after checking that applicable Stage 2 rules
+     remain available. Initially retain the Blueprint contract, continuation behavior, output format,
+     and validation.
+  4. Select current-batch sources using explicit story-to-source associations and shared dependencies
+     already in analysis or topology. Include the elephant source and shared requirements for an
+     elephant story; exclude unrelated deer sources only when the handoff supports that distinction.
+     Preserve uncertain sources and report their size. Do not create a new classification system
+     unless the existing handoff proves insufficient.
+  5. For a supplied executable corpus and runner, give the author the runner contract, asset paths,
+     and scope established by analysis. Keep assets available for staging and execution; include source
+     text or excerpts when requirements cannot otherwise be recovered. This is conditional, not the
+     general application input model.
+  6. Test estimates, warnings, required instructions, separate feature and shared sources, uncertain
+     associations, a conventional application without a test kit, and CommonMark corpus references
+     and selectors without injecting the full corpus into every batch. Run focused planning and
+     Blueprint validation; compare artifacts, sizes, and routing. A full build is evidence of
+     end-to-end behavior, not an automatic requirement. Ed alone runs UAT.
+  7. Report before-and-after sizes by component and batches still above 80,000; if the 50,000 target
+     is missed, investigate remaining contributors individually before further changes.
+
+  *Closed 2026-11-18.* Stage 2 now builds a shared authoring prefix followed by batch evidence.
+  Offline replay of recorded prompt parts using the Haiku profile and its text overhead:
+  CommonMark `20261119.005105` batch 1 fell from 178,458 to 94,111 tokens (Luna estimate 59,572).
+  Its source part fell from 79,071 to 31,996, its Blueprint contract remained 27,787, and Stage 2
+  replaced the 23,625-token creation task. ReadingList's three recorded batches fell from
+  68,417–68,579 to 42,706–43,746. LayersTesting's six fell from 97,535–108,845 to 68,502–76,465,
+  including the recorded database context. CommonMark alone still exceeds the 80K warning. The retained Blueprint
+  contract and applicable corpus sections dominate CommonMark. Live artifact quality and provider
+  cache hits require fresh execution evidence.
+
+- `2026-11-17` · Intermittent `tests/test_plan_repair.py` failures
+  (`test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
+  `test_citation_repair_may_rewrite_a_multi_line_declaration`): the result depends on Python's
+  per-process string-hash order; `PYTHONHASHSEED=0` fails every time, seeds 3/5/6/7 pass. Possible
+  cause: set iteration order in plan citation repair (`citation_defect` itself is order-independent).
+  Not fixed (Ed: wait for recurrence). Closes on a located cause and a pinned-seed regression.
+
 - `2026-10-26` · Reliability changes for CommonMark `20261026.173709` are verified with temporary
   Targets and injected runners. Ed's fresh ten-kit release matrix must show clean planning and
   complete builds; static checks cannot prove undeclared source dependencies or model convergence.
@@ -995,13 +1092,13 @@ exist.
 
 - `2026-10-22` · *Closed locally:* optional adapter output-format cleanup is wired into planning calls;
   `OutputContract.forbid_outside_text` is enforced. Existing body validators remain authoritative. The proposed scope and test cases are persisted in
-  [planner_step_validation.md](../topics/planner_step_validation.md#output-shape-follow-up--2026-10-22).
+  [planner_step_validation.md](../planner_step_validation_done.md#output-shape-follow-up--2026-10-22).
 
 - `2026-10-22` · Implementation is committed in `48764ad`; 385 focused regressions pass.
   Validate the complete live plan command from saved inputs, then verify and build separately.
   Live execution is deferred: Ed instructed "do not transmit" on 2026-10-22. Do not send
   the saved inputs or retry the live sequence. Resume from
-  [planner_step_validation.md](../topics/planner_step_validation.md), which records the
+  [planner_step_validation.md](../planner_step_validation_done.md), which records the
   conversation, implementation, evidence paths, and continuation checklist.
 
 - `2026-10-21` · *Closed 2026-10-21:* the Stage 2 output contract is consistent. `DATABASE.md`

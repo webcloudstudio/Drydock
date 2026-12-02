@@ -34,6 +34,7 @@ OUTAGE = "provider outage"
 UNAVAILABLE = "provider unavailable"
 INVALID_MODEL = "invalid model"
 UAT_STAGE = "uat stage"
+INVALID_MANIFEST = "invalid manifest"
 ENVIRONMENTAL_CLASSES = (
     RATE_LIMIT,
     AUTHENTICATION,
@@ -42,6 +43,7 @@ ENVIRONMENTAL_CLASSES = (
     UNAVAILABLE,
     INVALID_MODEL,
     UAT_STAGE,
+    INVALID_MANIFEST,
 )
 
 #: Owners whose prompt takes a Commander Resolution, and so may raise a decision blocker.
@@ -58,6 +60,7 @@ _TITLES = {
     OUTAGE: ("Provider Outage", "Provider unavailable or overloaded"),
     UNAVAILABLE: ("Provider CLI Unavailable", "Provider CLI could not start"),
     INVALID_MODEL: ("Invalid Model", "Model not allowed for the provider"),
+    INVALID_MANIFEST: ("Invalid Manifest", "MANIFEST.md does not parse"),
 }
 
 _RESOLUTION_HEADING = "Commander Resolution"
@@ -474,31 +477,35 @@ def primary_instruction(blockers: Blockers) -> str:
 def render_banner(
     blockers: Blockers, target: str = "", recovery: str = "", *, stream: TextIO | None = None
 ) -> str:
-    """The standard console banner: what blocks the Target, and the way back.
+    """The standard console banner. The blocker is the error message.
 
+    One shape for every stop: the command that raised it, when, what happened and the repair.
     Red for an environmental stop, yellow when only Commander decisions remain. Colour applies
     only when ``stream`` renders it.
     """
-    heading = f"BLOCKED: {target or blockers.target}"
+    name = target or blockers.target
+    lines = [f"Command: {blockers.source or name}"]
     if blockers.declared:
-        heading += f"  ·  {local_declared(blockers.declared)}"
-    lines = [blockers.summary]
+        lines.append(f"Time: {local_declared(blockers.declared)}")
     for item in blockers.blockers:
-        lines += ["", item.title, "", "Error" if item.environmental else "Question"]
-        body = item.error if item.environmental else item.question
-        lines += [f"  {line}" if line.strip() else "" for line in body.splitlines()]
+        body = (item.error if item.environmental else item.question).strip()
         if item.explanation:
-            lines += ["", "Why blocked"]
-            lines += [f"  {line}" if line.strip() else "" for line in item.explanation.splitlines()]
+            body += "\n" + item.explanation.strip()
+        lines.append(f"Description: {item.title}")
+        lines += [f"  {line}" if line.strip() else "" for line in body.splitlines()]
         if item.resolution:
             lines += ["  Commander Resolution:"]
             lines += [f"    {line}" for line in item.resolution.splitlines() if line.strip()]
     if recovery:
-        lines += ["", "Recovery", *(f"  {line.strip()}" for line in recovery.splitlines())]
-    if blockers.source:
-        lines += ["", f"Rerun after resolving the error: {blockers.source}"]
+        repair = [line.strip() for line in recovery.splitlines() if line.strip()]
+    elif blockers.decisions():
+        repair = [f"Answer the questions in {BLOCKERS_FILENAME}, then rerun {blockers.source}."]
+    else:
+        repair = [f"Fix the error above, then rerun {blockers.source or 'the command'}."]
+    lines.append(f"Repair: {repair[0]}")
+    lines += [f"  {line}" for line in repair[1:]]
     tone = console.RED if blockers.environmental() else console.YELLOW
-    return console.box(heading, lines, tone=tone, stream=stream)
+    return console.box("A BLOCKER WAS FOUND", lines, tone=tone, stream=stream)
 
 
 def render_refusal(

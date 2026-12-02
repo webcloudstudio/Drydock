@@ -108,6 +108,10 @@ uv tool install drydock-sdd     # or: pipx install drydock-sdd
 drydock --version
 ```
 
+Drydock checks its Python runtime dependencies at startup and reports how to repair a missing
+installation. Language Rigging supplies Python and Go startup-check examples for new Targets;
+Python launchers must select the Target environment before importing application dependencies.
+
 **Configure Drydock**
 
 ```bash
@@ -121,11 +125,19 @@ drydock config set drydock_build_directory "$PROJECTS"
 drydock config show
 ```
 
+`drydock config calibrate` reports accumulated input-token estimates by model and usage scope.
+Claude first-request observations can yield a conservative calibration proposal after three runs;
+`--apply` writes proposals to the live model configuration. Codex text-only turn totals are
+reported separately because a turn can include multiple requests.
+
 Build progress reports checks under their owning story. A suite's `cases=passed/selected`
 and signed `change` belong to that check; scoped and full-suite case counts may overlap.
 Newly planned dependent stories build after their prerequisites have been graded; independent
 ready stories may share a block. Started blocks retain their grouping when resumed.
 The build agent diagnoses and runs targeted tests; Drydock executes the declared acceptance gates.
+
+Plan keeps numbered corpus cases independently measurable. For case listings with original source ranges, each numbered check cites the exact example that it executes.
+Build reports when repairs make no acceptance progress and labels agent disputes as unverified. Full agent output remains in execution evidence.
 
 Bounds on a build's acceptance runs are configurable, and each is also a `drydock build` and
 `drydock uat` flag that overrides the configured value for one run.
@@ -226,8 +238,29 @@ asserts the returned exit code.
 | **import** | `drydock import <Target>` | import source material<br>**Creates:** `targets/<Target>/sources` |
 | **analyze** | `drydock analyze <Target>` | Decompose into stories, acceptance criteria, questions, and blockers.<br>**Creates:** `ANALYSIS.md`, `SEA_TRIALS.md`, `BLOCKERS.md`, questionnaires. |
 | **plan** | `drydock plan <Target>` | Create story blueprints and a graph datbase.<br>**Creates:** `blueprints/` and `MANIFEST.md`.<br>`drydock plan verify <Target>` reports acceptance criteria that cannot run; `drydock plan repair <Target>` repairs supported mechanical faults; source-authoring and dependency faults require replanning. Citation repair receives numbered source context, preserves the proof, and revalidates the citation; already-binding numeric and plain-text expectations require resolving citations without literal derivation. Go CLI criteria use `drydock_go.cli_runner(*args)` with separate string arguments; planning routes `go run`, direct package-directory launches, and invalid list/tuple arguments through artifact repair before writing the plan. Structured CLI output criteria parse CSV/JSON and assert declared data against fixture inputs. |
-| **build** | `drydock build <Target>` | Executes the refit-reconciled Manifest frontier, gated by deterministic acceptance criteria. Failure reports show the complete block acceptance tally and retain criterion disputes across repairs, directing verification before another build. It exits with an error when any applied Blueprint changed or disappeared; run `drydock refit <Target>` first. Test-scoped Python acceptance dependencies are automatically authorized; runtime dependencies and external executables remain governed.<br>**Creates:** `\$drydock_build_directory/<Target>` with working software. |
-| **refit** | `drydock refit <Target>` | Reconcile edited Blueprints to the Manifest dependency graph; reset only their affected build frontier. Change tickets remain available for additive work. `drydock refit add <Target> <Blueprint> <File>` appends the next REFIT ticket, `blueprint/<Blueprint>_refit_<NNN>.md`, and its Manifest story with inherited context, stack, and Rigging rules. Both commands automatically optimize unbuilt work in computed Manifests by shared context savings, including tickets from earlier calls. Started blocks retain their membership and numbering.<br>**Updates:** `MANIFEST.md`; continue with a `build`. |
+| **build** | `drydock build <Target>` | Executes the refit-reconciled Manifest frontier, gated by deterministic acceptance criteria. Failure reports show the complete block acceptance tally and retain criterion disputes across repairs, directing verification before another build. It first registers uncommitted Blueprint revisions, and exits with an error when any applied Blueprint changed or disappeared, or a pending story's ticket is not ready; run `drydock refit <Target>` first. Test-scoped Python acceptance dependencies are automatically authorized; runtime dependencies and external executables remain governed.<br>**Creates:** `\$drydock_build_directory/<Target>` with working software. |
+| **refit** | `drydock refit <Target>` | Record edited Blueprints as committed Core revisions and reset only their affected build frontier; no ticket is created for a direct edit. A direct edit with active tickets requires explicit integration: `drydock refit integrate <Target> <Core> --ticket <ID> [--ticket <ID> ...]`. Integration appends selected READY_TO_BUILD same-Core tickets in request order, transfers active criterion identities and retains historical revisions under logical deletion. Pure integration avoids replay for satisfied builds; unbuilt tickets and direct edits remain owed. Integration preserves dependency references and does not change passing/applied build state. `drydock refit add <Target> <Blueprint> <File> [--request-id <UUID>]` commits the next REFIT ticket, `blueprint/<Blueprint>_refit_<NNN>.md`, and appends its Manifest story only when its acceptance criteria verify as usable; otherwise the ticket stays PROPOSED with no story. Identity and history live in `refit/`. Both commands automatically optimize unbuilt work in computed Manifests by shared context savings, including tickets from earlier calls. Started blocks retain their membership and numbering.<br>**Updates:** `MANIFEST.md`; continue with a `build`. |
+
+Freeform inbox requests resolve ownership from the committed Core catalog using named Cores or
+declared interfaces. Unknown or ambiguous ownership stops intake before a ticket is registered;
+explicit `Amends` selects the Blueprint directly.
+
+`drydock refit route <Target> <query>` emits JSON ownership matches, unresolved candidates or a
+new-Core planning handoff without creating tickets. Related requests reuse one `--request-id`
+across one acceptance ticket per affected Core; explicit references retain execution dependencies.
+Represented service contracts pin consumed provider revisions and schedule callers only when their
+input/output signatures change. Passing copies record independent consumed signatures; failed
+builds preserve them. See [ownership and consumed contracts](docs/refit_contracts.md).
+
+Refit readiness retains criterion verification in `refit/criteria.jsonl`. Unchanged verified
+revisions reuse their evidence; changed Intent or supplied fixtures require fresh verification.
+Stage 2 per-build passing publication is still under implementation.
+
+`change_ticket_directory` defaults to `blueprint/changes` relative to the Target. Absolute paths
+and `..` are accepted. An external directory is a read-only inbox: Refit captures versioned copies
+inside the Target and preserves external originals. Plan reads the configured directory. Refit
+uses actual ticket paths in its prompts and Manifest references.
+
 
 ## The Drydock CLI
 
@@ -246,7 +279,7 @@ asserts the returned exit code.
     drydock report --all                       # Write all reports for all Targets
     drydock report --all     MyApp             # Write all reports under targets/MyApp/reports/
     drydock report uat_report                  # Passed UAT runs: calls, tokens, tools, time
-    drydock report uat_summary                 # 30-day passed-kit matrix: Claude / Codex
+    drydock report uat_summary                 # passed-kit matrix: Claude / Codex
 
 # ── A ── ANALYZE ─────────────────────────────────────────────────────────
     drydock import            MyApp <file|dir> # Import sources into the workspace
@@ -274,11 +307,19 @@ Before any model call or plan rewrite, it prechecks the plan validator's imports
 failure exits 1 with `PRECHECK FAILURE` and an `ERRORS.md` record identifying an internal planning
 failure. Import failures during validation also stop model repair and direct the operator to
 repair the installation and retry in a fresh process from a consistent checkout.
-Each Claude Blueprint batch starts with the original planning inputs, frozen topology and
-decisions, current work ledger, and cumulative database declaration where present. Earlier
+Blueprint batches share the Blueprint contract and authoring instructions. Each receives the
+frozen graph and decisions, applicable source evidence, current work ledger, and database
+declaration where present. The console reports the model-specific request estimate before dispatch. Earlier
 batch conversations are not carried forward. Stage 1 corrective calls still resume their session.
 
 ### Additional Commands
+
+A failed Build closes with **Run Failed - Next Steps**. Copy its workspace-qualified
+`drydock diagnose <Target> --no-apply` command to inspect that Target. **Run Diagnosis**
+shows the stop, milestone history and evidence. **Code/Blueprint Repair** lists proposed
+edits and their reasons. After review or application, the timestamped
+`DIAGNOSE_<stamp>.md` and HTML report retain the repair outcomes, rebuild guidance and a link to the previous Target diagnosis.
+A later plain `--apply` invocation diagnoses the current state again.
 
 `drydock diagnose <Target> --apply` exercises delegated Commander authority to repair
 specification and acceptance defects. It reads complete decision records once, prints proposed
@@ -397,6 +438,25 @@ exit. Git checkpoint failures are silent and do not change the command's result.
 UAT run receipts report the models recorded for executed LLM calls; a requested `--model` is
 retained separately in `result.json`. A run that used multiple models lists each in first-use order.
 
+`drydock uat <Project> --original-run <run-directory>` copies a passing run into the selected
+kit's `runs/` under its original directory name and starts that kit's Refit phases. The Target
+name remains unchanged. The source is read-only; an existing destination is refused. Copied
+receipt/evidence are archived under `original/`; `original_run.json` records provenance, and the
+new receipt records actual execution times and new usage. Active paths are relocated. A kit
+with `requires_original_run: true` requires this option for its first invocation and is skipped
+by an unselected fresh-build sweep. It cannot combine
+with resume/report/status or step flags. For the authored FxRates F00–F02 kit:
+
+```bash
+drydock uat FxRates_RefitTest --uat-root "$PWD/uat" \
+  --original-run "$PWD/uat/FxRates/runs/20261026.202600"
+```
+
+The kit keeps changes under `inputs/` and independent checks under `tests/`. F00 verifies the
+original 35-check exam and establishes this copy's passing baseline; F01 adds history limits;
+F02 adds a read-only CSV validator and repeats the original and F01 checks. This kit has no
+live result yet. Ordinary resume replays the complete Refit stage, including F00's baseline guard.
+
 `$ddk-uat <Target>` investigates warnings and recovered errors as well as terminal failures,
 including in successful or running UAT runs. Its diagnosis reports operational success and clean
 execution separately, traces upstream warnings through later artifacts and failures, and keeps
@@ -412,12 +472,11 @@ prints each path relative to the current directory when it can. These reports re
 evidence and do not run models, builds, acceptance checks, or UAT. Existing QuarterDeck views
 and published receipts remain available through their current commands.
 
-`drydock report uat_summary` prints `# 30 Day UAT Summary Report` followed by an aligned
-kit matrix with Claude and Codex columns. `Y` means at least one passed run completed in the
-preceding 30 days (UTC); otherwise the cell is blank. Older receipts without completion time
-use the UTC run id. Every kit directory is listed, including kits without recent passes; files
-such as `README.md` are excluded. The report reads only `result.json` receipts under
-`<workspace>/uat/`, writes no files, takes no Target, and is excluded from `--all`.
+`drydock report uat_summary` prints `# UAT Summary Report` followed by an aligned
+kit matrix with Claude and Codex columns. `Y` means at least one recorded run passed for
+that provider, regardless of date. Every kit directory is listed. The report reads only
+`result.json` receipts under `<workspace>/uat/`, writes no files, takes no Target, and is
+excluded from `--all`.
 
 ## The QuarterDeck Web Server
 
@@ -534,6 +593,13 @@ repeated init, and preservation; the fixture itself still creates no schema.
 
 ### Acceptance authoring checks
 
+Build records real pre-build observations before a fresh Python foundation provisions its
+dependencies. A temporary stdlib-only interpreter keeps Drydock's installed packages out of that
+baseline and leaves the Target's `.venv` for the build to create. An unavailable tool excludes
+only its dependent checks. Publication still requires valid verification and passing executions;
+failures identify missing verification, failed executions and governed gates. Recovery never
+requires editing evidence to claim a historical RED result.
+
 Story acceptance uses interfaces available in the same build block or earlier. `drydock plan verify`
 rejects statically resolved CLI invocations whose declared `provides: <executable> <subcommand>`
 provider builds later (`acceptance-order`). Local forwarding helpers and literal command loops are
@@ -563,3 +629,44 @@ The assistant owns assumptions review. SQLite build-agent calls receive fresh di
 stores; detected canonical-store changes stop the block and retain a private recovery snapshot.
 Recovery never automatically overwrites possible concurrent state. Per-test fixture isolation,
 PostgreSQL and other external resources remain separate obligations documented in that plan.
+
+Python build environments are reconstructed at their own paths with `uv sync --locked` from
+`pyproject.toml` and `uv.lock`; `.venv` is never copied or relocated. Build synchronizes the
+candidate before acceptance and restores failed attempts by rebuilding its environment from
+restored inputs. When a block passes, application files and environment synchronization complete
+before passing state advances. A synchronization failure retains a pending recovery journal;
+retrying Build resumes it. Concurrent environment edits are refused. An abrupt kill inside uv
+can require reconciliation of an unrecorded environment change; in-flight legacy publication
+journals are refused rather than migrated. No CLI syntax changes.
+
+Versioned Refit builds use private candidates and revision-pinned acceptance. Each application
+copy has independent `refit/builds/<build-id>.json` passing state; clones start unapplied.
+A failed or incomplete governing set cannot advance its baseline. Publication recovery checks
+application files, Git heads and Manifest images before completing. Changed managed SQLite data
+requires resource-owner recovery. `status` and `report build` show passing state separately from
+Manifest completion. Python criteria produce independent structural measurements under `refit/traces/`, including
+instrumented Python children. Envelopes retain exact criterion revisions/application commits,
+process correlation, raw references and coverage limitations. Native/service coverage can be
+unavailable; missing traces mean unknown impact. Go execution retains its native result contract.
+Core rollups union active criterion radii; deleted elements remain in history.
+The FxRates Refit checker follows the passing execution's `measurement_runs` references and
+checks the build, criterion revision and execution identity; criterion IDs are not trace paths.
+
+`drydock score ac` scores a versioned application's adopted requirements from committed revisions,
+excluding superseded criteria and unbuilt tickets. Scoped scoring uses the same set. Persistent
+criterion IDs keep same-named criteria distinct and align scoring with Build history. Copies that
+have not adopted a replacement retain their original requirements. Unversioned Targets retain
+Blueprint-based scoring. Final UAT failure boxes show the campaign-stopping diagnostic alongside
+any later scoring failure and label release Sea Trials separately from campaign acceptance.
+
+
+Build reviews a possible requirement replacement only after an unchanged earlier criterion has
+passed previously and now fails, a later same-Core requirement passes, and their measured radii
+overlap on a changed symbol or file-write target. The configured CLI model reviews exact code,
+Intent, order and evidence. An unresolved or malformed review leaves the build failed. A validated
+incompatible pair remains provisional until every surviving criterion and independent gate passes;
+passing publication records `SUPERSEDED` with the exact revisions and replacing version. Original
+results remain in `refit/criteria.jsonl`. Lagging copies retain historical requirements until they
+adopt that version; adopted retirement remains permanent after replacement changes. Publication
+recovery checks ledger images alongside application and Manifest state. Status/build reports show
+per-copy superseded counts. Explicit ticket integration remains stage 5.

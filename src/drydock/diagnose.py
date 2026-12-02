@@ -42,6 +42,8 @@ MAX_DIAGNOSIS_LINES = 6
 #: Classification prefixes produced by ``build_run._classify_failure`` that already carry their own
 #: structured remediation. Diagnosing them spends a call to repeat what Drydock already printed.
 BLOCKED_PREFIXES = (
+    "refit governing set incomplete",
+    "required acceptance check selected zero cases",
     "managed-state violation",
     "persistence verification failed",
     "test store isolation failed",

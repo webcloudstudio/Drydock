@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from drydock.errors import SpecificationError
 
 
 @dataclass(frozen=True)
@@ -66,13 +69,18 @@ def seed_python_project(build_dir: Path, name: str) -> Path | None:
 def provision_uv_environment(build_dir: Path) -> TargetEnvironment:
     """Validate the lock and provision the Target `.venv` through its uv workflow."""
     if not (build_dir / "pyproject.toml").is_file() or not (build_dir / "uv.lock").is_file():
-        return TargetEnvironment(None, "pyproject.toml and uv.lock are required", "not provisioned")
+        return TargetEnvironment(
+            None, f"pyproject.toml and uv.lock are required in {build_dir}", "not provisioned"
+        )
     uv = shutil.which("uv")
     if uv is None:
         return TargetEnvironment(None, "uv executable is unavailable", "not provisioned")
+    environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(build_dir.resolve() / ".venv")}
+    environment.pop("VIRTUAL_ENV", None)
     completed = subprocess.run(
         [uv, "sync", "--locked"],
         cwd=build_dir,
+        env=environment,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -92,3 +100,115 @@ def provision_uv_environment(build_dir: Path) -> TargetEnvironment:
         resolved.detail,
         "uv sync --locked succeeded",
     )
+
+
+_DEPENDENCY_INPUTS = ("pyproject.toml", "uv.lock")
+
+
+def _same_inputs(left: Path, right: Path) -> bool:
+    return all(
+        (left / name).is_file()
+        and (right / name).is_file()
+        and (left / name).read_bytes() == (right / name).read_bytes()
+        for name in _DEPENDENCY_INPUTS
+    )
+
+
+def _has_editable_install(venv: Path) -> bool:
+    """An editable install points at its owner's source, so sharing it would test that source."""
+    for record in venv.glob("lib*/python*/site-packages/*.dist-info/direct_url.json"):
+        if '"editable": true' in record.read_text(encoding="utf-8", errors="replace"):
+            return True
+    for record in venv.glob("Lib/site-packages/*.dist-info/direct_url.json"):
+        if '"editable": true' in record.read_text(encoding="utf-8", errors="replace"):
+            return True
+    return False
+
+
+def _shared_link(build_dir: Path) -> bool:
+    """`.venv` is a symlink to another directory's real `.venv`, as sharing creates."""
+    link = build_dir / ".venv"
+    if not link.is_symlink():
+        return False
+    resolved = link.resolve()
+    return (
+        resolved.name == ".venv"
+        and resolved.is_dir()
+        and resolved.parent != build_dir.resolve()
+        and not (resolved.parent / ".venv").is_symlink()
+    )
+
+
+def _shared_environment(build_dir: Path) -> bool:
+    """A shared `.venv` whose owner locks the same dependencies, so it is current."""
+    return _shared_link(build_dir) and _same_inputs(
+        build_dir, (build_dir / ".venv").resolve().parent
+    )
+
+
+def share_python_environment(candidate: Path, application: Path) -> bool:
+    """Link ``candidate/.venv`` to the application's when both lock identical dependencies.
+
+    A candidate is a private copy of the application; rebuilding and deleting an identical
+    environment for every Refit step costs minutes on a WSL ``/mnt/c`` Target. The application
+    environment must be a real directory with a usable interpreter and no editable install.
+    Returns ``False`` when the candidate must synchronize its own environment instead.
+    """
+    venv = application / ".venv"
+    target = candidate / ".venv"
+    if (
+        venv.is_symlink()
+        or not venv.is_dir()
+        or not _venv_python(application).is_file()
+        or not _same_inputs(candidate, application)
+        or _has_editable_install(venv)
+        or (candidate / "venv").exists()
+        or target.exists()
+        or target.is_symlink()
+    ):
+        return False
+    target.symlink_to(venv.resolve(), target_is_directory=True)
+    return True
+
+
+def locked_python_environment(build_dir: Path, *, required: bool = False) -> bool:
+    """Require reproducible dependency inputs when a private Python environment is used."""
+    for name in (".venv", "venv"):
+        if name == ".venv" and _shared_environment(build_dir):
+            continue
+        if (build_dir / name).is_symlink():
+            raise SpecificationError(f"Dependency environment must be application-owned: {name}")
+    required = required or any((build_dir / name).exists() for name in (".venv", "venv"))
+    locked = (build_dir / "uv.lock").is_file()
+    if not locked and not required:
+        return False  # A new foundation or non-Python Target has no environment yet.
+    if not locked or not (build_dir / "pyproject.toml").is_file():
+        raise SpecificationError(
+            "Dependency environment requires pyproject.toml and uv.lock; "
+            "record dependencies before building"
+        )
+    return True
+
+
+def synchronize_python_environment(build_dir: Path, *, required: bool = False) -> bool:
+    """Rebuild disposable tool state at its own path from the validated lockfile.
+
+    A shared environment whose inputs still match is current; never sync through the link,
+    which would write the owner's environment. A link whose inputs diverged is replaced by an
+    environment of the directory's own.
+    """
+    if _shared_environment(build_dir):
+        return True
+    link = build_dir / ".venv"
+    if link.is_symlink() and _shared_link(build_dir):
+        link.unlink()
+        required = True
+    if not locked_python_environment(build_dir, required=required):
+        return False
+    try:
+        result = provision_uv_environment(build_dir)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SpecificationError(f"Dependency environment synchronization failed: {exc}") from exc
+    if result.interpreter != _venv_python(build_dir) or not _venv_python(build_dir).is_file():
+        raise SpecificationError(f"Dependency environment synchronization failed: {result.detail}")
+    return True

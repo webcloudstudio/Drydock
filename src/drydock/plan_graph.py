@@ -106,6 +106,8 @@ class PlannedStory:
     fields: Mapping[str, str] = field(default_factory=dict)
     #: Existing build lifecycle; initial declarations default to untouched work.
     state: str = "pending"
+    #: The story has build evidence: it ran before, so a reset reopens it in its own block.
+    built: bool = False
 
     @property
     def is_feature(self) -> bool:
@@ -161,6 +163,27 @@ def specification_names(implements: str) -> tuple[str, ...]:
     can never be authored, and Stage 2 then rejects every batch that reaches it.
     """
     return tuple(part for part in re.split(r"[,\s]+", implements.strip()) if part)
+
+
+_TICKET_NAME_RE = re.compile(r"^changes/TICKET-\d{3,}-(.+)\.md$")
+
+
+def folded_database_split(names: Sequence[str]) -> bool:
+    """True for a Refit story carrying a ``DATABASE.md`` change set beside its feature ticket.
+
+    Refit splits a schema-plus-behavior request into ``TICKET-NNN-<slug>-DATABASE.md`` (the
+    change set) and one behavior ticket ``TICKET-MMM-<slug>-<Owner>.md``; the change set is
+    applied in the feature's Build Step, so one story implements both (RS-14).
+    """
+    stems = [match.group(1) for name in names if (match := _TICKET_NAME_RE.match(name))]
+    if len(names) < 2 or len(stems) != len(names):
+        return False
+    database = [stem for stem in stems if stem.endswith("-DATABASE")]
+    behavior = [stem for stem in stems if not stem.endswith("-DATABASE")]
+    if len(behavior) != 1:
+        return False
+    slugs = {stem[: -len("-DATABASE")] for stem in database}
+    return len(slugs) == 1 and behavior[0].startswith(next(iter(slugs)) + "-")
 
 
 def verify_graph(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
@@ -228,7 +251,7 @@ def verify_graph(stories: Sequence[PlannedStory]) -> tuple[GraphDefect, ...]:
                 )
             )
             continue
-        if len(names) > 1:
+        if len(names) > 1 and not folded_database_split(names):
             defects.append(
                 GraphDefect(
                     "multi-specification",
@@ -499,6 +522,11 @@ def _partition_key(story: PlannedStory) -> tuple[int, str, str]:
     return (story.phase, story.story_type, _work_kind(story))
 
 
+def _ticket_core(story: PlannedStory) -> str | None:
+    match = re.match(r"^(.+)_refit_\d{3}\.md$", story.implements or "")
+    return match.group(1) if match else None
+
+
 def group_blocks(
     ordered: Sequence[PlannedStory],
     *,
@@ -522,9 +550,11 @@ def group_blocks(
     Assembled token cost bounds independent ready work. The number of acceptance criteria
     a block owes is not a reason to split it.
 
-    ``preserve_existing`` retains every block containing non-pending work as an indivisible
-    dependency barrier. Only wholly pending blocks are regrouped; new numbers follow the
-    retained numbers. The graph remains whole so prerequisites still constrain grouping.
+    ``preserve_existing`` retains every block containing non-pending or previously built work
+    as an indivisible dependency barrier: a reopened story keeps its block. Only blocks of
+    never-built pending stories are regrouped; new numbers follow the retained numbers already
+    scheduled and fill any unused numbers before them. The graph remains whole so prerequisites
+    still constrain grouping.
     """
     if block_size_fn is None:
 
@@ -541,11 +571,15 @@ def group_blocks(
     stamped: list[PlannedStory] = []
     # A started block is an execution/evidence unit. Freeze the entire group, including any
     # still-pending members, rather than moving work out from under a resumable build.
+    # A reopened story is the same graph node with a new status: it keeps its block too, so a
+    # wholly reopened block never moves and leaves a gap. Only never-built stories are regrouped.
     frozen_numbers = {
-        story.block for story in ordered if preserve_existing and story.state != "pending"
+        story.block
+        for story in ordered
+        if preserve_existing and (story.state != "pending" or story.built)
     } - {0}
     frozen = {story.story_id: story.block for story in ordered if story.block in frozen_numbers}
-    next_number = max(frozen_numbers, default=0) + 1
+    next_number = 1
 
     def ready_to_schedule(sid: str) -> bool:
         members = (
@@ -581,6 +615,7 @@ def group_blocks(
             stamped.extend(members)
             remaining.difference_update(member_ids)
             completed.update(member_ids)
+            next_number = max(next_number, seed.block + 1)
             continue
         current = [seed]
         current_ids = {seed.story_id}
@@ -600,6 +635,25 @@ def group_blocks(
                 and _partition_key(known[sid]) == key
                 and all(dep in completed or dep not in known for dep in known[sid].depends)
             ]
+            # Queued REFIT tickets on one Core build in one step regardless of savings: their
+            # AC are judged together, so contradictory ones cannot supersede each other.
+            cores = {_ticket_core(story) for story in current} - {None}
+            forced = sorted(
+                (c for c in candidates if _ticket_core(c) in cores),
+                key=lambda story: declaration[story.story_id],
+            )
+            if forced:
+                candidate = forced[0]
+                combined = max(0, block_size_fn((*current, candidate)))
+                if limit_tokens and combined > limit_tokens:
+                    raise ValueError(
+                        f"{candidate.story_id}: tickets queued on one Blueprint cost about "
+                        f"{combined:,} tokens against the {limit_tokens:,}-token absolute limit"
+                    )
+                current.append(candidate)
+                current_ids.add(candidate.story_id)
+                current_size = combined
+                continue
             ranked: list[tuple[int, int, int, PlannedStory, int]] = []
             for candidate in candidates:
                 combined = max(0, block_size_fn((*current, candidate)))
@@ -631,6 +685,10 @@ def group_blocks(
             current_ids.add(candidate.story_id)
             current_size = combined
 
+        # Frozen blocks keep their numbers, and work scheduled after one follows it. Work ready
+        # before any frozen block fills the low numbers, so a reset first block leaves no gap.
+        while next_number in frozen_numbers:
+            next_number += 1
         number = next_number
         next_number += 1
         union_stack = tuple(dict.fromkeys(name for story in current for name in story.stack))

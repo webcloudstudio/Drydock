@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BDIR=/mnt/c/Users/barlo/projects/Drydock
+BDIR=/home/barlo/projects/drydock
 
 source "$BDIR/.venv/bin/activate"
 

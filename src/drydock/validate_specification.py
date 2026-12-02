@@ -107,6 +107,8 @@ _NO_TERMINAL_NEEDED = {
     "SPEC_ITERATION.md",
 }
 
+# A REFIT ticket amends a Core; it carries no Core terminal sections or Version row.
+_REFIT_TICKET_RE = re.compile(r"_refit_\d{3}\.md$")
 _TYPED_HEADING_RE = re.compile(r"^#\s+[A-Za-z][A-Za-z0-9_-]*:\s+.+")
 
 
@@ -326,6 +328,8 @@ def validate_specification(
             continue
         if re.match(r"^(AC|PATCH)-\d{3}-|.*-AC\.md$|.*-AC-.*\.md$", fname):
             continue
+        if _REFIT_TICKET_RE.search(fname):
+            continue
 
         is_example = fname in _EXAMPLE_FILES
         text = md_file.read_text(encoding="utf-8")
@@ -420,6 +424,8 @@ def validate_specification(
         else:
             w(section, f"{fname} missing typed heading (expected: # FileType: ObjectName)")
 
+        if _REFIT_TICKET_RE.search(fname):
+            continue  # a REFIT ticket's revision lives in Refit records, not a Version row
         ver_match = re.search(r"\|\s*Version\s*\|\s*([^|]+)\|", text)
         if ver_match:
             ver_val = ver_match.group(1).strip()

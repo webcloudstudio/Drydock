@@ -1,19 +1,78 @@
 #!/usr/bin/env bash
 # Alternate a UAT run with a headless Claude repair session until the kit passes.
 #
-# Usage: scripts/uat_repair_loop.sh [<Target>] [<model>] [<max-iterations>]
-#   defaults: LayersTesting gpt-5.6-luna 5
+# Usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>
+#   e.g. scripts/uat_repair_loop.sh FxRates_RefitTest --original-run /path/to/original/run
+#   Arguments after --max-iterations (default 5) pass to drydock uat verbatim on every iteration.
 #
 # Stops when the UAT exits 0, when the run declared a BLOCKERS.md halt, when an iteration's repair
 # session commits nothing, or after <max-iterations> runs. Each iteration's console output is kept
 # under logs/uat_loop/<stamp>/.
 set -uo pipefail
 
-target="${1:-LayersTesting}"
-model="${2:-gpt-5.6-luna}"
-max_iterations="${3:-5}"
+max_iterations=5
+if [ "${1:-}" = "--max-iterations" ]; then
+    if [ "$#" -lt 2 ] || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+        echo "error: --max-iterations requires a positive integer" >&2
+        exit 2
+    fi
+    max_iterations="$2"
+    shift 2
+fi
+uat_args=("$@")
+target="${uat_args[0]:-}"
+for arg in "${uat_args[@]}"; do
+    case "$arg" in
+        resume|status|report|--run|--run=*|--from-step|--from-step=*)
+            echo "error: the repair loop requires fresh runs; $arg is unsupported" >&2
+            exit 2 ;;
+    esac
+done
+if [ -z "$target" ] || [[ "$target" = -* ]] || [[ ! "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || [ "$target" = ".." ]; then
+    echo "usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>" >&2
+    exit 2
+fi
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+uat_root="$repo/uat"
+for ((i=1; i<${#uat_args[@]}; i++)); do
+    case "${uat_args[i]}" in
+        --uat-root)
+            ((i++))
+            if (( i >= ${#uat_args[@]} )); then
+                echo "error: --uat-root requires a path" >&2
+                exit 2
+            fi
+            uat_root="${uat_args[i]}" ;;
+        --uat-root=*) uat_root="${uat_args[i]#*=}" ;;
+    esac
+done
+kit="$uat_root/$target"
+if [ ! -d "$kit" ] || [ -L "$kit" ] || [ -L "$kit/runs" ]; then
+    echo "error: kit must exist and its kit and runs directories must not be symlinks: $kit" >&2
+    exit 2
+fi
+# Refit source evidence must not be inside the directory about to be cleared.
+for ((i=1; i<${#uat_args[@]}; i++)); do
+    original=""
+    case "${uat_args[i]}" in
+        --original-run)
+            ((i++))
+            if (( i >= ${#uat_args[@]} )); then
+                echo "error: --original-run requires a path" >&2
+                exit 2
+            fi
+            original="${uat_args[i]}" ;;
+        --original-run=*) original="${uat_args[i]#*=}" ;;
+    esac
+    if [ -n "$original" ]; then
+        original_path="$(realpath -m -- "$original")"
+        runs_path="$(realpath -m -- "$kit/runs")"
+        case "$original_path/" in
+            "$runs_path/"*) echo "error: --original-run is inside the cleanup directory" >&2; exit 2 ;;
+        esac
+    fi
+done
 log_dir="$repo/logs/uat_loop/$(date +%Y%m%d.%H%M%S)"
 mkdir -p "$log_dir"
 
@@ -26,8 +85,12 @@ attribution lines. Do not run drydock uat and do not write under uat/. If the di
 no Drydock defect to fix, commit nothing and say so."
 
 for iteration in $(seq 1 "$max_iterations"); do
-    echo "=== iteration $iteration/$max_iterations: drydock uat $target --model $model ==="
-    drydock uat "$target" --model "$model" 2>&1 | tee "$log_dir/$iteration-uat.log"
+    if [ -d "$kit/runs" ]; then
+        echo "=== removing stored runs from $kit/runs ==="
+        find "$kit/runs" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1
+    fi
+    echo "=== iteration $iteration/$max_iterations: drydock uat ${uat_args[*]} ==="
+    drydock uat "${uat_args[@]}" 2>&1 | tee "$log_dir/$iteration-uat.log"
     uat_exit="${PIPESTATUS[0]}"
     echo "=== iteration $iteration: drydock uat exited $uat_exit ==="
     if [ "$uat_exit" -eq 0 ]; then
@@ -57,7 +120,7 @@ for iteration in $(seq 1 "$max_iterations"); do
         echo
         echo "No repair session was started. The halt is part of that run's sealed evidence;"
         echo "do not delete it. Fix the cause, then start a new loop, which begins a fresh run:"
-        echo "  scripts/uat_repair_loop.sh $target $model $max_iterations"
+        echo "  scripts/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
         grep -m1 "^- Failure: " "$log_dir/$iteration-uat.log"
         exit 1
     fi

@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/languages/go/go.md sha256=1126e6e8affc974e2eedef2e5e2091419a6a39dbf24ca6af7dd28df24eb4ef7a on 2026-10-26 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/languages/go/go.md sha256=8895589596b3f46194bfbf99438793a29adbac60fa7c3840f56b7b930a83f0d0 on 2026-11-24 by Rigging maintenance -->
 
 ## Foundation Contract
 
@@ -37,6 +37,13 @@ Use `httptest.NewRecorder` and `httptest.NewRequest` for handler tests, or
 `httptest.NewServer` with `t.Cleanup(server.Close)` when testing a real HTTP client.
 Keep business logic in application packages and persistence access in the shipped library.
 
+### Startup environment check
+
+Copy `Rigging/languages/go/check_environment.go` to `internal/environment/` and call
+`environment.Report` before application startup with the external programs and files actually
+required by that invocation. Stop on failure. A compiled application does not require the Go
+compiler at runtime. Report missing requirements without installing or changing them.
+
 ### How do we execute and measure Acceptance Criteria in this language?
 
 An Acceptance Criterion (AC) is an executable check of Blueprint-required behavior. Native tests
@@ -67,6 +74,12 @@ assert code == 2, (code, out, err)
 `cli_runner` builds the single `./cmd/<name>` main package once with `go build` and returns
 `(exit_code, stdout, stderr)`; pass `package="./cmd/<name>"` when there are several, and `input=`
 for standard input. A failed build settles the criterion as `execution-error`.
+
+The native bridge emits the versioned measurement envelope with producer `drydock.go`.
+Native code coverage and service interactions remain unavailable/unknown; Python-container
+coverage does not measure Go application code. Missing traces establish no absence of impact.
+Native producers can supply application-relative elements and interactions through the same
+JSONL protocol without changing execution, result or timeout contracts.
 
 ### How does this language provide the shared persistence contract?
 

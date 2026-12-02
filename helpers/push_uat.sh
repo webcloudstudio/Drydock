@@ -1,7 +1,7 @@
-cd /mnt/c/Users/barlo/projects/drydock/uat
-
+cd 
+~/projects/drydock/uat
 for d in */; do
-	cd /mnt/c/Users/barlo/projects/drydock/uat/$d
+	cd ~/projects/drydock/uat/$d
 	git add --all 
 	git commit -qm "auto-push"
 	echo "$d committed"

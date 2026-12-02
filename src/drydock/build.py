@@ -34,7 +34,6 @@ import re
 import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from hashlib import sha256
 from pathlib import Path
 
 from drydock import model_config
@@ -50,6 +49,7 @@ from drydock.prompt_assembly import (
     system_preamble_part,
 )
 from drydock.prompt_headers import prompt_header_for_file
+from drydock.refit_records import digest_matches
 from drydock.refit_ticket import parse_ticket_name
 from drydock.source_roles import StagedAsset
 
@@ -258,7 +258,7 @@ def has_fresh_compact(source: Path) -> bool:
         match = _COMPACT_PROVENANCE_SHA_RE.match(first_line)
         if match is None:
             return False
-        return match.group(1) == sha256(source.read_bytes()).hexdigest()
+        return digest_matches(source.read_bytes(), match.group(1))
     except OSError:
         return False
 
@@ -482,7 +482,7 @@ def _compact_is_stale(compact: Path, source: Path) -> bool:
         match = _COMPACT_PROVENANCE_SHA_RE.match(lines[0]) if lines else None
         if match is None or not source.is_file():
             return False
-        return match.group(1) != sha256(source.read_bytes()).hexdigest()
+        return not digest_matches(source.read_bytes(), match.group(1))
     except OSError:
         return False
 
@@ -788,6 +788,18 @@ def render_build_prompt(
     ).rendered_text
 
 
+def _step_file_text(step_file: StepFile, *, target: str, build_dir: Path) -> str:
+    """Read one stacked file; Compass's write guardrail names the active build directory."""
+    source = step_file.source
+    assert source is not None
+    content = source.read_text(encoding="utf-8")
+    if step_file.role == "compass":
+        from drydock.compass_guardrail import rebind_guardrail
+
+        content = rebind_guardrail(content, target, source.parent, build_dir=build_dir)
+    return content
+
+
 def render_build_prompt_assembly(
     body: str,
     assembly: StepAssembly,
@@ -863,7 +875,7 @@ def render_build_prompt_assembly(
             source = step_file.source
             assert source is not None
             try:
-                content = source.read_text(encoding="utf-8")
+                content = _step_file_text(step_file, target=target, build_dir=build_dir)
             except OSError:
                 continue
             header = prompt_header_for_file(step_file.name)
@@ -1151,7 +1163,7 @@ def render_build_group_prompt_assembly(
             source = step_file.source
             assert source is not None
             try:
-                content = source.read_text(encoding="utf-8")
+                content = _step_file_text(step_file, target=target, build_dir=build_dir)
             except OSError:
                 continue
             header = prompt_header_for_file(step_file.name)

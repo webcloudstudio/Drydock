@@ -703,7 +703,7 @@ def test_blueprint_repairs_verify_and_sources_never_do(repairable):
     assert "not read in full" in rejected["blueprint/OTHER.md"]
 
 
-def test_apply_repairs_the_blueprint_resets_its_consumers_and_commits(repairable, monkeypatch):
+def test_apply_repairs_the_blueprint_resets_its_owner_and_commits(repairable, monkeypatch):
     import subprocess
 
     from drydock.build_plan import parse_build_plan
@@ -731,11 +731,12 @@ def test_apply_repairs_the_blueprint_resets_its_consumers_and_commits(repairable
     assert states == {
         "foundation": "closed/verified",
         "screen-a": "pending",
-        "screen-b": "pending",
+        # Only a contract change reaches dependents (Ed, 2026-11-12); SCREEN-A has none.
+        "screen-b": "closed/verified",
         "unrelated": "closed/verified",
     }
     assert "OTHER.md" in plan.applied_specs
-    assert "Reset 2 Manifest block(s) to pending for rebuild:\n      screen-a, screen-b." in output
+    assert "Reset 1 Manifest block(s) to pending for rebuild:\n      screen-a." in output
     subject = subprocess.run(
         ["git", "log", "-1", "--format=%s"], cwd=target, capture_output=True, text=True
     ).stdout.strip()
@@ -744,3 +745,89 @@ def test_apply_repairs_the_blueprint_resets_its_consumers_and_commits(repairable
     assert "Target - committed" not in output
     assert output.index("Committed repairs to the Target repository as") < output.index("Next:")
     assert output.rstrip().endswith("Next: drydock build Demo")
+
+
+def test_operator_handoff_and_saved_repair_history(workspace, monkeypatch):
+    import shlex
+
+    from drydock.build_run import _parse_build_report
+    from drydock.recovery_templates import diagnosis_command, failure_handoff
+
+    command = diagnosis_command("Demo", workspace)
+    assert shlex.split(command) == [
+        f"DRYDOCK_WORKSPACE={workspace}",
+        "drydock",
+        "diagnose",
+        "Demo",
+        "--no-apply",
+    ]
+    assert failure_handoff("Demo", ["scalar check selected zero cases"], command).endswith(command)
+    _, blockers = _parse_build_report(
+        "BLOCKERS:\nSelector selected no cases.\n<blueprint-decisions>\n[]\n</blueprint-decisions>"
+    )
+    assert blockers == "Selector selected no cases."
+    result, output = _run(workspace, monkeypatch, target="Demo", mode="none")
+    for text in (
+        output,
+        result.report_path.read_text(),
+        result.report_path.with_suffix(".html").read_text(),
+    ):
+        assert "Run Diagnosis" in text
+        assert "Code/Blueprint Repair" in text
+    for path in (result.report_path, result.report_path.with_suffix(".html")):
+        assert "Deferred: PLAN_COMPASS.md" in path.read_text()
+        assert "Repair history" in path.read_text()
+
+
+def test_historical_zero_case_record_produces_actionable_report(workspace, monkeypatch):
+    target = workspace / "targets" / "Demo"
+    write_error_record(
+        target,
+        command="build",
+        phase="governing verification",
+        classification="Refit governing set incomplete: every required criterion and governed gate must pass",
+        detail="criterion: execution UNVERIFIED: selector matched zero cases [story scalars]",
+        recovery="Resolve the named verification, execution or gate failures through Drydock.",
+    )
+    runner = fake_runner()
+    result, text = _run(workspace, monkeypatch, target="Demo", mode="none", runner=runner)
+    assert not runner.seen
+    assert "Required acceptance check selected zero cases" in text
+    assert "Resolve the named verification" not in text
+    assert "fresh kit run" in result.report_path.read_text()
+
+
+def test_repair_reports_link_previous_target_history(bundle):
+    diagnosis = verify(GOOD_ANSWER, bundle)
+    first = write_report(bundle, diagnosis, stamp="20261119.020100.000Z")
+    second = write_report(bundle, diagnosis, stamp="20261119.020200.000Z")
+    write_report(bundle, diagnosis, stamp=second.stamp)
+    assert f"]({first.markdown.name})" in second.markdown.read_text()
+    assert f'href="{first.html.name}"' in second.html.read_text()
+    assert "Previous Target diagnosis" not in first.markdown.read_text()
+
+
+def test_kit_recovery_binds_stopped_run_to_frozen_story_gate(tmp_path):
+    from argparse import Namespace
+
+    from drydock.cli import _stop_target_dir
+    from drydock.diagnose_command import _kit_selector_recovery
+
+    case = tmp_path / "Example Kit" / "runs" / "20261119.010203"
+    target = case / "workspace" / "targets" / "example"
+    target.mkdir(parents=True)
+    receipt = {"fixture": "Example Kit", "run_id": case.name, "target": "example"}
+    (case / "result.json").write_text(json.dumps(receipt))
+    (target / "STORY_GUIDANCE.json").write_text(
+        json.dumps({
+            "stories": [{"id": "scalar", "provenance": "commander", "gate": ["check", "a|b"]}]
+        })
+    )
+    assert _stop_target_dir(Namespace(command="diagnose", no_apply=True)) is None
+    detail = "selector matched zero cases [story scalar]"
+    recovery, action = _kit_selector_recovery(target, detail)
+    assert "acceptance.stages.scalar" in recovery and "check 'a|b'" in recovery
+    assert "drydock uat 'Example Kit'" in action
+    receipt["target"] = "other"
+    (case / "result.json").write_text(json.dumps(receipt))
+    assert _kit_selector_recovery(target, detail) is None

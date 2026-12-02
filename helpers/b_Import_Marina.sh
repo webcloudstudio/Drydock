@@ -8,7 +8,7 @@ fi
 
 echo importing $PROJECT
 # export PROJECT=Marina
-# export PROJECT_DIR=/mnt/c/Users/barlo/projects
+# export PROJECT_DIR=/home/barlo/projects
 export SOURCE=$PROJECT_DIR/Specifications/Marina
 
 import_source() {

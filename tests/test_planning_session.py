@@ -4565,8 +4565,8 @@ def test_a_malformed_stage_two_batch_retries_the_same_blueprint_tranche(tmp_path
     create_plan("Example", "Example", tmp_path, runner=runner)
 
     assert len(runner.calls) == 3
-    second_ledger = runner.calls[1][len(runner.calls[0]) :]
-    third_ledger = runner.calls[2][len(runner.calls[0]) :]
+    second_ledger = runner.calls[1].split("## Ledger", 1)[-1]
+    third_ledger = runner.calls[2].split("## Ledger", 1)[-1]
     assert "story-status -> FEATURE-Status.md" in second_ledger
     assert "story-status -> FEATURE-Status.md" in third_ledger
     assert (target_dir / "blueprint" / "FEATURE-Status.md").is_file()
@@ -4658,16 +4658,16 @@ def test_a_redundant_final_end_delimiter_preserves_completed_continuation_artifa
     assert "Status command exits successfully." in feature
 
 
-def test_nonclaude_continuation_reuses_the_original_prefix_and_carries_the_ledger(tmp_path):
-    """Byte-identical prefix or the cached input is re-billed; the appended block is the gap."""
+def test_nonclaude_continuation_uses_blueprint_task_and_carries_the_ledger(tmp_path):
     _make_target(tmp_path)
     runner = _sequence_runner(_short_output(), _feature_block())
 
     create_plan("Example", "Example", tmp_path, runner=runner, llm_provider="codex")
 
     first, second = runner.calls
-    assert second.startswith(first)
-    appended = second[len(first) :]
+    assert "Stage 1 emits exactly two blocks" in first
+    assert "Stage 1 emits exactly two blocks" not in second
+    appended = second
     assert "story-status -> FEATURE-Status.md" in appended
     assert "ARCHITECTURE.md" in appended
     assert "do not re-emit" in appended
@@ -4707,7 +4707,8 @@ def test_claude_blueprint_batch_starts_a_fresh_session_with_frozen_context(tmp_p
     assert continuation_kwargs["claude_session_id"] != session_id
     assert "claude_resume_session_id" not in continuation_kwargs
     assert "# Input Context" in initial_prompt
-    assert continuation_prompt.startswith(initial_prompt)
+    assert "BLUEPRINTS_CONTRACT.md" in continuation_prompt
+    assert "Stage 1 emits exactly two blocks" not in continuation_prompt
     assert "# Frozen Stage 1 Output" in continuation_prompt
     assert "This batch starts a new session" in continuation_prompt
     assert "story-status -> FEATURE-Status.md" in continuation_prompt
@@ -4764,6 +4765,8 @@ def test_claude_blueprint_batches_do_not_carry_prior_batch_outputs():
     assert "ORIGINAL_CONTEXT_MARKER" in first_prompt and "ORIGINAL_CONTEXT_MARKER" in second_prompt
     assert "# Frozen Stage 1 Output" in second_prompt
     assert "PRIOR_BATCH_OUTPUT_MARKER" not in second_prompt
+    marker = '<pblock label="Plan continuation"'
+    assert first_prompt.partition(marker)[0] == second_prompt.partition(marker)[0]
     assert "Accepted (5)" in second_prompt
     assert abs(len(second_prompt) - len(first_prompt)) < 1_000
 
@@ -5076,7 +5079,10 @@ def test_a_batch_answered_with_questions_is_retried_with_the_reason():
     assert "## Questions" in prompts[1].split("## Ledger")[-1]
     assert "Previous attempt rejected" not in prompts[2]
     assert any(
-        line.startswith('[plan-score][plan] response without artifacts: "Tell me whether')
+        line.startswith(
+            "[plan-score][plan] Retrying the same Blueprint batch (2 left): "
+            'response without artifacts: "Tell me whether'
+        )
         for line in progress
     )
 
@@ -5188,6 +5194,10 @@ def test_repeated_instruction_failures_keep_the_batch_and_exhaust_the_allowance(
     assert prompts[2].count("## Instruction-failure correction") == 1
     assert "Instruction failure 3 of 3" in result.last_rejection
     assert "must execute the future application" in result.last_rejection
+    assert any(
+        line.startswith("[plan-score][plan] Retries exhausted: response without artifacts")
+        for line in progress
+    )
     assert any("Retries exhausted: instruction failure 3/3" in line for line in progress)
     assert any("rejected response: /tmp/refusal-3.txt" in line for line in progress)
 
@@ -6034,6 +6044,25 @@ def test_plan_imports_the_entry_callable_from_the_selected_foundation():
         "FEATURE-Example.md [second]: imported `create_app` from `app_server.main`, where the "
         "web-server foundation publishes it, instead of `app`",
     )
+
+
+def test_plan_keeps_an_import_from_another_selected_foundation_package():
+    """FxRates FX-018: ``from app_server import main`` is the web module, not the cli entry."""
+    from drydock.planning_session import _normalize_foundation_imports
+
+    code = "from app_server import main\n\nassert main.app"
+    blocks = {
+        "FEATURE-Example.md": (
+            "# FEATURE: Example\n\n## Programmatic Acceptance\n\n"
+            f"=== AC first ===\nIntent: First.\n\n{code}\n=== END AC first ===\n"
+        )
+    }
+
+    warnings = _normalize_foundation_imports(blocks, ["python.md", "fastapi.md", "cli.md"])
+
+    checks = parse_programmatic_acceptance_text(blocks["FEATURE-Example.md"], source="x")
+    assert checks[0].code == code
+    assert warnings == ()
 
 
 def test_plan_follows_the_rewrite_to_the_module_each_foundation_publishes():
@@ -8145,3 +8174,95 @@ def test_weak_initial_status_does_not_claim_whole_criterion_passes():
     assert "assertion alone" in reason
     assert "entire criterion" in reason
     assert "this passes against an application" not in reason
+
+
+def test_collect_changes_uses_configured_directory(tmp_path, monkeypatch):
+    from drydock.planning_session import _collect_changes
+
+    blueprint = tmp_path / "target" / "blueprint"
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    ticket = inbox / "change.md"
+    ticket.write_text("Amends: FEATURE.md\n")
+    monkeypatch.setenv("DRYDOCK_CHANGE_TICKET_DIRECTORY", str(inbox))
+    assert _collect_changes(blueprint) == [ticket]
+
+
+# ── Toml TOML-06: consistent Blueprint reassignment in declaration repair ────
+
+_TOML_TOPOLOGY = Path(__file__).parent / "fixtures" / "toml_topology"
+
+
+def _toml_declaration(name: str) -> str:
+    return (_TOML_TOPOLOGY / f"{name}.md").read_text(encoding="utf-8")
+
+
+def _apply_implements_hints(declaration: str) -> str:
+    """Apply every `set implements:` hint the way an obedient repair reply would."""
+    hints = dict(
+        re.findall(
+            r"story (\S+): .*?set `implements: ([^`]+)`",
+            ps._declaration_implements_defect(declaration),
+        )
+    )
+    lines, story = [], None
+    for line in declaration.splitlines():
+        heading = re.match(r"## story (\S+)", line)
+        if heading:
+            story = heading.group(1)
+        if line.startswith("implements:") and story in hints:
+            line = f"implements:   {hints[story]}"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("reply", ["declared", "repair1", "repair2"])
+def test_every_recorded_toml_repair_hint_names_the_same_owner(reply):
+    """Run 20261120.221453 alternated: the input hint sent decoder-contract to ARCHITECTURE.md,
+    the shared-specification defect sent it back to COMPASS.md. Every pass now agrees."""
+    defect = ps._declaration_implements_defect(_toml_declaration(reply))
+
+    assert "decoder-contract: " in defect
+    assert "set `implements: FEATURE-DecoderContract.md`" in defect
+    assert "set `implements: ARCHITECTURE.md`" not in defect.split("decoder-contract:")[1]
+
+
+def test_the_toml_declaration_with_hints_applied_passes_the_declaration_gate(tmp_path):
+    """Downstream: the hinted topology clears coverage, work graph and implements checks, and
+    still declares every Commander story id the guidance binding check requires."""
+    blueprint = tmp_path / "blueprint"
+    blueprint.mkdir()
+    (tmp_path / "ANALYSIS.md").write_text(
+        (_TOML_TOPOLOGY / "ANALYSIS.md").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    repaired = _apply_implements_hints(_toml_declaration("declared"))
+
+    assert ps._declaration_defect(repaired, blueprint) == ""
+    stories, _ = ps.parse_topology(repaired)
+    owners = {story.story_id: story.implements for story in stories}
+    assert owners["architecture"] == "ARCHITECTURE.md"
+    assert owners["decoder-contract"] == "FEATURE-DecoderContract.md"
+    assert owners["conformance"] == "FEATURE-Conformance.md"
+    assert owners["parser-strings"] == "FEATURE-Strings.md"
+
+
+def test_a_sound_or_multi_file_declaration_draws_no_reassignment():
+    """Neighbor: distinct single files need nothing; a multi-file story is left to the split
+    rules rather than reassigned here."""
+    sound = _apply_implements_hints(_toml_declaration("declared"))
+    assert ps._declaration_implements_defect(sound) == ""
+
+    multi = sound.replace(
+        "implements:   FEATURE-Strings.md", "implements:   FEATURE-Strings.md, FEATURE-Keys.md"
+    )
+    assert ps._declaration_implements_defect(multi) == ""
+
+
+def test_the_split_rules_defer_to_an_exact_reassignment():
+    assembly = ps._topology_repair_assembly(
+        declaration=_toml_declaration("repair1"),
+        defect="ARCHITECTURE.md is implemented by 2 stories (architecture, decoder-contract); "
+        "exactly one owning story per specification",
+        pass_number=1,
+    )
+    assert "set implements: <file>` is exact" in assembly.rendered_text

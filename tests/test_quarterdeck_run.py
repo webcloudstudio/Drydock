@@ -113,3 +113,13 @@ def test_app_honors_external_state_env(tmp_path, monkeypatch):
     assert module.BASE_DIR == state.resolve()
     assert module.PROJECT_ROOT == state.parent.resolve()
     assert module.CONFIG_PATH == state.resolve() / "console.yaml"
+
+
+def test_quarterdeck_target_accepts_path(tmp_path):
+    from drydock.cli import _quarterdeck_target_dir
+
+    root = tmp_path / "targets"
+    assert _quarterdeck_target_dir("Foo", root) == root / "Foo"
+    project = tmp_path / "Book"
+    project.mkdir()
+    assert _quarterdeck_target_dir(str(project), root) == project.resolve()

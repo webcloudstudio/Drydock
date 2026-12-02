@@ -1,0 +1,93 @@
+{
+  "stories": [
+    {
+      "id": "architecture",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_contract.sh",
+        "architecture"
+      ]
+    },
+    {
+      "id": "decoder-contract",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_contract.sh",
+        "decoder"
+      ]
+    },
+    {
+      "id": "parser-lexical-scalars",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/bool/**,valid/integer/**,valid/float/**,invalid/bool/**,invalid/integer/**,invalid/float/**"
+      ]
+    },
+    {
+      "id": "parser-strings",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/string/**,invalid/string/**"
+      ]
+    },
+    {
+      "id": "parser-lexical-boundaries",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/comment/after-literal-no-ws,valid/comment/at-eof,valid/comment/at-eof2,valid/comment/noeol,valid/comment/nonascii,invalid/control/**,invalid/encoding/**"
+      ]
+    },
+    {
+      "id": "parser-keys",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/key/dotted-01,valid/key/dotted-02,valid/key/empty-01,valid/key/empty-02,valid/key/empty-03,valid/key/equals-nospace,valid/key/numeric-01,valid/key/numeric-02,valid/key/numeric-03,valid/key/numeric-04,valid/key/numeric-05,valid/key/numeric-06,valid/key/numeric-07,valid/key/numeric-08,valid/key/quoted-unicode,valid/key/special-chars,valid/key/special-word,valid/key/zero,invalid/key/**"
+      ]
+    },
+    {
+      "id": "parser-tables",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/table/**,valid/key/dotted-03,valid/key/space,valid/key/escapes,valid/key/dotted-empty,valid/key/dotted-04,valid/key/alphanum,valid/key/case-sensitive,valid/key/like-date,valid/key/quoted-dots,invalid/table/**"
+      ]
+    },
+    {
+      "id": "parser-arrays-inline",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/array/**,valid/inline-table/**,valid/comment/everywhere,valid/comment/tricky,valid/key/start,invalid/array/**,invalid/inline-table/**"
+      ]
+    },
+    {
+      "id": "parser-datetimes",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/stage_test.sh",
+        "valid/datetime/**,invalid/datetime/**,invalid/local-date/**,invalid/local-datetime/**,invalid/local-time/**"
+      ]
+    },
+    {
+      "id": "conformance",
+      "provenance": "commander",
+      "gate": [
+        "sh",
+        "sources/full_test.sh"
+      ]
+    }
+  ]
+}

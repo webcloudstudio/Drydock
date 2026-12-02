@@ -1,7 +1,7 @@
 # https://github.com/commonmark/commonmark-spec
 # https://spec.commonmark.org/0.31.2/
 export PROJECT=commonmark
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 export SOURCE=$PROJECT_DIR/commonmark-spec
 export OPTS="--llm-provider codex --model gpt-5.6-luna"
 #export OPTS="--llm-provider claude --model sonnet"

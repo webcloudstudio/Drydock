@@ -816,6 +816,16 @@ class TestParseOutput:
         _, _, _, blockers, _, _, _, _, _ = _parse_output(output)
         assert blockers is None
 
+    def test_formatted_retry_preamble_before_complete_artifacts(self):
+        preamble = "I will emit the artifact set.\n\nAssumptions made during retry:\n" + (
+            "- The sources provide the answer.\n" * 20
+        )
+        discarded = []
+        assert _parse_output(preamble + _VALID_LLM_OUTPUT, on_stray=discarded.append) == (
+            _parse_output(_VALID_LLM_OUTPUT)
+        )
+        assert [item.text for item in discarded] == [preamble.strip()]
+
     def test_missing_analysis_block_raises(self):
         truncated = _VALID_LLM_OUTPUT.replace("=== ANALYSIS.md ===", "").replace(
             "=== END ANALYSIS.md ===", ""

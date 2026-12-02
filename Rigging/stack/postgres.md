@@ -59,6 +59,7 @@ edits, or replaces any file listed below.
 |---|---|---|
 | Library | `persistence/db.py` | shipped `Rigging/languages/python/persistence/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
 | Engines | `persistence/sqlite.py`, `persistence/postgres.py` | shipped, copied unchanged; the DSN selects one at runtime |
+| Builder | `persistence/builder.py` | shipped; store snapshot, restore and reset for Drydock's build harness only, never called by the application |
 | Declaration | `persistence/schema.py` | generated from `DATABASE.md`: `SCHEMA` (tables, operations, row dataclasses) and `open_database(dsn)`; contains no SQL |
 | Interface | `persistence/__init__.py` | generated; exports `Database`, `PersistenceError`, `UnknownOperation`, `SCHEMA`, `open_database`, `initialize_database` |
 | Verification | `schema-verification.json` | generated runtime catalog and count probes |
@@ -123,7 +124,9 @@ project's pytest suite) the fixture starts its own transaction and rolls it back
 creates a temporary database or applies schema. `committed_session()` opens the same store with
 autocommit for project tests that need committed state, and joins the harness transaction under
 acceptance. A process the criterion launches cannot see that transaction and must not depend on
-its rows. Never reset the database or delete unrelated records.
+its rows. Never reset the database or delete unrelated records. The store is populated and
+shared by every test: assert only rows the test owns, or a change relative to a value read first,
+never an absolute aggregate such as the latest date, a total count or a minimum.
 
 ---
 

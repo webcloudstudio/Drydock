@@ -1,7 +1,7 @@
 ---
 name: Blueprints Contract
 description: Contract governing the layout, file types, header format, and dependency conventions for Drydock Blueprint files.
-version: 20261027 V45
+version: 20261117 V46
 ---
 
 ## Overview
@@ -777,15 +777,23 @@ authoring acceptance; nothing points back at them. Project acceptance is settled
 by observing the finished tree, never by looking up which assertion claimed which criterion.
 
 **Programmatic acceptance is the story's definition of done, and a deterministic definition of
-done is never sampled.** Drydock builds each block in a single pass with no iterate loop, so the
-acceptance you author *is* the objective handed to the builder: sample the checks and the builder
-builds to the sample. When an authoritative, externally-authored test suite already defines
+done is never sampled.** Build measures the block after the initial implementation and after each repair.
+Each independently executable criterion gives the builder an objective and measures progress. When an authoritative, externally-authored test suite already defines
 "correct" for what a story builds — an imported conformance suite and its runner (for example a
 specification's example suite plus a `*_tests.py` runner) — the acceptance runs that suite and
 requires a full pass over the story's scope, never a hand-picked subset. A feature story binds to
 the sections it owns and declares `Suite: scoped`; a terminal verification story gates on the whole
 suite and declares `Suite: full`. The marker is one of the block's declaration lines and tells the
 runner the check gates on the whole test suite rather than a story-scoped sample.
+
+For runners that select individual numbered examples, author a separate AC for every example
+in the story's implementable scope. Keep each check independently measurable across repairs.
+Use the original number and exact source range of the example whose behavior the Intent describes.
+Copy its range into a `Cite:` declaration. Where the runner supports combined selectors,
+select both the named story section and the number so a wrong-section number selects zero cases.
+Never count examples from the start of an excerpt.
+Preserve these individual checks during correction. Assign every example requiring later stories
+to its earliest implementable integration step. Keep the terminal full-suite check.
 
 **A scoped selector must select something.** A check that runs a suite with a section filter
 matching no cases exits zero and reports a pass while proving nothing. Select on a heading that
@@ -804,6 +812,8 @@ with none of them commonly prints no such line at all, so requiring one is false
 
 Print the captured output for diagnosis, assert `result.returncode == 0`, and stop there. This
 holds for both `Suite: scoped` and `Suite: full`.
+Write each Intent for the operator: describe the behavior being checked in plain English. Do not
+include instructions about runner exit status or call it a verdict in the Intent.
 
 Place a whole-project deterministic suite on the story that **completes the runnable capability**
 — never on a foundation step that cannot yet run it, where it would fail vacuously. Naming the suite file or asserting it is staged (`Path(...).is_file()`)
@@ -1142,10 +1152,9 @@ Relational persistence needs no ORM or migration-framework selection in the Tech
 Drydock generates the persistence package from this declaration at the DATABASE build step and
 copies the engines in unchanged, so a story that implements `DATABASE.md` writes callers, not a
 repository. A Target declaring a `DATABASE.md` in a language Drydock ships no adapter for fails
-before planning rather than reaching a build with no persistence layer to write. A Blueprint
-migration ledger record lives at `blueprint/migrations/MIGRATION-<AccessPatternId>.md`; it holds
-`upgrade` and `downgrade` snippets and is `planned` until the DATABASE build story completes, then
-`built`. The declaration is generated at DATABASE. An explicit source-required Python init command
+before planning rather than reaching a build with no persistence layer to write. After build,
+`DATABASE.md` is the frozen baseline; a later schema change is a Refit change set on a `DATABASE.md`
+ticket, applied on top of it. The declaration is generated at DATABASE. An explicit source-required Python init command
 calls `persistence.initialize_database(dsn)` to create missing tables/indexes from generated
 `schema.sql`, preserves existing records, and closes the returned store. Initialization may run
 against a newly selected store; it never resets data or migrates existing tables. Do not replace

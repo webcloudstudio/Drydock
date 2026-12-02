@@ -39,6 +39,7 @@ from drydock.acceptance import (
     body_is_a_complete_cut,
     escape_defects,
     fenced_acceptance_defect,
+    numbered_case_selection,
     parse_programmatic_acceptance_text,
     selection_probe_reason,
     selector_recognition,
@@ -138,6 +139,7 @@ from drydock.override import (
     stamp_override,
 )
 from drydock.paths import get_prompts_root, get_spec_template_dir
+from drydock.plan_batch_context import batch_parts
 from drydock.plan_blocked import (
     BLOCKED_BLOCK,
     PRODUCT_ERROR_TYPES,
@@ -1140,7 +1142,9 @@ def _source_evidence_bundle(
 def _collect_changes(
     blueprint_dir: Path, *, excluded_filenames: frozenset[str] = frozenset()
 ) -> list[Path]:
-    changes_dir = blueprint_dir / "changes"
+    from drydock.config import change_ticket_directory_for
+
+    changes_dir = change_ticket_directory_for(blueprint_dir.parent)
     if not changes_dir.is_dir():
         return []
     return sorted(
@@ -1611,6 +1615,7 @@ def _assemble_prompt_assembly(
     today: str,
     *,
     feedback_text: str | None = None,
+    prompt_name: str = PROMPT_NAME,
     input_tokens: tuple[str, ...] | None = None,
     excluded_filenames: frozenset[str] = frozenset(),
     typed_spec_paths: list[Path] | None = None,
@@ -1887,7 +1892,14 @@ def _assemble_prompt_assembly(
                 )
             )
             for path_obj in change_files:
-                label = f"changes/{path_obj.name}"
+                from drydock.ticket_paths import imported_ticket_path, ticket_reference
+
+                reference_path = path_obj
+                if not path_obj.resolve().is_relative_to(blueprint_dir.parent.resolve()):
+                    reference_path = imported_ticket_path(
+                        blueprint_dir.parent, path_obj, path_obj.read_bytes()
+                    )
+                label = ticket_reference(reference_path, blueprint_dir)
                 parts_list.extend(
                     contextual_markdown_parts(
                         label,
@@ -1944,7 +1956,7 @@ def _assemble_prompt_assembly(
         prompt_parts.extend(render())
     prompt_parts.extend(persistent_feedback_parts())
     prompt_parts.append(section_heading_part("# Agent Task"))
-    prompt_parts.append(part("Prompt body", body + "\n\n", kind="prompt-body"))
+    prompt_parts.append(part("Prompt body", body + "\n\n", kind="prompt-body", role=prompt_name))
     return PromptAssembly(parts=tuple(prompt_parts))
 
 
@@ -2361,6 +2373,7 @@ def _integrity_check(
             if block.block_type == "story"
         ],
         analyzed_story_ids(blueprint_dir),
+        binding_ids,
     )
     fatal.extend(coverage_fatal)
     warnings.extend(coverage_warnings)
@@ -2797,6 +2810,32 @@ def _criteria_missing_defects(
     return tuple(
         MalformedAcceptance(check_id=f"story {story_id}", source=name, reason=reason)
         for story_id, name, reason in criteria_missing(stories, criteria)
+    )
+
+
+def _acceptance_order_defects(
+    blocks: dict[str, str], plan: BuildPlan, blueprint_dir: Path
+) -> tuple[MalformedAcceptance, ...]:
+    """Each criterion calling a CLI command a later-block story provides.
+
+    The same rule ``plan verify`` applies at the end of planning, raised here so the artifact
+    repair loop moves the coverage while the owning batch can still be re-emitted. ``plan
+    repair`` cannot fix this kind: it needs the story topology, not a criterion rewrite.
+    """
+    from drydock.plan_verify import cli_order_findings
+
+    def checks_for(name: str):
+        text = blocks.get(name)
+        if text is None:
+            path = blueprint_dir / name
+            if not path.is_file():
+                return ()
+            text = path.read_text(encoding="utf-8")
+        return _acceptance_checks(text, source=name)
+
+    return tuple(
+        MalformedAcceptance(check_id=check_id, source=filename, reason=detail)
+        for filename, check_id, detail in cli_order_findings(plan, checks_for)
     )
 
 
@@ -3495,7 +3534,8 @@ def _foundation_import_rewrites(
 
     ``from marina_app import create_app`` on a FastAPI Target has found the right symbol under an
     invented name; the selected web server publishes it in ``app_server.main`` and nowhere else.
-    Rewritten only where the statement imports that one name, so a sibling name it also imports
+    An import already from a selected foundation's package is left alone, even when it binds a
+    name another foundation publishes. Rewritten only where the statement imports that one name, so a sibling name it also imports
     from the invented package is left for ``plan verify`` rather than silently dropped. Returns
     ``(code, ((callable, old module, new module), ...))``, or ``None`` when nothing changes.
     """
@@ -3510,12 +3550,15 @@ def _foundation_import_rewrites(
         key=lambda node: node.lineno,
         reverse=True,
     )
+    # An import from any selected foundation's package names a governed module, not an
+    # invented one: ``from app_server import main`` is the web module, not the cli entry.
+    published = {contract.package for contract in owners.values() if contract.package}
     for node in nodes:
         if node.level != 0 or not node.module or len(node.names) != 1:
             continue
         alias = node.names[0]
         owner = owners.get(alias.name)
-        if owner is None or node.module.split(".", 1)[0] == owner.package:
+        if owner is None or node.module.split(".", 1)[0] in published:
             continue
         start, end = node.lineno - 1, (node.end_lineno or node.lineno) - 1
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
@@ -4182,6 +4225,10 @@ def _validate_plan_output(
             ("criteria-missing", defect)
             for defect in _criteria_missing_defects(blocks, plan, blueprint_dir)
         )
+        + tuple(
+            ("acceptance-order", defect)
+            for defect in _acceptance_order_defects(blocks, plan, blueprint_dir)
+        )
         + tuple(("operation-untested", defect) for defect in _untested_operation_defects(blocks))
         + tuple(
             ("fenced-criteria", MalformedAcceptance(check_id="", source=name, reason=reason))
@@ -4529,7 +4576,9 @@ def _apply_computed_schedule(
             )
         return [defect.rendered() for defect in computation.fatal]
     frozen_numbers = {
-        story.block for story in declared if preserve_existing and story.state != "pending"
+        story.block
+        for story in declared
+        if preserve_existing and (story.state != "pending" or story.built)
     } - {0}
     computed_ids = {
         story.story_id for story in computation.stories if story.block not in frozen_numbers
@@ -4676,6 +4725,8 @@ _ONE_SPECIFICATION_DEFECTS = (
 #: repair has no legal move but to return the topology unchanged.
 _ONE_SPECIFICATION_REPAIR_RULES = (
     "One story per specification:",
+    "- A defect line ending in `set implements: <file>` is exact: apply it as written. It",
+    "  takes precedence over the rules below.",
     "- `implements:` names exactly one Blueprint file. A story that lists several files",
     "  becomes one story per file.",
     "- The original story keeps its ID, its `covers:`, and the first file it listed.",
@@ -4871,17 +4922,77 @@ def _declaration_defect(declaration: str, blueprint_dir: Path) -> str:
     return "\n  ".join(part for part in parts if part)
 
 
+def _story_blueprint_name(story_id: str) -> str:
+    """The Blueprint a story owns when it has none of its own: ``decoder-contract`` ->
+    ``FEATURE-DecoderContract.md``."""
+    words = [word for word in re.split(r"[^A-Za-z0-9]+", story_id) if word]
+    return f"FEATURE-{''.join(word[:1].upper() + word[1:] for word in words)}.md"
+
+
+def _blueprint_reassignments(declared: Sequence[PlannedStory]) -> dict[str, str]:
+    """The one Blueprint each misassigned single-file story implements instead.
+
+    Two repair hints once disagreed: a Target-input hint sent every story to ARCHITECTURE.md
+    and the shared-specification defect sent it back, so repair alternated until exhausted
+    (Toml TOML-06). Both hints now come from this single assignment. A shared file stays with
+    its foundational claimant (else the first with no dependencies, else the first declared);
+    every other claimant receives its own story-named Blueprint. A foundational story naming a
+    Target input claims ARCHITECTURE.md; any other such story claims its story-named Blueprint.
+    Multi-file stories are left to the split rules.
+    """
+
+    def is_input(name: str) -> bool:
+        return name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS
+
+    current: dict[str, str] = {}
+    wanted: dict[str, list[PlannedStory]] = {}
+    for story in declared:
+        names = specification_names(story.implements)
+        if len(names) != 1:
+            continue
+        current[story.story_id] = names[0]
+        desired = names[0]
+        if is_input(desired):
+            desired = (
+                "ARCHITECTURE.md"
+                if story.story_type == "foundational"
+                else _story_blueprint_name(story.story_id)
+            )
+        wanted.setdefault(desired, []).append(story)
+
+    moves: dict[str, str] = {}
+    for name, stories in wanted.items():
+        keeper = next(
+            (story for story in stories if story.story_type == "foundational"),
+            next((story for story in stories if not story.depends), stories[0]),
+        )
+        for story in stories:
+            resolved = name if story is keeper else _story_blueprint_name(story.story_id)
+            if resolved != current[story.story_id]:
+                moves[story.story_id] = resolved
+    return moves
+
+
 def _declaration_implements_defect(declaration: str) -> str:
-    """Stories whose ``implements:`` names a Target input or forbidden artifact, or ``""``."""
+    """Stories whose ``implements:`` names a Target input or forbidden artifact, or a shared
+    single file, each with the exact Blueprint to name instead; ``""`` when none."""
     declared, _ = parse_topology(declaration)
-    return "\n  ".join(
-        f"story {story.story_id}: implements {name!r}, a Target input plan reads and never "
-        "authors; name the Blueprint file this story delivers (for a foundation story, "
-        "ARCHITECTURE.md)"
-        for story in declared
-        for name in (part.strip() for part in story.implements.split(","))
-        if name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS
-    )
+    moves = _blueprint_reassignments(declared)
+    lines = []
+    for story in declared:
+        for name in specification_names(story.implements):
+            if name in _TARGET_ROOT_INPUTS or name in _NON_BLUEPRINT_ARTIFACTS:
+                target = moves.get(story.story_id) or _story_blueprint_name(story.story_id)
+                lines.append(
+                    f"story {story.story_id}: implements {name!r}, a Target input plan reads "
+                    f"and never authors; set `implements: {target}`"
+                )
+            elif story.story_id in moves:
+                lines.append(
+                    f"story {story.story_id}: {name} is assigned to another story; set "
+                    f"`implements: {moves[story.story_id]}` and keep its other fields"
+                )
+    return "\n  ".join(lines)
 
 
 def _report_repair_discard(reason: str, on_text: Callable[[str], None] | None) -> None:
@@ -5109,6 +5220,23 @@ def _repair_pass_budget(exc: Exception, batch_size: int, floor: int) -> int:
         sources_by_kind.setdefault(kind, set()).add(defect.source)
     total_chunks = sum(-(-len(sources) // batch_size) for sources in sources_by_kind.values())
     return max(floor, total_chunks)
+
+
+def _preserves_example_checks(original: str, revised: str, name: str, root: Path) -> bool:
+    before = {ac.check_id: ac for ac in _acceptance_checks(original, source=name)}
+    after = {ac.check_id: ac for ac in _acceptance_checks(revised, source=name)}
+    if before.keys() - after.keys():
+        return False
+    selected = set()
+    for key, ac in before.items():
+        case = numbered_case_selection(ac, root)
+        if case is None:
+            continue
+        replacement = numbered_case_selection(after[key], root)
+        if replacement is None or replacement[:2] != case[:2] or replacement in selected:
+            return False
+        selected.add(replacement)
+    return True
 
 
 def _artifact_repair_assembly(
@@ -5458,6 +5586,8 @@ def _response_excerpt(text: str, limit: int = 240) -> str:
 def _continuation_assembly(
     prompt_assembly: PromptAssembly,
     *,
+    stories: tuple[PlannedStory, ...] = (),
+    batch: frozenset[str] = frozenset(),
     topology: str,
     decisions: str,
     ledger: str,
@@ -5467,19 +5597,22 @@ def _continuation_assembly(
 ) -> PromptAssembly:
     """Give one Stage 2 batch the frozen plan and its current bounded work queue.
 
-    The original prefix stays byte-identical for provider caching. Previous batch responses are
+    Shared Blueprint instructions and frozen inputs lead every batch for provider caching. Previous batch responses are
     excluded, except a rejected ``DATABASE.md``. Once ``DATABASE.md`` is accepted, later batches
     cite it from its compact form; the batch that authors it gets the seed, and a retry gets its
     rejected draft, which already holds the seed, so it corrects the named defects instead of
     re-authoring and trading one contract fault for another (FxRates ``20261024.140521``).
     """
     body = load_prompt("plan_continue").body.strip()
+    if stories and batch and DATABASE_BLOCK not in batch:
+        # The current stories' exact instructions are already in the ledger.
+        topology = re.sub(r"(?m)^instructions:[^\n]*(?:\n(?:[ \t]+[^\n]*|(?=\n)))*", "", topology)
     frozen = lines_part(
         "Frozen Stage 1 output",
         [
             "# Frozen Stage 1 Output",
             "",
-            "The following topology and decisions are the exact accepted Stage 1 output.",
+            "The following graph and decisions come from accepted Stage 1 output.",
             "Author the current Blueprint batch from them; do not reconstruct or amend them.",
             "",
             "## TOPOLOGY.md",
@@ -5494,7 +5627,7 @@ def _continuation_assembly(
     )
     instruction = lines_part(
         "Plan continuation",
-        [body, "", "## Ledger", "", ledger],
+        ["## Ledger", "", ledger],
         kind="continuation",
     )
     if database and database.strip():
@@ -5520,7 +5653,19 @@ def _continuation_assembly(
         )
     else:
         database_parts = ()
-    return PromptAssembly(parts=(*prompt_assembly.parts, frozen, *database_parts, instruction))
+    stable, evidence = batch_parts(prompt_assembly, stories, batch)
+    task = lines_part("Blueprint authoring", [body], kind="instructions")
+    return PromptAssembly(
+        parts=(
+            *stable,
+            section_heading_part("# Agent Task"),
+            task,
+            frozen,
+            *evidence,
+            *database_parts,
+            instruction,
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -5655,6 +5800,8 @@ def _continue_short_plan(
         )
         assembly = _continuation_assembly(
             prompt_assembly,
+            stories=current,
+            batch=tranche,
             topology=accumulated[TOPOLOGY_BLOCK],
             decisions=accumulated.get(DECISIONS_BLOCK, "[]"),
             ledger=ledger,
@@ -5662,6 +5809,23 @@ def _continue_short_plan(
             database_seed=database_seed if DATABASE_BLOCK in tranche else None,
             database_draft=database_draft if DATABASE_BLOCK in tranche else None,
         )
+        # Report the complete first-request estimate before dispatch, including CLI overhead.
+        if on_text is not None:
+            from drydock.model_config import profile_for
+
+            profile = profile_for(model)
+            estimated = profile.request_tokens(assembly.total_bytes, False)
+            on_text(f"[plan] blueprint prompt: {estimated:,} estimated tokens (target 50,000)\n")
+            if estimated > 80_000:
+                largest = sorted(assembly.parts, key=lambda item: item.byte_count, reverse=True)[:5]
+                breakdown = ", ".join(
+                    f"{item.label} {profile.estimate(item.byte_count):,}"
+                    for item in largest
+                    if item.included
+                )
+                on_text(
+                    f"[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: {breakdown}\n"
+                )
         runner_kwargs: dict[str, object] = {
             "llm": llm_provider,
             "model": model,
@@ -5790,17 +5954,22 @@ def _continue_short_plan(
             if on_text is not None:
                 # Routed through the always-printed score channel: the console hides other
                 # ``[plan]`` notices without --debug, and this one is why the plan stalls.
-                on_text(f'[plan-score][plan] response without artifacts: "{excerpt}"\n')
+                remaining = min(attempts - stalled_passes - 1, max_passes - passes)
+                action = (
+                    f"Retrying the same Blueprint batch ({remaining} left)"
+                    if remaining
+                    else "Retries exhausted"
+                )
+                on_text(f'[plan-score][plan] {action}: response without artifacts: "{excerpt}"\n')
                 if artifact := getattr(getattr(result, "artifacts", None), "output_file", None):
                     on_text(f"[plan-score][plan] rejected response: {artifact}\n")
                 on_text(
                     "[plan-score]"
                     + score.progress_block(
                         stage=f"STAGE 2 · BLUEPRINT BATCH {passes}",
-                        result=_refused_batch(
-                            f"instruction failure {stalled_passes + 1}/{attempts}: no Blueprint artifacts",
-                            stalled_passes,
-                            attempts,
+                        result=(
+                            f"{action}: instruction failure {stalled_passes + 1}/{attempts}: "
+                            "no Blueprint artifacts"
                         ),
                     )
                 )
@@ -6472,6 +6641,7 @@ def create_plan(
         analysis_text,
         today,
         feedback_text=feedback_for_prompt,
+        prompt_name=prompt_name,
         input_tokens=prompt.input_tokens,
         excluded_filenames=excluded_filenames,
         typed_spec_paths=reusable_spec_paths,
@@ -7121,6 +7291,19 @@ def create_plan(
                         pass_number=repair_pass,
                         target_dir=target_dir,
                     )
+                    correcting_examples = any(
+                        defect_kind == "example-identity" and defect.source in names
+                        for defect_kind, defect in getattr(repair_exc, "defects", ())
+                    )
+                    if correcting_examples:
+                        stories, _ = parse_topology(repaired_blocks.get(TOPOLOGY_BLOCK, ""))
+                        _, evidence = batch_parts(prompt_assembly, stories, frozenset(names))
+                        repair_assembly = PromptAssembly(
+                            parts=(
+                                *repair_assembly.parts,
+                                *(part for part in evidence if "[Original example " in part.text),
+                            )
+                        )
                     artifact_repair_kwargs: dict[str, object] = {
                         "llm": llm_provider,
                         "model": model or prompt.model,
@@ -7162,6 +7345,13 @@ def create_plan(
                         if set(repair_blocks) != set(names):
                             break
                         if all(repair_blocks[name] == repaired_blocks[name] for name in names):
+                            break
+                        if correcting_examples and not all(
+                            _preserves_example_checks(
+                                repaired_blocks[name], repair_blocks[name], name, blueprint_dir
+                            )
+                            for name in names
+                        ):
                             break
                         repaired_blocks.update(repair_blocks)
                         candidate_blocks = dict(repaired_blocks)

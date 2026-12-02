@@ -1,0 +1,44 @@
+[
+  {
+    "id": "Q-001",
+    "type": "text",
+    "severity": "low",
+    "origin": "plan",
+    "blueprint": "ARCHITECTURE.md",
+    "story": "architecture",
+    "status": "recommended",
+    "archived": false,
+    "title": "Deployment target",
+    "description": "No deployment target is stated; the narrowest reading is a CLI binary built with go build.",
+    "options": [],
+    "system_choice": "Build cmd/toml-decoder with go build as a standalone CLI binary."
+  },
+  {
+    "id": "Q-002",
+    "type": "text",
+    "severity": "material",
+    "origin": "plan",
+    "blueprint": "ARCHITECTURE.md",
+    "story": "architecture",
+    "status": "recommended",
+    "archived": false,
+    "title": "Unstated exit status for runtime read failure",
+    "description": "The contract states exit 0 for valid input and non-zero for invalid input. The reference shape exits 1 for read and encode failures.",
+    "options": [],
+    "system_choice": "Exit 1 for stdin read failure, decode failure, and encode failure, with a diagnostic on stderr."
+  },
+  {
+    "id": "Q-003",
+    "type": "text",
+    "severity": "low",
+    "origin": "plan",
+    "blueprint": "ARCHITECTURE.md",
+    "story": "architecture",
+    "status": "recommended",
+    "archived": false,
+    "title": "Terminal story selection",
+    "description": "The conformance story is the last in the build order and depends on every implementation story, so it runs the full suite.",
+    "options": [],
+    "system_choice": "Declare conformance as the sole Suite: full terminal story; all other stories use scoped slices or staging-only checks."
+  }
+]

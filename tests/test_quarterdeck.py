@@ -79,6 +79,117 @@ def test_markdown_directory_starts_empty_and_renders_selected_file(tmp_path, mon
     assert "<strong>Implemented.</strong>" in selected
 
 
+def test_backlink_index_resolves_inbound_links_once(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    directory = tmp_path / "scenes"
+    directory.mkdir()
+    (directory / "S1.md").write_text(
+        "---\nid: S1\ntype: scene\nlinks:\n  cast: [CREW]\n---\n", encoding="utf-8"
+    )
+    (directory / "S2.md").write_text(
+        "---\nid: S2\ntype: scene\nlinks:\n  cast: CREW\n  location: [BASE]\n---\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
+    item = {"backlinks": ["../scenes"]}
+    index = quarterdeck._backlink_index(item)
+    assert quarterdeck._record_backlinks(item, "CREW", "cast", index) == {"scene": ["S1", "S2"]}
+    assert quarterdeck._record_backlinks(item, "BASE", "location") == {"scene": ["S2"]}
+
+
+def test_markdown_directory_table_sorts_rows_by_frontmatter_key(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    directory = tmp_path / "timeline"
+    directory.mkdir()
+    (directory / "B_EVENT.md").write_text(
+        "---\nid: B_EVENT\ndate: '2016-06-23'\n---\nLater.\n", encoding="utf-8"
+    )
+    (directory / "A_EVENT.md").write_text(
+        "---\nid: A_EVENT\ndate: '2001'\n---\nEarlier.\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda _path: directory)
+
+    item = {
+        "id": "tl",
+        "label": "Timeline",
+        "path": "../timeline",
+        "table": {"columns": ["id", "date", "text"], "sort": "date"},
+    }
+    table = quarterdeck.render_markdown_directory(item)
+    assert "Select a filename" not in table
+    assert "data-col='1'" in table and ">date<span class='dir-arrow'>" in table
+    assert "class='dir-search'" in table and "qdSortTable(this)" in table
+    assert table.index("Earlier.") < table.index("Later.")
+
+    (directory / "A_EVENT.md").write_text(
+        "---\nid: A_EVENT\norder: 100\n---\nHundred.\n", encoding="utf-8"
+    )
+    (directory / "B_EVENT.md").write_text(
+        "---\nid: B_EVENT\norder: 20\n---\nTwenty.\n", encoding="utf-8"
+    )
+    numeric = quarterdeck.render_markdown_directory({
+        **item,
+        "table": {"columns": ["id"], "sort": "order"},
+    })
+    filtered = quarterdeck.render_markdown_directory({
+        **item,
+        "table": {"columns": ["id"], "filter": "id"},
+    })
+    assert (
+        "<option value='A_EVENT'>A_EVENT</option>" in filtered
+        and "data-group='B_EVENT'" in filtered
+    )
+    assert numeric.index("B_EVENT") < numeric.index("A_EVENT")
+
+    (directory / "B_EVENT.md").write_text("---\nid: B_EVENT\n---\nLater.\n", encoding="utf-8")
+    selected = quarterdeck.render_markdown_directory({**item, "selected_file": "B_EVENT.md"})
+    assert "Later." in selected and "&larr; Timeline" in selected
+
+
+def test_markdown_directory_backlinks_and_compact_status(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    cast = tmp_path / "cast"
+    chars = tmp_path / "characters"
+    cast.mkdir()
+    chars.mkdir()
+    (cast / "CREW.md").write_text(
+        "---\nid: CREW\ntype: cast\nstatus: accepted\n---\nCrew.\n", encoding="utf-8"
+    )
+    (chars / "ANN.md").write_text(
+        "---\nid: ANN\ntype: character\nstatus: draft\nlinks:\n  cast: [CREW]\n---\nAnn.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(quarterdeck, "resolve_path", lambda p: tmp_path / Path(p).name)
+    item = {
+        "id": "c",
+        "label": "Cast",
+        "path": "cast",
+        "frontmatter": "card",
+        "compact_status": True,
+        "backlinks": ["characters"],
+        "table": {"columns": ["id", "status", "backlinks.character"]},
+    }
+    table = quarterdeck.render_markdown_directory(item)
+    assert "<td>ANN</td>" in table and "title='accepted'>A<" in table
+    card = quarterdeck.render_markdown_directory({**item, "selected_file": "CREW.md"})
+    assert "Linked from" in card and "<dt>Character</dt>" in card and "ANN" in card
+    assert "fm-table" not in card and "<dt>Status</dt>" not in card
+
+
+def test_frontmatter_card_groups_fields_and_humanises_labels():
+    quarterdeck = _load_quarterdeck()
+    card = quarterdeck._render_frontmatter_card({
+        "id": "ANN", "title": "Ann", "type": "character", "status": "accepted", "year": "2018",
+        "attributes": {"good_trait_1": "Brave"}, "notes": {"links.timeline": "(proposed) ERA_2"},
+        "source": "x.csv", "updated": "2026-11-22",
+    })
+    assert "<h4>Details</h4>" in card and "<dt>Year</dt>" in card
+    assert "<h4>Attributes</h4>" in card and "<dt>Good trait 1</dt>" in card
+    assert "<dt>Links › timeline</dt><dd class='fm-proposed'>" in card
+    assert "<code class='fm-id'>ANN</code>" in card and "title='accepted'>accepted<" in card
+    assert "fm-foot" in card and "x.csv" in card and "<dt>Source</dt>" not in card
+
+
 def test_markdown_directory_rejects_path_traversal(tmp_path, monkeypatch):
     quarterdeck = _load_quarterdeck()
     directory = tmp_path / "blueprint"
@@ -694,6 +805,23 @@ def test_expand_sources_adds_discovered_files(tmp_path):
     finally:
         quarterdeck.PROJECT_ROOT = project_root_orig
         quarterdeck.BASE_DIR = base_dir_orig
+
+
+def test_expand_sources_resolves_view_path_for_each_file(tmp_path):
+    quarterdeck = _load_quarterdeck()
+    manuscript = tmp_path / "manuscript"
+    manuscript.mkdir()
+    (manuscript / "01.1.md").touch()
+    (manuscript / "01.2.md").touch()
+    config = {"sources": [{"glob": "manuscript/*.md", "type": "editable_markdown",
+                           "view_path": "../reports/chapters/{stem}.md"}]}
+
+    quarterdeck._expand_sources(config, project_root=tmp_path, base_dir=tmp_path / "QuarterDeck")
+
+    assert [(item["path"], item["view_path"]) for item in config["items"]] == [
+        ("../manuscript/01.1.md", "../reports/chapters/01.1.md"),
+        ("../manuscript/01.2.md", "../reports/chapters/01.2.md"),
+    ]
 
 
 def test_expand_sources_skips_files_covered_by_explicit_items(tmp_path):
@@ -2603,3 +2731,185 @@ def test_the_served_chair_follows_the_blockers_file(tmp_path, monkeypatch):
     assert "BLOCKED: Alpha · uat Alpha" in served()
     clear_blockers(alpha)
     assert "<p>overview</p>" in served()
+
+
+def test_checklist_renders_task_rows_and_toggles_one_line():
+    quarterdeck = _load_quarterdeck()
+    raw = "# T\n\n## Actions\n- [ ] Ed: Decide X  (DECIDE-1)\n- [x] Prompt: `do y`\n- [ ] Run: `ls -l`\n\n## Board\ntext\n"
+    out = quarterdeck._render_checklist_document({"id": "ns", "checklist": "## Actions"}, raw)
+    assert out.count("class='ck-box'") == 3
+    assert "ck-ed" in out and "ck-prompt ck-done" in out and "ck-run" in out
+    assert "DECIDE-1" in out and "data-copy='ls -l'" in out and "Board" in out
+    flipped = quarterdeck.toggle_task_line(raw, 3, "- [ ] Ed: Decide X  (DECIDE-1)", True)
+    assert flipped == raw.replace("- [ ] Ed: Decide X", "- [x] Ed: Decide X")
+    with pytest.raises(quarterdeck.HTTPException):
+        quarterdeck.toggle_task_line(raw, 4, "- [ ] Ed: Decide X  (DECIDE-1)", True)
+
+
+def test_regen_strip_renders_on_commanders_chair():
+    quarterdeck = _load_quarterdeck()
+    out = quarterdeck._wrap_page(
+        {"id": "commanders_chair", "regen": "python3 bin/corpus.py dashboard"}, "<iframe></iframe>"
+    )
+    assert "regen-strip" in out and "python3 bin/corpus.py dashboard" in out
+
+
+def test_story_thread_section_and_scene_body_edits_preserve_rest():
+    quarterdeck = _load_quarterdeck()
+    page = "---\nid: X\n---\n\nRole.\n\n## Ed's Direction\n\n- keep\n\n## Open Questions\n\n- [ ] old\n\n## Main Beats\n\nT\n"
+    out = quarterdeck.st_replace_section(page, "Open Questions", "- [ ] new")
+    assert (
+        "- [ ] new" in out and "old" not in out and "- keep" in out and "## Main Beats\n\nT" in out
+    )
+    scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld desc.\n\n## Notes\n\nOriginal.\n"
+    new = quarterdeck.st_replace_scene_body(scene, "New desc.", "2026-11-10")
+    assert "New desc." in new and "Old desc." not in new and "## Notes\n\nOriginal." in new
+    assert "updated: '2026-11-10'" in new
+
+
+def test_story_thread_text_section_extraction_and_beat_edit_preserve_text():
+    quarterdeck = _load_quarterdeck()
+    body = "Desc.\n\n## Text\n\n# DOC\n\n## 1. PART\n\nBody.\n\n## Revision Notes\n\n- n\n"
+    assert quarterdeck._st_scene_text(body) == "# DOC\n\n## 1. PART\n\nBody."
+    assert quarterdeck._st_scene_text("Desc only.") is None
+    scene = "---\nid: S\nupdated: '2026-01-01'\n---\n\nOld.\n\n## Text\n\nPROSE\n"
+    new = quarterdeck.st_replace_scene_body(scene, "New.", "2026-11-11")
+    assert "New." in new and "Old." not in new and "## Text\n\nPROSE" in new
+
+
+def test_story_thread_workflow_status_select():
+    quarterdeck = _load_quarterdeck()
+    item = {
+        "workflow": [
+            {"status": "draft", "label": "Draft"},
+            {"status": "revised", "label": "2nd Draft"},
+        ]
+    }
+    wf = quarterdeck._st_workflow(item)
+    assert wf == [("draft", "Draft"), ("revised", "2nd Draft")]
+    sel = quarterdeck._st_status_select("t", "S_0010_x", "revised", wf)
+    assert "value='revised' selected" in sel and "2nd Draft" in sel
+    assert "value='parked' selected" in quarterdeck._st_status_select("t", "S", "parked", wf)
+
+
+def test_editable_markdown_view_path_renders_generated_view_and_flags_stale(tmp_path, monkeypatch):
+    import os
+
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "BASE_DIR", tmp_path / "QuarterDeck")
+    monkeypatch.setattr(quarterdeck, "PROJECT_ROOT", tmp_path)
+    source = tmp_path / "rows.md"
+    view = tmp_path / "view.md"
+    source.write_text("# Rows\n\n+, A, 0001, 1999, 1, Raw row.\n", encoding="utf-8")
+    view.write_text("# Rows\n\n> *scene #0002*\n>\n> A scene.\n\nA story card.\n", encoding="utf-8")
+    os.utime(source, (1, 1))
+    item = {"id": "rows", "type": "editable_markdown", "path": "../rows.md",
+            "view_path": "../view.md", "style": "reader", "regen": "./sync.sh"}
+
+    rendered = quarterdeck.render_editable_markdown(item)
+    view_html = rendered.split("<div class='doc-edit'")[0]
+    assert "<div class='reader-doc'>" in view_html
+    assert "<blockquote>" in view_html and "A story card." in view_html
+    assert "Raw row." not in view_html            # the view, not the source
+    assert "+, A, 0001, 1999, 1, Raw row." in rendered  # the editor still holds the source
+    assert "edited after this view" not in rendered
+
+    os.utime(view, (0, 0))
+    assert "./sync.sh" in quarterdeck.render_editable_markdown(item)
+
+    view.unlink()
+    assert "Raw row." in quarterdeck.render_editable_markdown(item).split("<div class='doc-edit'")[0]
+
+
+def test_views_toggle_switches_source_view_and_save_target(tmp_path, monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "BASE_DIR", tmp_path / "QuarterDeck")
+    monkeypatch.setattr(quarterdeck, "PROJECT_ROOT", tmp_path)
+    for name, text in {"beats.md": "+, A, 0001, Beat row.\n", "beats_view.md": "Beat view.\n",
+                       "ms.md": "<!-- beat 0001 -->\nProse source.\n", "ms_view.md": "Prose view.\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    item = {"id": "tl", "label": "Frooth", "type": "editable_markdown", "path": "../beats.md",
+            "view_path": "../beats_view.md", "style": "reader",
+            "views": [{"id": "beats", "label": "Beats"},
+                      {"id": "manuscript", "label": "Manuscript", "path": "../ms.md",
+                       "view_path": "../ms_view.md", "style": "manuscript"}]}
+
+    beats = quarterdeck.with_view(item, None)
+    assert beats["active_view"] == "beats" and beats["path"] == "../beats.md"
+    assert quarterdeck.with_view(item, "nope")["active_view"] == "beats"
+    manuscript = quarterdeck.with_view(item, "manuscript")
+    assert manuscript["path"] == "../ms.md" and manuscript["style"] == "manuscript"
+    assert quarterdeck.with_view({"id": "plain", "path": "x"}, "manuscript") == {"id": "plain", "path": "x"}
+
+    rendered = quarterdeck.render_editable_markdown(manuscript)
+    assert "data-view='manuscript'" in rendered
+    assert "<div class='manuscript-doc'>" in rendered and "Prose view." in rendered
+    assert "Prose source." in rendered            # the editor holds the manuscript source
+    page = quarterdeck._wrap_page(manuscript, rendered)
+    assert "class='ph-view active' onclick=\"setView('tl', 'manuscript')\">Manuscript" in page
+    assert "class='ph-view' onclick=\"setView('tl', 'beats')\">Beats" in page
+
+    monkeypatch.setattr(quarterdeck, "find_item", lambda item_id: item)
+    monkeypatch.setattr(quarterdeck, "_git_save", lambda path: None)
+    quarterdeck.api_set_source("tl", quarterdeck.SourceUpdate(content="new prose\n", view="manuscript"))
+    assert (tmp_path / "ms.md").read_text(encoding="utf-8") == "new prose\n"
+    assert (tmp_path / "beats.md").read_text(encoding="utf-8") == "+, A, 0001, Beat row.\n"
+    quarterdeck.api_set_source("tl", quarterdeck.SourceUpdate(content="new beats\n"))
+    assert (tmp_path / "beats.md").read_text(encoding="utf-8") == "new beats\n"
+
+
+def _story_config():
+    return {
+        "stories": {
+            "TEAMRED": {"label": "Team Red", "color": "#dc2626", "icon": "R"},
+            "FROOTH": {"label": "Frooth", "color": "#16a34a", "icon": "F"},
+        },
+        "sections": [{"id": "timeline", "label": "Timeline", "dot": "#2563eb"}],
+        "items": [
+            {"id": "tl_red", "label": "Team Red", "section": "timeline", "type": "markdown",
+             "path": "red.md", "story": "TEAMRED"},
+            {"id": "tl_plain", "label": "Plain", "section": "timeline", "type": "markdown", "path": "p.md"},
+        ],
+    }
+
+
+def test_render_nav_shows_configured_story_badge(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+    monkeypatch.setattr(quarterdeck, "_item_file_exists", lambda _item: True)
+
+    rendered = quarterdeck.render_nav()
+
+    assert rendered.count("story-badge") == 1
+    assert "--story:#dc2626" in rendered
+
+
+def test_story_lines_render_one_chip_per_configured_story(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+
+    rendered = quarterdeck._styled(
+        {"style": "reader"},
+        "<p><em>1787 · Frooth · Team Red</em></p><p><em>Just emphasis</em></p>",
+    )
+
+    assert "<p class='story-line'><span>1787</span>" in rendered
+    assert rendered.count("story-chip") == 2
+    assert "<p><em>Just emphasis</em></p>" in rendered
+    assert rendered.startswith("<div class='reader-doc'>")
+
+
+def test_story_line_keeps_people_icons_on_the_same_line(monkeypatch):
+    quarterdeck = _load_quarterdeck()
+    monkeypatch.setattr(quarterdeck, "CONFIG", _story_config())
+    monkeypatch.setattr(quarterdeck, "CONFIG_ERROR", None)
+    people = '<span class="people"><strong>Cast:</strong> <span class="icon" title="Crew">⚓</span></span>'
+
+    rendered = quarterdeck._styled({}, f"<p><em>1787 · Frooth · Team Red</em> {people}</p>"
+                                       "<p><em>Just emphasis</em> <span>x</span></p>")
+
+    assert rendered.count("story-chip") == 2
+    assert f"Team Red</span>{people}</p>" in rendered
+    assert "<p><em>Just emphasis</em> <span>x</span></p>" in rendered

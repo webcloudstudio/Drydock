@@ -1,8 +1,8 @@
 ---
 name: ddk-uat
-description: Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
+description: Available only from /home/barlo/projects/drydock. Investigate warnings, errors, recovered defects, and downstream failures in running or completed Drydock UAT runs, including successful runs, using Drydock's current versioned UAT diagnostic prompt. Invoke with "/ddk-uat TARGET" or "$ddk-uat TARGET", including after clearing conversation context.
 metadata:
-  version: "1.7.0"
+  version: "1.9.0"
 ---
 
 # Drydock UAT
@@ -20,6 +20,30 @@ recommended repair and its scope. Explain unfamiliar mechanisms before naming th
 distinguish a Target-specific example from a general requirement. State whether any repair was
 actually implemented. Keep source/AC correctness and proved upstream defects central; do not replace operator review
 with an automatic outer loop. Perform the assumptions review; report only material conclusions.
+
+## Mandatory workspace preflight
+
+Before asking for a Target, loading the diagnostic prompt, inspecting evidence, or writing any
+file, run this check in the invocation's current working directory. Do not change directories
+before the check or retry from another directory to bypass a rejection.
+
+```bash
+ddk_uat_root=/home/barlo/projects/drydock
+if [ "$(pwd -P)" != "$ddk_uat_root" ]; then
+    printf 'ERROR: /ddk-uat requires %s as the working directory.\n' "$ddk_uat_root" >&2
+    exit 2
+fi
+if [ ! -f AGENTS.md ] || [ ! -r AGENTS.md ]; then
+    printf 'ERROR: /ddk-uat requires a readable Drydock AGENTS.md.\n' >&2
+    exit 2
+fi
+```
+
+On any nonzero exit, report the error and stop the skill immediately. Other projects, parent
+and child directories, and other checkouts are rejected even if Drydock is installed there.
+After success, read this root's `AGENTS.md` and follow its tooling and repository requirements
+before continuing. If it cannot be read, report an error and stop. The installed diagnostic
+prompt never substitutes for the repository instructions.
 
 ## Invocation
 
@@ -40,5 +64,6 @@ with an automatic outer loop. Perform the assumptions review; report only materi
    the same findings. Do not edit files or rerun the UAT by default, except for the prompt-required
    Target memory under `design/skills/ddk-uat/targets/`, its central index link, and justified
    updates to existing legacy ledger rows. Ed's explicit repair authorization permits the
-   requested implementation, tests, memory/changelog and local commit without another approval.
-   Neither mode permits UAT execution or evidence mutation. Hand results back for Ed's review.
+   requested implementation, tests, memory/changelog, local commit and the prompt's scratch replay
+   of the failing step without another approval. Neither mode permits UAT execution or evidence
+   mutation. Hand results back for Ed's review.

@@ -180,6 +180,35 @@ def test_a_terminal_status_survives_a_baseline_while_the_code_is_unchanged(tmp_p
     assert read_acceptance_status(tmp_path)["ac"].status == STATUS_VALID
 
 
+def test_a_resumed_baseline_drops_a_vacuity_verdict_the_analyzer_no_longer_reaches(tmp_path):
+    # FxRates FX-019: run 20261104.055557 stored ALWAYS_PASSES for an import-only proof; the
+    # analyzer fix must take effect on resume without editing the criterion.
+    check = _check(code="import app_server\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    merged = record_baseline_status(
+        tmp_path, {"ac": classify_baseline(_observation(), check)}, resume=True
+    )
+    assert merged["ac"].status == STATUS_VALID
+
+
+def test_a_resumed_green_tree_replaces_a_stale_vacuity_verdict(tmp_path):
+    # The resumed block-1 tree already satisfies the import; the empty tree is red.
+    check = _check(code="import app_server\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    status = classify_baseline(_observation(passed=True), check, empty=_observation())
+    merged = record_baseline_status(tmp_path, {"ac": status}, resume=True)
+    assert merged["ac"].status == STATUS_VALID
+
+
+def test_a_vacuity_verdict_the_analyzer_still_reaches_survives(tmp_path):
+    check = _check(code="import os\n")
+    record_status(tmp_path, check, STATUS_ALWAYS_PASSES, ERROR_VACUOUS, "no assertion")
+    merged = record_baseline_status(
+        tmp_path, {"ac": classify_baseline(_observation(), check)}, resume=True
+    )
+    assert merged["ac"].status == STATUS_ALWAYS_PASSES
+
+
 def test_a_resumed_baseline_keeps_the_first_build_status(tmp_path):
     check = _check()
     record_baseline_status(tmp_path, {"ac": classify_baseline(_observation(), check)})
@@ -433,3 +462,21 @@ def test_the_empty_baseline_holds_staged_inputs_and_no_product(tmp_path):
 
     assert observed["staged"].passed
     assert not observed["product"].passed
+
+
+def test_an_expected_failure_from_a_missing_script_is_product_missing():
+    # FxRates 20261104.015104: `sh bin/test.sh <missing>` asserted nonzero and "passed"
+    # on the empty tree only because bin/test.sh did not exist yet.
+    from drydock.acceptance_status import ERROR_PRODUCT_MISSING
+
+    stderr = "sh: 0: cannot open bin/test.sh: No such file\n"
+    empty = _observation(passed=True, stderr=stderr)
+    status = classify_baseline(_observation(passed=True, stderr=stderr), _check(), empty=empty)
+    assert (status.status, status.error_code) == (STATUS_VALID, ERROR_PRODUCT_MISSING)
+
+
+def test_a_clean_empty_tree_pass_is_still_prebuild_passes():
+    from drydock.acceptance_status import ERROR_EMPTY_TREE
+
+    status = classify_baseline(_observation(passed=True), _check(), empty=_observation(passed=True))
+    assert (status.status, status.error_code) == (STATUS_PREBUILD_PASSES, ERROR_EMPTY_TREE)

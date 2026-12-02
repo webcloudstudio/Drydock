@@ -39,6 +39,7 @@ from drydock.config import DEFAULT_REPAIR_ATTEMPTS
 from drydock.decisions import Decision, load_decisions, write_decisions
 from drydock.errors import DrydockError, SpecificationError
 from drydock.lifecycle import (
+    DEFAULT_DIAGNOSE_ATTEMPTS,
     DEFAULT_MAX_BUILD_PASSES,
     Lifecycle,
     Policy,
@@ -49,6 +50,13 @@ from drydock.llm_usage import executed_models, normalize_tokens, read_records
 from drydock.metadata import METADATA_NAME, parse_metadata
 from drydock.story_guidance import StoryGuidance, guidance_from_config, write_guidance
 from drydock.uat_console import StepSink
+from drydock.uat_phases import (
+    RefitPhase,
+    apply_copy,
+    expand,
+    isolated_state,
+    phases_from_config,
+)
 from drydock.uat_report import build_case_kit, local_run_window, write_kit_index
 
 LATEST_RUN_FILENAME = "LATEST_RUN"
@@ -86,6 +94,28 @@ class CommandResult:
     #: execution log as the command ran. The report joins model transcripts to steps with these
     #: rather than reconstructing the association from console text a child may never print.
     llm_executions: tuple[str, ...] = ()
+    #: Plain-English statement of what the step does, for the console and the report.
+    purpose: str = ""
+
+
+_LIFECYCLE_PURPOSES = (
+    ("-unstarted-check", "Confirm nothing was left to build (status --check)"),
+    ("-complete", "Confirm every story is implemented (status --check)"),
+    ("-ready", "Ask whether any story is ready to build (status --ready)"),
+    ("-build-status", "Status snapshot for the report"),
+    ("-target-status", "Status snapshot for the report"),
+    ("-workspace-status", "Status snapshot for the report"),
+)
+
+
+def step_purpose(label: str) -> str:
+    """Name what a lifecycle step does, derived from the label the lifecycle gives it."""
+    for suffix, purpose in _LIFECYCLE_PURPOSES:
+        if label.endswith(suffix):
+            return purpose
+    if re.search(r"-build-\d+$", label):
+        return "Build every story that is ready, with repair calls on failed checks"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -94,7 +124,6 @@ class UATFixture:
     target: str
     root: Path
     sources: tuple[Path, ...]
-    updates: tuple[Path, ...]
     test_command: tuple[str, ...]
     #: Optional ``TECHNOLOGY_STACK.md`` seeded into the Target after ``init``. A fixture
     #: that declares its stack removes the language choice from the model; one that does
@@ -127,6 +156,9 @@ class UATFixture:
     #: that declares them here keeps its own project identity for the whole run instead of taking
     #: whatever the model proposed. Lifecycle fields must be left blank; the run owns them.
     metadata: Path | None = None
+    #: Ordered changes applied to the built Target before the final test and scores.
+    refit_phases: tuple[RefitPhase, ...] = ()
+    requires_original_run: bool = False
 
 
 Runner = Callable[[Sequence[str], Path, dict[str, str], Path, str], CommandResult]
@@ -436,7 +468,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             raise SpecificationError(f"UAT fixture configuration must be an object: {config_path}")
         target = str(config.get("target") or directory.name).strip()
         raw_sources = config.get("sources")
-        raw_updates = config.get("updates", [])
         raw_test_command = config.get("test_command")
         raw_acceptance = config.get("acceptance")
         raw_sea_trials = config.get("sea_trials")
@@ -452,10 +483,16 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             raise SpecificationError(
                 f"UAT fixture sources must be a nonempty list of paths: {config_path}"
             )
-        if not isinstance(raw_updates, list) or not all(
-            isinstance(item, str) and item.strip() for item in raw_updates
-        ):
-            raise SpecificationError(f"UAT fixture updates must be a list of paths: {config_path}")
+        if config.get("updates"):
+            raise SpecificationError(
+                f"UAT fixture updates are replaced by refit_phases: {config_path}"
+            )
+        refit_phases = phases_from_config(
+            config.get("refit_phases"), directory, where=str(config_path)
+        )
+        requires_original_run = config.get("requires_original_run", False)
+        if type(requires_original_run) is not bool:
+            raise SpecificationError(f"requires_original_run must be a boolean: {config_path}")
         acceptance = contract_from_config(raw_acceptance, where=str(config_path))
         story_guidance = guidance_from_config(raw_acceptance, where=str(config_path))
         # The scoring entry point and the run's test command are the same command by construction;
@@ -488,7 +525,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             return resolve_paths([value], field)[0]
 
         sources = resolve_paths(raw_sources, "source")
-        updates = resolve_paths(raw_updates, "update")
         declared_sea_trials = resolve_optional_path(raw_sea_trials, "sea_trials")
         declared_stack = resolve_optional_path(raw_stack, "technology_stack")
         declared_compass = _fixture_compass(resolve_optional_path(raw_compass, "compass"))
@@ -499,12 +535,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         if len(source_names) != len(set(source_names)):
             raise SpecificationError(
                 f"UAT fixture sources collide after import flattening: {config_path}"
-            )
-        unknown_updates = sorted({update.name for update in updates} - set(source_names))
-        if unknown_updates:
-            raise SpecificationError(
-                "UAT fixture updates must replace an imported basename: "
-                + ", ".join(unknown_updates)
             )
         if not target:
             raise SpecificationError(f"UAT fixture target is empty: {directory}")
@@ -523,7 +553,6 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 target,
                 directory,
                 sources,
-                updates,
                 tuple(raw_test_command),
                 _fixture_stack(declared_stack),
                 _fixture_sea_trials(declared_sea_trials),
@@ -532,6 +561,8 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 story_guidance,
                 expected_verdict,
                 declared_metadata,
+                refit_phases,
+                requires_original_run,
             )
         )
     if not fixtures:
@@ -569,6 +600,23 @@ def _pump(
             pipe.close()
 
     return threading.Thread(target=drain, daemon=True)
+
+
+def _application_environment(build_dir: Path, env: dict[str, str]) -> dict[str, str]:
+    """Select the existing Target Python for final application observations."""
+    venv = build_dir / ".venv"
+    if not venv.exists() and not venv.is_symlink():
+        return env.copy()
+    from drydock.target_environment import resolve_target_environment
+
+    selected = resolve_target_environment(build_dir)
+    if selected.detail != "Target .venv selected" or selected.interpreter is None:
+        raise DrydockError(
+            f"Target environment is incomplete: {venv}; "
+            "restore it from the project's declared dependencies before testing"
+        )
+    executable_dir = str(selected.interpreter.parent.absolute())
+    return {**env, "PATH": os.pathsep.join((executable_dir, env.get("PATH", "")))}
 
 
 def subprocess_runner(
@@ -1079,6 +1127,7 @@ def _prior_run(case_root: Path) -> tuple[tuple[CommandResult, ...], int]:
                 llm_executions=tuple(
                     str(value) for value in item.get("llm_executions") or () if value
                 ),
+                purpose=str(item.get("purpose") or ""),
             )
         )
     try:
@@ -1158,7 +1207,6 @@ _PREFIX_LABEL_STAGES: tuple[tuple[str, str], ...] = (
     ("plan-repair", "verify"),
     ("initial-", "build"),
     ("after-initial-", "build"),
-    ("import-update-", "refit"),
     ("refit-", "refit"),
     ("after-refit-", "refit"),
     ("score-", "score"),
@@ -1292,6 +1340,10 @@ class _StepBoundReached(Exception):
     """Internal signal that ``to_step`` was reached; not a failure, never escapes this module."""
 
 
+class _CampaignStopped(Exception):
+    """Internal signal that a campaign check failed; the run ends without final scoring."""
+
+
 def run_fixture(
     fixture: UATFixture,
     case_root: Path,
@@ -1398,8 +1450,17 @@ def run_fixture(
         if on_event:
             on_event(f"{fixture.name}: {label}")
         before = len(execution_ids(llm_records))
-        result = runner(argv, workspace, env, command_logs, f"{sequence:02d}-{label}")
-        result = replace(result, llm_executions=execution_ids(llm_records)[before:])
+        child_env = (
+            _application_environment(build_root / fixture.target, env)
+            if label.startswith("score-")
+            else env
+        )
+        result = runner(argv, workspace, child_env, command_logs, f"{sequence:02d}-{label}")
+        result = replace(
+            result,
+            llm_executions=execution_ids(llm_records)[before:],
+            purpose=result.purpose or step_purpose(label),
+        )
         commands.append(result)
         if result.returncode != 0:
             # A child that halted on a fatal provider failure recorded why; that is the cause.
@@ -1483,7 +1544,7 @@ def run_fixture(
         result = runner(
             fixture.test_command,
             work_dir,
-            env,
+            _application_environment(work_dir, env),
             command_logs,
             f"{sequence:02d}-test",
         )
@@ -1494,6 +1555,73 @@ def run_fixture(
         # describe the same application. Record the verdict and let them run: a clean build that
         # fails here fails the run.
         test_failures.append(f"{fixture.name}: test exited {result.returncode}")
+
+    def run_refit_phase(phase: RefitPhase) -> bool:
+        """Run one declared phase; False ends the sequence, whose later phases depend on it."""
+        nonlocal sequence
+        target_dir = workspace / "targets" / fixture.target
+        app_dir = build_root / fixture.target
+        values = {
+            "target": fixture.target,
+            "kit": str(fixture.root.resolve()),
+            "workspace": str(workspace.resolve()),
+            "target_dir": str(target_dir.resolve()),
+            "app": str(app_dir.resolve()),
+            "run": str(case_root.resolve()),
+        }
+        if on_event:
+            on_event(f"{fixture.name}: phase {phase.id} — {phase.title or 'untitled'}")
+        for number, step in enumerate(phase.steps, start=1):
+            label = f"refit-{phase.id}-{number}-{step.kind}"
+            purpose = step.purpose or (
+                "Reconcile changed Blueprints and tickets into the Manifest"
+                if step.kind == "drydock" and step.argv[:1] == ("refit",)
+                else ""
+            )
+            first = len(commands)
+            if on_event:
+                on_event(f"{fixture.name}: step {phase.id}.{number} — {purpose or label}")
+            if step.kind == "copy":
+                apply_copy(step, target_dir, evidence_dir / "refit_copies.jsonl", phase.id)
+            elif step.kind == "drydock":
+                parts = expand(step.argv, values)
+                result = execute(parts, label, required=False)
+                if purpose:
+                    commands[first:] = [replace(c, purpose=purpose) for c in commands[first:]]
+                if parts[:2] == ("build", fixture.target):
+                    lifecycle.build_passes += 1
+                if result.returncode != step.expect_exit:
+                    raise DrydockError(
+                        f"{fixture.name}: {label} exited {result.returncode}, "
+                        f"expected {step.expect_exit}"
+                    )
+            elif step.kind == "build":
+                build_until_no_work_remains(f"refit-{phase.id}-{number}")
+                # A blocker stops the driver: no further command runs, status snapshots included.
+                if degraded or stopped() is not None:
+                    return False
+                capture_status(f"after-refit-{phase.id}-{number}")
+            else:
+                sequence += 1
+                # Oracles run with the driver's Python first on PATH, so `python3` there
+                # imports the same drydock the driver runs, venv activated or not.
+                path = env.get("PATH") or os.environ.get("PATH", "")
+                result = runner(
+                    expand(step.argv, values),
+                    app_dir,
+                    {
+                        **env,
+                        "PATH": os.pathsep.join([str(Path(sys.executable).parent), path]),
+                        **{f"UAT_{k.upper()}": v for k, v in values.items()},
+                    },
+                    command_logs,
+                    f"{sequence:02d}-{label}",
+                )
+                commands.append(replace(result, purpose=purpose))
+                if result.returncode != 0:
+                    test_failures.append(f"{fixture.name}: {label} exited {result.returncode}")
+                    return False
+        return True
 
     def capture_status(stage: str) -> None:
         """Preserve all supported status views without turning a snapshot into a gate."""
@@ -1532,12 +1660,15 @@ def run_fixture(
         Policy(
             repair_attempts=repair_attempts,
             max_build_passes=max_build_passes,
+            # A failed build gets the same ``diagnose --apply`` recovery as ``run builder``.
+            diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS,
             unattended=True,
             plan_model=plan_model,
         ),
         execute=execute,
         halt=halt,
         build_passes=prior_passes,
+        target_dir=workspace / "targets" / fixture.target,
         build_failed_explanation=(
             "The build did not complete. UAT stopped before acceptance tests and "
             "scoring because the application is unfinished. Resolve the build "
@@ -1550,6 +1681,7 @@ def run_fixture(
     degraded: list[str] = []
     test_failures: list[str] = []
     test_skipped = False
+    campaign_stopped = False
     try:
         if start <= stage_index("init"):
             lifecycle.init()
@@ -1584,13 +1716,22 @@ def run_fixture(
         # and `refit` steps are required steps — a failure there would raise and rewrite the run
         # as ``failed``, destroying the degraded verdict this stage exists to preserve.
         if start <= stage_index("refit") and not degraded:
-            for index, update in enumerate(fixture.updates, start=1):
-                shutil.copyfile(update, source_root / update.name)
-                execute(("import", fixture.target, "--update"), f"import-update-{index}")
-                execute(("refit", fixture.target), f"refit-update-{index}")
-                capture_status(f"after-refit-{index}")
-                build_until_no_work_remains(f"refit-{index}")
-                capture_status(f"after-refit-{index}-build")
+            for phase in fixture.refit_phases:
+                if not phase.isolated:
+                    if not run_refit_phase(phase):
+                        break
+                    continue
+                with isolated_state(
+                    (workspace / "targets" / fixture.target, build_root / fixture.target),
+                    case_root / "isolated" / phase.id,
+                ):
+                    if not run_refit_phase(phase):
+                        break
+        # A failed campaign check is the run's verdict. Final testing and scoring would grade
+        # the application the failed step left behind and print a passing release over it, so
+        # the run ends here.
+        if test_failures:
+            raise _CampaignStopped(test_failures[0])
 
         # Every stage below observes the finished application. The stop condition is read once,
         # here, rather than tested again inside each of them: a halt is a property of the run,
@@ -1614,6 +1755,9 @@ def run_fixture(
         # every run gets: whatever scores and verdicts didn't get a chance to run read out as
         # they normally would (NOT_RUN, missing, etc.) rather than a manufactured status.
         pass
+    except _CampaignStopped:
+        # The failure is already in ``test_failures``; it becomes the run's error below.
+        campaign_stopped = True
     except DrydockError as exc:
         status = "failed"
         error = str(exc)
@@ -1624,7 +1768,10 @@ def run_fixture(
     # asks whether the product passed its governed acceptance. A product failure is not an
     # infrastructure error — but an infrastructure error must still stop the run reading as a
     # pass, which a single status derived from the final command's exit code would allow.
-    release_verdict = _release_verdict(workspace / "targets" / fixture.target)
+    # A stopped campaign never scored; a release record on disk belongs to an earlier run.
+    release_verdict = (
+        "" if campaign_stopped else _release_verdict(workspace / "targets" / fixture.target)
+    )
     # Decisions this run recorded — including any Drydock made on the author's behalf —
     # become an input to the next run of this project.
     capture_decisions(fixture, workspace, case_root)
@@ -1686,6 +1833,9 @@ def run_fixture(
     elapsed_ms = round((time.monotonic() - started) * 1000)
     environment = _environment(model, provider, effort)
     environment["plan_model"] = plan_model or ""
+    original = case_root / "original_run.json"
+    if original.is_file():
+        environment["original_run"] = json.loads(original.read_text(encoding="utf-8"))["source"]
     records, _ = read_records(workspace / "logs" / "llm.jsonl")
     environment["model"] = ", ".join(executed_models(records))
     environment["started_at"] = started_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -1720,7 +1870,16 @@ def run_fixture(
     record_latest_run(fixture, case_root.name)
     # build_case_kit writes README.md and index.html from result.json, so `drydock uat report`
     # reproduces byte-identical reports for a run it did not execute.
-    build_case_kit(case_root)
+    # Sealing (inventory, SHA256SUMS, receipt) attests a completed lifecycle, whatever its
+    # verdict. A run stopped by an error keeps result.json and unhashed evidence streams only.
+    if execution_status != "ERROR":
+        print(f"Sealing evidence: hashing run files into {case_root / 'SHA256SUMS'}", flush=True)
+        build_case_kit(case_root)
+    else:
+        print(
+            "Run stopped before completion: evidence not sealed (no SHA256SUMS or receipt).",
+            flush=True,
+        )
     # The kit landing page indexes the runs, so a completed run must appear on it without
     # requiring a separate `drydock uat report`.
     write_kit_index(case_root.parent.parent)
@@ -1926,6 +2085,7 @@ def run_uat(
     start_stage: str = "init",
     run: str | None = None,
     to_step: int | None = None,
+    original_run: Path | None = None,
 ) -> tuple[str, tuple[UATResult, ...]]:
     """Run the selected kits, each into its own ``<kit>/runs/<run-id>/`` directory.
 
@@ -1948,9 +2108,32 @@ def run_uat(
     # the same second.
     run_id = timestamp.strftime("%Y%m%d.%H%M%S")
     fixtures = discover_fixtures(uat_root, selected)
+    if selected is None and original_run is None:
+        fixtures = tuple(f for f in fixtures if not f.requires_original_run)
+        if not fixtures:
+            raise SpecificationError("No fresh-build kits found; select a kit with --original-run")
+    if original_run is not None and (
+        not selected or resuming or run is not None or to_step is not None
+    ):
+        raise SpecificationError(
+            "--original-run requires one kit and cannot combine with resume or step bounds"
+        )
+    if original_run is None and not resuming and any(f.requires_original_run for f in fixtures):
+        raise SpecificationError(
+            "This kit requires --original-run <directory>; select it explicitly"
+        )
     results: list[UATResult] = []
     for fixture in fixtures:
-        if resuming:
+        fixture_stage = start_stage
+        if original_run is not None:
+            from drydock.uat_original import copy_original_run
+
+            if on_event:
+                on_event(f"{fixture.name}: copying original run {original_run}")
+            case_root = copy_original_run(original_run, fixture.root, fixture.target)
+            run_id = case_root.name
+            fixture_stage = "refit"
+        elif resuming:
             case_root = resolve_run_dir(fixture, run)
             run_id = case_root.name
         else:
@@ -1961,7 +2144,7 @@ def run_uat(
                 fixture,
                 case_root,
                 run_id=case_root.name if resuming else run_id,
-                start_stage=start_stage,
+                start_stage=fixture_stage,
                 model=model,
                 provider=provider,
                 effort=effort,

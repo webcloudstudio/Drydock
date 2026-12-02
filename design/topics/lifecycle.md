@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-25 V1 |
+| Version | 2026-11-23 V2 |
 | Description | One build workflow, defined once, executed by `drydock run builder` in place and by `drydock uat` in a sealed run. |
 | Modules | `lifecycle.py`, `uat.py` (`run_fixture`), `cli.py` (`cmd_run_builder`) |
 | Tests | `tests/test_lifecycle.py` |
@@ -33,12 +33,24 @@ run, how blockers are answered, and what UAT adds after the build.
 (`<stage>-unstarted-check` before the first pass, `<stage>-complete` after it). It returns
 `complete`, `incomplete`, or `halted`. Within `diagnose_attempts`, a failed build or an unfinished
 check runs `diagnose --apply` (`<stage>-diagnose-<n>`) and loops. A failed diagnosis halts.
+A zero-pass stage whose Manifest is all `FINISHED_STATES` (no disputed criteria) returns
+`incomplete`, as after a pass: an earlier step built it and no governed oracle verified it
+(`_finished_unverified`, RT-008). Only genuinely unbuilt work halts as "no buildable frontier".
+`2026-11-23` · A failed `status --check` over finished work whose only shortfall is the missing
+governed oracle (`_awaiting_oracle`: every story/spike `closed/verified` or `closed/implemented`
+with exactly `UNGOVERNED_FINDING`, nothing disputed) returns `incomplete` without `diagnose`. The
+oracle is Commander-owned and `ACCEPTANCE.json` `full` runs at score, so diagnose cannot repair it.
+Unexamined, non-binding or failed stories still go to diagnose. Proof: `tests/test_lifecycle.py`
+`full_oracle`/`repairable` cases and `tests/test_uat.py`
+`test_a_full_only_kit_built_but_ungoverned_is_scored_not_diagnosed` (real ReadingList Manifest).
+Origin: ReadingList RL-002.
+`Lifecycle` takes `target_dir` for that read; `BuildRun` and `run_fixture` pass it.
 `verify_plan` runs `plan verify`, one `plan repair` and `plan-verify-after-repair`, and halts if
 the plan still cannot run.
 
 `2026-10-25` · **UAT is a pure extraction.** `run_fixture` drives `Lifecycle` with its own
 `execute` (sequence numbers, evidence, `to_step`, halt raising) and `halt` (degraded line plus
-`declare_stop`). Policy: unattended, `diagnose_attempts=0`, and its own build-failure explanation.
+`declare_stop`). Policy: unattended, `diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS` (2026-11-20), and its own build-failure explanation.
 Seven fake-runner scenarios produced byte-identical child sequences before and after the
 extraction. `test_uat_lifecycle_sequence_is_unchanged` pins the happy path.
 
@@ -71,9 +83,7 @@ parent transcript receives their output through the step console.
 
 ## Questions
 
-- `2026-10-25` · UAT runs with `diagnose_attempts=0`; `run builder` defaults to 3, carrying over
-  the retired loop's `diagnose --apply` recovery. Should UAT diagnose too? Either answer is a
-  `Policy` value in `run_fixture`. It changes UAT step sequences and cost, so it needs Ed's call.
+- `2026-10-25` · UAT runs with `diagnose_attempts=0`; should UAT diagnose too? *Closed 2026-11-20*: Ed decided yes; UAT uses `DEFAULT_DIAGNOSE_ATTEMPTS`.
 
 ## Actions
 

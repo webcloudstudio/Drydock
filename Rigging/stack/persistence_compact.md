@@ -1,248 +1,189 @@
-<!-- Compacted from Rigging/stack/persistence.md sha256=dd1d0386b60bedfc7fdff8618d7d1ef9e0d496c736d544e19739cc8a08c7bc51 on 2026-10-24 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
-<!-- Manually aligned with the source initialization contract on 2026-10-27. -->
+<!-- Compacted from Rigging/stack/persistence.md sha256=95b2a88c252ac4ea1c1013883f21bbed0eefca25986461c9c1a26857c5c41b5a on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 # Persistence & Service Encapsulation — Contract Surface
 
-## Database process — Python
+## Database
 
-**Where is the schema?**
-Drydock generates `<application root>/schema.sql` from `DATABASE.md` and the `persistence/` package.
-Do not write or replace either artifact.
+### function `persistence.initialize_database(dsn)`
 
-**How do I initialize a selected store?**
-Call `persistence.initialize_database(dsn)` and close the returned database.
-This creates missing tables and indexes, preserves rows, and does not migrate existing tables.
+Initializes missing tables and indexes in the selected store and returns an open database.
 
-**How do I open a store?**
-Call `persistence.open_database(dsn)` and close the returned database. Opening does not initialize it.
-Use the application configuration: `DATABASE_URL`, then `DATABASE_PATH`, then `data/app.db`.
+**Returns:** `Database`
 
-**How do I run tests?**
-Use the inherited `DATABASE_URL` and `DATABASE_PATH`; Drydock supplies a disposable SQLite store
-for the build agent and a separate store per pytest test. Use `persistence.testing.db_session()`
-for ordinary persistence tests. Do not hardcode or directly inspect `data/app.db`.
+**Constraints:** Applies generated idempotent DDL only; preserves existing data; does not migrate, reset, or delete rows; callers close the returned database.
 
-**How do I test initialization of a fresh store?**
-Use `from drydock_acceptance import database_environment` and
-`with database_environment(url="init.db") as root:`. Call the product's init command inside the
-context; the helper supplies a temporary directory and DSN but does not create the schema.
-Drydock supplies this helper to acceptance criteria and build agents. The normal acceptance
-runner remains responsible for the authoritative criterion result.
+### function `persistence.open_database(dsn)`
 
-**How do I inspect data?**
-Use generated repository operations on the configured test store. Do not import SQLite drivers
-or author SQL in application code. Never remove or replace a managed application store.
+Opens an existing store without initializing its schema.
 
+**Returns:** `Database`
 
-## Relational Persistence
+**Constraints:** Uses `DATABASE_URL`, then `DATABASE_PATH`, then `data/app.db`; callers close the returned database.
 
-### Rule: persistence-boundary
+### `Database.<table>.<operation>`
 
-All persistence and external-service access goes through typed encapsulation classes.
-
-Constraints: Route, feature, and business-logic code must not execute raw SQL, read `os.environ`, open application files, import `sqlite3`/`psycopg`, or import cloud SDKs outside their encapsulation classes.
-
-### function_open_database
-
-Opens the generated persistence package using a database DSN.
-
-| Parameter | Type |
-|---|---|
-| `dsn` | `str` |
-
-Returns a `Database` instance with one attribute per declared table.
-
-Constraints: Callers use the generated package and must not write repositories, DAOs, ORM models, connection helpers, session factories, or migrations.
-
-### Database.<table>.<operation>
-
-Executes a declared database operation using keyword arguments matching its `Input` fields.
+Executes a declared generated persistence operation.
 
 | Input | Type |
 |---|---|
-| Declared operation fields | `str`, `int`, `float`, `bool`, or `bytes` |
+| Declared operation `Input` fields | `str`, `int`, `float`, `bool`, or `bytes` |
 
-Returns the declared operation `Output`: a row, `None`, a list of rows, or an integer row count.
+**Returns:** A frozen row dataclass, `None`, a list of rows, or an integer row count according to the operation contract.
 
-Constraints: Unknown operations raise `UnknownOperation`. No other arguments, operators, OR conditions, joins, or SQL access paths are accepted. Calls are synchronous, and returned rows are frozen dataclasses without connection state.
+**Constraints:** Only declared keyword arguments are accepted. Unknown operations raise `UnknownOperation`. Callers use synchronous methods and do not access connections, threads, locks, schemas, or SQL.
 
-### Rule: operation-kinds
+### `db.<table>.get`
 
-Declared operations use one of six kinds: `get`, `list`, `create`, `update`, `upsert`, or `delete`.
+Retrieves a row selected by a unique-key match.
 
-Constraints: Operation names are the caller contract. Match fields select rows using AND semantics; bare fields use equality, and comparison terms may use `=`, `<`, `<=`, `>`, or `>=`. `list` filters are optional. `Order` controls list ordering. Every write executes as one package-level statement.
+**Returns:** Row or `None`.
 
-| Kind | Selection | Return |
-|---|---|---|
-| `get` | Unique-key match | Row or `None` |
-| `list` | Optional input-field match | Ordered list of rows |
-| `create` | None | Created row |
-| `update` | Match, defaulting to primary key | Row/`None`, or count for many rows |
-| `upsert` | Exactly one unique-key match | Inserted or replaced row |
-| `delete` | Input-field match | Matched output/`None`, or count for many rows |
+### `db.<table>.list`
 
-### Rule: operation-surface
+Retrieves rows using optional declared filters.
 
-Each operation exposes a generated contract containing its call path, kind, rows, match terms, sets, input schema, output schema, SQL, and 12-character SHA-256 contract fingerprint.
+**Returns:** List of rows in the declared order, or unspecified order when no order is declared.
 
-Constraints: Callers build against `DATABASE_compact.md`’s generated `Operation Surface`. Contract fingerprints change only when the operation name, kind, match, order, row behavior, return shape, or input/output field names and types change.
+### `db.<table>.create`
 
-### Rule: database-runtime
+Creates one row using every declared input field.
 
-The generated package supports SQLite and PostgreSQL selected from the runtime DSN.
+**Returns:** Created row.
 
-Constraints: Both engines are present in every build. DATABASE generates idempotent schema.sql and provisions the build store. Ordinary startup does not apply DDL. Explicit source-required Python init uses initialize_database(dsn).
+### `db.<table>.update`
 
-### function_initialize_database
+Updates rows selected by the declared match, defaulting to the primary key.
 
-Signature: `persistence.initialize_database(dsn: str) -> Database`
+**Returns:** Updated row or `None` for a unique match; integer count for a many-row match.
 
-Creates missing tables/indexes using generated schema.sql, resolved independently of cwd. Returns an open store; caller closes it. Repeated calls preserve existing records and table definitions. No reset or migration. Works inside acceptance rollback; ordinary raw DDL remains forbidden there. Missing scripts and execution failures propagate.
+### `db.<table>.upsert`
+
+Inserts or replaces a row selected by exactly one unique-key match.
+
+**Returns:** Upserted row.
+
+### `db.<table>.delete`
+
+Deletes rows selected by the declared match.
+
+**Returns:** Output built from the match or `None` for a unique match; integer count for a many-row match.
+
+### Rule: operation-surface-contract
+
+Each declared operation exposes its table and name, kind, match terms, input fields, output fields, row cardinality, order, SQL, and a 12-hex-digit SHA-256 contract fingerprint.
+
+**Constraints:** Callers build against `DATABASE_compact.md`'s generated `Operation Surface`; they must not depend on schema details or compose read-then-write operations.
+
+### Rule: operation-matching
+
+Match fields select rows using AND semantics. Bare fields use equality; comparison terms support `=`, `<`, `<=`, `>`, and `>=`.
+
+**Constraints:** No OR, joins, unsupported operators, or SQL outside `persistence/`. Unique-key matches reach at most one row; other matches may reach many rows.
+
+### Rule: persistence-boundary
+
+All persistence and external-service access passes through typed encapsulation classes.
+
+**Constraints:** Application code must not execute raw SQL, read `os.environ`, open application files directly, import `sqlite3`, `psycopg`, or cloud SDKs, or write repositories, DAOs, ORM models, session factories, migrations, or DDL.
 
 ## Configuration
 
-### Config.load
+### `Config.load`
 
-Loads and validates environment configuration once at startup.
+Loads and validates one immutable environment-derived configuration.
 
-| Field | Source | Type | Required/default |
-|---|---|---|---|
-| `secret_key` | `SECRET_KEY` | `str` | Required |
-| `database_path` | `DATABASE_PATH` | `str` | `"data/app.db"` |
-| `port` | `APP_PORT` | `int` | `5001` |
-| `debug` | `APP_DEBUG` | `bool` | `True` only when value is `"1"` |
+| Field | Source | Type | Required |
+|---|---|---:|---:|
+| `secret_key` | `SECRET_KEY` | `str` | Yes |
+| `database_path` | `DATABASE_PATH` | `str` | No; defaults to `data/app.db` |
+| `port` | `APP_PORT` | `int` | No; defaults to `5001` |
+| `debug` | `APP_DEBUG` | `bool` | No; true only when value is `1` |
 
-Returns a frozen `Config` instance.
+**Returns:** Frozen `Config`.
 
-Constraints: Missing required variables or malformed typed values raise a startup error. No code outside `Config` reads `os.environ`. There are no environment-specific subclasses.
+**Constraints:** Missing required variables or malformed typed values fail at startup. No `Dev`, `Prod`, or `Test` subclasses exist; only `Config` reads environment variables.
 
-## File Storage
+## Files
 
-### FileStore.__init__
+### `FileStore.__init__(root: str)`
 
-Creates a typed file store rooted at a directory.
+Creates a typed file store rooted at the supplied directory.
 
-| Parameter | Type |
-|---|---|
-| `root` | `str` |
+### `FileStore.read(name: str)`
 
-### FileStore.read
+Reads a UTF-8 application file by name.
 
-Reads an application file by name.
+**Returns:** `str`.
 
-| Parameter | Type |
-|---|---|
-| `name` | `str` |
+### `FileStore.write(name: str, data: str)`
 
-Returns the file contents as `str`.
+Writes UTF-8 application data by name.
 
-### FileStore.write
+**Returns:** `None`.
 
-Writes string data to an application file, creating parent directories as needed.
+### `FileStore.list(pattern: str = "*")`
 
-| Parameter | Type |
-|---|---|
-| `name` | `str` |
-| `data` | `str` |
+Lists files matching a glob pattern.
 
-Returns `None`.
+**Returns:** `list[str]` of file names.
 
-### FileStore.list
-
-Lists file names matching a pattern.
-
-| Parameter | Type | Default |
-|---|---|---|
-| `pattern` | `str` | `"*"` |
-
-Returns `list[str]`.
-
-Constraints: Callers must not construct application paths or call `open()`/`shutil` directly. Path-traversal validation and atomic-write behavior belong to `FileStore`.
+**Constraints:** Callers must not construct application paths or call `open()` or `shutil`; path-traversal validation and atomic writes belong to `FileStore`.
 
 ## External Services
 
-### ServiceClient.__init__
+### `ServiceClient.__init__(backend, name: str | None = None)`
 
-Initializes a service wrapper with a backend handle and named logger.
+Creates a service wrapper with a backend handle and named logger.
 
-| Parameter | Type | Required/default |
-|---|---|---|
-| `backend` | backend handle | Required |
-| `name` | `str \| None` | Wrapper class name |
+### `ServiceClient._guard(op, *args, **kwargs)`
 
-### ServiceClient._guard
+Executes a backend operation and logs failures before re-raising exceptions.
 
-Executes a backend operation and logs failures before re-raising them.
+### `MessageBus.publish(topic: str, payload: dict)`
 
-| Parameter | Type |
-|---|---|
-| `op` | callable |
-| `*args` | operation arguments |
-| `**kwargs` | operation keyword arguments |
+Publishes a typed payload to a topic.
 
-Returns the operation result or re-raises its exception.
+**Returns:** `str`.
 
-### MessageBus.publish
-
-Publishes a typed payload through the wrapped service backend.
-
-| Parameter | Type |
-|---|---|
-| `topic` | `str` |
-| `payload` | `dict` |
-
-Returns `str`.
-
-### MessageBus.subscribe
+### `MessageBus.subscribe(topic: str, handler)`
 
 Registers a handler for a topic.
 
-| Parameter | Type |
-|---|---|
-| `topic` | `str` |
-| `handler` | callable |
+**Returns:** `None`.
 
-Returns `None`.
+**Constraints:** Service wrappers extend `ServiceClient`, expose typed methods, and never expose SDK clients to callers.
 
-Constraints: Every external-service wrapper extends `ServiceClient`, exposes typed methods, and never exposes the SDK client. Cloud SDK imports remain inside service wrappers.
+## Acceptance
 
-## Acceptance Transactions
+### function `drydock_acceptance.database_environment`
 
-### Rule: acceptance-store
+Creates an isolated SQLite configuration context for acceptance criteria.
 
-Ordinary persistence acceptance uses the configured database provisioned by the DATABASE step.
+| Parameter | Type | Constraint |
+|---|---|---|
+| `url` | relative file name | May use the `sqlite://` prefix |
+| `path` | relative file name | Fallback database path |
 
-Constraints: Ordinary persistence criteria must not replace database configuration, create temporary databases, apply DDL, assume an empty store, commit, or clean up records. Assertions use records created by the criterion or relative counts.
+**Returns:** Temporary root path context.
 
-### database_environment
+**Constraints:** Sets absolute `DATABASE_URL` and `DATABASE_PATH`, changes cwd to the yielded `Path`, creates no schema or parent directory, and restores both variables and cwd on exit. Empty values unset neither variable; only `url` accepts `sqlite://`.
 
-Harness-owned Python acceptance fixture: `from drydock_acceptance import database_environment`.
+### function `persistence.testing.db_session()`
 
-`with database_environment(url=None, path=None) as root:` yields a temporary `Path` and sets
-cwd there. None unsets a variable, empty string sets it empty, and relative file names become
-absolute scratch paths. Only `url` accepts `sqlite://`. Restores cwd and both variables on exit,
-including failures. Creates no schema or parent directories; `url="missing/app.db"` tests open
-failure. Test configuration priority, prefix, fallback and default through the product interface.
+Provides a test database session for ordinary persistence tests.
 
-Constraints: Configuration/open-failure acceptance only; no populated-store CRUD, external
-paths, other engines, direct DSN mutation or caller-authored schema setup. Source-required init
-acceptance calls the product initializer inside this scratch context, then verifies creation,
-repeatability and data preservation. The fixture itself still creates no schema.
+**Returns:** Database context.
 
-### Rule: python-criterion-transaction
+**Constraints:** Uses the harness-owned disposable store; callers must not hardcode or inspect `data/app.db`, commit, clean up, or open transactions.
 
-The acceptance harness starts one transaction before each Python criterion and rolls it back afterward.
+### Rule: acceptance-transaction
 
-Constraints: `db_session()`, `web_client()`, and `cli_runner()` participate in that transaction. Seed through `with db_session() as db:` and pass that database into feature operations. Exiting the context does not roll back the transaction.
+Each Python acceptance criterion runs inside one harness-owned transaction that rolls back on success or failure.
 
-### Rule: process-criterion
+**Constraints:** Databases opened by `db_session()`, `web_client()`, and `cli_runner()` join that transaction. Seed through `db_session()` and pass the database into feature operations. Process-launched criteria cannot depend on rows written in the transaction.
 
-Criteria that launch subprocesses, servers, or shell scripts cannot access the criterion transaction.
+### Rule: configuration-acceptance
 
-Constraints: Such criteria must not depend on rows written in the transaction and must exercise stored behavior in-process.
+Acceptance criteria must verify configured URL priority, prefix stripping, fallback behavior, default `data/app.db`, explicit initialization, repeatability, and preservation through the declared product interface.
 
-### Rule: go-criterion-transaction
-
-Go criteria use transaction helpers appropriate to their execution mode.
-
-Constraints: In-process Go criteria use `OpenSession(ctx, "")` with checked deferred cleanup. Go HTTP, CLI, and restart criteria use `OpenCommittedSession(ctx, "")` with a criterion-owned identifier and checked deferred cleanup through supported product interfaces.
+**Constraints:** Criteria must not replace `DATABASE_URL` or `DATABASE_PATH`, create temporary schemas, apply DDL directly, assume an empty store, or use unrelated CRUD against unprovisioned paths.

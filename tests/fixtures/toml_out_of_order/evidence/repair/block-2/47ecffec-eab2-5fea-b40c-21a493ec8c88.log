@@ -1,0 +1,16 @@
+
+
+--- stderr ---
+toml-decoder: decode: parser not built: TOML grammar is provided by a later build block
+
+--- drydock: values at failure ---
+  code = 1
+  EXIT_OK = 0
+  out = ''
+  err = 'toml-decoder: decode: parser not built: TOML grammar is provided by a later build block\n'
+--- drydock: end values ---
+Traceback (most recent call last):
+  File "47ecffec-eab2-5fea-b40c-21a493ec8c88.py", line 14, in <module>
+    assert code == EXIT_OK, (code, out, err)
+           ^^^^^^^^^^^^^^^
+AssertionError: (1, '', 'toml-decoder: decode: parser not built: TOML grammar is provided by a later build block\n')

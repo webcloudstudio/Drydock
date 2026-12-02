@@ -28,6 +28,20 @@ was given.
 
 ### Current contract
 
+`2026-11-24` · Language foundations own startup environment diagnostics and Python launcher interpreter selection; no startup dependency installation is authorized.
+
+`2026-11-02` · Build reconstructs private Python environments from `pyproject.toml` and `uv.lock`
+through `uv sync --locked`; it never copies or relocates `.venv`. Application synchronization is
+journaled before passing state advances. See [Build's environment recovery contract](../commands/build.md).
+This supersedes the environment-relocation statement in the historical Stage-3 entry below.
+
+`2026-11-01` · Language Foundation Contracts now describe the actual measurement adapters:
+Python structural application/child traces, Go native limitation envelopes, and explicit unknown
+service/native dimensions. Full/compact guidance and source hashes agree. Versioned Build uses
+private Python environments and journals their relocation/publication alongside application state;
+external/remote stores without recoverable ownership stop before model execution. Managed SQLite
+protection remains the store owner's responsibility; Git is never database rollback.
+
 `2026-10-27` · Agent calls receive the shipped acceptance configuration helper alongside their disposable-store pytest plugin. The helper creates a scratch DSN, not a schema; product initialization is exercised explicitly. Canonical-store fingerprint changes receive logical SQLite comparison and retain backups on change or uncertainty.
 
 

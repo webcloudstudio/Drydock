@@ -1,5 +1,5 @@
 export PROJECT=Marina_Luna
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 export LLM_PROVIDER=codex
 export MODEL=gpt-5.6-luna
 export OPTS="--llm-provider $LLM_PROVIDER --model $MODEL"

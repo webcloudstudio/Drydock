@@ -124,18 +124,6 @@ Output: Item
 - INDEX (project_id, created_at)
 <!-- drydock:end-example -->
 
-## Migrations
-
-Each relational change has one staged record in `migrations/MIGRATION-<AccessPatternId>.md`.
-The record carries Alembic `upgrade`/`downgrade` snippets and progresses from `planned` to `built`
-only when its DATABASE build story completes. Alembic records deployment application separately.
-
-| Access Pattern | Revision | State |
-|----------------|----------|-------|
-<!-- drydock:example -->
-| FEATURE-EXAMPLE-001 | `0001_initial_items` | planned |
-<!-- drydock:end-example -->
-
 ## Config (.env)
 
 | Key | Type | Required | Notes |

@@ -8,7 +8,7 @@
 | Modules | `blockers.py`, `llm.py`, `cli.py`, `analyze.py`, `refit.py`, `planning_session.py`, `status.py`, `uat.py`, `quarterdeck_state.py`, `QuarterDeck/app.py`, `scripts/uat_repair_loop.sh` |
 | Prompts | — |
 | Tests | `tests/test_process_stop.py` |
-| Governs | [run](../commands/run.md), [build](../commands/build.md), [status](../commands/status.md), [uat](../commands/uat.md), [diagnose](../commands/diagnose.md), [plan](../commands/plan.md), [analyze](../commands/analyze.md), [refit](../commands/refit.md) |
+| Governs | [run](commands/run.md), [build](commands/build.md), [status](commands/status.md), [uat](commands/uat.md), [diagnose](commands/diagnose.md), [plan](commands/plan.md), [analyze](commands/analyze.md), [refit](commands/refit.md) |
 | Pending spec | 0 |
 | Pending impl | 0 |
 
@@ -25,6 +25,15 @@ failing block.
 - None.
 
 ## Details
+
+### Current contract
+
+`2026-11-02` · `drydock refit route` is a read-only ownership query and bypasses the blocker
+owner gate, like an inspection operation. It never admits an owner rerun, consumes resolutions,
+clears blockers, initializes a Target repository or checkpoints files. Ordinary Refit mutations
+retain the existing gate. Proof: blocked routing CLI regression in `tests/test_refit_routing.py`.
+The approved methodology plan governs this additional inspection interface; the master
+specification remains unchanged. Existing fatal-stop, retry and owner contracts follow below.
 
 `2026-10-26` · Provider stop markers include Claude's identifier forms `usage_limit_reached` and
 `rate_limit_error` (rate limit) and `OAuth token has expired` (authentication), so a quota or

@@ -34,9 +34,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -266,6 +269,112 @@ def run_gate(
         return GateResult(
             name, OUTCOME_ERROR, argv, detail=application.detail, build_identity=identity
         )
+    with disposable_store(build_dir) as (env, store, fingerprint):
+        result = _run_gate_child(name, argv, build_dir, timeout, identity, env)
+    if store is not None and _store_fingerprint(store) != fingerprint:
+        detail = (
+            f"gate changed the provisioned store {store.relative_to(build_dir).as_posix()}; "
+            "tests must use db_session() or a tmp_path store, never write the provisioned store"
+        )
+        return GateResult(
+            name,
+            OUTCOME_FAIL,
+            argv,
+            return_code=result.return_code,
+            stdout=result.stdout,
+            stderr=result.stderr,
+            duration_ms=result.duration_ms,
+            detail=detail,
+            build_identity=identity,
+        )
+    return result
+
+
+def _store_fingerprint(store: Path) -> tuple[str | None, ...]:
+    return tuple(
+        hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        for path in (store, Path(f"{store}-wal"))
+    )
+
+
+def _application_store(build_dir: Path) -> Path | None:
+    configured = os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_PATH") or "data/app.db"
+    if configured.startswith(("postgres://", "postgresql://")):
+        return None
+    raw = Path(configured.split("://", 1)[-1])
+    store = raw if raw.is_absolute() else build_dir / raw
+    if not store.is_file():
+        return None
+    try:
+        store.resolve().relative_to(build_dir.resolve())
+    except ValueError:
+        return None
+    return store
+
+
+@contextmanager
+def store_snapshot(build_dir: Path):
+    """Snapshot the application-owned SQLite store, run the block, then roll the store back.
+
+    Acceptance is observation: whatever criteria or the processes they launch write to the store
+    (for example ``bin/test.sh`` running project tests that use ``committed_session``) is
+    discarded, so the store after acceptance is exactly the store the step produced.
+    """
+    store = _application_store(build_dir)
+    if store is None:
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="drydock-store-snapshot-") as scratch:
+        saved = {}
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            source = Path(f"{store}{suffix}")
+            if source.is_file():
+                saved[suffix] = Path(scratch) / f"store{suffix or '-main'}"
+                shutil.copy2(source, saved[suffix])
+        try:
+            yield
+        finally:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                live = Path(f"{store}{suffix}")
+                if suffix in saved:
+                    shutil.copy2(saved[suffix], live)
+                elif live.is_file():
+                    live.unlink()
+
+
+@contextmanager
+def disposable_store(build_dir: Path):
+    """Point a gate child at a throwaway copy of the provisioned SQLite store.
+
+    Project tests may legitimately commit (``committed_session``). The provisioned store is
+    owned by the DATABASE step and publication refuses any change to it, so the child sees a
+    copy with identical contents. Yields ``(env, store, fingerprint)``; ``store`` is ``None``
+    when no application-owned SQLite store exists (remote, external, or not yet provisioned).
+    """
+    configured = os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_PATH") or "data/app.db"
+    raw = Path(configured.split("://", 1)[-1])
+    store = raw if raw.is_absolute() else build_dir / raw
+    if configured.startswith(("postgres://", "postgresql://")) or not store.is_file():
+        yield None, None, None
+        return
+    try:
+        store.resolve().relative_to(build_dir.resolve())
+    except ValueError:
+        yield None, None, None
+        return
+    fingerprint = _store_fingerprint(store)
+    with tempfile.TemporaryDirectory(prefix="drydock-gate-store-") as scratch:
+        copy = Path(scratch) / store.name
+        for suffix in ("", "-wal", "-shm"):
+            source = Path(f"{store}{suffix}")
+            if source.is_file():
+                shutil.copy2(source, Path(f"{copy}{suffix}"))
+        env = {**os.environ, "DATABASE_URL": str(copy)}
+        env.pop("DATABASE_PATH", None)
+        yield env, store, fingerprint
+
+
+def _run_gate_child(name, argv, build_dir, timeout, identity, env) -> GateResult:
     started = time.monotonic()
     capture_limit_mb = get_capture_output_limit_mb()
     try:
@@ -279,6 +388,7 @@ def run_gate(
             timeout=timeout,
             limit_mb=get_sandbox_mem_limit_mb(),
             capture_limit_bytes=capture_limit_mb * 1024 * 1024,
+            env=env,
         )
     except CaptureOverflow as exc:
         # A verdict, not a kit fault. The gate ran and the product under it produced unbounded

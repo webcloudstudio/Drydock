@@ -28,6 +28,7 @@ from drydock.acceptance import (
 )
 from drydock.proof_integrity import analyze_proof
 from drydock.source_roles import StagedAsset
+from drydock.target_environment import TargetEnvironment
 
 #: Where the build records each criterion's status, under the Target's ``evidence/``.
 ACCEPTANCE_STATUS_EVIDENCE = "acceptance-status.json"
@@ -144,6 +145,12 @@ def classify_baseline(
     if observation.passed and not observation.integrity_ok:
         reasons = "; ".join(observation.integrity_reasons)
         return CriterionStatus(STATUS_ALWAYS_PASSES, ERROR_VACUOUS, digest, stamp, reasons)
+    # A check that expects failure "passes" when the program it launches does not exist yet.
+    # That is a missing deliverable, not a pass: record the product-missing red.
+    if (empty is not None and empty.passed and _launch_target_missing(empty.stderr)) or (
+        empty is None and observation.passed and _launch_target_missing(observation.stderr)
+    ):
+        return CriterionStatus(STATUS_VALID, ERROR_PRODUCT_MISSING, digest, stamp)
     if empty is not None and empty.passed:
         return CriterionStatus(STATUS_PREBUILD_PASSES, ERROR_EMPTY_TREE, digest, stamp)
     if observation.passed:
@@ -170,6 +177,19 @@ def classify_baseline(
     ):
         return CriterionStatus(STATUS_VALID, ERROR_PRODUCT_MISSING, digest, stamp)
     return CriterionStatus(STATUS_VALID, ERROR_BASELINE_RED, digest, stamp)
+
+
+_LAUNCH_MISSING_MARKERS = (
+    "cannot open",  # dash: sh: 0: cannot open bin/test.sh: No such file
+    "can't open file",  # python: can't open file '...': [Errno 2]
+    "No such file or directory",  # bash
+    "command not found",
+)
+
+
+def _launch_target_missing(stderr: str) -> bool:
+    """True when a passing run's stderr shows the script or command it launched is absent."""
+    return any(marker in (stderr or "") for marker in _LAUNCH_MISSING_MARKERS)
 
 
 def _reads_an_absent_path(stderr: str) -> bool:
@@ -211,6 +231,18 @@ def _write(evidence_dir: Path, statuses: Mapping[str, CriterionStatus]) -> None:
     )
 
 
+def invalidate_semantic_status(evidence_dir: Path, check_id: str, *, code_sha256: str) -> None:
+    """Drop a code-only cache entry when Specification Lineage establishes a new semantic revision.
+
+    The append-only revision history remains authoritative, including terminal old revisions.
+    """
+    statuses = read_acceptance_status(evidence_dir)
+    existing = statuses.get(check_id)
+    if existing is not None and existing.code_sha256 == code_sha256:
+        del statuses[check_id]
+        _write(evidence_dir, statuses)
+
+
 def record_baseline_status(
     evidence_dir: Path,
     incoming: Mapping[str, CriterionStatus],
@@ -219,7 +251,8 @@ def record_baseline_status(
 ) -> dict[str, CriterionStatus]:
     """Merge baseline classifications into the store and return the merged map.
 
-    A terminal status survives while its criterion's code is unchanged. A resumed block's tree
+    A terminal status survives while its criterion's code is unchanged, except a vacuity verdict
+    the current proof analysis no longer reaches. A resumed block's tree
     holds its own partial work, so its baseline never records PREBUILD_PASSES, and otherwise only
     fills gaps, replaces an edited criterion, or re-checks an ERROR whose environment may since
     have been repaired.
@@ -228,11 +261,21 @@ def record_baseline_status(
     changed = False
     for check_id, status in incoming.items():
         existing = known.get(check_id)
+        # A vacuity verdict depends on the analyzer as well as the code: when the current
+        # analyzer no longer finds the unchanged proof vacuous, the stored verdict is stale.
+        reanalyzed = (
+            existing is not None
+            and existing.error_code == ERROR_VACUOUS
+            and status.error_code != ERROR_VACUOUS
+        )
         # Green on a resumed tree may be the block's own partial work, so it is never evidence
         # that the criterion was green before the block. Green in the empty directory still is.
-        if resume and status.error_code in {ERROR_CURRENT_TREE, ERROR_EXISTING_BEHAVIOR}:
+        # Replacing a stale vacuity verdict, red-with-nothing then green-now is VALID evidence.
+        if resume and status.error_code == ERROR_CURRENT_TREE:
             continue
-        if existing is not None and existing.code_sha256 == status.code_sha256:
+        if resume and status.error_code == ERROR_EXISTING_BEHAVIOR and not reanalyzed:
+            continue
+        if existing is not None and existing.code_sha256 == status.code_sha256 and not reanalyzed:
             if existing.status in TERMINAL_STATUSES:
                 continue
             if resume and existing.status != STATUS_ERROR:
@@ -385,6 +428,7 @@ def observe_empty_baseline(
     target_dir: Path,
     blueprint_dir: Path,
     staged: Iterable[StagedAsset] = (),
+    environment: TargetEnvironment | None = None,
 ) -> tuple[AcceptanceObservation, ...]:
     """Run ``checks`` in an empty directory holding only the staged inputs, never the product.
 
@@ -406,4 +450,5 @@ def observe_empty_baseline(
             target_dir=target_dir,
             blueprint_dir=blueprint_dir,
             strict_target=True,
+            **({"environment": environment} if environment is not None else {}),
         )

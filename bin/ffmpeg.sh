@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /mnt/c/Users/barlo/projects/Drydock/docs
+cd /home/barlo/projects/drydock/docs
 
 ffmpeg \
     -i ./presentation/Drydock_Video.mp4 \

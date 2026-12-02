@@ -63,6 +63,11 @@ _STREAM_STATUS_PREFIXES = (
 )
 
 
+def _logs_hint(execution_id: str | None) -> str:
+    """Point at logs only when an LLM execution exists to look up."""
+    return f"  see logs/ ({execution_id})" if execution_id else ""
+
+
 def _stream_stdout(text: str) -> None:
     """Write streamed text to stdout while keeping status messages readable.
 
@@ -119,8 +124,8 @@ def _stream_build_summary(text: str) -> None:
         "  gates=",
         "    result=",
         "    status  ",
-        "    agent reports defective",
-        "  STOP ",
+        "    Agent disputes",
+        "  STOP",
         "WARNING:",
         "git:",
     )):
@@ -451,11 +456,14 @@ def cmd_config_calibrate(args: argparse.Namespace) -> int:
         model = get_model(getattr(args, "model", None))
         for line in probe_overhead(model, logs_dir=logs_dir):
             print(line)
-    proposals = model_config.propose(config, model_config.read_observations(logs_dir))
+    observations = model_config.read_observations(logs_dir)
+    proposals = model_config.propose(config, observations)
     print(f"Model config: {config.path}")
     print(f"Evidence:     {model_config.calibration_path(logs_dir)}")
+    for average in model_config.calibration_averages(config, observations):
+        print(f"  {average}")
     if not proposals:
-        print("No measured value differs from the configuration.")
+        print("No eligible measured value differs from the configuration.")
         return 0
     for proposal in proposals:
         print(f"  {proposal.describe()}")
@@ -645,6 +653,19 @@ def cmd_uat(args: argparse.Namespace) -> int:
     uat_root = args.uat_root.resolve() if args.uat_root is not None else workspace / "uat"
     verb = getattr(args, "uat_verb", None)
     report = verb == "report"
+    original_run = getattr(args, "original_run", None)
+    if original_run is not None and (
+        not args.Project
+        or verb is not None
+        or args.stage is not None
+        or args.from_step is not None
+        or args.to_step is not None
+        or args.run is not None
+        or args.steps
+    ):
+        raise UsageError(
+            "--original-run requires one kit and cannot combine with status, report, resume or step flags"
+        )
     # Step numbers and lifecycle recovery belong to one kit's recorded run, so selection is
     # settled before any kit is touched: a sweep has no unambiguous recovery point.
     if not report and not args.Project:
@@ -697,6 +718,7 @@ def cmd_uat(args: argparse.Namespace) -> int:
             start_stage=start_stage,
             run=args.run,
             to_step=args.to_step,
+            original_run=original_run,
         )
         if not args.quiet:
             print()
@@ -792,12 +814,16 @@ def cmd_diagnose(args: argparse.Namespace) -> int:
     from drydock.diagnose_command import parse_mode, run
 
     mode = parse_mode(apply_all=args.apply_all, no_apply=args.no_apply)
+    model = getattr(args, "model", None)
+    llm = getattr(args, "llm_provider", None)
+    if mode != "none":
+        model, llm = get_model(model), _llm_provider(args)
     result = run(
         args.Target or "",
         run_stamp=args.run_stamp,
         mode=mode,
-        llm=_llm_provider(args),
-        model=get_model(getattr(args, "model", None)),
+        llm=llm,
+        model=model,
     )
     return result.exit_code
 
@@ -861,7 +887,7 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
         elif item.status == "no-surface":
             print(f"  [no-surface] {src} {routing}: {item.error}")
         else:
-            print(f"  [failed]     {src} {routing}: {item.error}  see logs/ ({item.execution_id})")
+            print(f"  [failed]     {src} {routing}: {item.error}{_logs_hint(item.execution_id)}")
 
     print(f"Compacting: {label}")
     result = compact(
@@ -895,10 +921,18 @@ def cmd_rigging_compact(args: argparse.Namespace) -> int:
 
 
 def cmd_refit_add(args: argparse.Namespace) -> int:
+    from uuid import UUID
+
     from drydock.config import require_target_dir
     from drydock.project_status import void_above
-    from drydock.refit_ticket import add_ticket
+    from drydock.refit_ticket import intake_ticket
 
+    request_id = getattr(args, "request_id", None)
+    if request_id is not None:
+        try:
+            request_id = str(UUID(request_id))
+        except ValueError:
+            raise UsageError(f"--request-id is not a UUID: {request_id}") from None
     target_dir = require_target_dir(args.Target)
     blueprint, source = args.refit_add
     if source == "-":
@@ -908,14 +942,57 @@ def cmd_refit_add(args: argparse.Namespace) -> int:
         if not path.is_file():
             raise UsageError(f"Ticket file not found: {source}")
         text = path.read_text(encoding="utf-8")
-    added = add_ticket(target_dir, blueprint, text)
-    void_above(target_dir, "PLAN REPAIRED")
-    print(f"Ticket {added.path.stem} created")
-    print("Manifest updated")
+    added = intake_ticket(target_dir, blueprint, text, request_id=request_id)
+    if added.story_id:
+        void_above(target_dir, "PLAN REPAIRED")
+    print(f"Ticket {added.path.stem} {added.result}")
+    print(f"  ticket:    {added.ticket_id}")
+    print(f"  request:   {added.request_id}")
+    print(f"  core:      {added.core_id}")
+    print(f"  revision:  {added.revision}")
+    print(f"  readiness: {added.readiness}" + (f" ({added.reason})" if added.reason else ""))
+    print(f"  Manifest:  story {added.story_id}" if added.story_id else "  Manifest:  no story")
     return 0
 
 
+def cmd_refit_integrate(args: argparse.Namespace) -> int:
+    from drydock.config import require_target_dir
+    from drydock.refit_integration import integrate_tickets
+
+    if not args.ticket or args.refit_add or args.request_id:
+        raise UsageError(
+            "integrate requires --ticket <ID> and cannot combine with --add or --request-id"
+        )
+    result = integrate_tickets(require_target_dir(args.Target), args.refit_integrate, args.ticket)
+    print(f"Core {result.core_id}@{result.revision} {result.result}")
+    print("  tickets: " + ", ".join(result.tickets))
+    print("  lifecycle: LOGICAL_DELETE; historical revisions retained")
+    print("  applied state: unchanged; unbuilt work remains owed")
+    if result.direct_edit:
+        print("  direct edit: recorded separately; build required")
+    return 0
+
+
+def cmd_refit_route(args: argparse.Namespace) -> int:
+    import json
+
+    from drydock.config import require_target_dir
+    from drydock.refit_routing import route_request
+
+    if args.refit_add or args.refit_integrate or args.ticket or args.request_id:
+        raise UsageError("route cannot combine with add, integrate, --ticket or --request-id")
+    result = route_request(require_target_dir(args.Target), args.refit_route)
+    print(json.dumps(result, sort_keys=True))
+    return 1 if result["status"] == "ambiguous" else 0
+
+
 def cmd_refit(args: argparse.Namespace) -> int:
+    if getattr(args, "refit_route", None) is not None:
+        return cmd_refit_route(args)
+    if getattr(args, "refit_integrate", None):
+        return cmd_refit_integrate(args)
+    if getattr(args, "ticket", None):
+        raise UsageError("--ticket requires drydock refit integrate <Target> <Core>")
     if getattr(args, "refit_add", None):
         return cmd_refit_add(args)
     from drydock.config import get_model, get_workspace, require_target_dir
@@ -929,11 +1006,14 @@ def cmd_refit(args: argparse.Namespace) -> int:
     def report(item: RefitItem) -> None:
         name = item.ticket.name
         if item.status == "conformed":
-            print(f"  [conformed]       {name}  {item.execution_id}")
+            tag = "rolled back" if result.rolled_back else "conformed"
+            print(f"  [{tag}]       {name}  {item.execution_id}")
         elif item.status == "skipped-no-amends":
             print(f"  [skipped]         {name}: {item.error}")
+        elif item.status == "proposed":
+            print(f"  [proposed]        {name}: {item.error}")
         else:
-            print(f"  [failed]          {name}: {item.error}  see logs/ ({item.execution_id})")
+            print(f"  [failed]          {name}: {item.error}{_logs_hint(item.execution_id)}")
 
     print(f"Refitting: {args.Target}")
     result = refit_target(
@@ -947,10 +1027,19 @@ def cmd_refit(args: argparse.Namespace) -> int:
     for item in result.items:
         report(item)
 
+    for path, tickets in result.integrated:
+        print(f"  [integrated]      {path} <- {', '.join(tickets)} (LOGICAL_DELETE)")
+
+    for path, revision in result.revisions:
+        print(f"  [revision]        {path}: revision {revision}")
+
     for reset in result.resets:
         tag = "foundational" if reset.foundational else "drift"
         blocks = ", ".join(reset.reset_ids)
-        print(f"  [reset:{tag}]  {reset.path}: {len(reset.reset_ids)} blocks -> pending ({blocks})")
+        action = "rolled back" if result.rolled_back else "pending"
+        print(
+            f"  [reset:{tag}]  {reset.path}: {len(reset.reset_ids)} blocks -> {action} ({blocks})"
+        )
 
     for error in result.drift_errors:
         print(f"  [blocked]         {error}")
@@ -958,20 +1047,22 @@ def cmd_refit(args: argparse.Namespace) -> int:
     # A conform or a reset re-authors the specification the build was made against. The refit
     # claims no rung of its own, so it voids by hand: everything above the plan was verified
     # against a Target that no longer exists.
-    if result.conformed() or result.resets:
+    if result.revisions or (not result.rolled_back and (result.conformed() or result.resets)):
         from drydock.project_status import void_above
 
         void_above(target_dir, "PLAN REPAIRED")
 
-    if not result.items and not result.resets and not result.drift_errors:
+    if not (result.items or result.resets or result.drift_errors or result.revisions):
         print("  No change tickets or specification drift found — nothing to do.")
 
     print()
     print(
-        f"RESULT: {len(result.conformed())} conformed, "
+        f"RESULT: {0 if result.rolled_back else len(result.conformed())} conformed, "
         f"{len(result.skipped())} skipped, "
         f"{len(result.failed())} failed, "
-        f"{len(result.resets)} reset, "
+        f"{len(result.proposed())} proposed, "
+        f"{len(result.revisions)} revised, "
+        f"{0 if result.rolled_back else len(result.resets)} reset, "
         f"{len(result.drift_errors)} blocked"
     )
     return result.exit_code()
@@ -1316,6 +1407,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         # LLM response text, which for a full-rewrite plan can be very large.
         if text.startswith("[plan-score]"):
             print(text.removeprefix("[plan-score]"), end="", flush=True)
+        elif text.startswith(("[plan] blueprint prompt:", "[plan] WARNING: blueprint prompt")):
+            print(text, end="", flush=True)
         elif text.startswith("[output] artifacts repaired:"):
             print(text, end="", flush=True)
         elif getattr(args, "debug", False) and text.startswith("[plan]"):
@@ -1335,6 +1428,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
     log_dir = get_workspace() / "logs"
     target_directory = get_target_directory()
     target_dir = require_target_dir(args.Target)
+    from drydock.refit import version_preflight
+
+    version_preflight(target_dir)
     continue_attempts = int(getattr(args, "continue_attempts", 3) or 0)
     if continue_attempts < 0:
         raise UsageError("--continue-attempts must be zero or greater.")
@@ -1991,12 +2087,21 @@ def cmd_run_builder(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _quarterdeck_target_dir(target: str | None, targets_root: Path) -> Path:
+    """Resolve ``<Target>``: a path (contains a separator, or starts with ``.``/``~``) is used
+    as the project root directly; a bare name resolves under the targets root."""
+    if not target:
+        return _resolve_latest_target(targets_root)
+    if "/" in target or os.sep in target or target.startswith((".", "~")):
+        return Path(target).expanduser().resolve()
+    return targets_root / target
+
+
 def cmd_run_quarterdeck(args: argparse.Namespace) -> int:
     from drydock import quarterdeck_run as _qd
     from drydock.config import get_quarterdeck_port, get_target_directory
 
-    targets_root = get_target_directory()
-    target_dir = targets_root / args.Target if args.Target else _resolve_latest_target(targets_root)
+    target_dir = _quarterdeck_target_dir(args.Target, get_target_directory())
     port = args.port if args.port is not None else get_quarterdeck_port()
     host = args.host
 
@@ -2040,6 +2145,10 @@ def _render_status(result) -> None:
                 print(f"  {'':<{col}}  {line}")
         print(f"  {'Phase':<{col}}  {info.phase}")
         print(f"  {'State':<{col}}  {info.phase_detail}")
+        from drydock.refit_build import projection
+
+        for line in projection(info.target_dir):
+            print(f"  {'Build evidence':<{col}}  {line}")
         metadata_detail = info.metadata_state or "init"
         if info.metadata_sub_state:
             metadata_detail += f" · {info.metadata_sub_state}"
@@ -2363,6 +2472,9 @@ def cmd_build(args: argparse.Namespace) -> int:
     from drydock.project_status import record_status
 
     target_dir = require_target_dir(args.Target)
+    from drydock.refit import version_preflight
+
+    version_preflight(target_dir)
     # Record BUILDING status at entry
     record_status(target_dir, "BUILDING", passed=True, command=f"drydock build {args.Target}")
     from drydock.errors import clear_error_record
@@ -2411,11 +2523,19 @@ def cmd_build(args: argparse.Namespace) -> int:
             )
             print()
             state_label = f"  state={step.state}" if kind == "story" else ""
+            # A failed block closes all its stories, and this line is printed for whichever came
+            # first, which need not be the one that failed. The failure block names that story.
+            container = step.container_block_id
+            if step.status == "failed" and kind == "story" and container not in (None, unit_id):
+                kind, unit_id = "block", container
             print(f"  {outcome}  {kind}={unit_id}{state_label}{reference}{elapsed}")
         if _build_unit_ids.get(step.block_id, step.block_id) != step.block_id:
             print(f"    story={step.block_id}  state={step.state}")
 
     build_started = time.monotonic()
+    from drydock import run_stats
+
+    run_stats.reset()
     print(f"Build: {args.Target}")
     if debug:
         print(f"Started: {_wall_time()}")
@@ -2515,8 +2635,12 @@ def cmd_build(args: argparse.Namespace) -> int:
         f"{label}: {len(result.built())} built, {len(result.failed())} failed, "
         f"{len(result.steps) - len(result.built()) - len(result.failed())} unchanged"
     )
-    elapsed = _elapsed_text(time.monotonic() - build_started)
+    build_seconds = time.monotonic() - build_started
+    elapsed = _elapsed_text(build_seconds)
     print(f"elapsed: {elapsed}")
+    from drydock import run_stats
+
+    print(run_stats.summary(build_seconds))
     from drydock.llm import fatal_stop
 
     if result.stalled() and (stop := fatal_stop()) is not None:
@@ -2543,32 +2667,62 @@ def cmd_build(args: argparse.Namespace) -> int:
         if result.readme_path:
             print(f"readme: {result.readme_path}")
     if result.failed() and not result.dry_run:
-        story_recovery = _failed_story_recovery_commands(
-            target_dir,
-            args.Target,
-            failed_steps=result.failed(),
-            repair_attempts=max(2, repair_attempts),
-        )
-        print()
-        print(
-            _render_build_failures(
-                args.Target,
-                _failure_representatives(result.failed()),
-                hint=BUILD_FAILURE_HINT,
-                story_recovery=story_recovery,
-            )
-        )
-        # An opaque build failure earns a plain-English diagnosis. The build wrote the error
-        # record; print the record itself — not its filename — then route it through the same
-        # standoff diagnosis that serves RecordedError, persisting the CAUSE/DO to ERRORS.md
-        # and the evidence file.
-        from drydock.errors import read_error_record
+        from drydock.recovery_templates import EMPTY_SELECTION, diagnosis_command, failure_handoff
 
-        record = read_error_record(target_dir)
-        if record is not None:
+        failed_steps = _failure_representatives(result.failed())
+        diagnose_next = diagnosis_command(args.Target, get_workspace())
+        details = []
+        if all(step.error == EMPTY_SELECTION for step in failed_steps):
+            for step in failed_steps:
+                checks = step.owned_acceptance
+                if checks:
+                    details.append(
+                        f"  Checks   {sum(check.passed for check in checks)}/{len(checks)} passed"
+                    )
+                for check in checks:
+                    if not check.passed and not check.skipped:
+                        details.append(
+                            f"  Check    {check.intent or check.check_id} ({check.source})"
+                        )
+                if step.evidence_path:
+                    details.append(f"  Evidence {step.evidence_path}")
+        else:
+            story_recovery = _failed_story_recovery_commands(
+                target_dir,
+                args.Target,
+                failed_steps=result.failed(),
+                repair_attempts=max(2, repair_attempts),
+            )
             print()
-            print(_render_recorded_error(record))
-            _standoff_diagnosis(args, None, record=record)
+            print(
+                _render_build_failures(
+                    args.Target,
+                    failed_steps,
+                    hint=BUILD_FAILURE_HINT,
+                    story_recovery=story_recovery,
+                )
+            )
+            # An opaque build failure earns a plain-English diagnosis. The build wrote the error
+            # record; print the record itself — not its filename — then route it through the same
+            # standoff diagnosis that serves RecordedError, persisting the CAUSE/DO to ERRORS.md
+            # and the evidence file.
+            from drydock.errors import read_error_record
+
+            record = read_error_record(target_dir)
+            if record is not None:
+                print()
+                print(_render_recorded_error(record))
+                _standoff_diagnosis(args, None, record=record)
+        handoff = failure_handoff(
+            args.Target,
+            [
+                f"{step.block_id} — {step.state}: {step.error or 'build failed'}"
+                for step in failed_steps
+            ],
+            diagnose_next,
+            details=details,
+        )
+        print(handoff)
     exit_code = result.exit_code()
     if exit_code and not result.dry_run:
         # A nonzero build states its cause on the error stream too. The console rendering above
@@ -2579,10 +2733,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         if result.failed():
             emit_failure(
                 f"build failed for {args.Target}: {len(result.failed())} step(s)",
-                tuple(
-                    f"{step.block_id} — {step.state}" + (f": {step.error}" if step.error else "")
-                    for step in _failure_representatives(result.failed())
-                ),
+                (handoff,),
             )
             record_status(
                 target_dir,
@@ -2694,42 +2845,14 @@ def cmd_score_ac(target: str, step: str | None = None, full: bool = False) -> in
         UNVERIFIED,
         ac_failure_summary_lines,
         emit_failure,
-        preview_checks,
         proof_coverage_lines,
         verify_acs,
     )
 
     target_dir = require_target_dir(target)
 
-    # Best-effort: the progress line is cosmetic, so a plan that fails to parse here still lets
-    # verify_acs raise its own error with its own message, rather than this shadowing it. The
-    # full check list is fetched up front only to size the columns before any of it has run.
-    try:
-        preview, owners = preview_checks(target_dir, step_id=step)
-    except Exception:
-        preview, owners = (), {}
-
-    def owner_of(source: str) -> str:
-        story, feature = owners.get(source, ("", ""))
-        return "/".join(part for part in (feature, story) if part)
-
-    id_width = max((len(check.check_id) for check in preview), default=0)
-    owner_width = max((len(owner_of(check.source)) for check in preview), default=0)
-
-    # Marked with a pass/fail glyph, not announced before it runs: a check cannot be marked
-    # until it has a verdict, and an unmarked "running" line is exactly the noise this replaced.
-    # The glyph is unicode ✓/✗ unless the console is downgraded via `--ascii`/`--glyphs ascii`,
-    # the same switch every other marked line in this command already honors.
-    def progress(check, index: int, total: int, passed: bool) -> None:
-        mark = _ac_mark("PASS" if passed else "FAIL")
-        owner = owner_of(check.source).ljust(owner_width)
-        print(
-            f"  {mark}  [{index}/{total}]  {check.check_id.ljust(id_width)}  {owner}  "
-            f"{check.source}".rstrip(),
-            flush=True,
-        )
-
-    report = verify_acs(target, target_dir, step_id=step, on_item=progress, full=full)
+    # The board below is the only per-AC listing; a live line per check printed every AC twice.
+    report = verify_acs(target, target_dir, step_id=step, full=full)
     passed = sum(1 for v in report.verdicts if v.status == "PASS")
     failed = sum(1 for v in report.verdicts if v.status == "FAIL")
     unverified = sum(1 for v in report.verdicts if v.status == UNVERIFIED)
@@ -2742,6 +2865,8 @@ def cmd_score_ac(target: str, step: str | None = None, full: bool = False) -> in
     if prepassed:
         counts += f"   PREPASSED {prepassed}"
     print(f"{counts}   ({len(report.verdicts)} AC)")
+    if report.passing_commit:
+        print(f"  Recorded passing commit {report.passing_commit[:12]} for Refit")
     # Above the board, not below it: these files produced no verdicts, so nothing further down
     # the report mentions them at all.
     if report.defects:
@@ -3621,6 +3746,13 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_llm_override_flags(p_uat)
     p_uat.add_argument("Project", nargs="?", default=None, metavar="<Project>")
     p_uat.add_argument(
+        "--original-run",
+        "--original_run",
+        type=Path,
+        metavar="<directory>",
+        help="Copy a passing run into this kit with its original directory name, then run Refit phases.",
+    )
+    p_uat.add_argument(
         "--uat-root",
         type=Path,
         default=None,
@@ -3750,7 +3882,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock report --all <Target>   — write every report for one Target\n"
             "drydock report uat_report       — print passed UAT runs: Drydock LLM calls,\n"
             "                                  tokens by type, tool calls, LLM time\n"
-            "drydock report uat_summary      — print 30-day UAT passes by Claude and Codex"
+            "drydock report uat_summary      — print UAT passes by Claude and Codex"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -3772,7 +3904,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "drydock diagnose <Target> --run <stamp> — an earlier run\n"
             "drydock diagnose <Target> --apply       — apply every verified amendment\n"
             "drydock diagnose <Target> --no-apply    — record them as decisions, change nothing\n\n"
-            "One LLM call. The milestone ladder prints first and costs nothing.\n"
+            "Run Diagnosis shows the recorded stop, milestone history and evidence.\n"
+            "Code/Blueprint Repair shows verified changes, repair history and the next action.\n"
+            "A recorded deterministic stop needs no model call.\n"
             "Prints Root Cause, Details, Commander Feedback Requested, and Repair Proposal,\n"
             "and writes them to DIAGNOSE_<stamp>.md and DIAGNOSE_<stamp>.html.\n"
             "Repairs are unified diffs against the failing blocks' Blueprints, COMPASS.md,\n"
@@ -4073,6 +4207,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_iter = sub.add_parser(
         "refit",
         help="Reconcile Blueprint changes and change tickets into the build process.",
+        description=(
+            "Record Core revisions and conform tickets. Integration: drydock refit integrate "
+            "<Target> <Core> --ticket <ID> [--ticket <ID> ...]. Select same-Core ticket IDs "
+            "explicitly; append in request order, transfer active criteria, retain history "
+            "and logically delete selected READY_TO_BUILD tickets. Unbuilt work remains owed; applied "
+            "build state is unchanged. Exit 0: integrated/unchanged; 1: validation or "
+            "recovery failure; 2: malformed usage."
+        ),
     )
     _add_llm_override_flags(p_iter)
     p_iter.add_argument("Target", metavar="<Target>")
@@ -4086,6 +4228,32 @@ def _build_parser() -> argparse.ArgumentParser:
             "Append the next REFIT ticket for <Blueprint> from <File> ('-' reads stdin) and "
             "update the Manifest. Also spelled: drydock refit add <Target> <Blueprint> <File>."
         ),
+    )
+    p_iter.add_argument(
+        "--request-id",
+        dest="request_id",
+        default=None,
+        metavar="<UUID>",
+        help=(
+            "Persistent request identity for --add. The same request, Blueprint and text is an "
+            "idempotent retry; changed text under the same ID is rejected."
+        ),
+    )
+
+    p_iter.add_argument(
+        "--route",
+        dest="refit_route",
+        metavar="<query>",
+        help="Read-only ownership routing; also drydock refit route <Target> <query>. JSON status matched/new_core: exit 0; ambiguous: exit 1.",
+    )
+    p_iter.add_argument(
+        "--integrate", dest="refit_integrate", metavar="<Core>", help=argparse.SUPPRESS
+    )
+    p_iter.add_argument(
+        "--ticket",
+        action="append",
+        metavar="<ID>",
+        help="Explicit ticket selection for integrate; repeat for each ticket.",
     )
 
     # ── analyze ───────────────────────────────────────────────────────────────
@@ -4172,7 +4340,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "Target",
         metavar="<Target>",
         nargs="?",
-        help="Configured target name; omit to use the most recently updated target.",
+        help=(
+            "Configured target name, or a path to any project directory containing "
+            "QuarterDeck/console.yaml (e.g. ../TheTruth); omit to use the most recently "
+            "updated target."
+        ),
     )
     p_run_qd.add_argument(
         "--port",
@@ -4293,6 +4465,10 @@ def _is_machine_readable_query(args: argparse.Namespace) -> bool:
     assignments meant for ``eval``.
     """
     command = getattr(args, "command", None)
+    if command == "refit" and getattr(args, "refit_route", None) is not None:
+        return True
+    if command == "report" and getattr(args, "args", None) == ["uat_report"]:
+        return True
     if command == "config":
         return getattr(args, "config_command", None) == "env"
     if command != "status":
@@ -4737,7 +4913,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
     if command == "refit":
         rc = cmd_refit(args)
-        if rc == 0:
+        if rc == 0 and getattr(args, "refit_route", None) is None:
             from drydock.config import record_activity
 
             record_activity("refit", args.Target, args.Target)
@@ -5202,16 +5378,6 @@ def _render_build_failures(
         lines.append(f"      Block: {block_name} [{block_id}]")
         lines.append(f"      Story: {step.name} [{step.block_id}]")
         lines.append(f"    Cause: {step.error or 'build failed'}")
-        if step.agent_summary:
-            lines += [
-                "    agent summary:",
-                *textwrap.wrap(
-                    step.agent_summary,
-                    width=width - 6,
-                    initial_indent="      ",
-                    subsequent_indent="      ",
-                ),
-            ]
         lines.extend(_failure_stop_lines(step))
         lines.extend(_failure_progress_lines(step))
         failed_checks = tuple(
@@ -5223,15 +5389,22 @@ def _render_build_failures(
                 if _is_assertion_miss(check):
                     lines.extend(_assertion_miss_lines(check))
                     continue
+                # A check the harness killed never reached an assertion or raised anything, so
+                # its classified error is the result, not a capture that went missing.
+                stopped = check.return_code is None and bool(check.error)
                 lines += [
                     f"      Acceptance: {check.check_id}",
                     f"      Intent: {check.intent or check.check_id}",
                     f"      Source: {check.source}",
-                    f"      Code: {_failure_assertion(check)}",
+                    *(() if stopped else (f"      Code: {_failure_assertion(check)}",)),
                     "    Result",
                     "      Process exit code: "
-                    f"{check.return_code if check.return_code is not None else '(not reported)'}",
-                    f"      Error: {_failure_exception(check)}",
+                    + (
+                        "(stopped by the harness)"
+                        if stopped
+                        else f"{check.return_code if check.return_code is not None else '(not reported)'}"
+                    ),
+                    f"      Error: {check.error if stopped else _failure_exception(check)}",
                 ]
                 if check.stderr.strip():
                     lines.append("      Stderr:")
@@ -5347,6 +5520,16 @@ def _render_recorded_error(record, *, target: str | None = None) -> str:
     if record.recovery.strip():
         lines += ["", indent + "Recovery"]
         lines += _block(record.recovery.strip(), pad=indent + "  ")
+    if target and not plan_challenge_failed and record.command != "diagnose":
+        from drydock.config import get_workspace
+        from drydock.recovery_templates import diagnosis_command, failure_handoff
+
+        lines += [
+            "",
+            failure_handoff(
+                target, [record.classification], diagnosis_command(target, get_workspace())
+            ),
+        ]
     if plan_challenge_failed:
         errors_display = "ERRORS.md"
         if target:
@@ -5445,7 +5628,7 @@ _owner_run: _OwnerRun | None = None
 
 def _stop_target_dir(args: argparse.Namespace) -> Path | None:
     command = getattr(args, "command", None) or ""
-    if command in _STOP_GATE_EXEMPT:
+    if command in _STOP_GATE_EXEMPT or (command == "diagnose" and getattr(args, "no_apply", False)):
         return None
     if command == "plan":
         # ``plan`` carries sub-verbs in its operand slot.
@@ -5579,6 +5762,8 @@ def _process_stop_gate(args: argparse.Namespace) -> bool | int:
     """
     global _owner_run
     _owner_run = None
+    if args.command == "refit" and getattr(args, "refit_route", None) is not None:
+        return True
     target_dir = _stop_target_dir(args)
     if target_dir is None:
         return True
@@ -5590,6 +5775,16 @@ def _process_stop_gate(args: argparse.Namespace) -> bool | int:
     requested = _owner_identity(args, target_dir.name)
     is_owner = bool(blockers.owner) and requested == blockers.owner
     if is_owner and os.environ.get(_OWNER_RERUN_ENV) == blockers.owner:
+        _admit_owner(target_dir, blockers)
+        return True
+    if (
+        args.command == "refit"
+        and getattr(args, "refit_integrate", None)
+        and blockers.owner == f"refit {target_dir.name}"
+        and not blockers.environmental()
+    ):
+        # Refit's decision blockers prescribe ``refit integrate``; it resolves them, so it runs
+        # as their owner and success settles the file.
         _admit_owner(target_dir, blockers)
         return True
     if (
@@ -5912,6 +6107,10 @@ def _invocation_uses_llm(args: argparse.Namespace) -> bool:
     it starts append to its transcript, so that transcript holds provider-bound work.
     """
     command = getattr(args, "command", None) or ""
+    if command == "refit" and (
+        getattr(args, "refit_integrate", None) or getattr(args, "refit_route", None) is not None
+    ):
+        return False
     if command in _LLM_COMMANDS:
         return True
     if command in _LLM_SUB_COMMANDS:
@@ -6002,7 +6201,14 @@ def _is_score_summary(args: argparse.Namespace) -> bool:
 
 def _target_repository(args: argparse.Namespace) -> Path | None:
     """Resolve an existing Target workspace for invocation-level Git checkpoints."""
-    if getattr(args, "command", None) in _READ_ONLY_COMMANDS or _is_score_query(args):
+    if (
+        (
+            getattr(args, "command", None) == "refit"
+            and getattr(args, "refit_route", None) is not None
+        )
+        or getattr(args, "command", None) in _READ_ONLY_COMMANDS
+        or _is_score_query(args)
+    ):
         return None
     target = _log_target(args)
     if not target:
@@ -6026,12 +6232,22 @@ def _prepare_target_repository(args: argparse.Namespace) -> None:
 
 def _commit_target_repository(args: argparse.Namespace) -> None:
     """Checkpoint all Target workspace changes made by one command."""
+    if getattr(args, "command", None) == "refit" and (
+        getattr(args, "refit_integrate", None) or getattr(args, "refit_route", None) is not None
+    ):
+        # Integration's source journal commits its explicit inputs and evidence already.
+        return
     target_dir = _target_repository(args)
     if target_dir is None:
         return
     from drydock.target_git import commit_target
 
     command = _command_log_name(args)
+    if getattr(args, "command", None) == "refit":
+        from drydock.refit import commit_refit_paths
+
+        commit_refit_paths(target_dir, f"Complete drydock {command}")
+        return
     commit_target(target_dir, f"Complete drydock {command}")
 
 
@@ -6055,6 +6271,14 @@ def _normalize_refit_verbs(argv: list[str]) -> list[str]:
     ``refit`` keeps its compact ``drydock refit <Target>`` invocation, so the sub-verb normalizes
     before argparse the same way the UAT verbs do.
     """
+    if len(argv) >= 2 and argv[:2] == ["refit", "route"]:
+        if "--help" in argv or "-h" in argv:
+            return ["refit", "--help"]
+        return ["refit", *argv[2:3], "--route", *argv[3:]]
+    if len(argv) >= 2 and argv[:2] == ["refit", "integrate"]:
+        if "--help" in argv or "-h" in argv:
+            return ["refit", "--help"]
+        return ["refit", *argv[2:3], "--integrate", *argv[3:]]
     if len(argv) < 2 or argv[0] != "refit" or argv[1] != "add":
         return argv
     if len(argv) < 5:

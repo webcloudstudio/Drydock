@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-11-02 V3 |
 | Description | Make a release decision trustworthy: build known fixtures unattended, end every run in a verdict about the product, and separate a defect in the product from a defect in Drydock's own checkers. |
 | Route | uat |
-| Modules | `uat.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
+| Modules | `uat.py`, `uat_original.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
 | Prompts | `uat_diagnostic.md` (via `/ddk-uat`) |
 | Tests | `tests/test_uat*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -29,6 +29,188 @@ Three properties define done (UAT gate model, 2026-08-14):
 - None.
 
 ## Details
+
+`2026-11-20` · Ed (2026-11-20): the `build || diagnose --apply` loop runs in UAT. `run_fixture` passes `diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS` (3) in its `Policy`; a failed build runs `<stage>-diagnose-<n>` and rebuilds, halting only when diagnosis fails or the budget is spent. Supersedes the 2026-10-25 `diagnose_attempts=0` entry below. Tests: `test_a_failed_build_is_diagnosed_and_rebuilt_before_the_run_stops`; stop-path tests now fail their fake diagnosis too. A `diagnose --apply` child is still subject to the BLOCKERS.md gate (`cli._stop_target_dir`); UAT writes its own blocker only after the lifecycle halts.
+
+### Current contract
+
+`2026-11-24` · Final fixture testing and scoring use the existing Target `.venv` interpreter directory first on PATH. A present but incomplete environment stops with a repair message; no environment is installed automatically. Build and other Drydock children keep their original environment. Targets without `.venv` retain the inherited PATH. Proof: `tests/test_uat.py` final test/scoring environment and missing/Windows layout checks. FxRates RS-18 scratch grader passed 35/35; UAT proof remains pending.
+
+`2026-11-17` · Status gate probes (labels ending `-ready`, `-unstarted-check`, `-complete`) are
+colored by the verdict the child prints, not by exit code. `READY TO BUILD`, `BUILD COMPLETE`,
+`NOT READY`, `COMPLETE` and `INCOMPLETE` on exit 0/1 with no stderr close with a green rule
+`<heading> ── <VERDICT>   <elapsed>`. `BLOCKED` draws a yellow `BLOCKED:` box. No verdict, stderr
+output, or another exit code draws the red `STEP ERROR` box. Supersedes the 2026-10-25 yellow
+`NOT READY` box. Proof: `tests/test_uat_console.py::test_status_gate_*`.
+
+`2026-11-14` · **FxRates_RefitSuite kit.** A second Refit kit, one phase per path: R01 Blueprint
+edit, R02 ticket, R03/R04 plain text with one and two owners, R05 no owner (isolated, refit exits
+1), R06 supersede (A then B, published SUPERSEDED), R07 unresolvable conflict (isolated, build
+exits 1), R08/R09 database storage-only and caller-visible, R10 three minor changes in one build,
+R11 integrate, R12 no change. After each refit `scenario.py scheduled` asserts the exact set of
+reset Core Blueprints (tickets resolve through `_refit_NNN` or `drydock_amends`). Response changes
+are opt-in query parameters so the exact 35-check grader holds. Kit commit `2ebddff`. Unverified:
+see Actions.
+
+`2026-11-14` · **Isolated Refit phases.** A phase with `"isolated": true` runs inside
+`uat_phases.isolated_state`: the Target (`<workspace>/targets/<T>`) and the application
+(`<build_root>/<T>`) are copied to `<case>/isolated/<phase>` and restored when the phase ends,
+whatever its outcome. `build: true` is refused in an isolated phase because a stopped lifecycle
+build ends the run; use `{"drydock": ["build", ...], "expect_exit": N}`. Proof:
+`tests/test_uat_phases.py::test_an_isolated_phase_leaves_nothing_for_the_next_phase`.
+
+`2026-11-14` · **Oracles use the driver's Python.** Refit-phase oracle steps get
+`dirname(sys.executable)` first on `PATH`, so `python3` resolves to the driver's interpreter.
+
+`2026-11-14` · **A moved original run still copies.** `copy_original_run` reads the run
+directory the build identity records. When it ends in the same `<kit>/runs/<run>` as the current
+source, both paths are relocated and the passing record is rebound. Any other recorded path is
+still refused (`uat_original._recorded_source`).
+
+`2026-11-14` · **FxRates_RefitTest is one pass (Ed directive).** Copy, write every change, one
+`drydock refit`, one build with repair, one test call, then integrate and final scoring. Phase F01
+writes four changes on four Blueprints: a direct History edit (default limit 100), a `refit add`
+ticket on Load (read-only validator), a plain-text request in the change inbox (currencies prefix
+filter) and a storage-only `DATABASE.md` index. Phase F02 integrates the validator ticket and
+checks nothing is owed. The kit trusts exit codes: record checks, per-phase probes, the
+100/200/50/25 supersession chain, the PROPOSED phases, the DATABASE contract change and the refused
+schema change are gone. Pass means verdict PASSED, one build, under 10 minutes. Earlier entries
+that name F00–F14 describe the retired 14-phase kit. Kit commit `c23ecac`. Unverified: see Actions.
+
+`2026-11-14` · **A blocker stops the driver, and the blocker is the error message.** After a
+halted Refit build step the driver runs no further command, status snapshots included
+(`uat.run_refit_phase`). Every blocker prints as `A BLOCKER WAS FOUND` with `Command:`, `Time:`,
+`Description:` and `Repair:` (`blockers.render_banner`). `BLOCKERS.md` keeps its parsed layout. A
+build stage that finds nothing to build reports what `drydock status --check` printed instead of
+naming DECISIONS.json (`lifecycle.py`). Before this an unreadable Manifest was reported as
+unanswered decisions (FxRates_RefitTest F12 2026-11-14). Proof:
+`tests/test_uat.py::test_a_blocker_in_a_refit_build_stops_the_driver`, `tests/test_process_stop.py`.
+
+`2026-11-13` · **A failed campaign check ends the run.** When a Refit phase oracle exits non-zero,
+the run records the failure and stops. It skips the remaining phases, final `test` and all three
+`score` commands, and leaves `release_verdict` empty, so a release record from an earlier run
+cannot read as this run's verdict. Before this the run went on to `score release PASSED 10/10`
+and printed that beside the failure (FxRates_RefitTest F12, 2026-11-13). Proof:
+`tests/test_uat_phases.py::test_failed_oracle_ends_the_run_without_final_test_or_scoring`.
+
+`2026-11-22` · **A kit checkpoint never fails on a Git lock or hook.** Ed (2026-11-22): "pass all
+git commits - force them". Only Drydock writes a kit repository, so `uat_git._run` treats any lock
+git names in `Unable to create '<path>.lock'` as stale: it deletes it, prints `UAT kit - cleared
+stale git lock <path>` and retries, up to three times. The checkpoint commit runs `--no-verify`.
+Supersedes the 2026-11-13 rule that a pre-existing lock belongs to someone else. Cause: an empty
+`index.lock` from 2026-10-30 left ReadingList run 20261122.231053 uncommitted; it was cleared by
+hand and committed as kit `7e81b92`. A checkpoint that still fails prints the WARNING. Proof:
+`tests/test_uat_git.py::test_checkpoint_clears_a_stale_lock_and_commits`,
+`test_checkpoint_commit_skips_hooks`.
+
+`2026-11-13` · **The kit checkpoint survives a large run and never fails silently.** `git add` and
+`git commit` in `uat_git.checkpoint_kit_repository` have a 30-minute limit. The 60-second limit
+killed `git add` on a 9-minute `/mnt/c` commit and left `index.lock`. A timed-out git removes the
+lock only if it created it. A failed checkpoint prints `WARNING: UAT kit not committed: <cause>` to
+stderr. It used to be swallowed, which left a run's evidence uncommitted with no message. Proof:
+`tests/test_uat_git.py::test_failed_checkpoint_is_reported_not_silent`,
+`test_timed_out_stage_removes_only_its_own_lock`.
+
+`2026-11-12` · Refit steps say what they do. `refit_phases` accepts an optional phase `title` and
+step `purpose` (strings, validated in `uat_phases.py`). Each `CommandResult` carries `purpose`, kept
+in `result.json`, shown beneath the stage in the `index.html` command table and README table, and
+reloaded on resume. Steps that the lifecycle runs (`--ready`, `build`, `--check`, status
+snapshots) get a fixed purpose derived from their label (`uat.step_purpose`). A plain
+`drydock refit` with no declared purpose defaults to a reconcile sentence. The streaming console
+prints `== <phase> — <title> ==` and `-- <phase>.<n> — <purpose>` breadcrumbs. The FxRates Refit
+kit declares a title for every phase and a purpose for every step. Presentation only: no verdict,
+exit code or evidence content changes.
+
+`2026-11-12` · `--original-run` copies the selected run as a plain directory copy and re-points
+the original application's Refit passing record at the copy (`uat_original._rebind_passing_record`):
+build identity and record keep their build ID, `workspace` becomes the copied path, `.venv`
+digests are recomputed after path relocation. The record is carried only when the source HEAD,
+tracked files and environment still match it. `2026-11-13` · A present record that fails any check
+refuses the copy with the failing check named and removes the partial copy (RT-REBIND-01); only an
+original with no build identity or `refit/builds/` carries none (`passing_record` null).
+Environment digests are versioned (`stat1:<hex>`); a recorded digest of another version is not
+comparable and is recomputed rather than compared. Refit then patches without a rebuild.
+`2026-11-13` · The failure box names the stopping step's phase title and step purpose from
+`uat.json` and states that the release Sea Trials verdict does not override the failed step.
+
+`2026-11-12` · FxRates Refit F08 verifies pure integration against the previously published Core and
+selected ticket revisions, and requires the applied build state to remain unchanged. Identity,
+retirement and no-replay checks remain. Kit commit `a480dd7`; 28 private checks pass; live UAT
+verification remains pending.
+
+`2026-11-11` · The final failure box retains the command and bounded stderr named by the
+recorded campaign error when a later scoring command also fails. It separately shows that last
+failed command and the release Sea Trials verdict. Relative evidence paths resolve under the run
+output directory. This changes presentation only; run verdicts, evidence and exit codes remain
+unchanged. `tests/test_uat_console.py` reproduces an F03 stop followed by acceptance failure and
+release success using temporary logs.
+
+`2026-11-10` · FxRates Refit kit clones transfer the managed SQLite store using the generated
+`persistence.builder` snapshot and restore operations after cloning source; each clone owns an
+independent store. Missing or external source stores fail rather than creating an empty store.
+Kit commit `ef6d458`; private tests cover WAL contents, independence, missing source and a
+non-persistence clone. Live UAT remains unverified.
+
+`scripts/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
+arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
+selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Resume and explicit
+run selection are unsupported. This operator-controlled cleanup removes published evidence;
+the operator must reconcile kit indexes, checksums, and Git history.
+
+- The FxRates Refit kit exercises the selected run's Manifest-owned History Core: a direct edit
+  adds a 100-point default, then an unassigned ticket changes it to 200. It requires evidence that
+  the original criterion passed, the replacement passed and the copied build adopted the precise
+  supersession, plus independent HTTP probes and the original exam. It does not bind to an older
+  run or its hashes. Live UAT and unassigned-ticket routing remain unverified.
+
+- Sealing (2026-11-03): `build_case_kit` (inventory, `SHA256SUMS`, README, receipt) runs only when
+  `execution_status != "ERROR"`, announced as `Sealing evidence: …`. A stopped run prints
+  `Run stopped before completion: evidence not sealed` and keeps only `result.json` and raw streams.
+  The inventory never descends `.git`, `.venv`, `venv` or `node_modules` (`report_render.UNSEALED_DIRECTORIES`).
+
+`2026-11-02` · Ed owns live execution. Explicit UAT-tooling work permits authorized tooling
+and kit edits, never writes to original published runs. `drydock uat <Kit> --original-run <dir>`
+(`--original_run` alias) copies a run with passing execution/acceptance and a matching Target to
+the selected kit's `runs/<original-name>/`. It refuses an existing destination, multi-kit selection,
+resume/report/status/step combinations, external Git worktrees, unfinished Git checkpoints/Refit
+recovery journals, and links back into the source kit.
+The copied Target name is retained. Original receipt/evidence and model usage are archived;
+new command numbering, usage and actual start/finish times belong to the campaign. Provenance
+is written to `original_run.json` and the receipt environment. Active text paths/internal links
+are relocated; binary stores, Git objects and immutable Refit records retain their bytes. Build
+allocates a new identity for the copied application; copied applied state is never stamped as
+that copy's passing state. Execution enters the kit's Refit phases without init/import/plan.
+Kits with `requires_original_run: true` refuse explicit fresh invocation without that option;
+unselected fresh-build sweeps skip them. Resume
+uses the existing copied run and retains normal whole-stage replay semantics.
+
+`uat/FxRates_RefitTest/` contains the initial F00–F02 kit, with staged inputs under `inputs/`
+and independent checks under `tests/`, reusing FxRates' original frozen grader. F00 checks prepared
+Core bindings and the original 35 cases, explicitly invokes Build to reproject the copied closed
+Manifest, and verifies a genuine new-copy publication before F01 edits History
+and F02 intakes a validator ticket with a fixed request UUID. Product process/HTTP probes and
+state checks fail independently. This replaces the proposed `refit_tests/` laboratory for this kit.
+Live execution remains Ed's action. The independent kit repository is committed as `e315a2f`.
+Private proof: 76 bootstrap/CLI-parser/Memory File/verifier checks pass; the original grader
+passes 35/35 on a temporary app copy with loopback access, and both new feature probes reject
+that unchanged app. The initial sandbox attempt passed CLI checks but could not bind a socket;
+its result was environmental, not a product verdict. No UAT invocation or model call occurred.
+Full regression: `python -m pytest -n auto --tb=short` passes 4,893 tests with two existing
+PostgreSQL prerequisite skips (1,137.99 seconds). Additional focused checks cover final Git
+recovery-journal/parked-store refusal and explicit bootstrap Build counting. Repository Ruff,
+changed-file formatting, kit lint, acceptance-snippet compilation and diff checks pass.
+
+Specification difference: `--original-run` and `requires_original_run` are implemented and
+documented here/README; no master specification block was authorized for editing.
+
+`2026-11-02` · Ed authorized this tooling change. `refit_phases` in `uat.json` replaces `updates`;
+a nonempty `updates` is refused, and no run calls `import --update`. Steps are `copy`, `drydock`
+(with `expect_exit`), `build` and `oracle`, validated at discovery (`uat_phases.py`). Copy retains
+identity fields and logs hashes to `evidence/refit_copies.jsonl`. A failed oracle fails acceptance,
+ends later phases and still scores. An unexpected exit fails the run. The kit checkpoint no longer
+deletes run repositories: it renames each to `.git-run-parked` while staging, then restores it,
+so kit commits hold run files and run history survives. An interrupted checkpoint is restored
+next time. Proof: `tests/test_uat_phases.py`, `tests/test_uat_git.py`, fake runners only.
 
 `2026-10-25` · New receipts retain assertion `passed`, `failed`, and `unverified` counts
 and replace inferred `product_defects`/`harness_defects` with
@@ -133,6 +315,31 @@ without an environmental blocker keep their existing handling. Regression eviden
 `tests/test_uat.py::test_a_provider_block_ends_optional_steps_and_the_kit_sweep` and
 `tests/test_process_stop.py::test_uat_prints_the_halt_after_reports_and_checkpointing`.
 
+### FxRates Refit final-verdict diagnosis — 2026-11-11
+
+Read-only evidence: `uat/FxRates_RefitTest/runs/20261105.034406/result.json` and
+`evidence/commands/` (campaign executed 2026-11-10/11 from the matching original FxRates run).
+The recorded FAILED verdict is supported by step 46 (`refit-F03-5-oracle`):
+`FAIL: limit criterion has no measurement envelope`. F03's checker reached this assertion after
+checking the criterion passed and exactly one retirement remained. Later phases did not execute;
+final scoring continued under the existing failed-oracle contract. Release passed the ten original
+Sea Trials; that does not establish completion of the Refit campaign. Execution PASS describes
+runner execution, not all planned phases succeeding.
+
+Step 48 independently failed `uat-history-default-100` (1 of 35 criteria), although steps 33/34
+had verified replacement execution, supersession and an independent 200-point HTTP response.
+The final acceptance stdout explicitly records the returned `body["count"]` as 200,
+passes `uat-history-default-200` and `uat-history-limit-param`, and totals PASS 34 / FAIL 1.
+Earlier F01 steps 21/22 passed the 100-point requirement and independent HTTP check; F02
+steps 33/34 passed replacement/supersession and independent 200-point HTTP verification.
+These intermediate checks are not full `score ac` totals. Excluding only the retired 100-point
+check from the final observed set yields 34/34 passing active checks, not a newly executed score.
+The frozen source still contains the old 100-point assertion. This establishes inconsistent
+criterion selection between Refit and final acceptance scoring; the corrective code path remains
+to be investigated. `uat_console.render_result` selects the last failed command, so its step-48
+diagnostic displaces the earlier oracle's stderr while the recorded Error still names step 46.
+No UAT command, grader, probe or published-evidence mutation was performed during diagnosis.
+
 ### Syntax
 
 ```text
@@ -163,7 +370,7 @@ evidence. The diagnostic classification does not change the runner's recorded ve
 codes. Cost when broken: an upstream warning is dismissed after recovery and its downstream
 failure is repaired several steps later while the generating defect remains.
 
-`2026-10-22` · **A child's provider stop is the run's cause.** A required step that fails while the run workspace's `BLOCKERS.md` holds an environmental blocker raises `stopped at <stage>: <reason>` from that file, and `declare_stop` announces the recorded halt rather than its own reason, because the first declaration wins ([process_stops](../topics/process_stops.md)). Cost when broken: `result.json` blames the failing block for a provider limit.
+`2026-10-22` · **A child's provider stop is the run's cause.** A required step that fails while the run workspace's `BLOCKERS.md` holds an environmental blocker raises `stopped at <stage>: <reason>` from that file, and `declare_stop` announces the recorded halt rather than its own reason, because the first declaration wins ([process_stops](../process_stops_done.md)). Cost when broken: `result.json` blames the failing block for a provider limit.
 
 `2026-10-14` · **Resume selects the recorded run and its failed stage together.** `drydock uat resume <Project>` selects the recorded run and its failed lifecycle stage as one recovery point. Losing the stage would send the selected run to `init`, which the runner rejects before recovery.
 
@@ -270,6 +477,42 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
+  Target workspace (git history, Blueprints, Manifest, LINEAGE, refit state, managed SQLite store,
+  built application) after each passing phase so a run can start at R(n). Ed doubts it is
+  effective: phases are cumulative, so a checkpoint is valid only for the Drydock revision that
+  produced it, and fixes that change ticket or Manifest format (RS-14) invalidate every later
+  checkpoint and force a fresh run. `/ddk-uat` scratch replay of the failing step (prompt V14)
+  covers the per-phase proof instead. Revisit only if replay proves insufficient.
+- `2026-11-14` · FxRates_RefitSuite has never run (kit `2ebddff`). Closes on a run that passes R01–R12, or on diagnosis of the first failing phase. Expected-to-vary assumptions: R08/R09 reset sets, R05 refit exit 1, R07 build exit 1.
+- `2026-11-14` · The one-pass FxRates_RefitTest kit (`c23ecac`) is unverified. The currencies
+  prefix criterion is new and has never been built. Closes when Ed's run reports PASSED with one
+  build under 10 minutes. If over, find the build's "other" time (2m20s of a 2m29s build with no
+  agent call, log `20261114.124513.942Z_uat_codex.log` F11.4) in `build_run.py`.
+- `2026-11-11` · FxRates_RefitTest `20261105.034406`: local repairs select adopted criteria
+  during scoring, follow execution-linked F03 measurement paths and preserve the stopping
+  diagnostic in the final box. The run actually contains the limit measurements; the checker
+  looked under the criterion ID instead of a measurement-run ID. Live verification is unverified;
+  close on Ed's subsequent campaign passing F03 and reaching later phases. Published runs remain
+  unchanged. Kit repair: `32e9de6` (21 private tests passed). Private regression results are
+  recorded in the associated score/Refit contracts. Full regression 2026-11-11: 4,990
+  passed, two skipped, seven failed; two console compatibility failures were fixed and all 25
+  console/process-stop checks then passed. Five build regression-sweep tests remain to be
+  investigated independently. Repository-wide Ruff reports five existing context-manager
+  annotation errors in unchanged files; changed-file Ruff passes.
+
+- `2026-11-02` · Serial `tests/test_uat.py::test_build_blocker_retains_child_error_and_explains_the_stop`
+  fails its exact unwrapped-substring assertion in the terminal banner. Reproduced by loading
+  unchanged HEAD `uat.py` before pytest; the 382-test parallel command regression passes.
+  Close on a separate terminal-width-independent test/formatting correction. No test was weakened
+  during kit authoring.
+- `2026-11-02` · Ed runs FxRates_RefitTest from FxRates/runs/20261026.202600. Close on recorded
+  F00–F02 product/state outcomes. The timestamp identifies the original, not the campaign time.
+  F00 requires untouched prepared Core bytes, so replay after F01 stops safely rather than
+  overwriting an evolved baseline; phase-level recovery remains unsupported.
+
+- `2026-11-02` · `refit_phases` and retained run repositories have no live run. Closes on Ed's first
+  published Refit kit run.
 - `2026-10-24` · FxRates `20261025.014047` stops before a build-agent call because
   `blueprint/DATABASE.md:118` declares `Rate` without `rate`, unlike the earlier three-field
   `Rate` outputs. Shared output-row validation now rejects this at admission and verification;

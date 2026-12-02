@@ -55,6 +55,7 @@ from drydock.acceptance_oracle import (
     process_readiness_defect,
 )
 from drydock.acceptance_requirements import transport_conflicts
+from drydock.acceptance_scripts import declared_text, staged_runners, unprovided_script_reasons
 from drydock.acceptance_store import store_setup_defects
 from drydock.database_contract import (
     database_contract_defects,
@@ -164,12 +165,17 @@ CRITERIA_MISSING = "criteria-missing"
 OPERATION_UNTESTED = "operation-untested"
 
 
+#: Defect kind for a criterion executing a script no staged file, Blueprint or story provides.
+UNPROVIDED_SCRIPT = "unprovided-script"
+
+
 #: Defect kind for a criterion calling a repository operation ``DATABASE.md`` does not declare.
 OPERATION_UNDECLARED = "operation-undeclared"
 
 
 # These faults need source-aware authoring or graph changes, outside mechanical AC repair.
 AUTHORING_DEFECTS = frozenset({
+    "example-identity",
     "unresolved-probe-arguments",
     "ordered-oracle",
     "process-readiness",
@@ -413,6 +419,7 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
         block = story.computed_block
         if block is None or block >= database.computed_block:
             continue
+        consumer = _consumes_persistence(story)
         for name in implements_of(story):
             path = blueprint_dir / name
             if name == "DATABASE.md" or not path.is_file():
@@ -421,6 +428,22 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
                 checks = parse_programmatic_acceptance(path)
             except ValueError:
                 continue  # reported as bad-container
+            if consumer:
+                # The story's own code needs the generated package, so every criterion it owns
+                # fails however it is written; only the schedule can change.
+                defects.extend(
+                    Defect(
+                        name,
+                        check.check_id,
+                        PERSISTENCE_ORDER,
+                        f"story `{story.block_id}` builds at block {block} and uses "
+                        f"`persistence`, which Drydock generates from DATABASE.md at block "
+                        f"{database.computed_block} (story `{database.block_id}`); add "
+                        f"`depends: {database.block_id}` so it builds after the DATABASE step",
+                    )
+                    for check in checks
+                )
+                continue
             defects.extend(
                 Defect(
                     name,
@@ -440,6 +463,20 @@ def _persistence_order_defects(target_dir: Path) -> list[Defect]:
     return defects
 
 
+def _consumes_persistence(story: object) -> bool:
+    """True when a story's declared interfaces or stack need the generated ``persistence``."""
+    fields = getattr(story, "fields", {})
+
+    def values(key: str) -> list[str]:
+        raw = fields.get(key, ())
+        items = raw.split(",") if isinstance(raw, str) else raw or ()
+        return [str(item).strip() for item in items if str(item).strip()]
+
+    return any(item.split(".")[0] == "persistence" for item in values("consumes")) or (
+        "persistence.md" in values("stack")
+    )
+
+
 def implements_of(block: object) -> tuple[str, ...]:
     """The Blueprint names a Manifest node implements, whether stored as a string or a tuple."""
     value = getattr(block, "fields", {}).get("implements", ())
@@ -449,13 +486,7 @@ def implements_of(block: object) -> tuple[str, ...]:
 
 
 def _cli_order_defects(target_dir: Path) -> list[Defect]:
-    """Reject literal CLI criteria whose declared provider builds in a later block.
-
-    The interface comes from ``provides: <executable> <subcommand>``; neither project nor command
-    names are built in. Only computed block order establishes availability. Same-block providers
-    are available because Build implements the complete block before grading its criteria.
-    """
-    from drydock.acceptance_order import cli_arguments
+    """Reject literal CLI criteria whose declared provider builds in a later block."""
     from drydock.build_plan import parse_build_plan
 
     manifest = target_dir / "MANIFEST.md"
@@ -465,6 +496,33 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
         plan = parse_build_plan(manifest)
     except SpecificationError:
         return []
+
+    def checks_for(filename: str):
+        path = target_dir / "blueprint" / filename
+        if not path.is_file():
+            return ()
+        try:
+            return parse_programmatic_acceptance(path)
+        except ValueError:
+            return ()
+
+    return [
+        Defect(filename, check_id, "acceptance-order", detail)
+        for filename, check_id, detail in cli_order_findings(plan, checks_for)
+    ]
+
+
+def cli_order_findings(plan, checks_for) -> list[tuple[str, str, str]]:
+    """Return ``(filename, check_id, detail)`` for each forward CLI dependency in ``plan``.
+
+    The interface comes from ``provides: <executable> <subcommand>``; neither project nor command
+    names are built in. Only computed block order establishes availability. Same-block providers
+    are available because Build implements the complete block before grading its criteria.
+    ``checks_for(filename)`` supplies the parsed criteria, so terminal verification (files on
+    disk) and Plan's in-session artifact repair (emitted text) share one rule.
+    """
+    from drydock.acceptance_order import cli_arguments
+
     stories = [story for story in plan.blocks if story.block_type == "story"]
     providers: dict[tuple[str, ...], list] = {}
     for story in stories:
@@ -475,19 +533,12 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
             if len(tokens) < 2 or any(not re.fullmatch(r"[\w./-]+", token) for token in tokens):
                 continue
             providers.setdefault(tuple(tokens[1:]), []).append(story)
-    defects = []
+    findings = []
     for story in stories:
         if story.computed_block is None:
             continue
         for filename in implements_of(story):
-            path = target_dir / "blueprint" / filename
-            if not path.is_file():
-                continue
-            try:
-                checks = parse_programmatic_acceptance(path)
-            except ValueError:
-                continue
-            for check in checks:
+            for check in checks_for(filename):
                 required = {
                     prefix
                     for args in cli_arguments(check.code)
@@ -502,19 +553,16 @@ def _cli_order_defects(target_dir: Path) -> list[Defect]:
                     ):
                         continue
                     owner = min(available, key=lambda item: item.computed_block)
-                    defects.append(
-                        Defect(
-                            filename,
-                            check.check_id,
-                            "acceptance-order",
-                            f"calls CLI `{' '.join(prefix)}`, provided by story `{owner.block_id}` "
-                            f"at block {owner.computed_block}, after story `{story.block_id}` "
-                            f"builds at block {story.computed_block}; test this story's own interface "
-                            "here and retain CLI integration coverage on a later story after all "
-                            "required capabilities exist; do not add a dependency cycle",
-                        )
-                    )
-    return defects
+                    findings.append((
+                        filename,
+                        check.check_id,
+                        f"calls CLI `{' '.join(prefix)}`, provided by story `{owner.block_id}` "
+                        f"at block {owner.computed_block}, after story `{story.block_id}` "
+                        f"builds at block {story.computed_block}; test this story's own "
+                        "interface here and retain CLI integration coverage on a later story "
+                        "after all required capabilities exist; do not add a dependency cycle",
+                    ))
+    return findings
 
 
 def _blueprint_files(blueprint_dir: Path) -> list[Path]:
@@ -629,6 +677,8 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
     harness = load_harness(blueprint_dir / "sources")
     database = blueprint_dir / "DATABASE.md"
     database_text = database.read_text(encoding="utf-8") if database.is_file() else ""
+    declared = declared_text(target_dir)
+    runners = staged_runners(blueprint_dir)
 
     criteria: dict[str, int | None] = {}
     every_check: list[ProgrammaticAcceptance] = []
@@ -695,6 +745,13 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                         "unknown-package",
                         "; ".join(reasons),
                     )
+                )
+                continue
+            if reasons := unprovided_script_reasons(check.code, blueprint_dir, declared, runners):
+                # A script nothing provides exits before the product runs, and Build may not
+                # author staged assets, so every repair scores the same (Toml TOML-03).
+                defects.append(
+                    Defect(path.name, check.check_id, UNPROVIDED_SCRIPT, "; ".join(reasons))
                 )
                 continue
             if reasons := regex_defects(check.code):

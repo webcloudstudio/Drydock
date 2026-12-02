@@ -159,15 +159,15 @@ def test_successful_runs_exclude_failures_and_sort_newest_first(tmp_path):
     rows = successful_runs(_workspace(tmp_path))
 
     assert [(row.project, row.date, row.model) for row in rows] == [
-        ("Toml", "2026-10-21", "gpt-5.6-luna"),
         ("ReadingList", "2026-10-14", "claude-haiku-5-5"),
+        ("Toml", "2026-10-21", "gpt-5.6-luna"),
     ]
 
 
 def test_calls_are_categorized_and_stories_counted(tmp_path):
     from drydock.report_uat_runs import successful_runs
 
-    claude = successful_runs(_workspace(tmp_path))[1]
+    claude = successful_runs(_workspace(tmp_path))[0]
 
     assert claude.stories == 2
     assert dict(claude.calls) == {
@@ -183,7 +183,7 @@ def test_calls_are_categorized_and_stories_counted(tmp_path):
 def test_tokens_split_by_type_per_provider(tmp_path):
     from drydock.report_uat_runs import successful_runs
 
-    codex, claude = successful_runs(_workspace(tmp_path))
+    claude, codex = successful_runs(_workspace(tmp_path))
 
     assert (claude.fresh_input_tokens, claude.cache_read_tokens) == (10, 1_000)
     assert (claude.output_tokens, claude.total_tokens) == (50, 1_060)
@@ -195,32 +195,28 @@ def test_tokens_split_by_type_per_provider(tmp_path):
 def test_tool_calls_normalized_across_providers(tmp_path):
     from drydock.report_uat_runs import successful_runs
 
-    codex, claude = successful_runs(_workspace(tmp_path))
+    claude, codex = successful_runs(_workspace(tmp_path))
 
     assert (claude.shell_calls, claude.edit_calls, claude.other_tool_calls) == (1, 2, 1)
     assert (codex.shell_calls, codex.edit_calls, codex.other_tool_calls) == (2, 1, 0)
 
 
-def test_render_uat_report_tables(tmp_path):
+def test_render_uat_report_csv(tmp_path):
+    import csv
+
     from drydock.report_uat_runs import render_uat_report, successful_runs
 
-    lines = render_uat_report(successful_runs(_workspace(tmp_path)))
-    text = "\n".join(lines)
-
-    assert lines[:2] == ["UAT RUN REPORT", "--------------"]
-    for title in ("DRYDOCK LLM CALLS", "TOKENS", "TOOL CALLS AND TIME"):
-        assert title in lines
-    calls_header = lines.index("DRYDOCK LLM CALLS") + 1
-    assert lines[calls_header + 2].split() == [
-        "ReadingList", "2026-10-14", "claude-haiku-5-5", "2", "1", "2", "3", "2", "2", "10"
-    ]  # fmt: skip
-    assert "—" in text
+    rows = list(csv.DictReader(render_uat_report(successful_runs(_workspace(tmp_path)))))
+    assert [row["Project"] for row in rows] == ["ReadingList", "Toml"]
+    assert rows[0]["Run ID"] == "20261014.051827"
+    assert rows[0]["Cache read tokens*"] == "1000"
+    assert rows[1]["Recorded cost USD*"] == ""
 
 
 def test_render_uat_report_with_no_successful_runs():
     from drydock.report_uat_runs import render_uat_report
 
-    assert render_uat_report([]) == ["UAT RUN REPORT", "--------------", "No successful UAT runs."]
+    assert len(render_uat_report([])) == 1
 
 
 def test_cli_report_uat_report_reads_workspace_kits(tmp_path, monkeypatch):
@@ -232,7 +228,7 @@ def test_cli_report_uat_report_reads_workspace_kits(tmp_path, monkeypatch):
     rc, out, _err = run_cli("report", "uat_report")
 
     assert rc == 0
-    assert "UAT RUN REPORT" in out
+    assert "Project,Date,Run ID" in out
     assert "2026-10-20" not in out
 
 

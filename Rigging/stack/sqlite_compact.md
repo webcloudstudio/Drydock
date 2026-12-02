@@ -1,35 +1,4 @@
-<!-- Compacted from Rigging/stack/sqlite.md sha256=29724e729a440b297d34d0c623e656b802beb57bb9feb1ba25518aa47a1eb860 on 2026-10-24 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
-
-## Database process — Python
-
-**Where is the schema?**
-Drydock generates `<application root>/schema.sql` from `DATABASE.md` and the `persistence/` package.
-Do not write or replace either artifact.
-
-**How do I initialize a selected store?**
-Call `persistence.initialize_database(dsn)` and close the returned database.
-This creates missing tables and indexes, preserves rows, and does not migrate existing tables.
-
-**How do I open a store?**
-Call `persistence.open_database(dsn)` and close the returned database. Opening does not initialize it.
-Use the application configuration: `DATABASE_URL`, then `DATABASE_PATH`, then `data/app.db`.
-
-**How do I run tests?**
-Use the inherited `DATABASE_URL` and `DATABASE_PATH`; Drydock supplies a disposable SQLite store
-for the build agent and a separate store per pytest test. Use `persistence.testing.db_session()`
-for ordinary persistence tests. Do not hardcode or directly inspect `data/app.db`.
-
-**How do I test initialization of a fresh store?**
-Use `from drydock_acceptance import database_environment` and
-`with database_environment(url="init.db") as root:`. Call the product's init command inside the
-context; the helper supplies a temporary directory and DSN but does not create the schema.
-Drydock supplies this helper to acceptance criteria and build agents. The normal acceptance
-runner remains responsible for the authoritative criterion result.
-
-**How do I inspect data?**
-Use generated repository operations on the configured test store. Do not import SQLite drivers
-or author SQL in application code. Never remove or replace a managed application store.
-
+<!-- Compacted from Rigging/stack/sqlite.md sha256=05ae83b187546c0b81b8fda77cec3090f96e283c0a630729a18e125277192a81 on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 ## Foundation Contract
 
@@ -76,6 +45,7 @@ edits, or replaces any file listed below.
 |---|---|---|
 | Library | `persistence/db.py` | shipped `Rigging/languages/python/persistence/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
 | Engines | `persistence/sqlite.py`, `persistence/postgres.py` | shipped, copied unchanged; the DSN selects one at runtime |
+| Builder | `persistence/builder.py` | shipped; store snapshot, restore and reset for Drydock's build harness only, never called by the application |
 | Declaration | `persistence/schema.py` | generated from `DATABASE.md`: `SCHEMA` (tables, operations, row dataclasses) and `open_database(dsn)`; contains no SQL |
 | Interface | `persistence/__init__.py` | generated; exports `Database`, `PersistenceError`, `UnknownOperation`, `SCHEMA`, `open_database`, `initialize_database` |
 | Verification | `schema-verification.json` | generated runtime catalog and count probes |
@@ -140,42 +110,98 @@ project's pytest suite) the fixture starts its own transaction and rolls it back
 creates a temporary database or applies schema. `committed_session()` opens the same store with
 autocommit for project tests that need committed state, and joins the harness transaction under
 acceptance. A process the criterion launches cannot see that transaction and must not depend on
-its rows. Never reset the database or delete unrelated records.
+its rows. Never reset the database or delete unrelated records. The store is populated and
+shared by every test: assert only rows the test owns, or a change relative to a value read first,
+never an absolute aggregate such as the latest date, a total count or a minimum.
 
 ---
 
 # SQLite — Contract Surface
 
-## Connection
+## Database process — Python
 
-### config_key: SQLite DSN
-SQLite accepts a plain filesystem path or a `sqlite://` DSN for runtime database selection.
+### persistence.initialize_database(dsn)
 
-Constraints: The same build must support SQLite for development and testing and PostgreSQL for production through the configured DSN.
+Initializes a selected SQLite store by creating missing tables and indexes while preserving existing rows.
 
-## Schema Rules
+| Input | Required |
+|---|---|
+| `dsn` | Yes |
+
+Returns the initialized database connection.
+
+Constraints: Does not migrate existing tables. Caller must close the returned database.
+
+### persistence.open_database(dsn)
+
+Opens an existing store without initializing it.
+
+| Input | Required |
+|---|---|
+| `dsn` | Yes |
+
+Returns the database connection.
+
+Constraints: Caller must close the returned database.
+
+### config_key
+
+The database connection uses `DATABASE_URL`, then `DATABASE_PATH`, then `data/app.db`.
+
+Constraints: Tests use inherited `DATABASE_URL` and `DATABASE_PATH`; application code must not hardcode or inspect `data/app.db`.
+
+### persistence.testing.db_session()
+
+Provides a disposable database session for ordinary persistence tests.
+
+Returns a test database session.
+
+### drydock_acceptance.database_environment
+
+Provides a temporary directory and DSN for testing initialization of a fresh store.
+
+| Input | Required |
+|---|---|
+| `url="init.db"` | Yes |
+
+Returns a context manager whose bound value is the temporary root directory.
+
+Constraints: The helper does not create the schema. The product's initialization command must be called inside the context, and the acceptance runner remains responsible for the authoritative result.
+
+## Persistence access
+
+### Rule: generated-access-only
+
+Application callers use generated repository operations in the form `db.<table>.<verb>(...)`.
+
+Constraints: Do not import SQLite drivers, author SQL, write connection helpers, create cursors, or store connections on application objects. Never remove or replace a managed application store.
+
+### Rule: supported-language-adapters
+
+Python callers use `db.<table>.<verb>(...)`; Go callers use generated typed callers. Targets declaring `DATABASE.md` fail before planning for other languages.
+
+### Rule: runtime-database-selection
+
+SQLite accepts a plain path or `sqlite://` DSN. The same build selects SQLite or PostgreSQL at runtime from the DSN.
+
+## SQLite validation
 
 ### Rule: enforced-constraints
+
 SQLite enforces `PRIMARY KEY`, `NOT NULL`, `UNIQUE`, `DEFAULT`, and `REFERENCES` when foreign keys are enabled.
 
-### Rule: production-length-validation
-SQLite accepts values exceeding declared column lengths; production PostgreSQL may reject them.
+### Rule: production-type-validation
 
-Constraints: Declare production column lengths and do not rely on SQLite to validate them.
+SQLite does not enforce column lengths or strict column types.
 
-### Rule: type-validation
-SQLite permits values of any type in any column.
+Constraints: Declare production column lengths and do not treat passing SQLite tests as proof that production lengths or types are valid.
 
-Constraints: SQLite tests do not prove production column-type validity.
+### Rule: schema-initialization
 
-### Rule: schema-migrations
-SQLite supports only `ADD COLUMN` and `RENAME` for `ALTER TABLE`; it does not support type changes or `ADD CONSTRAINT`.
+Ordinary startup does not create or alter schema. Explicit source-required initialization delegates to the generated persistence initializer and applies only idempotent creation from the generated `schema.sql`.
 
-Constraints: Build the schema once from `schema.sql` during the DATABASE build step.
+### Rule: supported-alterations
 
-## Access
+SQLite schema changes support only `ADD COLUMN` and `RENAME` among the documented alterations.
 
-### Rule: generated-access-layer
-Consumers access persistence through the generated persistence package.
-
-Constraints: Do not import `sqlite3`, create handwritten connection helpers, cursors, or SQL strings outside the generated `persistence/` package; do not retain database connections on application objects; do not create or alter schema at application startup.
+Constraints: Initialization does not perform migrations, type changes, `ADD CONSTRAINT`, or unsupported column removal.

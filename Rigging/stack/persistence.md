@@ -202,8 +202,12 @@ SQLite parses the same declaration and ignores it.
 and provisions the configured build store. A source-required explicit Python init command calls
 `persistence.initialize_database(dsn)` to create missing tables and indexes in the selected
 store, including a newly selected test database. It returns an open `Database`; callers close it.
-It applies only generated idempotent creation DDL, preserves existing records and table
-structures, and does not migrate or reset data. The initializer locates the script beside the
+It applies only generated idempotent creation DDL and never deletes data: tables matching
+`schema.sql` are untouched, missing tables are created, and a table whose columns differ stops
+with an error naming the difference. It does not migrate or reset data. An init story never
+empties the store, and a test isolates itself with rollback, never with a second init. Snapshot,
+restore and reset are builder operations in `persistence/builder.py`, run only by Drydock's build
+harness; no application code calls them. The initializer locates the script beside the
 package independently of cwd. `open_database(dsn)` and ordinary startup do not initialize schema.
 The generated initializer may run in the acceptance transaction; its schema and data changes
 roll back with that transaction. Ordinary raw DDL remains forbidden in rollback sessions.

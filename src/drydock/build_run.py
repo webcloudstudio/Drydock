@@ -21,7 +21,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -42,6 +42,7 @@ from drydock.acceptance import (
     assertion_summary,
     case_tally,
     failure_detail,
+    is_resource_limit_failure,
     is_terminal_check_failure,
     observe_programmatic_acceptance,
     programmatic_acceptance_for_step,
@@ -110,6 +111,7 @@ from drydock.build_plan import (
     set_applied_specs,
     stale_applied_specs,
 )
+from drydock.build_snapshots import restore_last_good, take_snapshot
 from drydock.build_state import AgentStore, database_owner, persistence_recovery
 from drydock.config import (
     DEFAULT_REPAIR_ATTEMPTS,
@@ -119,11 +121,11 @@ from drydock.config import (
     get_sandbox_mem_limit_mb,
     max_consecutive_stalls,
 )
-from drydock.database_apply import apply_schema, premature_artifacts
+from drydock.database_apply import DEFAULT_DSN, apply_schema, premature_artifacts
+from drydock.database_changeset import effective_database, step_change_sets
 from drydock.database_contract import (
     database_operation_fingerprints,
     derived_indexes,
-    mark_migrations_built,
     parse_database_contract,
     sqlite_schema_tables,
 )
@@ -154,6 +156,7 @@ from drydock.override import (
 from drydock.paths import get_repo_root, get_rigging_root, get_stack_dir
 from drydock.prompt_assembly import PromptAssembly, part, section_heading_part
 from drydock.prompts import load_prompt
+from drydock.recovery_templates import EMPTY_SELECTION
 from drydock.source_roles import (
     SourceRole,
     StagedAsset,
@@ -341,6 +344,16 @@ def _story_ids(block: PlanBlock) -> tuple[str, ...]:
 PROMPT_NAME = "build"
 RunnerFn = Callable[..., object]
 TextCallback = Callable[[str], None]
+
+
+def _with_owning_story(defects, story_by_check):
+    """Name the story that owns each defective criterion; the block's first story may not."""
+    named = []
+    for line in defects:
+        identity = line.split(":", 1)[0]
+        owner = story_by_check.get(identity)
+        named.append(f"{line} [story {owner.block_id}]" if owner is not None else line)
+    return tuple(named)
 
 
 def _emit(on_text: TextCallback | None, message: str = "") -> None:
@@ -961,6 +974,18 @@ _SNAPSHOT_IGNORE_DIRS = frozenset({
 _SNAPSHOT_IGNORE_SUFFIXES = (".pyc", ".pyo")
 
 
+def _snapshot_store(
+    build_dir: Path, target_dir: Path, step_id: str, on_text: TextCallback | None
+) -> None:
+    """Snapshot the store the step landed on, before its acceptance runs."""
+    taken = take_snapshot(build_dir, target_dir, step_id)
+    if taken.ok and taken.path is not None:
+        _emit(on_text, f"state: store snapshot {taken.path.name}")
+    elif taken.detail:
+        # No snapshot means a retry restores the previous one; acceptance still decides.
+        _emit(on_text, f"warning: {taken.detail}")
+
+
 def _is_ignored_snapshot_path(rel: Path) -> bool:
     """True for transient/generated paths that are not tracked build output."""
     if any(part in _SNAPSHOT_IGNORE_DIRS for part in rel.parts):
@@ -1127,7 +1152,7 @@ _REUSABLE_COMPACT_RE = re.compile(
 )
 _BUILD_REPORT_SECTION_RE = re.compile(
     r"^\s*(?P<name>SUMMARY|BLOCKERS):\s*\n?(?P<body>.*?)"
-    r"(?=^\s*(?:RESULT|FILES CHANGED|SUMMARY|BLOCKERS|FAILURE_SUMMARY|FAILURE_DETAIL):|\Z)",
+    r"(?=^\s*(?:RESULT|FILES CHANGED|SUMMARY|BLOCKERS|FAILURE_SUMMARY|FAILURE_DETAIL):|^\s*<(?:blueprint-decisions|reusable-compact)\b|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
 
@@ -2538,7 +2563,11 @@ def _generated_only(unit: object) -> bool:
 
 
 def _write_persistence(
-    blueprint_dir: Path, build_dir: Path, target_dir: Path, on_text: object
+    blueprint_dir: Path,
+    build_dir: Path,
+    target_dir: Path,
+    on_text: object,
+    change_sets: Sequence[str] = (),
 ) -> tuple[Path, ...]:
     """Emit the Target's persistence package before the DATABASE step runs.
 
@@ -2551,9 +2580,20 @@ def _write_persistence(
     database_path = blueprint_dir / "DATABASE.md"
     if not database_path.is_file():
         return ()
-    text = database_path.read_text(encoding="utf-8")
+    from drydock.database_changeset import effective_text, migrate_store
+
     try:
-        written = write_persistence_package(blueprint_dir, build_dir)
+        # Refit change sets (RS-14): DATABASE.md stays the frozen baseline. The store is migrated
+        # by the step's change sets, and the package is generated from the baseline plus every
+        # built change set plus the step's own, so no agent edits generated persistence.
+        before, _built, pending = effective_database(
+            blueprint_dir, target_dir / "MANIFEST.md", change_sets
+        )
+        text = effective_text(before, pending)
+        applied = migrate_store(build_dir / DEFAULT_DSN, before, pending) if pending else []
+        if applied:
+            _emit(on_text, "persistence: change set applied to store: " + ", ".join(applied))
+        written = write_persistence_package(blueprint_dir, build_dir, text=text)
         if not written:
             return ()
         tables = sqlite_schema_tables(text)
@@ -2577,7 +2617,7 @@ def _write_persistence(
     )
 
 
-def build_target(
+def _build_target(
     target: str,
     target_dir: Path,
     *,
@@ -2597,6 +2637,7 @@ def build_target(
     dependency_registry_client: RegistryClient | None = None,
     ungate: bool = False,
     override: bool = False,
+    _refit=None,
 ) -> BuildResult:
     """Build every currently buildable step, stopping at acceptance review gates.
 
@@ -2902,6 +2943,9 @@ def build_target(
                 if on_step is not None:
                     on_step(step_result)
             break
+        if _refit is not None:
+            _refit.run_id = lineage.run_id
+        pinned_checks = _refit.begin(unit.steps) if _refit is not None else None
         story_by_check: dict[str, PlanBlock] = {}
         story_by_source_check: dict[tuple[str, str], PlanBlock] = {}
         gathered_checks: list[ProgrammaticAcceptance] = []
@@ -2921,6 +2965,15 @@ def build_target(
             for message in dict.fromkeys(acceptance_defects):
                 on_text(f"[build] WARNING {message}\n")
         checks = tuple(gathered_checks)
+        if pinned_checks is not None:
+            owners = {check.source: story_by_check[check.check_id] for check in checks}
+            checks = pinned_checks
+            story_by_check = {
+                check.check_id: owners.get(check.source, unit.steps[0]) for check in checks
+            }
+            story_by_source_check = {
+                (check.source, check.check_id): story_by_check[check.check_id] for check in checks
+            }
         # Every finished block's criteria join the sweep, not only those this invocation proved:
         # the outer loop starts a new build per pass, and an in-memory set alone would sweep
         # nothing a previous pass delivered. The lineage says which were green when last run.
@@ -2930,7 +2983,7 @@ def build_target(
             for block in plan.blocks
             if block.state in FINISHED_STATES and block.block_id not in graded_ids
         ]
-        if finished:
+        if finished and _refit is None:
             history = acceptance_history(target_dir)
             seeded: dict[str, ProgrammaticAcceptance] = {}
             for block in finished:
@@ -2981,13 +3034,9 @@ def build_target(
             for shortfall in env_shortfalls:
                 _emit(on_text, f"ac-env: {shortfall.check_id} {shortfall.reason} — UNVERIFIED")
         unresolved_env_checks = {shortfall.check_id for shortfall in env_shortfalls}
-        # Criteria this unit does not grade itself. Re-run after the block builds; never
-        # injected into the prompt unless one of them goes red, because telling a model about
-        # criteria it is not being asked to satisfy spends context on work it must not do.
-        unit_check_ids = {check.check_id for check in checks}
-        regression_checks = tuple(
-            check for check_id, check in proven_checks.items() if check_id not in unit_check_ids
-        )
+        # A step runs only its own criteria; earlier steps' criteria are not re-run
+        # (Ed, 2026-11-03). The sweep machinery below stays inert with an empty set.
+        regression_checks: tuple[ProgrammaticAcceptance, ...] = ()
         # Criteria owned by the stories being built now. Only these may be recorded as
         # baseline-green: a criterion carried in from an earlier block is green because that
         # block proved it, which is the opposite of the claim ``prepassed`` makes.
@@ -3102,30 +3151,28 @@ def build_target(
                 + ", ".join(f"{r.kind}={r.name}" for _, r, _ in authorized_missing),
             )
         runtime_schema = None
-        pre_acceptance = (
-            tuple(
-                AcceptanceObservation(
-                    check_id=check.check_id,
-                    source=check.source,
-                    intent=check.intent,
-                    intent_lines=check.intent_lines,
-                    passed=False,
-                    return_code=None,
-                    stdout="",
-                    stderr="",
-                    error="baseline unavailable: authorized Target tooling is not provisioned",
-                )
-                for check in checks
-            )
-            if authorized_missing
-            else observe_programmatic_acceptance(
+        from drydock.build_baseline import observe_build_baselines
+
+        pre_acceptance, empty_by_id = (
+            observe_build_baselines(
                 checks,
+                missing=authorized_missing,
                 build_dir=resolved_build_dir,
                 target_dir=target_dir,
                 blueprint_dir=blueprint_dir,
-                strict_target=True,
+                staged=staged_assets,
+                needs_verification=(
+                    _refit.needs_verification if _refit is not None else lambda check: True
+                ),
+                observer=observe_programmatic_acceptance,
+                empty_observer=observe_empty_baseline,
+                known=_refit.known_baselines(checks) if _refit is not None else None,
             )
+            if not dry_run
+            else ((), {})
         )
+        if _refit is not None:
+            _refit.observe(pre_acceptance, lineage.run_id)
         # A baseline observation that died inside its own snippet is not a red baseline, and it
         # is not a reason to refuse the build either. It settles as UNVERIFIED wherever it is
         # read, so it costs the story nothing; the other assertions on the same story are still
@@ -3150,19 +3197,6 @@ def build_target(
         check_by_id = {check.check_id: check for check in checks}
         # The same criteria in an empty directory separate "passes with nothing" from "measures
         # what an earlier block delivered", which the current tree alone cannot.
-        empty_by_id = (
-            {
-                observation.check_id: observation
-                for observation in observe_empty_baseline(
-                    checks,
-                    target_dir=target_dir,
-                    blueprint_dir=blueprint_dir,
-                    staged=staged_assets,
-                )
-            }
-            if checks and not authorized_missing and not dry_run
-            else {}
-        )
         baseline_statuses = {
             observation.check_id: status
             for observation in pre_acceptance
@@ -3174,6 +3208,8 @@ def build_target(
             )
             is not None
         }
+        if _refit is not None:
+            baseline_statuses = _refit.verification(baseline_statuses)
         acceptance_statuses = (
             record_baseline_status(evidence_dir, baseline_statuses, resume=unit.resume)
             if not dry_run
@@ -3183,6 +3219,8 @@ def build_target(
             acceptance_statuses,
             (check for check in checks if check.check_id in owned_check_ids),
         )
+        if _refit is not None:
+            prepassed_ids = frozenset()
         excluded = excluded_criteria(acceptance_statuses, checks)
         if excluded:
             _emit(
@@ -3213,17 +3251,27 @@ def build_target(
             if remaining_weak:
                 _emit(on_text, "prepassed: " + ", ".join(remaining_weak))
         persistence_written: tuple[Path, ...] = ()
-        if any("DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps):
+        step_sets = step_change_sets(
+            blueprint_dir,
+            [name for step in unit.steps for name in step.fields.get("implements", ())],
+        )
+        if step_sets or any(
+            "DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps
+        ):
             # Plan writes DATABASE.md and the builder writes no persistence code, so the package
             # is generated before the step runs. A story in the same step that consumes
             # ``open_database`` is accepted against it; nothing orders stories within a step.
             # Generated after the baseline, so DATABASE.md's own criteria are red before the
             # step that delivers them and can verify it.
             persistence_written = _write_persistence(
-                blueprint_dir, resolved_build_dir, target_dir, on_text
+                blueprint_dir, resolved_build_dir, target_dir, on_text, step_sets
             )
             for written in persistence_written:
                 _emit(on_text, f"persistence: wrote {_rel(written, target_dir)}")
+        if _refit is not None:
+            from drydock.refit_measurement import MEASUREMENT_CONTEXT
+
+            MEASUREMENT_CONTEXT.set({**MEASUREMENT_CONTEXT.get(), "phase": "execution"})
         lineage.begin(unit.block_id, unit.name, unit.steps, assemblies)
         # Snapshot once before the first attempt so ``changed_files`` reflects everything
         # the block wrote across all passes.
@@ -3298,6 +3346,7 @@ def build_target(
                 presatisfied_unit = False
                 gate_results = {}
         if generated_only or presatisfied_unit:
+            _snapshot_store(resolved_build_dir, target_dir, unit.block_id, on_text)
             acceptance = _run_valid_criteria(
                 checks,
                 excluded,
@@ -3467,9 +3516,23 @@ def build_target(
             )
             _emit(on_text, call_line)
             _emit(on_text, f"{_clock()}  calling {llm_provider}/{attempt_model or '-'} …")
+            if _refit is not None and attempt > 0 and getattr(_refit, "failed_diff", ""):
+                active_assembly = _repair_prompt_assembly(
+                    active_assembly,
+                    "The failed candidate was restored to its prior baseline. Reapply useful changes from this failed diff:\n"
+                    + _refit.failed_diff,
+                )
             execution_started_at = lineage_now()
             agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
+                if attempt > 0:
+                    # A retry starts from the store the step last landed on, not from whatever
+                    # the failed pass or its acceptance left behind.
+                    restored = restore_last_good(resolved_build_dir, target_dir)
+                    if restored.detail:
+                        raise RuntimeError(restored.detail)
+                    if restored.ok:
+                        _emit(on_text, f"state: store restored from {restored.path.name}")
                 runner_kwargs: dict[str, object] = {
                     "llm": llm_provider,
                     "model": attempt_model,
@@ -3543,6 +3606,15 @@ def build_target(
                     },
                 )
                 raise
+            if _refit is not None:
+                lineage.record(
+                    started_at=execution_started_at,
+                    result=result,
+                    attempt=attempt,
+                    status="candidate",
+                    event="candidate_prepared",
+                    details={"pinned": _refit.pin},
+                )
             after_files = _snapshot_files(resolved_build_dir)
             changed_files = _written_files(before_files, after_files)
 
@@ -3713,11 +3785,21 @@ def build_target(
                         )
                     else:
                         provisioning_result = "not required"
+                        if _refit is not None:
+                            from drydock.target_environment import synchronize_python_environment
+
+                            try:
+                                synchronize_python_environment(resolved_build_dir)
+                            except SpecificationError as exc:
+                                state, status = "closed/failed", "failed"
+                                error = "acceptance environment provisioning failed"
+                                failure_detail = str(exc)
                         missing_after_build = [
                             requirement
                             for check in checks
                             for requirement in check.requirements
-                            if not requirement_available(requirement, resolved_build_dir)
+                            if status != "failed"
+                            and not requirement_available(requirement, resolved_build_dir)
                         ]
                         if any(item.kind == "python-package" for item in missing_after_build):
                             provisioned = provision_uv_environment(resolved_build_dir)
@@ -3742,6 +3824,8 @@ def build_target(
                             failure_detail = unavailable_requirement_detail(
                                 checks, unavailable_after_provision, resolved_build_dir
                             )
+                        if status != "failed":
+                            _snapshot_store(resolved_build_dir, target_dir, unit.block_id, on_text)
                         tree_before_acceptance = (
                             _snapshot_files(resolved_build_dir) if status != "failed" else {}
                         )
@@ -4105,6 +4189,18 @@ def build_target(
                     (target_dir / "evidence/persistence-verification.json").write_text(
                         runtime_schema.detail + "\n", encoding="utf-8"
                     )
+            if _refit is not None:
+                _refit.review_options = dict(
+                    runner=runner, model=model, llm=llm_provider, on_text=on_text
+                )
+                _refit.review(acceptance, lineage.run_id, **_refit.review_options)
+                if (
+                    status == "failed"
+                    and (error or "").startswith("programmatic acceptance failed")
+                    and not regressed_checks
+                    and _refit.passes(acceptance, gate_results)
+                ):
+                    state, status, error, failure_detail = "closed/verified", "built", "", ""
             measured = bool(acceptance or gate_results)
             if checks and not acceptance:
                 _emit(on_text, f"    status  not measured — {_clip(error or 'not graded', 120)}")
@@ -4164,7 +4260,7 @@ def build_target(
                 })
                 _emit(
                     on_text,
-                    "    agent reports defective (recorded, not accepted): "
+                    "    Agent disputes these failed acceptance checks; the claim is unverified: "
                     + ", ".join(defective_ids)
                     + (f" — in {', '.join(sources)}" if sources else ""),
                 )
@@ -4182,15 +4278,28 @@ def build_target(
             stop_on_kit_fault = status == "failed" and all_terminal
             stop_reason = None
             if stop_on_kit_fault:
-                stop_reason = "every failing criterion is a kit fault, not a product defect"
-                _emit(on_text, "  STOP  reason=kit-fault  criteria=" + ",".join(terminal_ids))
+                # A killed check is not known to be the kit's fault. The product, the harness and
+                # the host all overrun a limit identically, so do not name one of them.
+                if all(is_resource_limit_failure(check.error) for check in unmet_checks):
+                    stop_reason = (
+                        "every failing criterion hit a time or memory limit; the cause is not "
+                        "established (product, harness or host)"
+                    )
+                    stop_label = "resource-limit"
+                else:
+                    stop_reason = "every failing criterion is a kit fault, not a product defect"
+                    stop_label = "kit-fault"
+                _emit(on_text, f"  STOP  reason={stop_label}  criteria=" + ",".join(terminal_ids))
             elif stop_on_stall:
                 # A single-pass stop keeps the original wording: naming a count of 1 would read
                 # as though a run of passes was measured when only one was.
                 stop_reason = "deterministic acceptance score did not improve"
                 if consecutive_stalls > 1:
                     stop_reason += f" on {consecutive_stalls} consecutive calls"
-                _emit(on_text, f"  STOP  reason=stall  flat_calls={consecutive_stalls}")
+                _emit(
+                    on_text,
+                    f"  STOP: no acceptance improvement in {consecutive_stalls} consecutive repair attempts",
+                )
             elif stalled and attempt < max_attempt:
                 # No ``stop_reason``: the attempt record must not name a stop that never
                 # happened, or the build report reads as though the budget was cut short.
@@ -4237,6 +4346,12 @@ def build_target(
                     "failure_detail": failure_detail,
                 },
             )
+            if _refit is not None:
+                if status == "failed":
+                    _refit.restore_attempt()
+                    from drydock import build_git
+
+                    lineage.application_head = build_git.head(resolved_build_dir)
             # An ungraded pass keeps the last measured failures as the next pass's work queue.
             if acceptance or not checks:
                 feedback_checks = tuple(check for check in acceptance if _drives_repair(check))
@@ -4299,6 +4414,19 @@ def build_target(
                     "gate passed; recorded against the criteria, not the product",
                 )
 
+        refit_passing = _refit is None or (
+            status not in {"failed", "blocked"} and _refit.passes(acceptance, gate_results)
+        )
+        if not refit_passing and status not in {"failed", "blocked"}:
+            status, state = "failed", "closed/failed"
+            error = "Refit governing set incomplete: every required criterion and governed gate must pass"
+            failure_detail = "\n".join(
+                _with_owning_story(_refit.passing_defects(acceptance, gate_results), story_by_check)
+            )
+            if failure_detail and all(
+                "selector matched zero cases" in defect for defect in failure_detail.splitlines()
+            ):
+                error = EMPTY_SELECTION
         # What this block proved joins the set every later block is swept against. Only green
         # criteria owned by the stories just built: a red one was never proven, and a criterion
         # carried in from an earlier block is already in the set.
@@ -4422,12 +4550,30 @@ def build_target(
             }
             if persistence_failure:
                 step_recovery = persistence_recovery(target, database_owner(plan), failure_detail)
+            refit_failure = (error or "").startswith("Refit governing set incomplete")
+            empty_selection = error == EMPTY_SELECTION
+            if empty_selection:
+                step_recovery = (
+                    "Check the selector against the suite and verify that it runs the intended cases. "
+                    "If the selector came from a kit, correct the kit and start a fresh run. "
+                    "For a Target-authored selector, repair the owning Blueprint and rebuild."
+                )
+            elif refit_failure:
+                step_recovery = (
+                    "Resolve the named verification, execution or gate failures through Drydock. "
+                    "Missing verification requires an actual baseline observation by Build; "
+                    "preserve evidence and correct the framework/tooling before retrying. "
+                    "Do not edit evidence or substitute dependencies to manufacture a pass. "
+                    f"Then run: {rebuild_cmd}"
+                )
             write_error_record(
                 target_dir,
                 command="build",
                 phase=(
                     "managed state verification"
                     if persistence_failure
+                    else "governing verification"
+                    if refit_failure or empty_selection
                     else "build step"
                     if failure_state == "Failed"
                     else "LLM execution"
@@ -4616,13 +4762,11 @@ def build_target(
                     "state": "closed/verified",
                     "evidence": _rel(evidence_path, target_dir),
                 }
-        batch_set_block_fields(manifest_path, manifest_updates)
-        if status not in {"failed", "blocked"}:
-            database_built = any(
-                "DATABASE.md" in step.fields.get("implements", ()) for step in unit.steps
-            )
-            if database_built:
-                mark_migrations_built(blueprint_dir)
+        if _refit is None:
+            batch_set_block_fields(manifest_path, manifest_updates)
+        else:
+            _refit.manifest_update(lambda path: batch_set_block_fields(path, manifest_updates))
+        if status not in {"failed", "blocked"} and refit_passing:
             applied_specs = dict(parse_build_plan(manifest_path).applied_specs)
             applied_at = datetime.now(UTC).isoformat(timespec="seconds")
             changed = False
@@ -4644,7 +4788,10 @@ def build_target(
                     )
                     changed = True
             if changed:
-                set_applied_specs(manifest_path, applied_specs)
+                if _refit is None:
+                    set_applied_specs(manifest_path, applied_specs)
+                else:
+                    _refit.manifest_update(lambda path: set_applied_specs(path, applied_specs))
 
         block_seconds = time.monotonic() - block_started
         block_elapsed = _elapsed_text(block_seconds)
@@ -4751,6 +4898,7 @@ def build_target(
             details={
                 "nodes": [node_record(final_plan.by_id()[block.block_id]) for block in unit.steps],
                 "attempts": attempt_records,
+                "provisional_supersessions": _refit.provisional if _refit is not None else [],
                 "acceptance": acceptance,
                 "gates": gate_results,
                 "evidence": evidence_path,
@@ -4759,6 +4907,15 @@ def build_target(
                 "failure_detail": failure_detail,
             },
         )
+        if _refit is not None and refit_passing:
+            if (
+                step_id is not None
+                or story_id is not None
+                or _select_build_unit(final_plan, None, target) is None
+            ):
+                _refit.pending_pass = True
+            else:
+                _refit.publish()
         if status == "failed" or step_id is not None or story_id is not None:
             break
 
@@ -4803,3 +4960,47 @@ def build_target(
         if step_id is None and story_id is None
         else (),
     )
+
+
+def build_target(target: str, target_dir: Path, **kwargs) -> BuildResult:
+    """Run the established build loop with private candidates for versioned Targets."""
+    if not kwargs.get("dry_run") and (target_dir / "refit/specifications.jsonl").exists():
+        from drydock.refit import version_preflight
+
+        version_preflight(target_dir)
+    if kwargs.get("dry_run") or not (target_dir / "refit/specifications.jsonl").exists():
+        return _build_target(target, target_dir, **kwargs)
+    from drydock.refit_build import BuildPublication
+    from drydock.refit_transaction import target_lock
+
+    application = kwargs.pop("build_dir", None) or build_dir_for(target)
+    with target_lock(target_dir):
+        publication = BuildPublication(target_dir, application)
+        publication.reconcile_manifest()
+        try:
+            with publication.resource_environment():
+                result = _build_target(
+                    target,
+                    target_dir,
+                    build_dir=publication.candidate,
+                    _refit=publication,
+                    **kwargs,
+                )
+                publication.finish()
+                publication.close()
+                readme = (
+                    application / result.readme_path.relative_to(publication.candidate)
+                    if result.readme_path is not None
+                    else None
+                )
+                env_result = result.env_result
+                if env_result is not None and env_result.path is not None:
+                    env_result = replace(
+                        env_result,
+                        path=application / env_result.path.relative_to(publication.candidate),
+                    )
+                return replace(
+                    result, build_dir=application, readme_path=readme, env_result=env_result
+                )
+        finally:
+            publication.abandon()

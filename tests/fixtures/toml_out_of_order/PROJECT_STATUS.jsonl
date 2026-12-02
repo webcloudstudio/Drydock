@@ -1,0 +1,7 @@
+{"label": "INITIALIZED", "result": "pass", "at": "2026-11-21T01:29:13.019+00:00", "detail": "", "command": "drydock init toml", "attempts": 1}
+{"label": "IMPORTED", "result": "pass", "at": "2026-11-21T01:29:13.144+00:00", "detail": "", "command": "drydock import toml", "attempts": 1}
+{"label": "ANALYZED", "result": "pass", "at": "2026-11-21T01:30:42.860+00:00", "detail": "", "command": "drydock analyze toml", "attempts": 1}
+{"label": "PLAN CREATED", "result": "pass", "at": "2026-11-21T01:38:24.695+00:00", "detail": "", "command": "drydock plan toml", "attempts": 1}
+{"label": "BUILDING", "result": "pass", "at": "2026-11-21T01:38:25.982+00:00", "detail": "", "command": "drydock build toml", "attempts": 1}
+{"label": "BUILT", "result": "fail", "at": "2026-11-21T01:43:27.744+00:00", "detail": "1 step(s) failed", "command": "drydock build toml", "attempts": 1}
+{"state": "BUILT", "result": "fail", "at": "2026-11-21T01:43:27.744+00:00", "attempts": 1}

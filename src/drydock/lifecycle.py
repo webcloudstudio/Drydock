@@ -38,8 +38,8 @@ if TYPE_CHECKING:
 STAGES = ("init", "import", "analyze", "plan", "verify", "build")
 
 DEFAULT_MAX_BUILD_PASSES = 25
-#: ``drydock run builder`` repairs unfinished work with ``diagnose --apply`` up to this many
-#: times per run. ``drydock uat`` measures the build alone and sets zero.
+#: ``drydock run builder`` and ``drydock uat`` repair unfinished work with ``diagnose --apply``
+#: up to this many times per run.
 DEFAULT_DIAGNOSE_ATTEMPTS = 3
 #: ``BLOCKERS.md`` settlements one ``BuildRun`` may make before it stops asking.
 MAX_BLOCKER_ROUNDS = 10
@@ -118,6 +118,20 @@ class Halt(Protocol):
     ) -> None: ...
 
 
+def _command_said(command: CommandResult, limit: int = 2000) -> str:
+    """The command's own output, stdout first: the cause as the command reported it."""
+    for value in (command.stdout_path, command.stderr_path):
+        if not value:
+            continue
+        try:
+            text = Path(value).read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if text:
+            return text[:limit]
+    return ""
+
+
 def build_failure_detail(command: CommandResult, target: str) -> str:
     """Preserve a failed build's diagnostics and their evidence locations in its blocker."""
     lines = [f"drydock build {target} exited {command.returncode}."]
@@ -149,6 +163,46 @@ BUILD_FAILED_EXPLANATION = (
 )
 
 
+def _finished_unverified(target_dir: Path | None) -> bool:
+    """True when every executable block is finished and no criterion is still disputed."""
+    if target_dir is None:
+        return False
+    from drydock.ac_repair import disputed_criteria
+    from drydock.build_plan import FINISHED_STATES, parse_build_plan
+
+    try:
+        plan = parse_build_plan(target_dir / "MANIFEST.md")
+    except Exception:  # noqa: BLE001 - an unreadable Manifest is not finished work
+        return False
+    executable = [block for block in plan.blocks if block.block_type in {"story", "spike"}]
+    return (
+        bool(executable)
+        and all(block.state in FINISHED_STATES for block in executable)
+        and not disputed_criteria(target_dir)
+    )
+
+
+def _awaiting_oracle(target_dir: Path | None) -> bool:
+    """True when finished work lacks only a governed oracle that no repair can supply.
+
+    Every executable block is ``closed/verified`` or ``closed/implemented`` with exactly the
+    ungoverned advisory, and nothing is disputed. The oracle (``ACCEPTANCE.json`` ``full``, or a
+    story gate) is Commander-owned, so ``diagnose`` has nothing to repair; ``full`` runs at score
+    (RL-002). Broken-criteria advisories stay diagnosable.
+    """
+    if not _finished_unverified(target_dir):
+        return False
+    from drydock.build_plan import parse_build_plan
+    from drydock.build_run import UNGOVERNED_FINDING
+
+    plan = parse_build_plan(target_dir / "MANIFEST.md")
+    return all(
+        block.state == "closed/verified" or block.fields.get("finding") == UNGOVERNED_FINDING
+        for block in plan.blocks
+        if block.block_type in {"story", "spike"}
+    )
+
+
 class Lifecycle:
     """The steps from an empty Target to a complete build, issued through ``execute``."""
 
@@ -161,8 +215,10 @@ class Lifecycle:
         halt: Halt,
         build_passes: int = 0,
         build_failed_explanation: str = BUILD_FAILED_EXPLANATION,
+        target_dir: Path | None = None,
     ) -> None:
         self.target = target
+        self.target_dir = target_dir
         self.policy = policy
         self.build_passes = build_passes
         self.build_failed_explanation = build_failed_explanation
@@ -289,6 +345,9 @@ class Lifecycle:
                         "status", self.target, "--check", label=f"{stage}-complete", required=False
                     )
                 return COMPLETE
+            if _awaiting_oracle(self.target_dir):
+                # Built, and only the Commander's oracle can verify it: score, do not diagnose.
+                return INCOMPLETE
             recovered = self._diagnose(stage)
             if recovered is not None and recovered.returncode == 0:
                 continue
@@ -296,18 +355,22 @@ class Lifecycle:
                 reason = "diagnosis did not restore progress"
                 self._halt(stage, reason, summary=f"{stage}: {reason}", result=recovered)
                 return HALTED
-            if not unstarted:
+            if not unstarted or _finished_unverified(self.target_dir):
+                # Every block reached a terminal state that no governed oracle verified. That is
+                # the same incomplete-but-built outcome whether this stage or an earlier step
+                # built it, so arriving with zero passes is not an unbuildable Manifest.
                 return INCOMPLETE
             reason = (
                 "blocked before the first build pass"
                 if checked.returncode == 2
                 else "no buildable frontier before the first build pass"
             )
+            # The blocker is the error message: report what status said, not a guessed cause.
+            said = _command_said(checked)
             self._halt(
                 stage,
-                f"The build stage found {reason}. Answer the blocking DECISIONS.json records "
-                "parking the Manifest's stories, then rerun; a score taken over a build that never "
-                "ran grades an empty tree, not the product.",
+                f"Nothing was built: drydock status {self.target} --check exited "
+                f"{checked.returncode} ({reason})." + (f"\n{said}" if said else ""),
                 summary=f"{stage}: {reason}",
             )
             return HALTED
@@ -456,7 +519,9 @@ class BuildRun:
         self._sequence = 0
         self._stage = ""
         self._halt_reason = ""
-        self.lifecycle = Lifecycle(target, policy, execute=self._execute, halt=self._halt)
+        self.lifecycle = Lifecycle(
+            target, policy, execute=self._execute, halt=self._halt, target_dir=target_dir
+        )
 
     # -- Lifecycle hooks --------------------------------------------------------
 

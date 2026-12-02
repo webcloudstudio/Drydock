@@ -6,6 +6,7 @@ status views, condenses plan progress, and highlights failures independently of 
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import sys
@@ -31,6 +32,53 @@ _DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
 # A framed child banner carries its own left edge; a gutter would break the frame.
 _FRAME_EDGES = frozenset("╭│╰+|")
+# `status --ready` / `status --check` probes: exit 1 is a verdict, not a failure.
+_STATUS_GATES = ("-ready", "-unstarted-check", "-complete")
+_GATE_VERDICTS = frozenset({
+    "READY TO BUILD",
+    "BUILD COMPLETE",
+    "NOT READY",
+    "COMPLETE",
+    "INCOMPLETE",
+    "BLOCKED",
+})
+
+
+def _command_diagnostic(command, output_dir):
+    if not command.stderr_path:
+        return []
+    path = Path(command.stderr_path)
+    if not path.is_absolute():
+        path = Path(output_dir) / path
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            diagnostic = handle.read(4096)
+        return [line.strip() for line in diagnostic.splitlines()[:3] if line.strip()]
+    except OSError:
+        return []
+
+
+def _step_context(label, output_dir):
+    """Kit phase title and step purpose for a ``NN-refit-<Phase>-<step>-<kind>`` label."""
+    match = re.match(r"^\d+-refit-([^-]+)-(\d+)-", label)
+    if not match:
+        return []
+    try:
+        kit = json.loads(
+            (Path(output_dir).resolve().parent.parent / "uat.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return []
+    phase_id, number = match.group(1), int(match.group(2))
+    for phase in kit.get("refit_phases") or []:
+        if phase.get("id") != phase_id:
+            continue
+        lines = [f"Phase {phase_id}: {phase.get('title', '')}"]
+        steps = phase.get("steps") or []
+        if 1 <= number <= len(steps) and steps[number - 1].get("purpose"):
+            lines.append(f"Step {number} checks: {steps[number - 1]['purpose']}")
+        return lines
+    return []
 
 
 def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
@@ -53,22 +101,42 @@ def render_result(result: UATResult, *, stream: TextIO | None = None) -> str:
             ),
             None,
         )
+        # The campaign can stop on an oracle and still run final scoring. Preserve the
+        # diagnostic named by the recorded run error, even when scoring fails later.
+        cause = (
+            next(
+                (
+                    command
+                    for command in result.commands
+                    if command.returncode
+                    and re.sub(r"^\d+-", "", command.label) + " exited " + str(command.returncode)
+                    in result.error
+                ),
+                None,
+            )
+            if result.error
+            else None
+        )
+        stop = cause or failed
+        if stop is not None:
+            details.extend(_step_context(stop.label, result.output_dir))
+        if cause is not None and cause is not failed:
+            details.append(
+                f"Campaign stopped: {format_label(cause.label)} (exit {cause.returncode})"
+            )
+            details.append(format_argv(cause.argv))
+            details.extend(_command_diagnostic(cause, result.output_dir))
+        if release_verdict := getattr(result, "release_verdict", ""):
+            details.append(
+                f"Release Sea Trials: {release_verdict} (scores the final application only; "
+                "it does not override the failed campaign step)"
+            )
         if failed:
             details.append(
                 f"Last failed command: {format_label(failed.label)} (exit {failed.returncode})"
             )
             details.append(format_argv(failed.argv))
-            if failed.stderr_path:
-                try:
-                    with Path(failed.stderr_path).open(
-                        encoding="utf-8", errors="replace"
-                    ) as handle:
-                        diagnostic = handle.read(4096)
-                    details.extend(
-                        line.strip() for line in diagnostic.splitlines()[:3] if line.strip()
-                    )
-                except OSError:
-                    pass  # The recorded run error remains authoritative when a log is absent.
+            details.extend(_command_diagnostic(failed, result.output_dir))
     if result.error:
         details.append(f"{'Reported' if result.status == 'passed' else 'Error'}: {result.error}")
     details.extend(result.degraded)
@@ -161,6 +229,8 @@ class StepConsole:
         self._snapshot = False
         self._hidden = False
         self._blocker_dump = False
+        self._gate = False
+        self._verdict = ""
         self._plan: dict[str, str] = {}
         self._errors: list[str] = []
 
@@ -180,6 +250,16 @@ class StepConsole:
             self._kit = kit or text
             if self._quiet:
                 self._write(f"UAT: {text}\n")
+            elif _stage.startswith("phase "):
+                # A Refit phase names the change it makes; announce it above its steps.
+                self._close_open_line()
+                self._write("\n" + self._paint(f"== {_stage[6:]} ==", _BLUE) + "\n")
+            elif _stage.startswith("copying "):
+                self._close_open_line()
+                self._write(self._paint(f"-- Copying {_stage[8:]} ...", _BLUE) + "\n")
+            elif _stage.startswith("step "):
+                self._close_open_line()
+                self._write(self._paint(f"-- {_stage[5:]}", _BLUE) + "\n")
 
     # -- StepSink ---------------------------------------------------------------
 
@@ -193,6 +273,8 @@ class StepConsole:
             self._plan.clear()
             self._errors.clear()
             self._blocker_dump = False
+            self._gate = label.endswith(_STATUS_GATES)
+            self._verdict = ""
             self._heading = command_heading(argv)
             if self._quiet or self._hidden:
                 return
@@ -257,6 +339,10 @@ class StepConsole:
             return
         if self._hidden:
             return
+        if self._gate and not self._verdict:
+            head = line.partition(":")[0]
+            if head in _GATE_VERDICTS:
+                self._verdict = head
         if line.startswith("Next:"):
             return
         if (line.startswith("Drydock ") and "Copyright (c)" in line) or line.startswith((
@@ -383,15 +469,20 @@ class StepConsole:
             if self._quiet:
                 return
             self._close_open_line()
-            if returncode:
+            answered = self._gate and self._verdict and not self._errors
+            if answered and self._verdict != "BLOCKED" and returncode in (0, 1):
+                # A status probe that answered "not ready" or "incomplete" succeeded.
+                right = f"{self._verdict}   {format_ms(elapsed_ms)}"
+                self._write(self._paint(self._rule(self._title(), right), _GREEN) + "\n")
+            elif returncode:
                 detail = [f"Command exited {returncode} | {format_ms(elapsed_ms)}", *self._errors]
-                ready = self._label.endswith("-ready")
+                blocked = answered and self._verdict == "BLOCKED"
                 box = console.box(
-                    f"{'NOT READY' if ready else 'STEP ERROR'}: {self._title()}",
+                    f"{'BLOCKED' if blocked else 'STEP ERROR'}: {self._title()}",
                     detail,
                     width=self._width or min(shutil.get_terminal_size((88, 24)).columns, 88),
                 )
-                tone = _YELLOW if ready else _RED
+                tone = _YELLOW if blocked else _RED
                 self._write("\n".join(self._paint(line, tone) for line in box.split("\n")) + "\n")
             elif not self._hidden:
                 self._write(

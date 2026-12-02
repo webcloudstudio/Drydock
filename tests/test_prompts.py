@@ -70,6 +70,17 @@ class TestLoadPrompt:
         assert "A failed run always" in prompt.body
         assert "Reporting Defect" in prompt.body
 
+    def test_uat_diagnostic_fixes_gates_in_order_with_downstream_proof_and_replay(self):
+        body = " ".join(load_prompt("uat_diagnostic").body.split())
+
+        assert "### Gates" in body and "### Run history" in body
+        assert "earliest failing gate only" in body
+        assert "every deterministic consumer after it" in body
+        assert "not a reply written against the validator" in body
+        assert "stop patching" in body
+        assert "## Replay of the Failing Step" in body
+        assert "Never run `drydock uat`" in body
+
     def test_missing_required_field_raises(self, tmp_path, monkeypatch):
         (tmp_path / "broken.md").write_text("---\nname: broken\n---\nbody", encoding="utf-8")
         monkeypatch.setattr("drydock.prompts.get_prompts_root", lambda: tmp_path)
@@ -275,3 +286,27 @@ def test_planning_checks_structured_cli_output_as_state():
     assert "Exit zero alone proves only that the command ran" in body
     assert "compare parsed field values with the fixture paths" in body
     assert "Print captured output for diagnosis, never assert on it" not in body
+
+
+class TestRefitAmendedSectionsContract:
+    """RS-06 validator; RS-17: the Plan prompt asks for Manifest rows from inputs it supplies."""
+
+    def test_plan_prompt_asks_only_for_rows_from_supplied_inputs(self):
+        body = load_prompt("refit").body
+        contract = body.split("## Output contract", 1)[1].split("## Manifest rows", 1)[0]
+        assert "=== MANIFEST_ROWS ===" in contract
+        assert "{TICKET_PATH} ===" not in contract  # no ticket rewrite block
+        # Inputs the assembly never injects may not be named as requirements (R04 refusal).
+        for absent in ("BLUEPRINTS_CONTRACT", "MANIFEST_CONTRACT", "## Amended Sections"):
+            assert absent not in body
+        assert "never a reason to refuse" in body
+        assert "missing-information" not in body
+
+    def test_amended_section_must_exist_in_parent(self):
+        from drydock.change_ticket import validate_amended_sections
+        from drydock.errors import SpecificationError
+
+        parent = "# FEATURE: X\n\n## Behavior\n\ntext\n"
+        validate_amended_sections(["Behavior"], amends="X.md", parent_text=parent)
+        with pytest.raises(SpecificationError):
+            validate_amended_sections(["Invented"], amends="X.md", parent_text=parent)

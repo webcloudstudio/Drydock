@@ -1061,3 +1061,22 @@ def test_selected_language_is_injected_once_and_costed(tmp_path):
         files = assemble_step(foundation, roots).files
         assert sum(item.source == guidance.with_name(f"{language}.md") for item in files) == 1
         assert not any(item.source == guidance for item in files)
+
+
+def test_candidate_step_prompt_authorizes_only_the_candidate(tmp_path, monkeypatch):
+    """FxRates FX-014: a frozen Compass named the published tree, so the agent wrote there."""
+    from drydock.compass_guardrail import apply_guardrail
+
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(tmp_path / "builds"))
+    roots = _roots(tmp_path)
+    published = (tmp_path / "builds" / "Demo").resolve()
+    (roots.target_dir / "COMPASS.md").write_text(
+        apply_guardrail("# Compass", "Demo", roots.target_dir), encoding="utf-8"
+    )
+    step = assemble_step(_plan(tmp_path).by_id()["core"], roots)
+    candidate = published / ".git/drydock-candidates/op/application"
+    text = render_build_prompt_assembly(
+        "BODY", step, target="Demo", build_dir=candidate, today="2026-11-03"
+    ).rendered_text
+    assert f"Authorized build directory: `{candidate.resolve()}`" in text
+    assert f"Authorized build directory: `{published}`" not in text

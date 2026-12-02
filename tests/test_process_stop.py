@@ -314,7 +314,7 @@ def test_a_fatal_command_ends_with_the_blocker_error(
     rc, out, err = run_cli("plan", "TestTarget")
 
     assert rc == 1 and "Earlier progress" in out
-    assert "BLOCKED: TestTarget" in err
+    assert "A BLOCKER WAS FOUND" in err
     assert "plan generation stalled" not in err and "generic failure" not in err
     assert err.rstrip().endswith(f"Error: TestTarget: provider rate limit: {USAGE_LIMIT}")
     assert read_blockers(target_dir).execution == "quota"
@@ -411,7 +411,7 @@ def test_status_dashboard_ends_with_the_banner_and_its_recovery(
     rc, out, _ = run_cli("status", "TestTarget")
 
     assert rc == 0
-    tail = out[out.index("BLOCKED: TestTarget") :]
+    tail = out[out.index("A BLOCKER WAS FOUND") :]
     assert "build TestTarget" in tail and "Provider usage limit" in tail
     assert "Wait for the provider limit to reset" in tail
 
@@ -528,7 +528,7 @@ def test_a_refusal_shows_the_error_once_without_internal_metadata(
     assert "owner:" not in err and "Owner rerun" not in err and "Attempts:" not in err
     assert "execution:" not in err and "auto-continue" not in err
     assert err.count(USAGE_LIMIT) == 1
-    assert "Rerun after resolving the error: drydock build TestTarget" in err
+    assert "Command: drydock build TestTarget" in err and "Repair: " in err
     assert "Commander Resolution" not in err
     assert path.is_file()
 
@@ -684,3 +684,44 @@ def test_run_prompt_sends_the_primary_instruction_first(tmp_path, monkeypatch):
 def test_the_rendered_file_parses_back(tmp_path):
     blockers = _analysis_decision(resolution="Use SQLite.")
     assert parse_blockers(render_blockers(blockers)) == blockers
+
+
+def _refit_decision(target: str = "TestTarget") -> Blockers:
+    return Blockers(
+        summary="Unincorporated Change Tickets",
+        target=target,
+        source=f"drydock refit {target}",
+        owner=f"refit {target}",
+        declared=DECLARED,
+        blockers=(
+            Blocker(
+                "blocker-001",
+                "Unincorporated change ticket",
+                DECISION,
+                question="X.md was edited directly and has active attached tickets. "
+                "Run: drydock refit integrate <Target> X.md --ticket <ID>",
+            ),
+        ),
+    )
+
+
+def test_refit_integrate_runs_past_the_refit_decision_it_resolves(
+    tmp_target_root, isolated_config, monkeypatch
+):
+    """FxRates_RefitTest F10: the prescribed ``refit integrate`` was refused by its own blocker."""
+    target_dir = _target(tmp_target_root, monkeypatch)
+    write_blockers(target_dir, _refit_decision())
+    monkeypatch.setattr(drydock.cli, "_is_terminal", lambda: False)
+
+    assert _gate(["refit", "TestTarget", "--integrate", "X.md", "--ticket", "t-1"]) is True
+    assert drydock.cli._owner_run is not None
+    assert drydock.cli._owner_run.owner == "refit TestTarget"
+
+
+def test_plain_refit_and_other_owners_stay_refused(tmp_target_root, isolated_config, monkeypatch):
+    target_dir = _target(tmp_target_root, monkeypatch)
+    monkeypatch.setattr(drydock.cli, "_is_terminal", lambda: False)
+    write_blockers(target_dir, _refit_decision())
+    assert _gate(["refit", "TestTarget"]) is False
+    write_blockers(target_dir, _analysis_decision())
+    assert _gate(["refit", "TestTarget", "--integrate", "X.md", "--ticket", "t-1"]) is False

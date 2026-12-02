@@ -2,7 +2,7 @@ set -Eeuo pipefail
 set -x
 
 export PROJECT=Marina_Haiku
-export PROJECT_DIR=/mnt/c/Users/barlo/projects
+export PROJECT_DIR=/home/barlo/projects
 LLM_PROVIDER=claude
 MODEL=haiku
 OPTS=(--llm-provider "$LLM_PROVIDER" --model "$MODEL")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -30,17 +31,17 @@ def _fixture(root: Path, name: str = "ReadingList", *, updated: bool = True) -> 
     fixture.mkdir(parents=True)
     (fixture / "sources").mkdir()
     (fixture / "sources" / "reading-list.md").write_text("# Initial\n", encoding="utf-8")
-    updates: list[str] = []
+    phases: list[dict] = []
     if updated:
-        update = fixture / "updates" / "reading-list.md"
-        update.parent.mkdir()
-        update.write_text("# Updated\n", encoding="utf-8")
-        updates.append("updates/reading-list.md")
+        phases.append({
+            "id": "P1",
+            "steps": [{"drydock": ["refit", "{target}"]}, {"build": True}],
+        })
     (fixture / "uat.json").write_text(
         json.dumps({
             "target": name,
             "sources": ["sources/reading-list.md"],
-            "updates": updates,
+            "refit_phases": phases,
             "test_command": ["sh", "bin/test.sh"],
             "acceptance": {"full": ["sh", "sources/full_test.sh"]},
         }),
@@ -56,13 +57,13 @@ def _declare(fixture: Path, **fields: str) -> None:
     path.write_text(json.dumps(config), encoding="utf-8")
 
 
-def test_discover_fixture_uses_explicit_sources_and_updates(tmp_path: Path) -> None:
+def test_discover_fixture_uses_explicit_sources_and_phases(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path)
 
     found = discover_fixtures(tmp_path)[0]
 
     assert found.sources == ((fixture / "sources" / "reading-list.md").resolve(),)
-    assert found.updates == ((fixture / "updates" / "reading-list.md").resolve(),)
+    assert [phase.id for phase in found.refit_phases] == ["P1"]
     assert found.test_command == ("sh", "bin/test.sh")
 
 
@@ -462,7 +463,7 @@ def test_discover_fixture_rejects_flattened_source_collision(tmp_path: Path) -> 
         discover_fixtures(tmp_path)
 
 
-def test_discover_fixture_rejects_update_for_unknown_basename(tmp_path: Path) -> None:
+def test_discover_fixture_rejects_the_retired_updates_lane(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path, updated=False)
     update = fixture / "other.md"
     update.write_text("# other\n", encoding="utf-8")
@@ -475,8 +476,53 @@ def test_discover_fixture_rejects_update_for_unknown_basename(tmp_path: Path) ->
         encoding="utf-8",
     )
 
-    with pytest.raises(SpecificationError, match="replace an imported basename"):
+    with pytest.raises(SpecificationError, match="replaced by refit_phases"):
         discover_fixtures(tmp_path)
+
+
+def test_a_blocker_in_a_refit_build_stops_the_driver(tmp_path: Path) -> None:
+    """After a refit build halts, no further command runs: no status snapshot, test or score."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root)
+    labels: list[str] = []
+    refitted = False
+    ready_calls = 0
+
+    def fake_runner(argv, cwd, env, output_dir, label):
+        nonlocal refitted, ready_calls
+        del env
+        parts = tuple(argv[3:])
+        labels.append(label)
+        returncode = 0
+        if parts[:2] == ("refit", "ReadingList"):
+            refitted = True
+        if parts[:2] == ("status", "ReadingList") and "--ready" in parts:
+            ready_calls += 1
+            returncode = 0 if ready_calls == 1 else 1
+        if refitted and parts[:2] == ("status", "ReadingList") and "--check" in parts:
+            returncode = 2
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stdout = output_dir / f"{label}.stdout.log"
+        stderr = output_dir / f"{label}.stderr.log"
+        stdout.write_text("BLOCKED: MANIFEST.md could not be parsed\n", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        return CommandResult(tuple(argv), returncode, 10, str(stdout), str(stderr), label, str(cwd))
+
+    _, results = run_uat(
+        tmp_path,
+        selected=None,
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=fake_runner,
+        now=datetime(2026, 8, 7, tzinfo=UTC),
+    )
+
+    assert results[0].status != "passed"
+    halt = next(index for index, label in enumerate(labels) if "refit-P1-2" in label)
+    after = [label for label in labels[halt:] if "refit-P1-2" not in label]
+    assert not any("after-refit-P1-2" in label for label in labels)
+    assert not any("score-" in label or label.endswith("-test") for label in after)
 
 
 def test_run_uat_builds_initial_and_updated_sources_and_gates_on_the_release_verdict(
@@ -524,17 +570,16 @@ def test_run_uat_builds_initial_and_updated_sources_and_gates_on_the_release_ver
     assert result.acceptance_status == "FAIL"
     assert result.build_passes == 2
     assert result.score_exit_codes == {"acceptance": 0, "build-report": 0, "release": 1}
-    assert ("import", "ReadingList", "--update") in calls
+    assert ("import", "ReadingList", "--update") not in calls
     assert ("refit", "ReadingList") in calls
     assert ("build", "status", "ReadingList") in calls
     assert ("status", "ReadingList") in calls
     assert ("status",) in calls
     case_root = fixtures_root / "ReadingList" / "runs" / run_id
-    assert (case_root / "sources" / "reading-list.md").read_text() == "# Updated\n"
     evidence = json.loads((case_root / "evidence" / "manifest.json").read_text(encoding="utf-8"))
     labels = [command["label"] for command in evidence["commands"]]
-    assert any(label.endswith("after-refit-1-build-status") for label in labels)
-    assert any(label.endswith("after-refit-1-build-workspace-status") for label in labels)
+    assert any(label.endswith("after-refit-P1-2-build-status") for label in labels)
+    assert any(label.endswith("after-refit-P1-2-workspace-status") for label in labels)
     assert (case_root / "result.json").is_file()
     readme = (case_root / "README.md").read_text(encoding="utf-8")
     assert "| Release score passed | FAIL |" in readme
@@ -1397,7 +1442,7 @@ def test_a_failed_build_stops_the_run(tmp_path: Path) -> None:
     """
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1420,12 +1465,41 @@ def test_a_failed_build_stops_the_run(tmp_path: Path) -> None:
     assert result.score_exit_codes == {}
 
 
+def test_a_failed_build_is_diagnosed_and_rebuilt_before_the_run_stops(tmp_path: Path) -> None:
+    """UAT runs the same ``build || diagnose --apply`` recovery as ``run builder``."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build-1",), ready_passes=2)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 8, 10, tzinfo=UTC),
+    )
+
+    built = [
+        label.split("-", 1)[1]
+        for label in seen
+        if re.fullmatch(r"\d+-initial-(?:build|diagnose)-\d+", label)
+    ]
+    assert built == [
+        "initial-build-1",
+        "initial-diagnose-1",
+        "initial-build-2",
+    ]
+    assert results[0].status == "passed"
+
+
 def test_build_blocker_retains_child_error_and_explains_the_stop(tmp_path: Path) -> None:
     from drydock.blockers import read_blockers, render_banner
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    base_runner, _ = _staged_runner(tmp_path, failing=("initial-build",))
+    base_runner, _ = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
     error = (
         "error: persistence: not generated — Conflicting Python row class Rate: "
         "FEATURE-RATES-004 declares different Output fields than an earlier pattern of that name"
@@ -1451,7 +1525,7 @@ def test_build_blocker_retains_child_error_and_explains_the_stop(tmp_path: Path)
     assert blockers is not None
     banner = render_banner(blockers)
     assert error in banner and error in result.error
-    assert "Why blocked" in banner and "before acceptance tests and scoring" in banner
+    assert "Description: " in banner and "before acceptance tests and scoring" in banner
     assert "10-initial-build-1.stderr.log" in banner
     assert "10-initial-build-1.stdout.log" in banner
     assert "Commander Resolution" not in banner
@@ -1533,7 +1607,7 @@ def test_a_provider_block_ends_optional_steps_and_the_kit_sweep(tmp_path, failed
     assert not (fixtures_root / "Beta" / "runs").exists()
     target_dir = Path(results[0].output_dir) / "workspace" / "targets" / "Alpha"
     assert read_blockers(target_dir).execution == "quota"
-    assert "BLOCKED: Alpha" in render_stop(results[0])
+    assert "A BLOCKER WAS FOUND" in render_stop(results[0])
     assert render_stop(results[0]).splitlines()[-1] == f"Error: {results[0].error}"
 
 
@@ -1543,7 +1617,7 @@ def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
 
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, _ = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, _ = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1571,6 +1645,40 @@ def test_a_stopped_run_records_why_at_the_target_root(tmp_path: Path) -> None:
     assert "exited 1" in reason
     assert halt.declared
     assert halt.blockers[0].blocker_class == "uat stage"
+
+
+def test_a_full_only_kit_built_but_ungoverned_is_scored_not_diagnosed(tmp_path: Path) -> None:
+    """RL-002: ReadingList 20261123.045737 built 9/9 stories that only ``full`` can verify. UAT
+    must take that INCOMPLETE to test and score instead of halting it in diagnose."""
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    manifest = Path(__file__).parent / "fixtures/readinglist_ungoverned_MANIFEST.md"
+    base_runner, seen = _staged_runner(tmp_path, failing=("initial-complete", "initial-diagnose"))
+
+    def runner(argv, cwd, env, output_dir, label):
+        if label.endswith("initial-build-1"):
+            target_dir = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / "ReadingList"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(manifest, target_dir / "MANIFEST.md")
+        return base_runner(argv, cwd, env, output_dir, label)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="claude",
+        runner=runner,
+        now=datetime(2026, 11, 23, tzinfo=UTC),
+    )
+
+    result = results[0]
+    assert any(label.endswith("initial-complete") for label in seen)
+    assert not any("initial-diagnose" in label for label in seen)
+    assert any(label.endswith("-test") for label in seen)
+    assert any("score-release" in label for label in seen)
+    assert not any("diagnosis did not restore progress" in item for item in result.degraded)
+    assert result.status == "passed"
 
 
 def test_incomplete_status_snapshot_does_not_gate_an_empty_frontier(tmp_path: Path) -> None:
@@ -1605,7 +1713,7 @@ def test_a_stopped_run_never_reaches_final_validation(
 ) -> None:
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=False)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "test"))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose", "test"))
 
     _, results = run_uat(
         tmp_path,
@@ -1728,7 +1836,7 @@ def test_an_infrastructure_fault_never_satisfies_an_expected_failure(tmp_path: P
     fixtures_root = tmp_path / "fixtures"
     fixture = _fixture(fixtures_root, updated=False)
     _declare(fixture, expect={"verdict": "FAILED"})
-    runner, _ = _staged_runner(tmp_path, failing=("build",))
+    runner, _ = _staged_runner(tmp_path, failing=("build", "diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1801,7 +1909,7 @@ def test_a_stopped_build_skips_refit_and_scoring_alike(tmp_path: Path) -> None:
     """
     fixtures_root = tmp_path / "fixtures"
     _fixture(fixtures_root, updated=True)
-    runner, seen = _staged_runner(tmp_path, failing=("initial-build",))
+    runner, seen = _staged_runner(tmp_path, failing=("initial-build", "initial-diagnose"))
 
     _, results = run_uat(
         tmp_path,
@@ -1814,8 +1922,7 @@ def test_a_stopped_build_skips_refit_and_scoring_alike(tmp_path: Path) -> None:
     )
 
     assert results[0].status == "failed"
-    assert not any("import-update" in label for label in seen)
-    assert not any("refit-update" in label for label in seen)
+    assert not any("refit-P1" in label for label in seen)
     assert not any("score-" in label for label in seen)
 
 
@@ -1835,8 +1942,7 @@ def test_a_clean_build_still_runs_its_refit_stage(tmp_path: Path) -> None:
     )
 
     assert results[0].status == "passed"
-    assert any("import-update" in label for label in seen)
-    assert any("refit-update" in label for label in seen)
+    assert any("refit-P1" in label for label in seen)
 
 
 # --- Frozen fixture Sea Trials ------------------------------------------------
@@ -1861,7 +1967,7 @@ def test_a_fixture_contract_is_seeded_into_the_target(tmp_path):
     workspace = tmp_path / "workspace"
 
     written = seed_sea_trials(
-        UATFixture("Demo", "Demo", fixture_root, (), (), (), None, contract), workspace
+        UATFixture("Demo", "Demo", fixture_root, (), (), None, contract), workspace
     )
 
     assert written == workspace / "targets" / "Demo" / "SEA_TRIALS.md"
@@ -1871,7 +1977,7 @@ def test_a_fixture_contract_is_seeded_into_the_target(tmp_path):
 def test_a_fixture_without_a_contract_seeds_nothing(tmp_path):
     from drydock.uat import UATFixture, seed_sea_trials
 
-    assert seed_sea_trials(UATFixture("Demo", "Demo", tmp_path, (), (), ()), tmp_path) is None
+    assert seed_sea_trials(UATFixture("Demo", "Demo", tmp_path, (), ()), tmp_path) is None
 
 
 def test_an_unparseable_fixture_contract_is_refused_at_discovery(tmp_path):
@@ -1914,9 +2020,8 @@ def test_every_recorded_label_maps_to_the_stage_that_produced_it() -> None:
     # ``init`` is a prefix of ``initial-``; the build stage must win.
     assert stage_for_label("10-initial-ready") == "build"
     assert stage_for_label("12-after-initial-build-target-status") == "build"
-    assert stage_for_label("20-import-update-1") == "refit"
-    assert stage_for_label("21-refit-update-1") == "refit"
-    assert stage_for_label("22-after-refit-1-build-status") == "refit"
+    assert stage_for_label("21-refit-P1-1-drydock") == "refit"
+    assert stage_for_label("22-after-refit-P1-2-build-status") == "refit"
     assert stage_for_label("15-test") == "test"
     assert stage_for_label("16-score-acceptance") == "score"
 
@@ -2305,7 +2410,7 @@ def test_an_unbuildable_manifest_stops_the_run_before_the_first_build_pass(
     )
     stop = read_blockers(target_dir)
     assert stop is not None
-    assert "DECISIONS.json" in stop.halt()[1]
+    assert "drydock status ReadingList --check exited" in stop.halt()[1]
 
 
 def test_a_complete_target_still_passes_with_an_empty_frontier_at_pass_zero(
@@ -2364,3 +2469,55 @@ def test_plan_model_is_passed_to_plan_steps_only(tmp_path: Path) -> None:
     assert all(model == "haiku-model" for _, model in calls)
     assert results[0].environment["plan_model"] == "sonnet-model"
     assert results[0].environment["requested_model"] == "haiku-model"
+
+
+def test_final_test_and_scoring_use_target_python_environment(tmp_path: Path) -> None:
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+    base, _ = _staged_runner(tmp_path, failing=())
+    environments = {}
+
+    def runner(argv, cwd, env, output_dir, label):
+        environments[label.split("-", 1)[1]] = env.copy()
+        if "initial-build-1" in label:
+            python = Path(env["DRYDOCK_BUILD_DIRECTORY"]) / "ReadingList/.venv/bin/python"
+            python.parent.mkdir(parents=True)
+            python.touch()
+        return base(argv, cwd, env, output_dir, label)
+
+    _, results = run_uat(
+        tmp_path,
+        selected="ReadingList",
+        uat_root=fixtures_root,
+        model="test-model",
+        provider="codex",
+        runner=runner,
+        now=datetime(2026, 8, 10, tzinfo=UTC),
+    )
+    assert results[0].status == "passed"
+    target_bin = str(Path(results[0].output_dir) / "build/ReadingList/.venv/bin")
+    for label in ("test", "score-acceptance", "score-build-report", "score-release"):
+        assert environments[label]["PATH"].split(os.pathsep)[0] == target_bin
+    assert environments["initial-build-1"]["PATH"].split(os.pathsep)[0] != target_bin
+
+
+def test_application_environment_rejects_incomplete_target_venv(tmp_path: Path) -> None:
+    from drydock.errors import DrydockError
+    from drydock.uat import _application_environment
+
+    env = {"PATH": "system-path"}
+    assert _application_environment(tmp_path, env) == env
+    (tmp_path / ".venv").mkdir()
+    with pytest.raises(DrydockError, match="Target environment is incomplete"):
+        _application_environment(tmp_path, env)
+
+
+def test_application_environment_uses_windows_venv_layout(tmp_path: Path) -> None:
+    from drydock.uat import _application_environment
+
+    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    env = _application_environment(tmp_path, {"PATH": "system-path"})
+    assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
+    assert env["PATH"].split(os.pathsep)[1] == "system-path"

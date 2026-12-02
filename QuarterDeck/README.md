@@ -22,7 +22,7 @@ structure edits.
 | Artifact | Page type | Used for |
 |----------|-----------|----------|
 | Markdown document | `markdown` | Analyses, reviews, demo write-ups, release notes; `tabs: true` splits `##` headings into tabs |
-| Markdown directory | `markdown_directory` | A filename selector for Markdown files in a directory; the page starts with no file selected |
+| Markdown directory | `markdown_directory` | A filename selector for Markdown files in a directory; the page starts with no file selected. With `table: {columns: [id, date, text], sort: date}` it renders a record table instead (columns are frontmatter keys, `text` is the body; rows open the record; optional `filter: <key>` adds a dropdown that shows only rows with that value; columns may be dotted (`links.cast`, `attributes.x`) or `backlinks.<type>`). Item options: `backlinks: [dirs]` adds inbound-link rows to record cards; `compact_status: true` shows status as a one-letter badge |
 | Editable document | `editable_markdown` | Steering docs the human and agent co-edit (`COMPASS.md`, `BLOCKERS.md`, per-command compasses) |
 | Multi-format document | `document` | One artifact with `path_md` / `path_html` / `path_pdf` variants; best available format wins |
 | Questionnaire | `questionnaire` | Asking the human structured questions; answers are saved into the JSON and read back |
@@ -146,9 +146,14 @@ sections:
 | Section field | Description |
 |---------------|-------------|
 | `id` | Unique section id — items reference this |
-| `label` | Sidebar heading text |
+| `label` | Sidebar heading text. An explicit empty string hides the heading. |
 | `dot` | CSS colour for the section dot (non-phase sections) |
-| `collapsed` / `pinned` | Accepted and carried through the nav model; reserved — no current rendering effect |
+| `expandable` | Render the section as an expander. Default `false`. |
+| `collapsed` | Start an expandable section closed. Default `false`. |
+| `pinned` | Keep a section open if `expandable` is set. |
+| `groups` | Optional list of nested expanders, each with an item `type`, a `label`, and an optional `icon`. Each group starts closed and appears before ungrouped items. |
+
+Opening a document reveals its section and group. Sidebar refreshes preserve the current expander states.
 
 Sections render in the order listed. An item whose `section` id is not in the list gets a
 title-cased label and grey dot, appended after the configured sections. The SAIL sections
@@ -179,6 +184,9 @@ items:
 | `order` | No | Sort order within its section (default config order) |
 | `help_text` | No | Short explanation rendered as a note at the top of the page |
 | `tabs` | No | `markdown` only: `true` splits `##` headings into clickable tabs |
+| `style` | No | `markdown`/`editable_markdown`: `reader` renders prose at reading width with block quotes as highlighted asides |
+| `view_path` | No | `editable_markdown`: generated reading view shown instead of the raw source; Edit still edits `path` |
+| `views` | No | `markdown`/`editable_markdown`: header toggle of alternate views, `[{id, label, path?, view_path?, style?, tabs?}]`; see below |
 | `path` | For file types | File path relative to `QuarterDeck/` |
 | `path_md` / `path_html` / `path_pdf` | For `document` | Format variants; html > pdf > md priority |
 | `href` | For `link` | URL, or local path relative to `QuarterDeck/` |
@@ -206,7 +214,8 @@ slug of the filename, the label a title-cased form of it, and the rule's remaini
 item defaults (`section` defaults to `project_pages`, `type` to `markdown`). Explicit `items:`
 take priority — a generated item is dropped when its id or its path is already covered.
 `overrides` adjust individual source-generated items by project-root-relative path before they
-are added.
+are added. A source-generated item's `view_path` may use `{stem}` for the discovered file's
+name without its extension.
 
 ### Per-type schema
 
@@ -234,10 +243,20 @@ Each type maps to one Python renderer in the `TYPES` registry in `app.py`. **Add
 
 ## Page Types
 
+### `story_thread`
+
+`story_thread` reads a story page and scene records from `scenes_dir`. A scene is visible in its primary story and in every `additional_stories` membership except those listed in `excluded_stories`; `story_fragments[STORY].order` or `story_orders[STORY]` controls that story's independent order without re-keying the record.
+
+Set `story_cards_cmd` to a project-owned executable to enable story-card controls. QuarterDeck invokes it as `<command> <action> <STORY>`, with a JSON payload on standard input. Supported actions are `update`, `add`, `adopt`, `remove`, `share`, and `unshare`. The command returns a JSON object containing `changed`, a list of project-root-relative paths for optional Git autosave. The project command owns all story and card state; QuarterDeck only renders fields and forwards the user's edits. The controls edit story text and its separator independently of the background description, assign existing character and cast IDs, allow a story-specific order, create or adopt a card, and add or remove a card in another story. In an UNPLACED thread, the destination selector uses “Place in story” to move the card into the selected story. Projects configure their own `build_cmd` and `sync_cmd` for deterministic regeneration and author edits.
+
 ### `markdown`
 
 Renders a markdown file as HTML (tables, fenced code, sane lists). YAML frontmatter and a leading
-`# H1` are stripped — the page header supplies the title. `tabs: true` renders each `##` section
+`# H1` are stripped — the page header supplies the title. Set `frontmatter: card` on a `markdown`,
+`editable_markdown`, or `markdown_directory` item to render the frontmatter as a header card
+instead: `title` as a heading, `type`/`status` as badges, scalar fields as a table, and a
+`links: {type: [ids]}` map as chips. Use it for record-style corpora where the frontmatter is the
+data. Invalid YAML falls back to stripping. `tabs: true` renders each `##` section
 as a clickable tab. This is the default — if an artifact only needs to be read, make it markdown.
 
 ### `editable_markdown`
@@ -247,6 +266,19 @@ rendered view to a textarea holding the raw markdown; **Save** writes the edited
 back to the file (`POST /api/document/{item_id}/source`, write-confined to the project). If the
 file does not exist yet, the page offers to create it on first save. Use it for steering docs a
 human and the agent co-edit — `COMPASS.md`, `BLOCKERS.md`, per-command compass files.
+
+Set `view_path` when the editable source is a data format (for example CSV-like rows) and a
+project command generates a readable rendering of it. The page shows the rendering; Edit and Save
+still act on `path`. When `path` is newer than `view_path`, a note asks for the item's `regen`
+command. A missing `view_path` falls back to rendering the source.
+
+Set `views` to offer a header toggle between alternate renderings of one item, for example
+`Beats | Manuscript | Both`. Each view's keys other than `id` and `label` override the item's, so
+a view can switch `path` (what Edit and Save act on), `view_path`, `style`, and `tabs`. The first
+view is the default. The chosen view id is remembered in the browser and shared by every item
+that offers a view with that id, so the toggle persists while moving between items. Style
+`manuscript` renders prose at reading width; block quotes holding `.ms-beat` render as indented
+beat summaries and those holding `.ms-gap` as highlighted gaps, and `.ms-none` is a badge.
 
 ### `document`
 
@@ -434,3 +466,7 @@ proposing one is the correct move, not an exception.
 - The QuarterDeck renders whatever you create — it will not invent content or config. To roll
   out a QuarterDeck for a project, author a `console.yaml` (copy `console.yaml.sample`) and the
   files it references; `drydock init <Target>` seeds the standard set.
+
+### JSON corpus cards
+
+A `markdown_directory` or `story_thread` item can set `record_format: json`. Each record is one UTF-8 JSON object with top-level metadata and a Markdown string named `body`. A thread points `path` to its JSON thread card and `scenes_dir` to the scene directory. Directory tables, backlinks, and thread editors use the configured format. Old directory bookmarks ending in `.md` open the corresponding JSON card. Markdown remains the default.

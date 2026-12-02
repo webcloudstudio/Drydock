@@ -1,11 +1,9 @@
-"""Read-only 30-day UAT summary, using temporary receipts only."""
+"""Read-only UAT summary, using temporary receipts only."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from drydock.report_uat_runs import render_uat_summary
-
-_NOW = datetime(2026, 10, 23, 12, tzinfo=UTC)
 
 
 def _receipt(root, kit, run_id, *, provider="codex", status="passed", finished=None):
@@ -33,10 +31,10 @@ def test_summary_matrix_and_read_only(tmp_path):
     (root / "README.md").write_text("not a kit")
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
-    lines = render_uat_summary(root, now=_NOW)
+    lines = render_uat_summary(root)
 
     assert lines == [
-        "# 30 Day UAT Summary Report",
+        "# UAT Summary Report",
         "#                       Claude  Codex",
         "# CommonMark            Y       Y",
         "# CsvStat                       Y",
@@ -45,38 +43,23 @@ def test_summary_matrix_and_read_only(tmp_path):
     assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
 
 
-def test_summary_window_boundaries_and_invalid_results(tmp_path):
-    for name, stamp in (
-        ("AtCutoff", _NOW - timedelta(days=30)),
-        ("TooOld", _NOW - timedelta(days=30, seconds=1)),
-        ("AtNow", _NOW),
-        ("Future", _NOW + timedelta(seconds=1)),
-    ):
-        _receipt(tmp_path, name, stamp.strftime("%Y%m%d.%H%M%S"))
+def test_summary_includes_all_dates_and_ignores_invalid_results(tmp_path):
+    _receipt(tmp_path, "Old", "20200101.000000")
+    _receipt(tmp_path, "BadDate", "invalid", finished="invalid")
     _receipt(tmp_path, "Failed", "20261022.000000", status="failed")
-    _receipt(tmp_path, "Degraded", "20261022.000000", status="degraded")
     _receipt(tmp_path, "UnknownProvider", "20261022.000000", provider="gemini")
-    _receipt(tmp_path, "BadDate", "invalid")
     _receipt(tmp_path, "BadJson", "20261022.000000")
     (tmp_path / "BadJson/runs/20261022.000000/result.json").write_text("broken")
     _receipt(tmp_path, "BadShape", "20261022.000000")
     (tmp_path / "BadShape/runs/20261022.000000/result.json").write_text("[]")
-    lines = render_uat_summary(tmp_path, now=_NOW)
+    lines = render_uat_summary(tmp_path)
     marked = {line.split()[1] for line in lines[2:] if line.endswith("Y")}
-    assert marked == {"AtCutoff", "AtNow"}
-
-
-def test_summary_uses_completion_time_for_resumed_runs(tmp_path):
-    _receipt(tmp_path, "Resumed", "20260101.000000", finished=_NOW.isoformat())
-    _receipt(tmp_path, "BadCompletion", "20261022.000000", finished="invalid")
-    lines = render_uat_summary(tmp_path, now=_NOW)
-    assert lines[-1].split() == ["#", "Resumed", "Y"]
-    assert "Y" not in lines[-2]
+    assert marked == {"Old", "BadDate"}
 
 
 def test_empty_summary(tmp_path):
-    assert render_uat_summary(tmp_path, now=_NOW) == [
-        "# 30 Day UAT Summary Report",
+    assert render_uat_summary(tmp_path) == [
+        "# UAT Summary Report",
         "#                       Claude  Codex",
     ]
 
@@ -91,7 +74,7 @@ def test_cli_summary(tmp_path, monkeypatch):
     assert rc == 0
     assert not err
     assert [line for line in out.splitlines() if line.startswith("#")][0] == (
-        "# 30 Day UAT Summary Report"
+        "# UAT Summary Report"
     )
     assert out.splitlines()[-1].split() == ["#", "Toml", "Y"]
     assert not (tmp_path / "reports").exists()

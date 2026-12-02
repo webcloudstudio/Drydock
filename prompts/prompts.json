@@ -1,4 +1,16 @@
 {
+  "task_prompts": {
+    "refit_conflict_review": {
+      "command": "drydock build",
+      "memory": "design/commands/refit.md",
+      "output": "validated provisional conflict decisions"
+    },
+    "refit_change_set": {
+      "command": "drydock refit",
+      "memory": "design/commands/refit.md",
+      "output": "DATABASE change set SQL and store acceptance criteria"
+    }
+  },
   "target_docs": {
     "BLOCKERS.md": {
       "item_id": "blockers_doc",
@@ -111,7 +123,7 @@
       "label": "Change Ticket",
       "role": "change ticket",
       "help_text": "Incremental change ticket under blueprint/changes/. Amends an existing Blueprint spec via its Amends: header.",
-      "prompt_text": "Change Ticket \u2014 amends an existing Blueprint spec. Inherit parent spec dependencies in the manifest."
+      "prompt_text": "Change Ticket — amends an existing Blueprint spec. Inherit parent spec dependencies in the manifest."
     },
     {
       "pattern": "*/questionnaires/*.json",

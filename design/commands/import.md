@@ -25,6 +25,12 @@ changes only on an explicit import.
 
 ## Details
 
+### Current contract
+
+`2026-11-19` · Readers of the imported snapshot use `source_files.iter_source_files`, which excludes `__pycache__`, `.pyc`, and `.pyo` from discovery and subsequent source attribution. Specification readers skip hidden bookkeeping. Verification retains its established hidden fixture inputs. Existing source snapshots and historical lineage records remain intact.
+
+### History
+
 `2026-11-05` · `--format speckit` is removed. Spec Kit trees are integrated in place by
 [`drydock speckit`](speckit.md); nothing is copied into `blueprint/sources/`.
 

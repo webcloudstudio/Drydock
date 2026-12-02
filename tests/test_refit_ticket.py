@@ -84,14 +84,16 @@ def test_ticket_with_ac_blocks_is_held_to_acceptance(tmp_path):
     assert node.has_acceptance_contract
 
 
-def test_second_ticket_chains_on_the_first(tmp_path):
+def test_second_unbuilt_ticket_shares_the_first_tickets_build_step(tmp_path, isolated_config):
     target = _target(tmp_path)
     first = add_ticket(target, "SCREEN-HOME.md", "# One\n")
 
     second = add_ticket(target, "SCREEN-HOME.md", "# Two\n")
 
     assert second.path.name == "SCREEN-HOME_refit_002.md"
-    assert second.depends == (first.story_id,)
+    assert second.depends == ("home-screen",)
+    plan = DrydockManifest.load(target / "MANIFEST.md", compatibility=True)
+    assert plan.node(second.story_id).block == plan.node(first.story_id).block
     assert "| Parent | SCREEN-HOME_refit_001.md |" in second.path.read_text(encoding="utf-8")
     node = DrydockManifest.load(target / "MANIFEST.md", compatibility=True).node(second.story_id)
     assert node.fields["context"][-1] == "SCREEN-HOME_refit_001.md"
@@ -140,10 +142,10 @@ def test_parse_ticket_name():
     assert parse_ticket_name("SCREEN-A.md") is None
 
 
-def test_successive_tickets_preserve_dependency_gates_and_built_work(tmp_path, isolated_config):
+def test_queued_tickets_share_one_build_step_and_preserve_built_work(tmp_path, isolated_config):
     target = _target(tmp_path)
     manifest_path = target / "MANIFEST.md"
-    # Shared context cannot remove the delivery gates between successive tickets.
+    # Unbuilt tickets on one Core build in one step; order comes from their ordinals.
     manifest_path.write_text(
         _MANIFEST.replace("stack: python.md", "rules: local-rules.md"), encoding="utf-8"
     )
@@ -156,12 +158,8 @@ def test_successive_tickets_preserve_dependency_gates_and_built_work(tmp_path, i
 
     plan = DrydockManifest.load(manifest_path, compatibility=True)
     nodes = [plan.node(ticket.story_id) for ticket in tickets]
-    assert [node.block for node in nodes] == [3, 4, 5]
-    assert [node.depends for node in nodes] == [
-        ("home-screen",),
-        (tickets[0].story_id,),
-        (tickets[1].story_id,),
-    ]
+    assert [node.block for node in nodes] == [3, 3, 3]
+    assert [node.depends for node in nodes] == [("home-screen",)] * 3
     assert all(node.fields["rules"] == ("local-rules.md",) for node in nodes)
     assert all("ARCHITECTURE_compact.md" in node.fields["context"] for node in nodes)
     for node_id, lines in original_nodes.items():
@@ -219,7 +217,7 @@ def test_plain_refit_regroups_existing_unbuilt_tickets(tmp_path, isolated_config
     second = add_ticket(target, "SCREEN-HOME", "# Second\n")
     path = target / "MANIFEST.md"
     plan = DrydockManifest.load(path, compatibility=True)
-    # Recompute a wholly pending legacy group using the dependency frontier.
+    # A wholly pending group of queued tickets stays one Build Step.
     plan.set_fields(second.story_id, block="3")
     plan.set_metadata(blocks="3")
     plan.save()
@@ -232,7 +230,22 @@ def test_plain_refit_regroups_existing_unbuilt_tickets(tmp_path, isolated_config
     assert result.exit_code() == 0
     after = DrydockManifest.load(path, compatibility=True)
     assert after.node(first.story_id).block == 3
-    assert after.node(second.story_id).block == 4
+    assert after.node(second.story_id).block == 3
+
+
+def test_ticket_after_a_built_ticket_gets_a_later_build_step(tmp_path, isolated_config):
+    target = _target(tmp_path)
+    first = add_ticket(target, "SCREEN-HOME", "# First\n")
+    path = target / "MANIFEST.md"
+    plan = DrydockManifest.load(path, compatibility=True)
+    plan.set_fields(first.story_id, state="closed/implemented")
+    plan.save()
+
+    second = add_ticket(target, "SCREEN-HOME", "# Second\n")
+
+    after = DrydockManifest.load(path, compatibility=True)
+    assert second.depends == (first.story_id,)
+    assert after.node(second.story_id).block > after.node(first.story_id).block
 
 
 def test_plain_refit_restores_manifest_on_optimization_failure(

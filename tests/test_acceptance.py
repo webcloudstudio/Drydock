@@ -1922,6 +1922,15 @@ def test_json_probe_rejects_empty_section_even_when_other_sections_exist(tmp_pat
     assert "0 cases" in reason
 
 
+def test_selector_probe_does_not_write_bytecode_in_staged_sources(tmp_path):
+    check = _json_probe(tmp_path)
+    (tmp_path / "helper.py").write_text("value = 1\n")
+    (tmp_path / "runner.py").write_text("import helper\n" + _JSON_CORPUS_RUNNER)
+
+    assert acceptance.selection_probe_reason(check, blueprint_dir=tmp_path) is None
+    assert not (tmp_path / "__pycache__").exists()
+
+
 def test_json_cannot_masquerade_as_lines_or_summary(tmp_path):
     for mode in ("lines", "summary"):
         for pattern in ("ATX headings", "absent"):
@@ -2046,3 +2055,44 @@ def test_probe_abspath_preserves_exact_corpus_filter_and_product_path(tmp_path, 
     ]
     assert kwargs["cwd"] == tmp_path
     assert kwargs["shell"] is False
+
+
+def test_only_time_and_memory_kills_count_as_resource_limits():
+    """A kill does not establish whose fault it is. A malformed snippet is still the kit's."""
+    assert acceptance.is_resource_limit_failure(f"{TIMEOUT_FAILURE_PREFIX} after 120s: stopped")
+    assert acceptance.is_resource_limit_failure(f"{acceptance.MEMORY_FAILURE_PREFIX}: killed")
+    assert not acceptance.is_resource_limit_failure(f"{acceptance.MALFORMED_FAILURE_PREFIX}: bad")
+    assert not acceptance.is_resource_limit_failure(None)
+    error = acceptance._timeout_failure_text(_criterion("pass\n"))
+    assert "the cause is not established" in error
+
+
+def test_numbered_case_must_match_the_cited_source_example(tmp_path):
+    from dataclasses import replace
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "runner.py").write_text(
+        "import json\n"
+        "print(json.dumps([dict(example=32, section='Entities', start_line=3, end_line=8)]))\n"
+    )
+    check = ProgrammaticAcceptance(
+        check_id="six-headings",
+        source="FEATURE-Headings.md",
+        intent="Render all six heading levels.",
+        code="import subprocess\nsubprocess.run(['python', 'sources/runner.py', "
+        "'--spec', 'sources/spec.txt', '--number', '32'])",
+        probe="--dump-tests",
+        probe_count="json",
+    )
+    for citation in ("", "sources/spec.txt:1112-1126"):
+        defect = acceptance.selection_probe_reason(
+            replace(check, cite=citation), blueprint_dir=tmp_path
+        )
+        assert defect and defect[0] == "example-identity" and "Entities" in defect[1]
+    assert (
+        acceptance.selection_probe_reason(
+            replace(check, cite="sources/spec.txt:3-8"), blueprint_dir=tmp_path
+        )
+        is None
+    )

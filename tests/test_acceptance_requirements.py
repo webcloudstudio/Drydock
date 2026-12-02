@@ -492,3 +492,21 @@ def test_unavailable_detail_names_owning_criteria_and_the_provided_transport(tmp
     assert "FEATURE-History.md#history-points, FEATURE-History.md#history-empty" in line
     assert "the Target provides `httpx2`" in line
     assert "correct the criterion declaration" in line
+
+
+def test_the_interpreter_of_a_staged_script_is_not_reported():
+    """Toml TOML-05: the kit's own `sh sources/stage_test.sh` gates drew ten advisories."""
+    staged = parse_programmatic_acceptance_text(
+        _spec(
+            "",
+            'import subprocess\nsubprocess.run(["sh", "sources/stage_test.sh", "valid/**"])',
+        ),
+        source="FEATURE-Strings.md",
+    )[0]
+    bare = parse_programmatic_acceptance_text(
+        _spec("", 'import subprocess\nsubprocess.run(["sh", "tools/check.sh"])'),
+        source="FEATURE-Strings.md",
+    )[0]
+
+    assert undeclared_external_usage(staged) == ()
+    assert ("executable", "sh") in undeclared_external_usage(bare)

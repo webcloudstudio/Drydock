@@ -2,10 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-05 V2 |
+| Version | 2026-11-23 V7 |
 | Description | Execute the dependency-ready frontier of `MANIFEST.md` one block at a time and close each story only on evidence the model did not write. |
 | Route | build |
-| Modules | `build.py`, `build_run.py`, `build_state.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py` |
+| Modules | `build.py`, `build_run.py`, `build_baseline.py`, `build_state.py`, `build_snapshots.py`, `build_plan.py`, `acceptance.py`, `artifact_blocks.py`, `lineage.py`, `model_config.py`, `refit_build.py`, `refit_governing.py`, `criterion_history.py`, `refit_measurement.py` |
 | Prompts | `build.md` |
 | Tests | `tests/test_build*.py`, `tests/test_acceptance*.py`, `tests/test_lineage*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md), [foundations](../topics/foundations.md) |
@@ -20,11 +20,328 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ## Guardrails
 
-- None.
+- `2026-11-02` · The application never creates, drops, resets, snapshots or restores its store.
+  These are builder operations. Only Drydock's build harness invokes them, through the generated
+  builder entry points, never through Blueprint operations. Breaking it lets generated product code
+  destroy or rewind data that Build and acceptance evidence depend on.
 
 ## Details
 
+- Candidate baseline (2026-11-03): `refit_build.files()` excludes SQLite sidecars (`*.db-wal`, `*.db-shm`,
+  `*.db-journal`, `.sqlite` equivalents); the managed-store fingerprint owns store integrity, so
+  opening the store no longer fails resume with `Application files differ from passing baseline`.
+
 ### Current contract
+
+- 2026-11-23: The managed SQLite guard (`build_state.AgentStore`) fingerprints the main file and a non-empty `-wal`. An empty or absent WAL fingerprints identically, because a read-only open (including the guard's own) creates one and the next clean read-write close deletes it. An agent read of the canonical store proceeds. Schema, row, rowid or pragma changes still stop with the snapshot retained. Proof: `tests/test_build_state.py` WAL read/write cases and the `wal-read` case in `tests/test_build_run.py`. Origin: ReadingList RL-001.
+
+- 2026-11-19: Failed block summaries identify empty scoped selection and end with a copyable workspace-bound Diagnose command in stdout and stderr. Structured Blueprint decisions stay outside the blocker text. Acceptance classification and candidate publication are governed by the existing checks.
+
+`2026-11-19` · Build and Refit share the same verification input inventory for path-scoped Git capture and fingerprinting. It includes the declared stack, Sea Trials, and staged fixture files, including hidden fixtures, and excludes Python caches. A cache-free Target retains its prior fingerprint. Evidence recorded with cache bytes remains keyed to its original fingerprint. Current proof follows the normal verification path, and completed blocks retain their applied revision state. See [Acceptance criteria](../topics/acceptance_criteria.md).
+
+`2026-11-19` · Build identifies disputed failed checks as unverified agent claims, states when consecutive repairs made no acceptance progress, and labels cleanup as removal of temporary build working copies. Failure banners omit the raw agent summary; the execution and block evidence retain the full report.
+
+`2026-11-17` · **No retest of unchanged criteria (Ed, 2026-11-17; confirms 2026-11-03).** Build
+runs step → step → step. A step runs only its own criteria; an earlier block's criterion has a
+recorded result and nothing it depends on changed, so it is not re-run. Only a new criterion, or one
+whose inputs changed, runs. A change resets its owner plus dependents whose contract changed. Ed
+rules both behaviors correct and the earlier sweep/cascade wrong; no gap is recorded. The
+`build_run` regression-sweep code (`regression_checks`, `proven_green`, `_render_regression_detail`,
+regression repair feedback) is inert and remains; its sweep tests were replaced by
+`test_build_run.py::test_a_step_runs_only_its_own_criteria` and
+`test_build_recovery_scenario.py::test_partial_recovery_stall_and_resume`.
+
+`2026-11-10` · Private Refit candidates reside in a build-identity-scoped directory beside the
+published application, outside its Git worktree. The published tree still rejects concurrent
+changes at publication. Recovery accepts in-flight journals from the former `.git` location;
+cleanup scopes both locations to the owning build. This prevents the nested candidate layout from
+presenting the published repository as an enclosing working tree to agent patch tools. UAT proof
+remains pending; placement alone does not sandbox an agent with unrestricted filesystem access.
+
+`2026-11-03` · Candidate write authority (FxRates FX-014): Build re-renders Compass's managed
+Build Write Guardrail at prompt assembly (`build._step_file_text` → `compass_guardrail.rebind_guardrail`)
+so the authorized build directory is the active `build_dir`. A candidate step gets the normal
+guardrail unchanged except for that directory; the published application is never named
+(`2026-11-04`, FX-014 recurrence: an absolute published path listed as protected was copied
+into the agent's Write paths). Published-path builds keep the analyze-time text
+byte-for-byte. Publication refuses a published-tree change during the step naming each
+added/changed/removed path and the candidate; the passing-baseline refusal names the differing
+paths. No per-agent-call check exists; detection is at publication of the same step.
+Proof: `tests/test_build.py`, `tests/test_compass_guardrail.py`, `tests/test_refit_build.py`.
+
+`2026-11-03` · Foundation verification (FxRates FX-012/FX-013): Build observes each usable
+pre-step criterion even when authorized prerequisites await provisioning. Missing authorized
+Python packages are dependency deliverables at this boundary; baseline error attribution treats
+their missing imports as product-missing, while Blueprint declarations and post-build enforcement
+remain intact. Before a Target owns `.venv`, a temporary stdlib-only interpreter outside the
+application executes these baselines without inherited Drydock packages. It neither creates the
+Target environment nor installs dependencies. Current-tree and empty-tree observations use the
+same bootstrap interpreter; unavailable external executables skip only their dependent checks.
+Unusable runners never supply VALID verification. Empty-tree/vacuity and UNFIXABLE protection
+remain enforced. Publication failures list each absent/nonpassing execution, missing/invalid
+pinned verification and failed gate. Deterministic recovery names framework/tooling ownership,
+preserves evidence and skips inline model diagnosis. No CLI syntax or source/AC assertion changes.
+Proof: `tests/test_foundation_verification.py`; UAT outcome remains unverified.
+
+`2026-11-02` · Python environments are disposable, path-specific tool state. Build copies only
+application files into its private candidate, reproduces `.venv` with `uv sync --locked` from
+`pyproject.toml` and `uv.lock`, and synchronizes again before post-agent acceptance. No environment
+is copied, relocated, backed up or included in per-step snapshots. Failed attempts restore
+candidate files, discard candidate environments and synchronize the restored dependency inputs.
+An environment without both dependency files is refused; a new foundation without an environment
+or lock can proceed. Go/non-Python builds without Python dependency inputs do not invoke uv.
+The adapter pins the owned `.venv`, ignoring parent activation and environment-location overrides.
+
+`2026-11-13` · Supersedes "no environment is copied or relocated" for Refit candidates only: a
+candidate `.venv` is a symlink to the application's real `.venv` when `pyproject.toml` and `uv.lock`
+are byte-identical and the application environment has no editable install
+(`target_environment.share_python_environment`). `synchronize_python_environment` treats a current
+shared link as synchronized and never syncs through it; diverged inputs replace the link with an
+own `uv sync`. Any other symlinked `.venv` is still refused. An agent that mutates the shared
+environment is caught at publish by the application environment digest (fails closed).
+`refit_build.environment_digest` hashes path, size and mtime (one `lstat` per entry), not content.
+Reason: per-candidate sync and `rmtree` plus content digests were ~70% of Refit build time on
+`/mnt/c` (FxRates_RefitTest RT-PERF-01). Proof: `tests/test_target_environment.py`.
+
+Target Git evidence checkpoints (`target_git.commit_evidence_paths`, used by Build publication,
+Refit transactions and Refit checkpoints) are non-fatal: a failure prints `warning: Target Git
+checkpoint skipped; build continues: <cause>` and the next checkpoint commits outstanding paths.
+Source-provenance commits (`commit_source_paths`) still raise. Git timeouts and launch errors
+are named in the diagnostic. Lock files named by Git are removed and the call retried up to
+three times; Targets are not assumed single-writer (Ed, 2026-11-03).
+
+Passing publication writes application files, synchronizes the application environment at its
+actual path, then advances Git/Manifest/passing state. Journal schema 2 adds an `environment`
+phase; sync failure retains the journal at `files` and leaves passing state unadvanced. Recovery
+retries against the pinned inputs, checking environment fingerprints before writes. A caught sync
+failure records its partial environment image for retry. An abrupt kill inside uv with an
+unrecorded changed image is refused as a possible concurrent edit; reconcile rather than overwrite.
+Old schema-1 in-flight journals are refused; existing passing states remain readable. The failed
+FxRates run 20261103.033142 has no publication journal and can resume Build after repair.
+`2026-11-03` · Gates (`acceptance_contract.run_gate`) run against a disposable copy of the
+application-owned SQLite store: the child receives `DATABASE_URL` set to a temporary copy (with
+`-wal`/`-shm`) and `DATABASE_PATH` removed, so project tests using `committed_session` never
+write the provisioned store. The original store is fingerprinted before and after; any change
+FAILs the gate with `gate changed the provisioned store <path>; tests must use db_session() or a
+tmp_path store`. Remote, external or unprovisioned stores are untouched. Publication's refusal of a
+changed provisioned store now names the cause and remedy (FxRates FX-007).
+Proof: `tests/test_acceptance_contract.py` disposable-store regressions and
+`test_candidate_store_mutation_never_reaches_existing_application_data`.
+
+Proof: `tests/test_refit_environments.py`, `tests/test_target_environment.py` and existing
+candidate/consumer/supersession crash regressions. This supersedes historical environment-copy
+and relocation details below. UAT verification remains pending; published evidence is unchanged.
+
+`2026-11-03` · Step scope, candidate cleanup, traces (Ed, 2026-11-03).
+- A step runs only the criteria of the Blueprint families it implements: `BuildPublication.begin`
+  keeps governing criteria whose `core_id` is in `executed_owners` (the Core plus its tickets, so
+  Refit supersession still sees the Core it retires). Other Blueprints are not re-run; the
+  `build_run` per-step regression sweep set is empty; `finish()` rechecks the last step's set.
+- Candidates are deleted in `abandon()` (always runs in `build_target`'s `finally`) via
+  `cleanup()`: every `.git/drydock-candidates/<op>/` except one named by
+  `drydock-publication.json` or the active record; an unreadable record removes nothing. Prints
+  `cleanup: removed N candidate(s)`. Each step's `snapshot-*` is removed when the next step
+  begins. `outcome.json` (no reader) is no longer written.
+- `target_git.setup_target` writes `refit/traces/` into the Target `.gitignore`; traces stay on
+  disk, never committed. Existing Targets are rebuilt from init (no migration).
+Proof: `test_each_step_runs_only_its_own_criteria` (fails without the filter),
+`test_build_leaves_no_candidates_after_publish_or_failure`,
+`test_cleanup_keeps_candidate_named_by_publication_journal`, `test_traces_never_enter_target_git`.
+
+`2026-11-03` · Step/acceptance store contract (Ed, 2026-11-03): a step may change the database
+(tables, procedures, data); publication carries the candidate store forward and no longer refuses
+a changed provisioned store. Acceptance is observation: `run_programmatic_acceptance` wraps every
+run in `acceptance_contract.store_snapshot` (snapshot store and `-wal`/`-shm`/`-journal` → run all
+criteria → restore), so writes by criteria or processes they launch (`bin/test.sh` with
+`committed_session`) never reach the measured candidate. One snapshot per run; per-criterion
+rollback unchanged. Gates keep their disposable copy. Step loop: do the work, run the acceptance
+workflow, advance on pass, else retry (FxRates FX-010).
+Proof: `test_store_snapshot_rolls_back_acceptance_writes`, `test_store_snapshot_without_store_is_a_no_op`,
+`test_step_store_change_publishes`.
+
+`2026-11-02` · Builder-owned store snapshot/restore/reset (branch `refit`). Shipped
+`persistence/builder.py` runs `python -m persistence.builder snapshot <file>|restore <file>|reset`
+(exit 0/1/2) over `snapshot_store`/`restore_store`/`reset_store` in `db.py`. They are not
+Blueprint operations or package exports, and refuse inside the acceptance transaction. SQLite
+uses the backup API (uncheckpointed `-wal` round trip tested); other engines refuse as
+unsupported. `reset` drops every table and reapplies `schema.sql`. `build_snapshots.py` snapshots
+after a step lands, immediately before its acceptance (also for generated-only steps), to
+`targets/<T>/snapshots/<step>.db` (gitignored), keeping the newest `KEEP_SNAPSHOTS = 5`. Before
+every repair attempt it restores the newest snapshot. A failed snapshot warns; a failed restore
+raises before the agent call, writes `ERRORS.md` as a managed-state fault and exits 1. No
+snapshot is taken without Drydock provenance, without `builder.py` (Go), or for a PostgreSQL
+DSN. Proof: `tests/test_build_snapshots.py`, builder tests in `tests/test_database_emit.py`.
+
+`2026-11-02` · `persistence.initialize_database` is idempotent and never deletes data: matching
+tables are untouched, missing tables created, and a declared table whose existing columns differ
+raises `PersistenceError` naming both column lists before any DDL. `Rigging/stack/persistence*.md`
+states init stories never empty the store and tests isolate by rollback, never a second init.
+
+`2026-11-02` · A time or memory kill stops the repair loop as `reason=resource-limit`, because
+product, harness and host overruns look identical. Other terminal check failures stop as
+`kit-fault`.
+
+`2026-11-02` · Stage 6 is complete under the approved methodology plan. Committed ownership
+routing, related/reference intake, canonical represented service signatures and per-copy service/
+DATABASE consumption pass the final 4,505-test wide regression (two PostgreSQL prerequisites
+unavailable), 377 focused tests and installed-package/native/lifecycle checks. The passing
+increments and contract-by-contract evidence are in the plan's Stage 6 completion record.
+The earlier packaging stop is closed; Ed's clarified UAT protection is persisted in AGENTS.md.
+No UAT tooling or published evidence was changed, and no UAT command was invoked.
+
+`2026-11-02` · Ed clarified that UAT tooling and published evidence must remain untouched;
+ordinary release packaging and private verification may continue. Source archives now use the
+existing explicit `only-include` release-input list, preventing whole-repository file discovery.
+The package owner still includes every forced wheel resource; source files and resource owners
+are unchanged. `tests/test_packaging.py` checks resources and the builder's actual traversal in a
+private project, failing if it starts from the project root or visits unrelated operator data.
+Stage-6 completion verification is resumed; earlier stopped runs remain non-evidence.
+
+`2026-11-02` · Stage-6 follow-up extends `consumed_contracts` to DATABASE operations using
+existing caller-facing fingerprints and `changed_operation_contracts`; no second database schema
+is introduced. Passing consumer execution records its exact provider Core revision. Continuing
+lagging copies retain owed rebuilding operations after another copy closes the shared Manifest;
+length/default/nullability changes remain non-impacting for callers. Provider compatibility policy
+remains authoritative. Consumed provider references validate before model execution. Publication
+recovery loads its Registry before recomputing consumed snapshots, including during constructor
+recovery; four-phase crash tests permanently cover the initialization boundary. Consumption is
+owned by Cores, so historical integrated ticket rows cannot reopen independently through it.
+
+`2026-11-02` · Stage 6 of the approved methodology plan adds read-only ownership routing
+through `refit_routing`: committed Core IDs/paths and exact declared provider interfaces resolve
+ownership; description/measurement matches remain candidates. Missing impact never proves
+non-impact. `drydock refit route <Target> <query>` emits JSON with matched/new_core (exit 0),
+ambiguous (exit 1), or malformed usage (exit 2). No-match returns a new-Core planning handoff
+without intake or planning execution. Routing bypasses model selection, Target initialization,
+activity recording and Git checkpoints; ordinary command transcripts remain supported. The derived
+catalog includes declared ownership and rebuilds from immutable committed sources.
+
+Related per-Core tickets share `--request-id`; exact retries do not duplicate work. Explicit
+`Depends On` headers resolve ticket UUIDs or Blueprint filenames to executable story prerequisites;
+unknown/unready references stop before creation. Shared request identity creates no dependency.
+The shipped `ddk-refit` 1.4.0 skill groups one ticket per resolved Core, preserves references,
+uses the shared request ID, and hands unmatched work to new-Core planning. Build alone owns
+execution and validated supersession; chronology does not retire criteria.
+
+Represented service providers declare canonical caller input/output field/type maps in one
+versioned `## Service Contracts` JSON block; consumers pin exact provider Core UUID/revision and
+interface. Field ordering is immaterial; changed names/types and removed interfaces are material.
+Malformed contracts/pins stop; unrepresented dependencies remain conservative. Refit resets the
+owner and only changed consumers plus their dependent closure. Private service edits leave
+represented callers closed. DATABASE retains `changed_operation_contracts` and its existing
+storage-only exclusions. Dependencies are retained, never synthesized from request identity.
+Each copy's passing publication journals executed consumers' exact provider signatures/revisions
+in `consumed_contracts` and `last_step`; provider-only publication cannot advance consumer
+consumption. Recovery rechecks these snapshots against pinned evidence. Clone identity remains
+independent; continuing lagging copies reproject owed consumers even after another copy passes.
+Proof: `tests/test_refit_routing.py` and the extended connected stage-5 integration scenario.
+See [the contract format](../../docs/refit_contracts.md). The approved engineering plan governs
+these additions; `docs/Drydock_Specification.md` is unchanged.
+
+`2026-11-01` · Stage 5 adds `drydock refit integrate <Target> <Core> --ticket <ID>`
+(repeat `--ticket` for explicit selection). `refit_integration` owns deterministic chronological
+append and active-criterion transfer through `refit_transaction`; the Registry owns exact
+integration parents and LOGICAL_DELETE lifecycle events. Criterion UUIDs, original revisions,
+request order, dependency references, results and measured radii survive. Local criterion labels
+are namespaced on transfer; future semantic edits preserve the transferred identity. Delimited
+acceptance is required for integration; legacy fenced acceptance is refused with a conversion
+instruction. Unknown, duplicate, mixed-Core or partially deleted selections fail without roll-in.
+An exact completed selection retries without another revision. Selection needs no dependency closure.
+
+Integration accepts unbuilt READY_TO_BUILD tickets; PROPOSED or stale-readiness tickets
+are refused so roll-in cannot bypass criterion usability. Integration never writes per-copy passing/applied state. The governing
+selector expands exact integration parents and loads transferred criteria from committed Core
+blobs; historical ticket proofs remain available to pinned builds. Build projects pure integration
+equivalence into owed work without publishing a fabricated pass. A combined direct edit records
+its own committed revision before integration; it remains owed by older builds. Effective permanent
+retirements transfer into the Core and never reactivate after replacement changes. Refit skips
+logically deleted tickets; subsequent requests create new IDs/stories. Existing source journals
+recover source/evidence interruptions once and refuse competing source changes. Precommit
+cleanup restores only planned images, preserving competing writer bytes. Partially staged
+owned sources are refused while their index/worktree and unrelated staged work survive.
+The integration CLI skips the common Refit checkpoint because its transaction already commits
+explicit inputs/evidence; unselected inbox files remain untracked and untouched. Integration drops
+only the Core's stale Manifest source provenance; execution dependencies remain untouched.
+CLI exit 0 means integrated/unchanged, 1 means validation/recovery failure and 2 means malformed
+usage; output names Core/revision, selected IDs, lifecycle and unchanged applied state. Integration
+uses no model. The master specification remains unchanged; the approved methodology plan governs
+this addition. Temporary-Target completion tests are in `tests/test_refit_integration.py`.
+
+`2026-11-01` · Stage 4 conflict review runs inside the existing Build attempt and repair budget.
+`refit_conflicts` filters exact prior-pass/current-fail revisions, matching execution/fixture
+conditions, a later passing requirement in the same Core's durable ordinal order, and measured
+overlap on semantically changed symbols or changed file-write targets. Missing native/service
+coverage remains unknown and cannot authorize retirement. The configured text-only CLI review
+receives code, Intent, order, results and overlap; exact pair/revision/evidence validation permits
+one structural correction retry. Unresolved or malformed replies preserve failures.
+
+Decisions remain provisional in attempt evidence. All surviving criteria must be VALID and pass;
+independent governed gates retain authority. Final candidate verification repeats review before
+publication. The existing publication journal pins ledger pre/post images, application, Manifest
+and passing state; recovery rejects concurrent ledger changes and completes evidenced publication
+once. Only committed publication exposes SUPERSEDED events and a passing `last_step` containing
+the governing versions and retirement event IDs. Original verification/results/traces survive.
+Published retirement excludes the earlier identity only when the replacing version is adopted;
+per-copy retirement persists after replacement revisions or subsequent retirement. The regression
+sweep respects this same eligibility, including during clone catch-up. Status/build reports show
+per-copy superseded counts and active Core radii. No new CLI options are introduced.
+Specification divergence: the approved methodology plan supplies these contracts; the master
+specification remains unchanged. Stage 4 is implemented: the 4,452-pass wide regression, focused completion checks and
+extracted-wheel proof are recorded in `design/refit_methodology_plan_done.md`.
+
+`2026-11-01` · Legacy repair-owned terminal statuses migrate to persistent criterion identity
+before any model call. Unchanged UNFIXABLE revisions remain terminal; an Intent/proof/prerequisite
+revision invalidates only its code-only status cache, preserving immutable old-revision history.
+Criterion writes use `refit_transaction.Operation` journals; torn appends preserve their bytes
+and recover once with the original event IDs before another build. Candidate environment and
+owned empty-directory recovery retain the prior software baseline.
+
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
+Core/ticket governing set and runs it in a private application repository. The existing build
+loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
+baseline before repair; application files stay at their prior passing version. Per-copy identity
+lives in Git-local metadata, so a clone begins unapplied and reprojects owed Manifest stories.
+Verification is semantic-revision/environment scoped; terminal revisions remain visible and cannot
+publish. Independent existing-behavior observations and executions append to `criteria.jsonl`.
+Publication journals application/Manifest images, applied revisions, Python environments and
+resource fingerprints; interrupted candidates recover only evidenced Manifest images. Generated
+README/environment outputs are independently rechecked before final publication. Managed SQLite
+mutations and external/remote stores without a safe owner stop incomplete; a newly provisioned
+owned SQLite schema can publish after owner verification. Git recovery does not roll back stores.
+
+Stage 3 measurement uses the acceptance subprocess adapter and the packaged Python producer.
+Each criterion retains a versioned envelope under `refit/traces/`, exact application commit,
+semantic revision, process/service correlation, structural elements/call/file-write interactions,
+coverage limitations, errors and credential-redacted raw references. Python children inheriting
+startup instrumentation participate; native/service coverage remains explicit unknown/unavailable.
+Go execution retains its native result contract and emits a limitation envelope. Historical
+criterion radii retain deleted identities; Core rollups union explicitly active revisions. Git
+rename evidence is required; one selected Core is KNOWN, multiple Cores POSSIBLE. No model hints
+or conflict/supersession behavior is introduced. Status/build reports distinguish effective passing
+versions, terminal criteria, incomplete Manifest progress and lower-bound measured coverage.
+Master-specification differences are recorded here; no specification block was edited.
+
+`2026-11-01` · Versioned Build uses `refit_build.BuildPublication` around the existing loop.
+Committed governing proofs include selected and applied revisions with persistent criterion IDs.
+Application-copy identity lives in local Git metadata; clones begin with empty applied state.
+Private candidate repositories retain failed work. Only a nonempty fully passing governing set
+and passing declared independent gates authorize publication. Application files (including owned
+ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
+Recovery rejects competing files/heads; SQLite content changes require their resource owner and
+cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
+criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
+The master specification is unchanged; these are approved methodology-plan behavior additions.
+
+`2026-11-01` · Stage 2 increment: `refit_governing.select_governing` selects committed Core,
+selected ticket and previously applied revisions, excludes future tickets, and loads historical
+proofs from Git after source deletion. Persistent criterion IDs prevent local-label collisions.
+`criterion_history` independently reduces verification, existing-behavior and execution events;
+UNFIXABLE semantic revisions remain terminal. Refit readiness journals `criteria.jsonl` events,
+reuses exact revision/environment verification, and re-verifies changed Intent or supplied
+fixture bytes. Verification inputs are committed before the verifier runs. Conflicting event-ID
+retries are rejected. Build now consumes these selectors through private candidates; stage completion verification is in progress. No backwards compatibility is required.
+
+`2026-10-31` · Build runs `refit.version_preflight` before status, staging or any model. It recovers interrupted Refit journals, registers uncommitted Core and ticket revisions, and refuses a Core edit with active tickets, an unresolved ticket owner, or a pending story on a ticket that is not READY_TO_BUILD. Applied state is unchanged until Refit stage 2. Stamped identity metadata does not stale `applied_specs` or compact provenance. `plan_graph` block optimization now keeps frozen numbers, numbers work after the frozen blocks already scheduled, and fills unused numbers before them, which fixes the non-contiguous Manifest left when a lower block was reset. A pending block scheduled after a frozen block can still leave a lower gap when an unrelated earlier block has no remaining work.
 
 `2026-11-05` · Pre-satisfied stories close without an agent call (all Targets). When a fresh
 (non-resumed, non-dry-run) unit has no excluded criteria and every criterion its own stories own
@@ -101,6 +418,13 @@ The disputed-criterion banner is asserted to match the persisted recovery.
 `(blueprint, target, blueprint/sources)`: a bare `INSTRUCTIONS.md` reaches the governed source brief
 with its `path=` provenance instead of `Missing context`; an authored Blueprint or Target file of the
 same name wins; absent files stay missing; sources are read only (FxRates `20261026.011843`).
+
+`2026-11-13` · **SQLite sidecars hidden from Git.** `Rigging/gitignore` ignores `*.db-wal`, `*.db-shm`, `*-journal` and sqlite variants; `build_git.prepare` rewrites its trailing Drydock block in `.git/info/exclude` on every call so existing build and candidate repositories receive contract additions. A visible WAL sidecar made `git status` show `?? data/` and an agent deleted the managed store as clutter (FxRates_RefitTest RT-STORE-01). Regression `test_wal_store_sidecars_stay_hidden_from_git_status`.
+
+`2026-11-12` · **Harness folder hidden from Git.** `AgentStore` writes `.drydock-tests/.gitignore`
+(`*`) so the disposable store folder never appears in `git status`. A FxRates copy-B agent saw it
+as untracked clutter and deleted it plus `data/app.db`, which the managed-state guard correctly
+stopped (RT-017). Regression `test_harness_test_store_folder_is_invisible_to_git_status`.
 
 `2026-10-26` · **Per-test store isolation inside an agent call.** `AgentStore` stages Drydock's
 `pytest_store_isolation.py` as `drydock_store_isolation` in the call directory and gives only the
@@ -208,6 +532,10 @@ driver with exit `1`, no further diagnosis/build call, and the blocked cause las
 `drydock_runner.sh` also stops on that exit. Temporary fake-CLI scenarios verify pre-existing,
 build-time, and diagnosis-time provider blocks in `tests/test_diagnose_recovery.py`.
 
+- `2026-11-04` · Baseline: a pre-build pass whose stderr shows its launched script/command is
+  absent is product-missing (VALID), not PREBUILD_PASSES (`acceptance_status._launch_target_missing`).
+  Governing-set defect lines carry `[story <id>]` of the criterion owner (FxRates FX-016/017).
+
 ### Syntax
 
 ```text
@@ -224,9 +552,11 @@ acceptance-only failures as `UNVERIFIED` before continuing.
 
 ### Rules
 
-`2026-10-22` · **A provider stop is not a stall.** When a fatal provider failure ends the build, the console prints `BUILD STOPPED — <kind>` in place of `BUILD STALLED`, the Target's `BLOCKERS.md` names the cause in an environmental blocker owned by the build, and the failed block stays `closed/failed`, which a plain `drydock build` resumes ([process_stops](../topics/process_stops.md)). Cost when broken: a quota stop reads as a planning deadlock.
+`2026-10-22` · **A provider stop is not a stall.** When a fatal provider failure ends the build, the console prints `BUILD STOPPED — <kind>` in place of `BUILD STALLED`, the Target's `BLOCKERS.md` names the cause in an environmental blocker owned by the build, and the failed block stays `closed/failed`, which a plain `drydock build` resumes ([process_stops](../process_stops_done.md)). Cost when broken: a quota stop reads as a planning deadlock.
 
 `2026-10-24` · **A build never joins an enclosing uv workspace.** Before anything observes the build directory, a Python Target's build without a `pyproject.toml` receives a standalone one (`target_environment.seed_python_project`), so an agent's `uv init` refuses to run and `uv lock` writes the build's own `uv.lock`. Every tool-using agent call snapshots each `pyproject.toml` and `uv.lock` above its working directory; when one gains a workspace member reaching the working directory, `llm.run_prompt` restores that project's two files and fails the call naming them. Other changes to an enclosing project belong to concurrent writers and are kept. This replaces the `uv` PATH shim of `39e4e10`, which a login shell (Codex's `bash -lc`) bypasses by re-sourcing `~/.profile`. Cost when broken: the build registers in the Drydock repository's `pyproject.toml`, its dependencies lock into Drydock's `uv.lock`, and a second same-name build breaks every `uv add` and `uv lock` (FxRates 20261024.073528, 20261024.164835).
+
+`2026-11-16` · **Refit DATABASE change sets (RS-14).** A step whose stories implement a `changes/` ticket amending `DATABASE.md` is a DATABASE step (`database_changeset.step_change_sets`). Before the agent runs, `_write_persistence` migrates the existing SQLite store with the step's `## Change Set` SQL (on a copy, swapped in only when the SQL ran and every table's columns equal the effective contract; skipped when the store already matches, so a resumed step is safe), then generates `persistence/` and `schema.sql` from the effective contract: frozen `DATABASE.md` plus every built change set (carrying story in `FINISHED_STATES`) plus the step's own, in ticket order (`effective_database`). Every later DATABASE step also generates from baseline plus built change sets. `DATABASE.md` is never edited. Since RS-16 (2026-11-17) the change set's `## Contract Changes` is derived by Refit from the SQL, so a whole-row Output gains an added column and the generated repository returns it (`::test_a_derived_change_set_serves_its_store_ac_through_generated_persistence`). `## Contract Changes` may be `- None.` (an index or data change no caller sees). Only SQLite is migrated; Go/Postgres change sets are not supported. Proof: `tests/test_build_run.py::test_a_change_set_step_migrates_the_store_and_regenerates_persistence`, `::test_a_built_change_set_stays_in_later_generated_persistence`, `tests/test_database_changeset.py`.
 
 `2026-10-22` · **Acceptance uses the provisioned application store.** The DATABASE step emits
 runtime catalog/count probes, applies schema, verifies declared columns, keys, constraints and
@@ -401,13 +731,45 @@ an unchanged rebuild against the same immutable criterion.
 
 ## Decisions
 
--
+- None.
 
 ## Questions
 
--
+- None.
 
 ## Actions
+
+- `2026-11-19` · `tests/test_refit_build.py::test_build_leaves_no_candidates_after_publish_or_failure` fails independently: its second build exits 0 where the test expects 1. This wording-only change does not change build decisions; investigate the ticket/acceptance behavior and establish whether the assertion is current.
+
+- `2026-11-03` · Existing step-only behavior leaves five prior-sweep tests incompatible:
+  `tests/test_build_recovery_scenario.py:88` and `tests/test_build_run.py:1645,1673,1727,1756`.
+  The full FX-012/FX-013 verification run reports 4,958 passed, 2 skipped and these five failures.
+  All five reproduce with the source modules captured before the foundation repair loaded through
+  an in-memory import hook (no checkout changes), with the same assertion failures. The captured
+  `build_run.py` already sets `regression_checks = ()`. Close in the owning step-only change by
+  reconciling its regression tests with the approved scope; no tests were weakened in this repair.
+
+- `2026-11-02` · Snapshot/restore and idempotent init are unverified live. Close on a built
+  Target whose failed-step retry log shows `state: store restored from <step>.db` and on the
+  FxRates rebuild replacing the stale `FEATURE-Init.md` that empties the store (RT-004).
+
+- `2026-11-02` · *Closed 2026-11-02.* Stage 6 is implemented by `27ded13`, `62738cf`,
+  `d02f739` and the test-process correction `871a1e4`. The packaging stop was an overly broad
+  interpretation of Ed's UAT protection; his clarification is persisted in AGENTS.md. Explicit
+  release inputs now bound package discovery. Completion proof: 4,505-pass wide regression,
+  377-pass focused regression, 17 native/lifecycle checks, 114 adapter tests and source-archive/
+  installed-wheel verification. See the methodology plan's Stage 6 completion evidence. UAT
+  tooling/evidence and the master specification are unchanged. No stage implementation remains.
+
+- `2026-11-01` · Live provider convergence remains unverified. Ed owns the stage-2 pass/forced
+  failure, stage-3 failing-criterion, stage-4 conflict and stage-5/6 integration/consumer-propagation live scenarios in `design/refit_methodology_plan_done.md`, on a
+  disposable built Target outside `uat/` with a subscription provider. Close with recorded live
+  outcomes proving passing-state preservation and independent measurement. Local fake-runner
+  and native-process tests establish implementation behavior, not model convergence.
+
+- `2026-11-01` · *Closed 2026-11-01.* Stage 2–3 build integration, independent
+  measurement and publication are complete; proof is in `design/refit_methodology_plan_done.md`.
+
 
 - `2026-10-26` · CommonMark convergence review: story status, regression feedback and one
   deterministic acceptance owner are implemented with synthetic build regressions. Ed must

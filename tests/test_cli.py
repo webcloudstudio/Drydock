@@ -229,7 +229,7 @@ def test_failure_renderer_shows_agent_summary_story_acceptance_and_progress():
     assert "Provenance" in rendered
     assert "Block: Inline Parsing [inlines]" in rendered
     assert "Story: Inline Parsing [inlines]" in rendered
-    assert "Fixed parsing and rendering behavior." in rendered
+    assert "Fixed parsing and rendering behavior." not in rendered
     assert "inline-suite: 271 passed, 64 failed · change +71 passed, -71 failed" in rendered
     assert "Acceptance checks:" in rendered
     # A failed ``assert`` is an acceptance result, not a crash: no exit code or traceback.
@@ -302,7 +302,7 @@ class TestHelpAndVersion:
         _stream_build_summary("    result=ok  rc=0  execution=exec-1")
         _stream_build_summary("    status  2/3  block-conformance(240/260 +12)")
         _stream_build_summary(
-            "    agent reports defective (recorded, not accepted): ac-1 — in X.md"
+            "    Agent disputes these failed acceptance checks; the claim is unverified: ac-1 — in X.md"
         )
         _stream_build_summary("agent interrupted its own verification (advisory)")
         _stream_build_summary("files: 1 changed — parser.py")
@@ -314,7 +314,7 @@ class TestHelpAndVersion:
             "\n  [call 2/4]  kind=repair(1/3)  llm=codex/gpt\n"
             "    result=ok  rc=0  execution=exec-1\n"
             "    status  2/3  block-conformance(240/260 +12)\n"
-            "    agent reports defective (recorded, not accepted): ac-1 — in X.md\n"
+            "    Agent disputes these failed acceptance checks; the claim is unverified: ac-1 — in X.md\n"
         )
 
     def test_compact_elapsed_is_one_space_free_token(self):
@@ -328,9 +328,12 @@ class TestHelpAndVersion:
         # The per-attempt counter stays hidden; the ``[call N/M]`` line already carries it.
         _stream_build_summary("repair: attempt 1/3 · 1 failing check(s)")
         _stream_build_summary("repair: no acceptance progress on call 2 (1 of 2) — continuing")
-        _stream_build_summary("  STOP  reason=stall  flat_calls=2")
+        _stream_build_summary("  STOP: no acceptance improvement in 2 consecutive repair attempts")
 
-        assert capsys.readouterr().out == "  STOP  reason=stall  flat_calls=2\n"
+        assert (
+            capsys.readouterr().out
+            == "  STOP: no acceptance improvement in 2 consecutive repair attempts\n"
+        )
 
     def test_stream_status_only_drops_model_json_payload(self, capsys):
         """Scoring output omits parsed JSON and provider command evidence."""
@@ -500,7 +503,7 @@ class TestHelpAndVersion:
         )
 
     @pytest.mark.parametrize("report_exit", [0, 1])
-    def test_uat_git_lock_does_not_change_report_status_or_print_error(
+    def test_uat_git_lock_does_not_change_report_status_and_is_reported(
         self, tmp_path, monkeypatch, report_exit
     ):
         import drydock.cli as cli_module
@@ -516,7 +519,8 @@ class TestHelpAndVersion:
 
         assert rc == report_exit
         assert "index.lock" not in out
-        assert err == ""
+        # The failed kit commit is reported, never silent; it does not change the exit code.
+        assert err.startswith("WARNING: UAT kit not committed")
 
     def test_uat_usage_exit_still_commits_selected_kit(self, tmp_path, monkeypatch):
         monkeypatch.setenv("GIT_AUTHOR_NAME", "Drydock Test")
@@ -1571,6 +1575,8 @@ class TestLlmOverrideFlags:
         def fake_create_plan(blueprint, target, target_directory, **kwargs):
             seen["kwargs"] = kwargs
             kwargs["on_text"]("[plan-score]Topology Created:  True\nBlueprints Created: 5 / 10\n")
+            kwargs["on_text"]("[plan] blueprint prompt: 90,000 estimated tokens (target 50,000)\n")
+            kwargs["on_text"]("[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: source 80,000\n")
             kwargs["on_text"]("[output] artifacts repaired: FEATURE-X.md: completed close\n")
             kwargs["on_text"]("raw model body must stay hidden\n")
             return SimpleNamespace(
@@ -1621,6 +1627,8 @@ class TestLlmOverrideFlags:
         assert seen["kwargs"]["on_text"] is not print
         assert "Topology Created:  True" in out
         assert "Blueprints Created: 5 / 10" in out
+        assert "[plan] blueprint prompt: 90,000" in out
+        assert "[plan] WARNING: blueprint prompt exceeds 80,000" in out
         assert "[output] artifacts repaired: FEATURE-X.md: completed close" in out
         assert "raw model body must stay hidden" not in out
         # Conform pass is on by default and suppressed by --no-conform.
@@ -2956,11 +2964,14 @@ class TestRefit:
             encoding="utf-8",
         )
         body = tmp_path / "body.md"
-        body.write_text("# Rename button\n\n## User Acceptance\n\n- The button reads Go.\n")
+        body.write_text(
+            "# Rename button\n\n=== AC R-1 ===\nIntent: Go\nfrom product import label\n"
+            "assert label() == 'Go'\n=== END AC R-1 ===\n"
+        )
         rc, out, err = run_cli("refit", "add", "MyProject", "SCREEN-HOME", str(body))
         assert rc == 0, out + err
         assert "Ticket SCREEN-HOME_refit_001 created" in out
-        assert "Manifest updated" in out
+        assert "Manifest:  story screen-home-refit-001" in out
         assert (target / "blueprint" / "SCREEN-HOME_refit_001.md").is_file()
         assert "implements: SCREEN-HOME_refit_001.md" in (target / "MANIFEST.md").read_text()
 
@@ -2985,7 +2996,10 @@ class TestRefit:
             "phase: 1\nblock: 1\nimplements: SCREEN-HOME.md\nstate: closed/verified\n"
         )
         body = tmp_path / "body.md"
-        body.write_text("# Rename\n\n- The button reads Go.\n")
+        body.write_text(
+            "# Rename\n\n=== AC R-1 ===\nIntent: Go\nfrom product import label\n"
+            "assert label() == 'Go'\n=== END AC R-1 ===\n"
+        )
         for number in (1, 2, 3):
             rc, out, err = run_cli("refit", "add", "MyProject", "SCREEN-HOME", str(body))
             assert rc == 0, out + err
@@ -2993,10 +3007,11 @@ class TestRefit:
         plan = DrydockManifest.load(path, compatibility=True)
         assert plan.node("home").state == "closed/verified"
         assert plan.node("home").block == 1
+        # Unbuilt tickets on one Blueprint share one Build Step.
         assert [plan.node(f"screen-home-refit-{number:03d}").block for number in (1, 2, 3)] == [
             2,
-            3,
-            4,
+            2,
+            2,
         ]
 
 
@@ -4493,6 +4508,7 @@ class TestConfigCalibrate:
 
         assert rc == 0
         assert "haiku: bytes_per_token 4.0 -> 2.61 (3 runs)" in out
+        assert "claude/claude-haiku-5-5 build first_request: mean 2.61" in out
         assert "--apply" in out
         assert set_model_fields().read_text() == before
 
@@ -4516,7 +4532,7 @@ class TestConfigCalibrate:
         monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_workspace))
         rc, out, _err = run_cli("config", "calibrate")
         assert rc == 0
-        assert "No measured value differs" in out
+        assert "No eligible measured value differs" in out
 
 
 def test_failure_renderer_uses_block_checks_and_retained_dispute():
@@ -4585,3 +4601,35 @@ def test_failure_exception_names_a_class_not_ending_in_error():
     )
     assert _failure_exception(SimpleNamespace(stderr="ValueError: bad\n")) == "ValueError: bad"
     assert _failure_exception(SimpleNamespace(stderr="")) == "(exception not captured)"
+
+
+def test_a_killed_check_reports_the_harness_stop_not_a_missing_capture():
+    """FxRates_RefitTest printed `(assertion not captured)` over a 120s harness timeout."""
+    from types import SimpleNamespace
+
+    killed = SimpleNamespace(
+        check_id="app-factory",
+        source="FEATURE-AppServer.md",
+        intent="The factory constructs the application.",
+        passed=False,
+        return_code=None,
+        stdout="",
+        stderr="",
+        error="timed out after 120s: stopped by the harness.",
+    )
+    step = BuildStepResult(
+        block_id="app_server",
+        name="App server",
+        block_type="story",
+        status="failed",
+        state="closed/failed",
+        story_points=1,
+        error="programmatic acceptance failed (resource exhaustion): app-factory",
+        owned_acceptance=(killed,),
+    )
+
+    rendered = _render_build_failures("FxRates", [step], hint="continue", story_recovery=())
+
+    assert "not captured" not in rendered
+    assert "Process exit code: (stopped by the harness)" in rendered
+    assert "Error: timed out after 120s" in rendered

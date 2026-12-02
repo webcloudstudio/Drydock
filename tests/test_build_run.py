@@ -1626,134 +1626,29 @@ def _with_guard_criterion(target_dir):
     )
 
 
-def test_a_later_block_that_breaks_an_earlier_criterion_fails_on_the_regression(tmp_path):
-    """A block grades only its own stories, so an earlier block's deliverable can be deleted
-    without anything noticing until final scoring. The sweep attributes it to the block that
-    did it, because nothing else ran in between."""
+def test_a_step_runs_only_its_own_criteria(tmp_path):
+    """Ed, 2026-11-03 / 2026-11-17: a step grades only its own stories. An earlier block's
+    criterion passed and is recorded; nothing it depends on changed, so it is not re-run."""
     target_dir, build_dir = _setup(tmp_path)
     _with_guard_criterion(target_dir)
+    lines: list[str] = []
 
-    result = build_target(
+    build_target(
         "Demo",
         target_dir,
         build_dir=build_dir,
         runner=_regression_runner(tmp_path),
         repair_attempts=0,
-    )
-
-    assert _state(target_dir, "foundation") == "closed/verified"
-    assert _state(target_dir, "service") == "closed/failed"
-    finding = _finding(target_dir, "service") or ""
-    assert "acceptance regression" in finding
-    assert "db-guard" in finding
-    detail = result.steps[-1].failure_detail
-    assert "db-guard" in detail
-    assert "earlier blocks had already proven" in detail
-
-
-def test_a_block_finished_by_an_earlier_build_is_swept_by_the_next(tmp_path):
-    """The outer loop starts a new build per pass. A criterion an earlier build proved must
-    still be swept, so a later build that breaks it fails on the regression."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-    runner = _regression_runner(tmp_path)
-    build_target("Demo", target_dir, build_dir=build_dir, runner=runner, step_id="foundation")
-    assert _state(target_dir, "foundation") == "closed/verified"
-
-    lines: list[str] = []
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=runner,
-        repair_attempts=0,
         on_text=lines.append,
     )
 
-    assert _state(target_dir, "service") == "closed/failed"
-    assert "db-guard" in (_finding(target_dir, "service") or "")
-    assert any("regression sweep: 1 prior criteria · 1 regressed" in line for line in lines)
-    # The sweep's own results are history: the criterion last ran, and missed, in service.
-    from drydock.acceptance_status import OUTCOME_FAIL, acceptance_history
+    assert _state(target_dir, "foundation") == "closed/verified"
+    assert _state(target_dir, "service") == "closed/verified"
+    assert not any("regression sweep" in line for line in lines)
+    from drydock.acceptance_status import OUTCOME_PASS, acceptance_history
 
     past = acceptance_history(target_dir)["db-guard"]
-    assert (past.last_block, past.last_outcome) == ("service", OUTCOME_FAIL)
-
-
-def test_a_non_binding_regression_does_not_fail_the_later_block(tmp_path):
-    """A re-typed expectation cannot attribute a miss to the product, so it cannot attribute a
-    regression to the block either. It is still swept and reported."""
-    target_dir, build_dir = _setup(tmp_path)
-    (target_dir / "blueprint" / "DATABASE.md").write_text(
-        "DB SPEC CONTENT\n\n"
-        "## Programmatic Acceptance\n\n"
-        "### db-guard\n"
-        "The guard file the foundation installs stays installed.\n\n"
-        "```python\n"
-        "from pathlib import Path\n"
-        'assert Path("guard.txt").exists() and "<on>" == "<on>"\n'
-        'assert Path("guard.txt").read_text().strip() + "\\r" == "on\\r"\n'
-        "```\n",
-        encoding="utf-8",
-    )
-
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=_regression_runner(tmp_path),
-        repair_attempts=0,
-    )
-
-    assert _state(target_dir, "service") != "closed/failed"
-    assert "acceptance regression" not in (_finding(target_dir, "service") or "")
-
-
-def test_the_repair_pass_restores_what_the_block_regressed(tmp_path):
-    """The point of telling the model is that it can act on it. The repair pass sees the
-    regression, restores the earlier block's deliverable, and the block closes verified."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=_regression_runner(tmp_path),
-        repair_attempts=1,
-    )
-
-    assert _state(target_dir, "service") == "closed/verified"
-    assert (build_dir / "guard.txt").read_text().strip() == "on"
-
-
-def test_a_clean_regression_sweep_says_nothing_to_the_model(tmp_path):
-    """Silence is the contract: a sweep that finds everything green must not spend prompt
-    context telling the next block about criteria it is not being asked to satisfy."""
-    target_dir, build_dir = _setup(tmp_path)
-    _with_guard_criterion(target_dir)
-    runner = make_runner()
-
-    def keep_guard(prompt, working_directory, **kwargs):
-        Path(working_directory).mkdir(parents=True, exist_ok=True)
-        (Path(working_directory) / "guard.txt").write_text("on\n", encoding="utf-8")
-        return make_runner()(prompt, working_directory, **kwargs)
-
-    keep_guard.calls = runner.calls  # type: ignore[attr-defined]
-    lines: list[str] = []
-    build_target(
-        "Demo",
-        target_dir,
-        build_dir=build_dir,
-        runner=keep_guard,
-        on_text=lines.append,
-        repair_attempts=0,
-    )
-
-    assert _state(target_dir, "foundation") == "closed/verified"
-    assert _state(target_dir, "service") == "closed/verified"
-    # Reported to the operator, never to the model.
-    assert any("regression sweep: 1 prior criteria · all green" in line for line in lines)
+    assert (past.last_block, past.last_outcome) == ("foundation", OUTCOME_PASS)
 
 
 def test_the_regression_is_the_first_thing_the_repair_pass_is_told(tmp_path):
@@ -3048,7 +2943,7 @@ def test_every_build_stops_on_the_second_consecutive_flat_pass(tmp_path):
     assert step.calls_used == 3
     assert step.calls_budget == 7
     assert "repair: no acceptance progress on call 2 (1 of 2) — continuing" in lines
-    assert "  STOP  reason=stall  flat_calls=2" in lines
+    assert "  STOP: no acceptance improvement in 2 consecutive repair attempts" in lines
 
 
 def test_every_build_recovers_after_one_flat_pass(tmp_path):
@@ -3875,7 +3770,10 @@ def test_a_defect_claim_is_recorded_and_does_not_stop_the_loop(tmp_path):
     assert step.stop_reason == (
         "deterministic acceptance score did not improve on 2 consecutive calls"
     )
-    assert any("recorded, not accepted" in message for message in messages)
+    assert any(
+        "Agent disputes these failed acceptance checks; the claim is unverified" in message
+        for message in messages
+    )
     assert step.reported_defective_acceptance == ("foundation-file",)
     from drydock.errors import read_error_record
 
@@ -5420,11 +5318,16 @@ def test_repair_loop_sends_measured_case_losses_to_the_next_agent(tmp_path):
     assert "3 -> 2 passing cases (-1)" in prompts[2]
 
 
-@pytest.mark.parametrize("tamper", [False, True])
+@pytest.mark.parametrize("tamper", [False, True, "wal-read"])
 def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
     tmp_path, monkeypatch, tamper
 ):
+    """``wal-read``: ReadingList 20261123.013953 (RL-001) — an agent that only reads a WAL-mode
+    canonical store must reach the post-call checks instead of a managed-state violation."""
     import sqlite3
+    import subprocess
+    import sys
+    from contextlib import closing
 
     from drydock.database_apply import SchemaApplication
     from drydock.errors import read_error_record
@@ -5437,6 +5340,9 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
     with sqlite3.connect(canonical) as db:
         db.execute("CREATE TABLE records (value TEXT)")
         db.execute("INSERT INTO records VALUES ('existing')")
+    if tamper == "wal-read":
+        with closing(sqlite3.connect(canonical)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
     (build / ".drydock-persistence.json").write_text('{"source":"DATABASE.md"}')
 
     def provision(build_dir, *, env):
@@ -5454,16 +5360,21 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
         test_path = Path(kwargs["environment"]["DATABASE_URL"])
         assert test_path != canonical
         with sqlite3.connect(test_path) as db:
-            assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 0
+            # The agent tests against a copy of the populated store, never an empty one.
+            assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
             db.execute("INSERT INTO records VALUES ('test')")
         _write_markers(prompt, working_directory)
-        if tamper:
+        if tamper == "wal-read":
+            count = "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+            count += "c.execute('SELECT COUNT(*) FROM records').fetchall(); c.close()"
+            subprocess.run([sys.executable, "-c", count, str(canonical)], check=True)
+        elif tamper:
             canonical.unlink()
         return FakeResult(text=_success_report(changed=("db.built",)))
 
     result = build_target("Demo", target, build_dir=build, runner=runner, step_id="foundation")
     assert len(calls) == 1
-    if tamper:
+    if tamper is True:
         assert result.exit_code() == 1
         step = result.steps[0]
         assert step.error == "managed-state violation"
@@ -5477,6 +5388,8 @@ def test_agent_store_writes_are_isolated_and_deletion_stops_with_owner_recovery(
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
     else:
         assert result.exit_code() == 0
+        assert result.steps[0].status == "built"
+        assert not list((target / "evidence/managed-state").glob("*/app.db"))
         with sqlite3.connect(canonical) as db:
             assert db.execute("SELECT value FROM records").fetchall() == [("existing",)]
 
@@ -5558,3 +5471,118 @@ def test_red_governed_gate_overrides_presatisfied(tmp_path):
     build_target("Demo", target_dir, build_dir=build_dir, runner=runner, repair_attempts=0)
 
     assert runner.calls
+
+
+def test_governing_defects_name_the_owning_story():
+    # FxRates 20261104.015104 blamed the block's first story for another story's criterion.
+    from types import SimpleNamespace
+
+    from drydock.build_run import _with_owning_story
+
+    owners = {"052ef83d": SimpleNamespace(block_id="test-suite")}
+    lines = _with_owning_story(
+        ("052ef83d: verification PREBUILD_PASSES", "gate-x: governed gate not passing"), owners
+    )
+    assert lines == (
+        "052ef83d: verification PREBUILD_PASSES [story test-suite]",
+        "gate-x: governed gate not passing",
+    )
+
+
+_CHANGE_SET_TICKET = (
+    "---\ndrydock_id: TICKET-004\ndrydock_amends: DATABASE.md\n---\n\n## Summary\n\nSource.\n\n"
+    "## Change Set\n\n```sql\nALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';\n```\n\n"
+    "## Contract Changes\n\n```markdown\n## `rates`\n\n| Field | Type | Notes |\n|---|---|---|\n"
+    "| date | TEXT NOT NULL | d |\n| currency | TEXT NOT NULL | c |\n| rate | TEXT NOT NULL | r |\n"
+    "| source | TEXT NOT NULL DEFAULT 'ECB' | s |\n| id | INTEGER PK | k |\n\n"
+    "- UNIQUE (date, currency)\n- INDEX (currency, date)\n```\n"
+)
+
+
+def _change_set_target(tmp_path: Path) -> tuple[Path, Path, str]:
+    blueprint_dir = tmp_path / "blueprint"
+    (blueprint_dir / "changes").mkdir(parents=True)
+    fixture = Path(__file__).parent / "fixtures/changeset/DATABASE.md"
+    (blueprint_dir / "DATABASE.md").write_text(fixture.read_text(), encoding="utf-8")
+    name = "changes/TICKET-004-Uat-Rates-Source-DATABASE.md"
+    (blueprint_dir / name).write_text(_CHANGE_SET_TICKET, encoding="utf-8")
+    return blueprint_dir, tmp_path / "build", name
+
+
+def test_a_change_set_step_migrates_the_store_and_regenerates_persistence(tmp_path: Path):
+    """RS-14: DATABASE.md stays frozen; the step's change set migrates and regenerates."""
+    import sqlite3
+
+    from drydock.build_run import _write_persistence
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    baseline = (blueprint_dir / "DATABASE.md").read_text()
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)
+    store = build_dir / "data" / "app.db"
+    with sqlite3.connect(store) as connection:
+        connection.execute(
+            "INSERT INTO rates(date, currency, rate) VALUES ('2025-01-02','USD','1.03')"
+        )
+
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))
+
+    assert (blueprint_dir / "DATABASE.md").read_text() == baseline
+    assert "\"source\" TEXT NOT NULL DEFAULT 'ECB'" in (build_dir / "schema.sql").read_text()
+    assert "source" in (build_dir / "persistence" / "schema.py").read_text()
+    with sqlite3.connect(store) as connection:
+        assert connection.execute("SELECT rate, source FROM rates").fetchall() == [("1.03", "ECB")]
+    # A repaired or resumed step finds the store already migrated and does not re-run the SQL.
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))
+
+
+def test_a_built_change_set_stays_in_later_generated_persistence(tmp_path: Path):
+    from drydock.build_run import _write_persistence
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    (tmp_path / "MANIFEST.md").write_text(
+        "# MANIFEST: X\nstate: approved\n\n## story 1: Rates source\nid: rates-source\n"
+        f"implements: {name}, changes/TICKET-005-Uat-Rates-Source-FEATURE-API-Rates.md\n"
+        "state: closed/implemented\n",
+        encoding="utf-8",
+    )
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)
+    assert '"source"' in (build_dir / "schema.sql").read_text()
+
+
+def test_a_derived_change_set_serves_its_store_ac_through_generated_persistence(tmp_path: Path):
+    """RS-16: SQL -> derived contract -> migrated store -> generated package -> store AC passes.
+
+    The contract is derived (``derive_contract_changes``), so every whole-row Output returns the
+    added column and ``db.rates.get(...).source`` exists in the generated package.
+    """
+    import subprocess
+    import sys
+
+    from drydock.build_run import _write_persistence
+    from drydock.database_changeset import derive_contract_changes, render_change_set
+
+    blueprint_dir, build_dir, name = _change_set_target(tmp_path)
+    sql = "ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT 'ECB';"
+    contract, _ = derive_contract_changes(
+        (blueprint_dir / "DATABASE.md").read_text(), sql, name=name
+    )
+    ac = (
+        "from persistence.testing import db_session\n\n"
+        "with db_session() as db:\n"
+        '    db.rates.upsert(date="2099-01-02", currency="ZZZ", rate="0.943")\n'
+        '    row = db.rates.get(date="2099-01-02", currency="ZZZ")\n'
+        "    assert row is not None\n"
+        '    assert row.source == "ECB"\n'
+        '    assert all(r.source == "ECB" for r in db.rates.list())\n'
+    )
+    (blueprint_dir / name).write_text(
+        "---\ndrydock_id: TICKET-004\ndrydock_amends: DATABASE.md\n---\n\n"
+        + render_change_set(sql, contract, "=== AC s ===\nIntent: s\nassert True\n=== END AC s ===")
+    )
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None)  # the built baseline
+    _write_persistence(blueprint_dir, build_dir, tmp_path, None, (name,))  # the change set step
+    (build_dir / "check.py").write_text(ac)
+    run = subprocess.run(
+        [sys.executable, "check.py"], cwd=build_dir, capture_output=True, text=True, check=False
+    )
+    assert run.returncode == 0, run.stderr

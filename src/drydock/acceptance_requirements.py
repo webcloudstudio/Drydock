@@ -186,7 +186,20 @@ def visible_external_usage(
             # a frozenset someone must edit and re-release to unblock a build is exactly the
             # mechanism this stopped being.
             if executable and not executable.startswith((".", "/")):
-                usage.append(("executable", executable))
+                # The interpreter of a staged ``sources/`` script is the kit's declared tool,
+                # not the criterion's choice (Toml TOML-05).
+                operand = (
+                    command.elts[1]
+                    if isinstance(command, (ast.List, ast.Tuple)) and len(command.elts) > 1
+                    else None
+                )
+                runs_staged = (
+                    isinstance(operand, ast.Constant)
+                    and isinstance(operand.value, str)
+                    and operand.value.startswith(("sources/", "./sources/"))
+                )
+                if not runs_staged:
+                    usage.append(("executable", executable))
     return tuple(dict.fromkeys(usage))
 
 

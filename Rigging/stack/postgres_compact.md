@@ -1,4 +1,4 @@
-<!-- Compacted from Rigging/stack/postgres.md sha256=48c3b5a9bfafde48f13e5cda59d85fd8e01aea6546d32a7b8e93e977cbe685e5 on 2026-10-24 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
+<!-- Compacted from Rigging/stack/postgres.md sha256=a2a61bf17952dac00beb85abb07e7a998c1a6c4195dbc79b6e33ae9db9528466 on 2026-11-02 by drydock rigging compact — regenerate with: drydock rigging compact --include-file {rel_source} -->
 
 ## Foundation Contract
 
@@ -46,6 +46,7 @@ edits, or replaces any file listed below.
 |---|---|---|
 | Library | `persistence/db.py` | shipped `Rigging/languages/python/persistence/db.py`, copied unchanged: `Database`, statement construction, parameter binding, engine selection |
 | Engines | `persistence/sqlite.py`, `persistence/postgres.py` | shipped, copied unchanged; the DSN selects one at runtime |
+| Builder | `persistence/builder.py` | shipped; store snapshot, restore and reset for Drydock's build harness only, never called by the application |
 | Declaration | `persistence/schema.py` | generated from `DATABASE.md`: `SCHEMA` (tables, operations, row dataclasses) and `open_database(dsn)`; contains no SQL |
 | Interface | `persistence/__init__.py` | generated; exports `Database`, `PersistenceError`, `UnknownOperation`, `SCHEMA`, `open_database`, `initialize_database` |
 | Verification | `schema-verification.json` | generated runtime catalog and count probes |
@@ -110,35 +111,42 @@ project's pytest suite) the fixture starts its own transaction and rolls it back
 creates a temporary database or applies schema. `committed_session()` opens the same store with
 autocommit for project tests that need committed state, and joins the harness transaction under
 acceptance. A process the criterion launches cannot see that transaction and must not depend on
-its rows. Never reset the database or delete unrelated records.
+its rows. Never reset the database or delete unrelated records. The store is populated and
+shared by every test: assert only rows the test owns, or a change relative to a value read first,
+never an absolute aggregate such as the latest date, a total count or a minimum.
 
 ---
 
 # PostgreSQL — Contract Surface
 
-### config_key
-`postgresql://` DSN selects PostgreSQL as the runtime production database engine.
-
-Constraints: The DSN comes from the environment through the typed `Config` class; credentials must not be stored in the repository.
+## Connection and access
 
 ### config_key
-Python projects using PostgreSQL production access must declare the `psycopg[binary]` dependency.
 
-### Rule: supported-access-layer
-Python callers use only `db.<table>.<verb>(...)`; Go callers use generated typed declarations and fixtures. Other languages declaring `DATABASE.md` fail before planning.
+The production database is selected from a PostgreSQL DSN.
 
-Constraints: Do not hand-write cursors, connection pools, SQL strings, or PostgreSQL imports outside the generated `persistence/` package.
+| Key | Required value |
+|---|---|
+| DSN | `postgresql://...`, supplied through the typed `Config` class from the environment |
 
-### Rule: schema-integrity
-PostgreSQL enforces declared column types, `VARCHAR(n)` length limits, and foreign-key table creation order.
+Constraints: Add `psycopg[binary]` to project dependencies for production PostgreSQL access. Credentials must not be stored in the repository.
 
-Constraints: Generate tables in dependency order and reject foreign-key cycles.
+### db.<table>.<verb>(...)
 
-### Rule: schema-lifecycle
-The schema is built once during the DATABASE build step and is not migrated within a release.
+Callers access generated persistence operations through the table and verb interface.
 
-### Rule: parameter-binding
-SQL values use bound parameters.
+Constraints: Do not write hand-coded cursors, connection pools, SQL strings, or access layers. PostgreSQL access is supported for Python and Go Targets; other languages declaring `DATABASE.md` fail before planning.
 
-### Rule: startup-schema
-Application startup does not create or alter database schema.
+## Schema and validation
+
+### Rule: schema-generation
+
+The persistence schema is generated from `DATABASE.md`, and PostgreSQL is the production schema authority.
+
+Constraints: Explicit initialization may apply an idempotent creation script but never migrates existing tables. Ordinary startup must not create or alter schema.
+
+### Rule: postgres-validation
+
+PostgreSQL enforces declared column lengths, declared types, and foreign-key creation order.
+
+Constraints: Values exceeding `VARCHAR(n)` are rejected; columns accept only their declared types; referenced tables must be created before citing tables; foreign-key cycles are refused.

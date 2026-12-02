@@ -5,7 +5,7 @@
 | Version | 2026-10-19 V1 |
 | Description | Generate Python and Go Targets that call Drydock's shipped libraries. |
 | Modules | `technology_stack.py`, `Rigging/languages/` |
-| Status | Proposed implementation plan; simplified after review |
+| Status | Revised implementation delivered; audited 2026-10-31 |
 | Target languages | Python and Go |
 | Databases | SQLite and PostgreSQL |
 
@@ -19,6 +19,44 @@ Drydock remains Python. It generates a Target in the language selected in
 - `2026-10-19` · Work lands on `main` only. Refit methodology is out of scope.
 
 ## Details
+
+### Current contract
+
+`2026-11-24` · Python and Go Targets receive startup environment-check examples; Python launchers select the project interpreter before imports. Compiled Go binaries check only declared runtime resources.
+
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
+Core/ticket governing set and runs it in a private application repository. The existing build
+loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
+baseline before repair; application files stay at their prior passing version. Per-copy identity
+lives in Git-local metadata, so a clone begins unapplied and reprojects owed Manifest stories.
+Verification is semantic-revision/environment scoped; terminal revisions remain visible and cannot
+publish. Independent existing-behavior observations and executions append to `criteria.jsonl`.
+Publication journals application/Manifest images, applied revisions, Python environments and
+resource fingerprints; interrupted candidates recover only evidenced Manifest images. Generated
+README/environment outputs are independently rechecked before final publication. Managed SQLite
+mutations and external/remote stores without a safe owner stop incomplete; a newly provisioned
+owned SQLite schema can publish after owner verification. Git recovery does not roll back stores.
+
+Stage 3 measurement uses the acceptance subprocess adapter and the packaged Python producer.
+Each criterion retains a versioned envelope under `refit/traces/`, exact application commit,
+semantic revision, process/service correlation, structural elements/call/file-write interactions,
+coverage limitations, errors and credential-redacted raw references. Python children inheriting
+startup instrumentation participate; native/service coverage remains explicit unknown/unavailable.
+Go execution retains its native result contract and emits a limitation envelope. Historical
+criterion radii retain deleted identities; Core rollups union explicitly active revisions. Git
+rename evidence is required; one selected Core is KNOWN, multiple Cores POSSIBLE. No model hints
+or conflict/supersession behavior is introduced. Status/build reports distinguish effective passing
+versions, terminal criteria, incomplete Manifest progress and lower-bound measured coverage.
+Master-specification differences are recorded here; no specification block was edited.
+
+`2026-10-31` · This topic records the narrowed language-delivery scope. The historical
+[original plan](../language_agnostic_implementation_plan_done.md) includes work explicitly deferred here;
+its tracing and general prerequisite-graph requirements are not implementation obligations of
+this slice. `TECHNOLOGY_STACK.md` owns selection; shared type policy and language-prerequisite
+checks govern approval, planning and build. Bundles own native guidance, runners and persistence;
+Drydock owns orchestration, evidence and timeouts. This audit changes documentation only.
+Assessment uses code inspection and offline tests; no UAT or provider calls were run.
+PostgreSQL integration remains conditional on a configured test DSN.
 
 ### Objective and scope
 
@@ -137,8 +175,17 @@ checks for Python and Go, with correct existing Python calls unchanged.
 
 ## Actions
 
+- `2026-11-24` · Startup-check changes: focused Python/Go tests, lint, and wheel resource inspection pass. Full suite showed failures in the sandbox and did not finish; identify failures and complete regression verification. The FxRates launcher remains unchanged until its Target is rebuilt and independently verified.
+
 - None.
 
 ## Working Notes
 
-- None.
+- `2026-10-31` · Post-merge audit: stack selection, native Python/Go CLI/HTTP fixtures,
+  Go generation/SQLite execution, shipped Python persistence, native outcome propagation,
+  compaction language context, packaging declarations and process-group timeout regression:
+  87 passed; two live PostgreSQL cases skipped because `DRYDOCK_TEST_POSTGRES_DSN` was unset.
+  Six additional cases passed for mandatory/costed language context, planning preflight,
+  QuarterDeck approval and invalid drafts. The prior merge verification also passed 115 cases
+  covering refit, Manifest editing, bundles and packaging declarations. These checks do not
+  establish a newly installed-wheel smoke test or end-to-end model build convergence.

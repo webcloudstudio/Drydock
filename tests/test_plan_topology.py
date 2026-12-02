@@ -352,3 +352,17 @@ def test_rendered_preamble_parses_back_into_manifest_metadata():
         "decision-0123456789abcdef applied FEATURE-Catalog.md"
         in manifest.metadata.fields["planning_feedback"]
     )
+
+
+def test_a_commander_declared_grouping_draws_no_confirmation_advisory():
+    """Toml TOML-05: kit-named stories drew eight "confirm they are one behavior" advisories."""
+    from drydock.plan_topology import coverage_defects
+
+    owners = [("parser-strings", ("STR-001", "STR-002")), ("parser-keys", ("KEY-001", "KEY-002"))]
+    analyzed = ("STR-001", "STR-002", "KEY-001", "KEY-002")
+
+    fatal, warnings = coverage_defects(owners, analyzed, {"parser-strings"})
+
+    assert fatal == ()
+    assert len(warnings) == 1
+    assert warnings[0].startswith("parser-keys: covers 2 analyzed stories")

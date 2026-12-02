@@ -4,19 +4,15 @@ import pytest
 
 from drydock.database_contract import (
     changed_operation_ids_since,
-    create_ticket_migration_records,
     database_contract_defects,
     database_operation_fingerprints,
     derive_missing_dtos,
     derived_indexes,
-    mark_migrations_built,
-    migration_records,
     parse_database_contract,
     parse_database_interface,
     schema_sql,
     sqlite_schema_sql,
     sqlite_schema_tables,
-    staged_operation_ids,
     validate_database_interfaces,
     validate_sqlite_schema,
 )
@@ -251,56 +247,6 @@ def test_interface_requires_each_declared_required_input():
         )
 
 
-def test_migration_ledger_advances_only_from_planned(tmp_path: Path):
-    ledger = tmp_path / "migrations"
-    ledger.mkdir()
-    path = ledger / "MIGRATION-FEATURE-ORDER-001.md"
-    path.write_text(
-        """# Migration: FEATURE-ORDER-001
-
-| Field | Value |
-|---|---|
-| Access Pattern | FEATURE-ORDER-001 |
-| Revision | add_orders |
-| Compatibility | rebuild |
-| State | planned |
-
-## Upgrade
-
-```python
-op.create_table("orders")
-```
-
-## Downgrade
-
-```python
-op.drop_table("orders")
-```
-""",
-        encoding="utf-8",
-    )
-
-    assert staged_operation_ids(tmp_path) == ("FEATURE-ORDER-001",)
-    assert mark_migrations_built(tmp_path) == (path,)
-    assert migration_records(tmp_path)[0].state == "built"
-    assert staged_operation_ids(tmp_path) == ()
-
-
-def test_database_ticket_creates_a_planned_migration_ledger_record(tmp_path: Path):
-    (tmp_path / "DATABASE.md").write_text(_DATABASE, encoding="utf-8")
-
-    created = create_ticket_migration_records(
-        tmp_path,
-        ["Change FEATURE-ORDER-001 to add a required status field."],
-    )
-
-    assert [path.name for path in created] == ["MIGRATION-FEATURE-ORDER-001.md"]
-    record = migration_records(tmp_path)[0]
-    assert record.access_pattern == "FEATURE-ORDER-001"
-    assert record.compatibility == "rebuild"
-    assert record.state == "planned"
-
-
 def test_public_contract_fingerprint_excludes_private_database_sections():
     private_edit = _DATABASE + "\n## Schemas\n\norders gains a private audit column.\n"
     assert database_operation_fingerprints(_DATABASE) == database_operation_fingerprints(
@@ -310,40 +256,6 @@ def test_public_contract_fingerprint_excludes_private_database_sections():
     assert database_operation_fingerprints(_DATABASE) != database_operation_fingerprints(
         changed_contract
     )
-
-
-def test_each_normalized_database_ticket_has_its_own_migration_record(tmp_path: Path):
-    (tmp_path / "DATABASE.md").write_text(_DATABASE, encoding="utf-8")
-    first = tmp_path / "TICKET-001.md"
-    second = tmp_path / "TICKET-002.md"
-    for path, ticket_id in ((first, "TICKET-001"), (second, "TICKET-002")):
-        path.write_text(
-            f"---\ndrydock_id: {ticket_id}\ndrydock_kind: database-access-pattern\n"
-            "drydock_compatibility: rebuild\n---\n\nFEATURE-ORDER-001\n",
-            encoding="utf-8",
-        )
-
-    created = create_ticket_migration_records(tmp_path, (first, second))
-
-    assert [path.name for path in created] == [
-        "MIGRATION-TICKET-001-FEATURE-ORDER-001.md",
-        "MIGRATION-TICKET-002-FEATURE-ORDER-001.md",
-    ]
-
-
-def test_database_ticket_amends_scope_prevents_unrelated_operation_migrations(tmp_path: Path):
-    (tmp_path / "DATABASE.md").write_text(_DATABASE, encoding="utf-8")
-    ticket = tmp_path / "TICKET-001.md"
-    ticket.write_text(
-        "---\ndrydock_id: TICKET-001\ndrydock_kind: database-access-pattern\n"
-        "drydock_compatibility: rebuild\n"
-        "drydock_amends: DATABASE.md#Access-Patterns/FEATURE-ORDER-001\n---\n\n" + _DATABASE,
-        encoding="utf-8",
-    )
-
-    created = create_ticket_migration_records(tmp_path, (ticket,))
-
-    assert [path.name for path in created] == ["MIGRATION-TICKET-001-FEATURE-ORDER-001.md"]
 
 
 def test_git_contract_diff_names_only_changed_operations(tmp_path: Path):

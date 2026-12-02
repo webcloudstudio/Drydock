@@ -19,6 +19,10 @@ from drydock.errors import LlmConfigurationError, LlmError
 from drydock.llm import LlmResult, LlmStats, failure_detail, run_prompt
 from drydock.prompt_assembly import PromptAssembly, lines_part, part
 
+# Configuration/evidence tests need a no-output provider that accepts the entire prompt.
+# `true` can exit before stdin closes, introducing an unrelated scheduling-dependent failure.
+_DRAIN_PROMPT_COMMAND = (sys.executable, "-c", "import sys; sys.stdin.read()")
+
 
 @pytest.fixture(autouse=True)
 def isolated_provider_home(tmp_path, monkeypatch):
@@ -1356,6 +1360,32 @@ def test_command_activity_streams_to_console_but_not_result_text(tmp_path, monke
     assert result.text.strip() == "RESULT: SUCCESS"
 
 
+def test_show_text_false_withholds_activity_and_reply(tmp_path, monkeypatch):
+    """``drydock refit`` shows neither agent tool calls nor the raw reply; the text is unchanged."""
+    events = [
+        {"type": "item.started", "item": {"type": "command_execution", "command": "rg x"}},
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": "=== MANIFEST_ROWS ==="},
+        },
+    ]
+    raw = "\n".join(json.dumps(event) for event in events) + "\n"
+
+    def fake_popen(command, **kwargs):
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            "=== MANIFEST_ROWS ==="
+        )
+        return FakePopen(command, stdout_text=raw, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    streamed: list[str] = []
+    result = run_prompt("ignored", tmp_path, llm="codex", on_text=streamed.append, show_text=False)
+    console = "".join(streamed)
+    assert "rg x" not in console
+    assert "MANIFEST_ROWS" not in console
+    assert "MANIFEST_ROWS" in result.text
+
+
 def test_long_command_is_truncated_in_activity_line():
     from drydock.llm import _activity_from_event
 
@@ -1501,7 +1531,7 @@ def test_claude_session_is_queryable_in_execution_evidence(tmp_path, monkeypatch
     """The record and operator log distinguish a session start from a resume."""
     from drydock import llm as llm_module
 
-    monkeypatch.setattr(llm_module, "_command", lambda *_args, **_kwargs: ("true",))
+    monkeypatch.setattr(llm_module, "_command", lambda *_args, **_kwargs: _DRAIN_PROMPT_COMMAND)
 
     result = llm_module.run_prompt(
         "continue",
@@ -1525,7 +1555,7 @@ def _run_effort(tmp_path, monkeypatch, llm: str, model: str, effort: str | None 
 
     def fake_command(*_args, **kwargs):
         seen.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     monkeypatch.delenv("DRYDOCK_EFFORT", raising=False)
@@ -1555,7 +1585,9 @@ def test_requested_effort_overrides_the_model_row(tmp_path, monkeypatch):
     from drydock import llm as llm_module
 
     seen: dict = {}
-    monkeypatch.setattr(llm_module, "_command", lambda *_a, **kw: seen.update(kw) or ("true",))
+    monkeypatch.setattr(
+        llm_module, "_command", lambda *_a, **kw: seen.update(kw) or _DRAIN_PROMPT_COMMAND
+    )
     llm_module.run_prompt("x", tmp_path, llm="claude", model="opus", announce=False)
     assert seen["effort"] == "medium"
 
@@ -1620,7 +1652,7 @@ def test_effort_falls_back_to_the_configured_level(monkeypatch, tmp_path):
 
     def fake_command(*args, **kwargs):
         captured.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     llm_module.run_prompt(
@@ -1637,7 +1669,7 @@ def test_an_explicit_effort_beats_the_configured_level(monkeypatch, tmp_path):
 
     def fake_command(*args, **kwargs):
         captured.update(kwargs)
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
     llm_module.run_prompt(
@@ -1658,7 +1690,7 @@ def test_full_cli_and_sub_command_are_recorded_in_execution_record(monkeypatch, 
     from drydock.llm_usage import read_records
 
     def fake_command(*args, **kwargs):
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
 
@@ -1703,7 +1735,7 @@ def test_new_record_fields_are_optional(monkeypatch, tmp_path):
     from drydock.llm_usage import read_records
 
     def fake_command(*args, **kwargs):
-        return ("true",)
+        return _DRAIN_PROMPT_COMMAND
 
     monkeypatch.setattr(llm_module, "_command", fake_command)
 
@@ -2315,6 +2347,32 @@ def test_claude_run_records_a_calibration_observation(tmp_path, monkeypatch):
     assert observation.first_request_tokens == 9_437
     assert observation.cli_version == "2.1.296"
     assert not observation.resumed
+
+
+def test_codex_text_run_records_turn_total_separately(tmp_path, monkeypatch):
+    raw = (
+        json.dumps({
+            "type": "turn.completed",
+            "usage": {"input_tokens": 4500, "cached_input_tokens": 2000},
+        })
+        + "\n"
+    )
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **kwargs: FakePopen(command, stdout_text=raw, **kwargs)
+    )
+    run_prompt(
+        "x" * 8000,
+        tmp_path,
+        llm="codex",
+        model="gpt-5.6-luna",
+        allow_tools=False,
+        announce=False,
+        log_dir=tmp_path / "logs",
+    )
+    (observation,) = drydock.model_config.read_observations(tmp_path / "logs")
+    assert observation.usage_scope == "turn_total"
+    assert observation.first_request_tokens == 4500
+    assert observation.prompt_bytes == 8000
 
 
 @pytest.mark.parametrize("output_format", [None, "json", "artifacts"])

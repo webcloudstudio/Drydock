@@ -2,8 +2,6 @@
 
 ``DATABASE.md`` owns the public repository operations.  Feature Blueprints only name those
 operations through ``## Database Interface``; tables and Alembic implementation remain private.
-Migration records under ``blueprint/migrations/`` are Drydock's planned/built ledger.  They are
-not executable Alembic files and therefore never claim that a deployed database was upgraded.
 """
 
 from __future__ import annotations
@@ -50,9 +48,6 @@ _INTERFACE_FORM = (
     "``- `FEATURE-DOMAIN-001` — read: <operation> - supplies: `a`, `b` - returns: `c`, `d``, "
     "and a Blueprint that reaches no repository declares ``- None — <why>.``"
 )
-_MIGRATION_FILE_RE = re.compile(
-    r"^MIGRATION-(?:(?P<ticket>TICKET-\d+)-)?(?P<scope>[A-Z][A-Z0-9-]*(?:-\d{3})?)\.md$"
-)
 _OPERATION_ID_RE = re.compile(r"\b([A-Z][A-Z0-9-]*-\d{3})\b")
 _COMPATIBILITY = frozenset({"unchanged", "data", "rebuild"})
 #: Declared access levels. ``read-write`` exists because a repository surface is often genuinely
@@ -64,7 +59,6 @@ _ACCESS_GRANTS = {
     "write": frozenset({"write"}),
     "read-write": frozenset({"read", "write", "read-write"}),
 }
-_MIGRATION_STATES = frozenset({"planned", "built", "applied"})
 #: A repository operation names one table and one verb. The cell is the only place the
 #: declaration says which table a pattern reaches, so its shape is load-bearing rather than
 #: cosmetic: table coverage — every declared table reached by some pattern — is decided from
@@ -567,16 +561,6 @@ class DatabaseUse:
     access: str
     supplies: tuple[str, ...]
     returns: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class MigrationRecord:
-    path: Path
-    access_pattern: str
-    revision: str
-    compatibility: str
-    state: str
-    ticket_id: str = ""
 
 
 def database_operation_fingerprints(text: str) -> str:
@@ -2003,155 +1987,6 @@ def validate_database_interfaces(
                 raise SpecificationError(
                     f"{blueprint}: {use.identifier} returns undeclared field(s): {', '.join(sorted(unknown))}"
                 )
-
-
-def migration_records(blueprint_dir: Path) -> tuple[MigrationRecord, ...]:
-    """Load Blueprint migration ledger records. Missing ledger means no staged migration."""
-    directory = blueprint_dir / "migrations"
-    if not directory.is_dir():
-        return ()
-    records: list[MigrationRecord] = []
-    for path in sorted(directory.glob("MIGRATION-*.md")):
-        match = _MIGRATION_FILE_RE.match(path.name)
-        if match is None:
-            continue
-        text = path.read_text(encoding="utf-8")
-        rows = {key.casefold(): value for key, value in _rows(text)}
-        scope = match.group("scope")
-        access_pattern = rows.get("access pattern", scope).strip()
-        compatibility = rows.get("compatibility", "").casefold()
-        state = rows.get("state", "planned").casefold()
-        if access_pattern != scope:
-            raise SpecificationError(f"{path}: Access Pattern must match its filename scope")
-        if compatibility not in _COMPATIBILITY or state not in _MIGRATION_STATES:
-            raise SpecificationError(f"{path}: invalid Compatibility or State")
-        if not _section(text, "Upgrade").strip() or not _section(text, "Downgrade").strip():
-            raise SpecificationError(f"{path}: requires ## Upgrade and ## Downgrade snippets")
-        records.append(
-            MigrationRecord(
-                path,
-                access_pattern,
-                rows.get("revision", "").strip(),
-                compatibility,
-                state,
-                rows.get("Ticket", match.group("ticket") or "").strip(),
-            )
-        )
-    return tuple(records)
-
-
-def staged_operation_ids(blueprint_dir: Path) -> tuple[str, ...]:
-    """Operations with a migration not yet built into the generated application."""
-    return tuple(
-        record.access_pattern
-        for record in migration_records(blueprint_dir)
-        if record.state == "planned"
-    )
-
-
-def mark_migrations_built(blueprint_dir: Path) -> tuple[Path, ...]:
-    """Advance planned ledger records after their DATABASE build story completes."""
-    changed: list[Path] = []
-    for record in migration_records(blueprint_dir):
-        if record.state != "planned":
-            continue
-        text = record.path.read_text(encoding="utf-8")
-        updated, count = re.subn(r"(?m)^(\|\s*State\s*\|\s*)planned(\s*\|\s*)$", r"\1built\2", text)
-        if count != 1:
-            raise SpecificationError(f"{record.path}: requires one State row")
-        record.path.write_text(updated, encoding="utf-8", newline="\n")
-        changed.append(record.path)
-    return tuple(changed)
-
-
-def create_ticket_migration_records(
-    blueprint_dir: Path, ticket_texts: Iterable[str | Path]
-) -> tuple[Path, ...]:
-    """Create planned ledger records for DATABASE ticket operations not already recorded.
-
-    A ticket names affected operation ids; its migration blocks remain intentionally skeletal
-    until the DATABASE build story renders the application-specific Alembic directives.
-    """
-    database_path = blueprint_dir / "DATABASE.md"
-    if not database_path.is_file() or "## Access Patterns" not in database_path.read_text(
-        encoding="utf-8"
-    ):
-        return ()
-    contract = parse_database_contract(database_path.read_text(encoding="utf-8"))
-    patterns = contract.by_id()
-    requested: list[tuple[str, str, str]] = []
-    for source in ticket_texts:
-        path = source if isinstance(source, Path) else None
-        text = path.read_text(encoding="utf-8") if path is not None else source
-        ticket_match = re.search(r"^drydock_id:\s*(TICKET-\d+)", text, re.MULTILINE)
-        ticket_id = ticket_match.group(1) if ticket_match else ""
-        kind_match = re.search(r"^drydock_kind:\s*(\S+)", text, re.MULTILINE)
-        kind = kind_match.group(1) if kind_match else "database-access-pattern"
-        compatibility_match = re.search(r"^drydock_compatibility:\s*(\S+)", text, re.MULTILINE)
-        compatibility = compatibility_match.group(1) if compatibility_match else ""
-        amends_match = re.search(r"^drydock_amends:\s*(\S+)", text, re.MULTILINE)
-        amended_ids = (
-            set(_OPERATION_ID_RE.findall(amends_match.group(1))) & set(patterns)
-            if amends_match
-            else set()
-        )
-        operation_ids = (
-            sorted(amended_ids)
-            if amended_ids
-            else sorted(set(_OPERATION_ID_RE.findall(text)) & set(patterns))
-        )
-        if kind == "database-access-pattern" and operation_ids:
-            for identifier in operation_ids:
-                requested.append((
-                    ticket_id,
-                    identifier,
-                    compatibility or patterns[identifier].compatibility,
-                ))
-        elif kind in {"database-private", "database-data"} and ticket_id:
-            requested.append((
-                ticket_id,
-                "DATABASE",
-                "data" if kind == "database-data" else "rebuild",
-            ))
-
-    existing = {
-        (record.ticket_id, record.access_pattern) for record in migration_records(blueprint_dir)
-    }
-    directory = blueprint_dir / "migrations"
-    created: list[Path] = []
-    for ticket_id, identifier, compatibility in requested:
-        identity = (ticket_id, identifier)
-        if identity in existing:
-            continue
-        path = directory / (
-            f"MIGRATION-{ticket_id}-{identifier}.md" if ticket_id else f"MIGRATION-{identifier}.md"
-        )
-        directory.mkdir(parents=True, exist_ok=True)
-        revision = "_".join(part.casefold() for part in (ticket_id, identifier) if part).replace(
-            "-", "_"
-        )
-        ticket_row = f"| Ticket | {ticket_id} |\n" if ticket_id else ""
-        path.write_text(
-            f"# Migration: {ticket_id + ' ' if ticket_id else ''}{identifier}\n\n"
-            "| Field | Value |\n"
-            "|---|---|\n" + ticket_row + f"| Access Pattern | {identifier} |\n"
-            f"| Revision | {revision} |\n"
-            f"| Compatibility | {compatibility} |\n"
-            "| State | planned |\n\n"
-            "## Upgrade\n\n"
-            "```python\n"
-            f"# Implement the {identifier} schema change with Alembic op directives.\n"
-            "```\n\n"
-            "## Downgrade\n\n"
-            "```python\n"
-            f"# Reverse the {identifier} schema change when supported.\n"
-            "```\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        created.append(path)
-        existing.add(identity)
-    return tuple(created)
 
 
 def changed_operation_ids_since(blueprint_dir: Path, commit: str) -> tuple[str, ...] | None:

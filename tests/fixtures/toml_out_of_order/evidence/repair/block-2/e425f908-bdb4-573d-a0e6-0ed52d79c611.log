@@ -1,0 +1,12 @@
+
+
+--- stderr ---
+
+--- drydock: values at failure ---
+  result = CompletedProcess(args=['sh', 'sources/stage_contract.sh', 'decoder'], returncode=1, stdout='', stderr='')
+--- drydock: end values ---
+Traceback (most recent call last):
+  File "e425f908-bdb4-573d-a0e6-0ed52d79c611.py", line 10, in <module>
+    assert result.returncode == 0, result.returncode
+           ^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1

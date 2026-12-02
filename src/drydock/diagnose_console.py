@@ -25,6 +25,7 @@ from drydock import console
 from drydock.diagnose_evidence import Bundle
 from drydock.diagnose_ladder import LadderRow, render_ladder
 from drydock.patch import Amendment
+from drydock.recovery_templates import REPAIR, RUN_DIAGNOSIS
 
 MAX_WIDTH = 100
 MIN_WIDTH = 40
@@ -101,7 +102,7 @@ def render_banner(target: str, headline: str, failed: bool, style: Style) -> str
     mark = style.paint("✗", RED, BOLD) if failed else style.paint("✓", GREEN, BOLD)
     verdict = style.paint(headline, RED, BOLD) if failed else style.paint(headline, BOLD)
     return "\n".join([
-        style.rule(f"DRYDOCK DIAGNOSE · {target}", char="═"),
+        style.rule(f"{RUN_DIAGNOSIS} · DRYDOCK DIAGNOSE · {target}", char="═"),
         f"{INDENT}{mark} {verdict}",
     ])
 
@@ -164,7 +165,7 @@ def render_findings(bundle: Bundle, diagnosis, style: Style) -> str:
                 + style.paint(f"{amendment.file}  {_diff_size(amendment)}", DIM)
             )
             lines += render_diff(amendment.diff, style)
-        blocks.append(_section(style, "Repair Proposal", lines))
+        blocks.append(_section(style, REPAIR, lines))
     if diagnosis.unapplicable:
         lines = [INDENT + style.paint("Proposed but not verified against the current files:", DIM)]
         for item in diagnosis.unapplicable:
@@ -205,6 +206,11 @@ def render_amendment(index: int, total: int, amendment: Amendment, style: Style)
     lines = ["", style.rule(f"Amendment {index} of {total}", codes=(CYAN, BOLD))]
     lines += [style.paint(line, BOLD) for line in style.wrap(amendment.summary)]
     lines.append(f"{INDENT}{style.paint('File', DIM)}  {amendment.file}   {_diff_size(amendment)}")
+    destination = getattr(amendment, "destination", "")
+    if destination:
+        lines.append(
+            f"{INDENT}{style.paint('To', DIM)}    {destination}   (criterion moved verbatim)"
+        )
     if amendment.why:
         wrapped = style.wrap(amendment.why, first=INDENT + "Why   ", rest=INDENT + " " * 6)
         lines += [style.code(line) for line in wrapped]

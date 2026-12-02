@@ -1,6 +1,6 @@
 set -x
 PROJECT=stim
-SOURCE=/mnt/c/Users/barlo/projects/Specifications/STIM.md
+SOURCE=/home/barlo/projects/Specifications/STIM.md
 #OPTS="--llm-provider codex --model gpt-5.4"
 
 # On WSL/DrvFs, a directory can enter a zombie state where stat returns ENOENT

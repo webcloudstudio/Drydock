@@ -78,6 +78,15 @@ class SqliteDriver(Driver):
             connection.close()
             self._local.connection = None
 
+    def existing_columns(self, cursor: Any, table: str) -> tuple[str, ...] | None:
+        cursor.execute(f"PRAGMA table_info({self.quote(table)})")
+        names = tuple(row[1] for row in cursor.fetchall())
+        return names or None
+
+    @property
+    def path(self) -> str:
+        return self._path
+
     def inserted_key(self, cursor: Any) -> Any:
         return cursor.lastrowid
 

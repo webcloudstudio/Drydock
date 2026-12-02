@@ -22,6 +22,59 @@ Present existing Target state and evidence through a common, named report interf
 
 ## Details
 
+### Current contract
+
+`2026-11-24` · `report uat_summary` marks any recorded passed receipt for Claude or Codex, regardless of completion date. It reads only kit `runs/*/result.json` receipts and leaves evidence unchanged. The master specification still describes a 30-day window; that difference requires a separately approved specification edit.
+
+
+`2026-11-01` · Stage 4 extends the shared `refit_build.projection` with per-copy
+`superseded=<count>`. Active Core radii use committed supersession evidence plus that copy's
+adopted versions and permanent retirement set, so lagging copies retain their historical scope.
+Pending publication still projects the prior passing state. Projection reads never invoke review
+or change acceptance, lineage, application or Manifest state. Existing syntax and gate exit codes
+remain unchanged. The approved methodology plan governs this addition; the master specification
+has not been edited. Proof: connected blue→green, lagging-copy, permanent-retirement and
+publication recovery cases in `tests/test_refit_build.py`, plus the wide regression gate recorded
+in `design/refit_methodology_plan_done.md`.
+
+`2026-11-01` · Stages 2–3 are implemented under the approved methodology plan: Build pins the
+Core/ticket governing set and runs it in a private application repository. The existing build
+loop remains the execution owner. Failed candidates retain diffs/commits and restore their private
+baseline before repair; application files stay at their prior passing version. Per-copy identity
+lives in Git-local metadata, so a clone begins unapplied and reprojects owed Manifest stories.
+Verification is semantic-revision/environment scoped; terminal revisions remain visible and cannot
+publish. Independent existing-behavior observations and executions append to `criteria.jsonl`.
+Publication journals application/Manifest images, applied revisions, Python environments and
+resource fingerprints; interrupted candidates recover only evidenced Manifest images. Generated
+README/environment outputs are independently rechecked before final publication. Managed SQLite
+mutations and external/remote stores without a safe owner stop incomplete; a newly provisioned
+owned SQLite schema can publish after owner verification. Git recovery does not roll back stores.
+
+Stage 3 measurement uses the acceptance subprocess adapter and the packaged Python producer.
+Each criterion retains a versioned envelope under `refit/traces/`, exact application commit,
+semantic revision, process/service correlation, structural elements/call/file-write interactions,
+coverage limitations, errors and credential-redacted raw references. Python children inheriting
+startup instrumentation participate; native/service coverage remains explicit unknown/unavailable.
+Go execution retains its native result contract and emits a limitation envelope. Historical
+criterion radii retain deleted identities; Core rollups union explicitly active revisions. Git
+rename evidence is required; one selected Core is KNOWN, multiple Cores POSSIBLE. No model hints
+or conflict/supersession behavior is introduced. Status/build reports distinguish effective passing
+versions, terminal criteria, incomplete Manifest progress and lower-bound measured coverage.
+Master-specification differences are recorded here; no specification block was edited.
+
+`2026-11-01` · Versioned Build uses `refit_build.BuildPublication` around the existing loop.
+Committed governing proofs include selected and applied revisions with persistent criterion IDs.
+Application-copy identity lives in local Git metadata; clones begin with empty applied state.
+Private candidate repositories retain failed work. Only a nonempty fully passing governing set
+and passing declared independent gates authorize publication. Application files (including owned
+ignored outputs), candidate commit, Manifest and `refit/builds/<id>.json` are journaled together.
+Recovery rejects competing files/heads; SQLite content changes require their resource owner and
+cannot be published as a Git rollback. Status/build reports distinguish passing state and terminal
+criteria. The stage-wide regression and completion evidence are recorded in the methodology plan.
+The master specification is unchanged; these are approved methodology-plan behavior additions.
+
+`2026-11-05` · `report uat_report` emits CSV, one passed run per row, ordered by project, date and run ID. Headers marked `*` identify provider-dependent accounting or evidence. Token total excludes cache writes for cross-provider comparison; cache writes are separate when fully reported. Cost is the sum of recorded provider estimates only when every call reports it; otherwise blank. Run minutes are receipt elapsed time and may omit prior resumed work. Grader and project-test counts are extracted from preserved command output and remain blank when unavailable. No pricing is inferred.
+
 ### Syntax
 
 ```text
@@ -62,30 +115,7 @@ stage, call, model, prompt bytes, estimated prompt tokens, run time, and status.
 failed and incomplete calls, since a failed call still spent the prompt. Cost when broken: the
 largest prompts and slowest calls hide inside per-stage roll-ups.
 
-`2026-10-20` · **`report uat_report` compares only passed UAT runs, reads only, and prints.** It lists
-every `<workspace>/uat/<Kit>/runs/<run-id>/result.json` whose `status` is `passed`, newest first,
-keyed by Project (kit directory), Date (run id), and Model (`environment.model`), in three tables:
-Drydock LLM calls — Stories (Manifest story nodes), Build (`build` `attempt` 0), Repair (`build`
-`attempt` > 0, `diagnose`), Plan (synthesis, continuation, lineage), Plan Rep (plan
-artifact/declaration/coverage repair passes, `plan repair`), Other, Calls; Tokens — fresh input,
-cache read, output, total, with cache writes omitted because Codex does not report them; Tool
-calls and time — Shell, Edit, Other from raw transcripts, normalized across providers, and LLM
-minutes summed over every execution, resumes included. Run wall-clock is omitted because a resume overwrites command
-times. It covers the workspace, takes no Target, writes no `reports/` file, and is outside `--all`.
-Exits `1` when `<workspace>/uat` is absent. *Broken:* failed runs skew the comparison, or
-a report write invalidates published kit evidence.
-
-`2026-10-23` · **`report uat_summary` prints a 30-day passed-kit matrix.** The first line is
-`# 30 Day UAT Summary Report`; every table line starts with `#`. Sorted kit directories form
-rows, with fixed Claude and Codex columns. A cell is `Y` when any `passed` receipt for that
-`environment.provider` completed in the inclusive UTC interval `[now - 30 days, now]`; it is
-blank otherwise. `environment.finished_at` supplies completion time; receipts without it use
-`run_id` (or the run directory name) as a UTC timestamp. Invalid dates, malformed receipts,
-other providers, and future runs do not qualify. Later failures do not erase a qualifying pass.
-Files such as `README.md` are excluded. Only result receipts are read, with no transcript scans,
-UAT execution, or writes. Like `uat_report`, it takes no Target, is excluded from `--all`, and
-exits `1` when the UAT root is absent. Cost when broken: stale or failed runs appear as recent
-passes, or a summary changes the evidence it describes.
+`2026-11-24` · **`report uat_summary` prints an all-time passed-kit matrix.** Sorted kit directories form rows with Claude and Codex columns. A cell is `Y` when any receipt has `status: passed` and the corresponding `environment.provider`; later failures do not erase a pass. Malformed receipts and other providers are ignored. The report reads receipts only and writes nothing.
 
 ### Mechanism
 
@@ -104,7 +134,7 @@ passes, or a summary changes the evidence it describes.
 
 ### Spec divergence
 
-- —
+- The master specification describes a 30-day UAT summary; the implemented report includes all recorded passes.
 
 ## Decisions
 
