@@ -33,6 +33,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-12-02: The [Spec Kit builder review](design/plans/speckit/review-results.md) records the pinned upstream template comparison, executable offline probes, native regression baseline and functional gap register for the five-kit workflow.
+
 - 2026-11-29: QuarterDeck supports opt-in sidebar expanders and nested groups by item type. Opening a document reveals its sidebar entry, and sidebar refreshes preserve expanded sections.
 
 - 2026-11-24: Python and Go language foundations provide startup environment checks with actionable diagnostics. Python launchers select the project interpreter; Drydock checks its own runtime dependencies before dispatch.

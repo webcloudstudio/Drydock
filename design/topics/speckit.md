@@ -36,6 +36,10 @@ friction within a declared compatibility scope.
 
 ## Details
 
+### Current contract
+
+The external Spec Kit tree owns authored intent. The Manifest owns execution. Decisions 1–8 govern the target behavior. On the merged branch, the initial Python/no-DB build and greenfield SQLite build with runnable store acceptance have offline proof. Source edits do not enter Refit. Full reset can destroy a drifted application before refusing it. See the [review, SK-01–SK-12 and offline regression baseline](../plans/speckit/review-results.md) for the scope, owners, recovery boundaries and passing conditions. Ed owns live validation.
+
 ### Execution plans (2026-12-01)
 
 Work on `speckit` in `/home/barlo/projects/drydock`. Merge `11db5345` established the common baseline. Execute one plan per session, in order.
@@ -65,7 +69,7 @@ against `main`.
   (`uv venv && uv pip install -e ".[dev]"`). Check this with
   `python -c "import drydock; print(drydock.__file__)"` before you trust any result.
 
-### Current contract
+### Historical slice contract (2026-11-05)
 
 On branch `speckit`, `drydock speckit` integrates the original Spec Kit tree in place, pins
 admitted inputs, derives the Manifest and acceptance companions, and reports coverage and
@@ -476,6 +480,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 - None.
 
 ## Actions
+
+- `2026-12-02` · Plan 02 reviewed HEAD `25bc9a3a` against merge `11db5345`. [Plan 03 backlog and regression controls](../plans/speckit/review-results.md). Close SK-01–SK-10 and SK-12 according to the five-kit scope or explicitly defer with evidence. SK-11 belongs to plan 04. Keep the intermittent native candidate failure (BASE-05) visible alongside the earlier suite failures. Close with repeatable passing publication, source-drift refusal without mutation and recorded native controls.
 
 - `2026-12-01` · Merged baseline from `c7ade854` and `3cb46e88`: 13 Spec Kit and
   205 build-run tests passed. Full suite: 5,176 passed, two skipped, five failed.

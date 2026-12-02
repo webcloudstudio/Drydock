@@ -1,0 +1,165 @@
+# Spec Kit builder review and regression baseline
+
+Reviewed 2026-12-01 through 2026-12-02 on `speckit` at `25bc9a3a100fc84554ede695b81324607db23519`. The tree was clean. Its parent is merge `11db5345`. Only plans and topic memory differ from that merge. Python 3.12.13 loaded `/home/barlo/projects/drydock/src/drydock/__init__.py` through the checkout interpreter.
+
+**Plan 03 should start with source-drift protection and revision intake.** A Python greeting app built from external sources and produced the expected output. An edit to its second story produced zero Refit revisions and zero resets. Repeating initial integration discarded both closure states. A drifted full reset erased the product before refusing the build. The initial SQLite normalization test also accepted a database owner that the Build gate rejected.
+
+## Reviewed authority and compatibility
+
+Decisions 1–4 assign authored requirements, technical constraints, tasks and scenario intent to the external tree. Drydock owns one executable Manifest and derives namespaced companions, supplemental proof and the SQLite contract. Decisions 5–6 require a binding with accepted/candidate revisions, Refit-only change intake, scoped impact, recoverable publication and idempotent replay. Decision 7 permits skipping the builder only after genuine existing behavior and subject to governed gates. Decision 8 maps source clarifications to cited, story-scoped blocking Questions. These are the acceptance contracts for the next plan.
+
+The review selected **github/spec-kit v0.0.90**, commit `9111699cd27879e3e6301651a03e502ecb6dd65d`, as one reproducible upstream specimen. The tag's plan template places features under `specs/[###-feature]/` and lists plan, research, data model, quickstart, contracts and tasks. Its spec template has three level-three numbered User Stories with priorities, four numbered single-line bold Given/When/Then scenarios, seven FRs and four SCs. All those counts match the parser. Its tasks template yields 28 numeric checkbox tasks, with optional parallel and story tags. T014 explicitly depends on T012 and T013. The parser consumes the IDs but omits task-to-task edges (SK-06). The placeholder `Phase N` and `TXXX` polish examples are template instructions, not concrete numeric tasks. Materializing the task number without materializing the phase number leaves the previous phase active. Upstream implement marks completed work `[X]`. Drydock records that claim as provenance and schedules its own proof. Upstream also provides a checklist template. Feature checklists, scripts and templates are outside the adapter's admitted inventory. [Pinned upstream templates](https://github.com/github/spec-kit/tree/9111699cd27879e3e6301651a03e502ecb6dd65d/templates)
+
+**Hand-authored inputs.** The Greeter/Farewell fixtures model Python CLI behavior. The existing CsvStat_SpecKit prototype identifies itself as hand-authored. Read-only admission found one story, zero tasks, six obligations, Python/no DB and three pinned files (constitution, spec and plan). Its grader and fixture CSV stayed outside the pins. No completed upstream application, customized heading dialect, other language or broader template release has compatibility evidence here. In particular `parse_stories` requires the numbered level-three heading and numbered bold Given on one line. Plain or multiline variants can lose all or part of a scenario.
+
+## Support matrix
+
+P refers to [the offline review probe](review_probe.py). S refers to `tests/test_speckit.py`, B to `tests/test_build_run.py`. Test names below identify replayable inputs. “Works” applies only to the stated boundary.
+
+| Boundary | Disposition | Observed result and evidence |
+|---|---|---|
+| Init, usage and input maturity | Works | P admission runs the CLI parser and dispatch. All 11 initializations returned 0. Spec only with Python constitution and spec + Python plan each returned 0 with two pending stories. Missing language returned 0 with two blocking Questions. Missing spec returned 1. S help/usage returned 0/2. |
+| Full tree, IDs and graph | Works for explicit story/feature dependencies | P two features reused FR-001 and T001. Six pending nodes. S admission and graph tests trace feature-local requirements/scenarios to criteria, T002 to its story and checked flag, setup → story → polish and a terminal integration node. The reciprocal story cycle failed before any agent call or Manifest write. SK-06 limits prerequisite support. |
+| Input ownership and seeding | Works in part | P compared external tree hashes across all 11 attempts. Four CLI refusals preserved Blueprint bytes and wrote no Manifest. Python existing app seeded byte-identical app.py in an empty build directory. Native FEATURE rejected with 1. Native DATABASE alone admitted with 0 (SK-05). Occupied seed on repeated intake returned 1 after partial writes (SK-03). |
+| Stack exclusions | Unsupported by design | P Rust and existing app + SQLite each returned 1. Storage allowlist is none/SQLite. No other stack qualified. Absent storage defaults to none in resolve_stack, including the Python constitution-only case. |
+| Greenfield SQLite | Works for normalization; broken readiness | S validates typed tables/access patterns, missing data-model Question and rejection after two invalid replies. P sqlite creates database → US1/US2; native verify reports criteria-missing on that very database (SK-08). P sqlbuild adds an executable greetings.create check. Build returns 0, creates data/app.db and verifies the database story. Populated-store Spec Kit Refit publication remains unverified. |
+| Source coverage and Questions | Works in part | P uncovered FR-099 yields one blocking Question, US1 blocked, US2 pending. S retains verbatim authored scenario adjacent to executable realization and supplemental criterion. Coverage measures recognized identifiers, not independent semantic truth. P graph admits scenario-only output and ignores a contract clarification (SK-07, SK-09). |
+| Build and evidence | Works for Python/no DB | S first builder failure closes failed; retry writes app.py, closes both stories and skips the second builder. P confirms stdout “Hello, Bob”, one builder call, US1 closed/verified, US2 closed/implemented and BUILD_LINEAGE.jsonl. These states are distinct. B presatisfied, empty_tree_pass, vacuous_criterion and red_governed_gate cases check positive/negative controls and gate authority. |
+| Pin enforcement | Broken across operation boundaries | P changes then removes bound files. Ordinary Build names drift before calling the builder. In-flight change still closes work. Full reset on a separate closed copy loses the application before refusal (SK-01). |
+| Bound Refit | Missing | P edits one story on the built Target: two successive Refit calls return empty items/resets/revisions, unchanged index and unchanged closed states. Independent one-at-a-time task description, checkbox-only edits, dependency declarations, contract edits/deletion, constitution and data-model edits also select nothing. On separate Targets, answering the story marker leaves US2 blocked and changing the SQLite model leaves no revision. SK-02, SK-04. |
+| Refit history, candidate, failure, retry and publication for external changes | Unverified downstream of missing intake | No candidate revision exists to select or compare with an accepted one. Ordinary initial-Build failure/retry does execute (S). Native versioned candidate and publication evidence cannot establish external-source publication. |
+| Native import/plan/build | Works within private controls | test_lifecycle.py fresh_target checks the ordered command journal from init/import through Analyze/Plan/verify/Build with fake child commands. test_import_markdown.py and test_planning_session.py exercise the corresponding file/plan owners, B the actual application execution. Evidence is compositional. |
+| Native Refit, snapshots, score/status/report | Works in part | test_refit_intake.py covers direct/ticket routing and repeat identity. test_refit_build.py covers publication recovery, failed candidate cleanup, independent copies and store publication, with one intermittent failed control (BASE-05). test_criterion_store_snapshot.py checks restoration after writes and exceptions. test_score_refit.py selects published criteria for the requested copy, test_project_status_cli.py and test_report.py exercise state readers. |
+| UAT fixture/original run/stage/resume | Works for native offline controls; missing Spec Kit lane | test_uat.py explicit-source discovery, numbered-step resolution and resume supersession preserve prior stage numbers. test_uat_original.py verifies relocation of the selected passing run, same Target, separate directories, retained passing record and source preservation. SK-11. |
+| Installation | Works | Outside the checkout a newly built drydock_sdd-0.9.0 wheel installed with 22 offline packages including Drydock. Console help exited 0. Both prompts loaded and Rigging resolved below site-packages/drydock/resources. Checkout Hatchling availability is a separate baseline issue. |
+| Five live baseline/Refit cases | Unverified, operator only | Ed owns live UAT. No live model, run receipt, grader outcome, cost or comparative delivery claim follows from these private controls. |
+
+## Artifact ownership and shared callers
+
+| Resource | Writer and consumers | Boundary to preserve |
+|---|---|---|
+| External .specify/memory/constitution.md, specs/*/{spec,plan,tasks,research,data-model,quickstart}.md and recursive contracts | User authors; admit pins SHA-256; acceptance and StepRoots read originals | Constitution is context. No duplicate FEATURE files. Existing app contributes names and seed bytes. Source checkboxes cannot close work. |
+| Target SPECKIT.json, SPECKIT_COVERAGE.md, blueprint/speckit/*.md | integrate creates index, path/digest inventory, ledger, task bindings, obligation dispositions and companions; Build reads through implements/context | One companion per non-database node. Scenario IDs are node-relative; external task identity is feature-relative. Coverage and index do not execute tasks. |
+| Target MANIFEST.md, DECISIONS.json, stack and blueprint/DATABASE.md | integrate uses compute_plan/render_manifest, question gates, technology_stack and database contract owners; native Plan/Refit also write these resources | Manifest alone schedules work. Build owns execution states. Preserve non-Spec Kit questions, approved ownership and previous accepted revision. |
+| Application, generated persistence, database and acceptance evidence | Build, persistence generator, store snapshot and governed gate owners; score/status/report consume receipts | Build writes app and lineage; criteria execute against the app. Preserve unrelated stories, store contents, SOUNDINGS and accepted evidence on failure. |
+| Target refit/specifications.jsonl, refit/criteria.jsonl, applied-copy state, candidate and publication journal | Native refit_target, revision registry, criterion history, BuildPublication and Score | build_target selects private publication for versioned Targets. Initial Spec Kit pins have no external-revision selection path here. Never fabricate applied state. |
+| UAT fixture, run workspace, original-run receipt, numbered step history | discover_fixtures, lifecycle.STAGES, uat stage maps and copy_original_run | The original is immutable. Relocate active paths into the private run. Native sequence is init/import/analyze/plan/verify/build, then refit/test/score. |
+
+## Functional gap register
+
+P0 blocks safe evolution or can destroy accepted work. P1 blocks the corresponding supported path. P2 is scoped follow-up. All entries are open. The final column specifies a control and closure assertion for each proposed change.
+
+| ID, severity, disposition | Expected / observed and minimal reproduction | Fix owner and affected native callers | Regression control and passing condition |
+|---|---|---|---|
+| SK-01 P0 broken | Build must refuse stale inputs before reset and through closure. P evolution changes contract inside builder; both stories close. On a copy, reset with changed spec returns drift after both states become pending and app.py disappears. | Build pin preflight, BuildPublication and acceptance source assembly. Check before mutation; use immutable input bytes or verify again at commit with failure recovery. Shared by native Build/reset. | P with changed, missing and in-flight sources: prior product, state and accepted evidence intact; stale candidate cannot close. B native reset and governed closure still pass. |
+| SK-02 P0 missing | Bound source edit must version its actual owner. P changes only US2 expected output; Refit returns no revisions/resets twice. No criterion history or candidate for that change. | Refit intake, registry, criterion history, impact and publication; dispatch on binding and reuse native mechanisms. Native ticket/edit/score share owners. | P US2 edit reopens US2 and graph dependents only. Force candidate failure then retry; old output/history survive, one accepted revision publishes corrected output; unchanged intake schedules nothing. Run native refit_integration, refit_build, score_refit. |
+| SK-03 P0 broken | Initial integration can replace accepted pins and wipe proof. P repeats on closed Target: both pending and two author calls; another unchanged intake makes two more. Refused occupied seed retains Manifest and deletes both companions. | integrate and CLI ownership gate. Reject rebinding, validate preconditions, stage initial outputs and publish together. Native Manifest, stack and initial app must survive admission errors. | Repeat with changed/unchanged root, invalid DB response and occupied seed; no partial mutations, no reauthoring accepted work; native init baseline preserved. |
+| SK-04 P1 missing | Refit must classify semantic task/dependency, checkbox-only, contract, constitution, model, clarification and withdrawal changes. P sees neither impact nor revisions, including when a user removes a blocking marker. | Adapter change classification → native graph, Question, database change-set and reset owners; no checkbox-derived completion or automatic destructive withdrawal. | After SK-02, vary one pinned file at a time; assert affected set, preserved passing independent story, unchanged replay and withdrawal held for interpretation. SQLite failed/successful candidate preserves preloaded rows; native database change-set control in B. |
+| SK-05 P1 broken | Mixed ownership must fail before writes. P db-owner places native DATABASE.md in initialized Target; integration succeeds. _native_documents only checks FEATURE-/SCREEN-/ARCHITECTURE.md. | Admission and Blueprint ownership inventory. Distinguish initialized scaffolding and genuine native owners. Native database and Refit Targets share the files. | Reject a pre-existing native DB/Manifest without changing hashes; fresh init and adapter-owned DB path remain valid. |
+| SK-06 P1 broken | Declared task prerequisites must affect scheduling. P graph has T002 [US2] depend on T001 [US1]; US2 depends list is empty. Same syntax family occurs in upstream template T014. | Adapter graph construction; resolve task IDs within feature and project cross-owner edges into compute_plan. Native topology/cycle verification is shared. | Cross-story T-ID yields edge; same-story reference needs no self-edge; unknown or cyclic prerequisites diagnosed before model calls. Native graph tests and integration terminal edges pass. |
+| SK-07 P1 broken | Every admitted clarification must be cited. P graph puts marker in contracts/api.md; pinned, zero Questions. admit enumerates only spec/plan/tasks/data-model plus constitution for clarifications. | Adapter admission and question_gates. Scan admitted text with owner scope, keep native decisions. | Contract/research/quickstart markers each produce cited Question on consuming work. Answer clears just that gate after SK-02. Native questions unchanged. |
+| SK-08 P1 broken | Successful SQLite intake can emit an unbuildable DB owner. P sqlite uses the same fake normalized DB as S; verify returns DATABASE.md criteria-missing. database_defects checks schema and contract, not the DB story's executable proof. | Adapter DB normalization plus existing Plan/Build verifier. Reuse operation-coverage acceptance validation before promotion. Native generated-store path shared. | Reject/retry this reply at intake. Valid DB criteria exercising declared operations pass native verification, build and persistence oracle. Invalid schema still rejected. |
+| SK-09 P1 broken | Source realization alone can satisfy intake. P graph emits exactly one scenario check per story citing FR-001 and zero supplemental checks. All three obligations marked automated, zero Questions. | acceptance_defects and coverage/companion authoring. Require explicit additional applicable proof/disposition, preserve source realization and native proof integrity. | Reject scenario-only reply or block affected node; prove distinct boundary or interaction failure can turn red. Retain authored text and existing native AC classification. |
+| SK-10 P2 broken | A feature obligation without an owner must remain actionable on affected work. P FR-099 has both story nodes listed, only first blocked, stored row has no newly created Question link. coverage runs before the fallback Question loop, which breaks at first node. | Adapter coverage/Questions; bind explicit owners, derive final report after questions settle. Native question gates shared. | Two-story missing requirement gets correct cited owner(s), consistent row/Question IDs and unaffected story state. |
+| SK-11 P1 missing, plan 04 | Fixture discovery and lifecycle have no bound-root Spec Kit stage. lifecycle.IMPORT_FORMATS still mentions speckit; import_sources dispatches import; neither the stage sequence nor label/resume maps dispatch initial integration. Prototype has no uat.json. | UAT/lifecycle opted-in fixture dispatch, run-local copy, step lookup and original-run rebinding. Native kit sequence shared. | Private fixture runs init/speckit/build, source edits occur only in copied tree, resume and original-run use same pinned binding. Native stage/replay controls unchanged. Five live receipts require Ed. |
+| SK-12 P2 missing | For a name absent from sources/code, interface_ledger marks source unresolved but questions() checks only markers, language and data model. P plan case has no named route/contract or existing-code ledger, zero Questions. No validation requires criteria citing interface names to cite an actual ledger entry. | Adapter ledger and acceptance validation; preserve per-feature provenance when sharing with native ownership catalog. | A criterion naming an unbound interface blocks with a citation request; explicit source name or supported existing-code name resolves it. Ordinary native ticket routing stays green. |
+
+## Regression baseline
+
+Each full run collected 5,183 tests. The matching total failure counts in the historical and first review runs hide a different failed test. No difference in product or test source exists between the two revisions.
+
+| Run | Exit | Passed / skipped / failed | Failures |
+|---|---:|---|---|
+| Historical merge, as recorded in the topic | 1 | 5,176 / 2 / 5 | BASE-01 through BASE-04 (02 has two cases) |
+| Targeted Spec Kit and Build | 0 | 218 / 0 / 0 | 13 adapter and 205 Build tests |
+| First full checkout run, six workers, inherited hash seed | 1 | 5,176 / 2 / 5 | BASE-01, both 02, 03, 05 |
+| Final full checkout run, six workers, PYTHONHASHSEED=1 | 1 | 5,177 / 2 / 4 | BASE-01, both 02, 03 |
+| P, offline temporary Targets | 0 | See matrix | Intentional rejected operations are observed inside the script |
+| Current wheel build, offline install, installed help and prompt lookup | 0 | See replay | Cached Hatchling used only for build |
+
+| ID and disposition | Failed pytest node / evidence | Owner, control and passing condition |
+|---|---|---|
+| BASE-01 P2 inherited | `tests/test_diagnose_cli.py::test_help_documents_every_form` expects “One LLM call” in diagnose help. Both trees fail. | Diagnose CLI/help contract. Reconcile the documented behavior and help assertion. |
+| BASE-02 P2 inherited | `tests/test_cli.py::TestHelpAndVersion::test_uat_git_lock_does_not_change_report_status_and_is_reported[0]` and `[1]` expect no index.lock on stdout. Both trees print the stale lock cleanup path. | UAT CLI checkpoint reporting; validate both report exit codes against the agreed stale-lock contract. |
+| BASE-03 environment | `tests/test_packaging.py::test_sdist_walks_only_explicit_release_inputs` cannot import Hatchling from the checkout venv on either tree. Same test passes with the cached build backend on PYTHONPATH. | Packaging environment. Supply the build dependency in the release test environment and rerun the sdist boundary check. |
+| BASE-04 P2 intermittent, inherited | `tests/test_plan_repair.py::test_citation_repair_may_rewrite_a_multi_line_declaration[Cite: sources/spec.txt:1\nCite: sources/spec.txt:2\n]` rejects a legal replacement. The one-citation control passes. Reproduced independently on HEAD (seed 1) and archived merge (seed 5); full seeded run passed this case. | Plan repair/citation validation. Require identical repair, bytes and verifier verdict across seeds and temporary paths. Seed alone is insufficient to force the failure. |
+| BASE-05 P1 intermittent, reproduced at merge | `tests/test_refit_build.py::test_connected_intake_candidate_pass_fail_and_independent_copy` expected failed candidate exit 1, observed 0 at line 66. Of five standalone repeats per tree, two failed on reviewed HEAD and one at the merge. Cause unverified. | Native Refit/Build candidate execution and criterion measurement. Retain this discriminator: wrong candidate returns 1, baseline files and copy state survive, correct retry publishes once and clone catches up. Isolate the intermittent cause before using the control as release proof. |
+
+## Replay
+
+From the reviewed checkout, run the following. The probes import the repository's fake acceptance writer, supply fake builders, run real subprocess criteria and create disposable applications. Their printed observations include deliberately broken baseline behavior. Compare stdout with the matrix when judging a later fix.
+
+```bash
+cd /home/barlo/projects/drydock
+git status --short --branch
+git merge-base --is-ancestor 11db5345 HEAD
+git diff --stat 11db5345 25bc9a3a
+export PATH="$PWD/.venv/bin:$PATH" PYTHONPATH="$PWD/src"
+python -c 'import drydock,sys; print(sys.version, drydock.__file__)'
+python -m pytest -n 4 -q tests/test_speckit.py tests/test_build_run.py
+PYTHONPATH="$PWD/src:$PWD/tests" python design/plans/speckit/review_probe.py
+python -m pytest -n 6 -q
+PYTHONHASHSEED=1 python -m pytest -n 6 -q
+```
+
+For merge comparison, use the same interpreter and point PYTHONPATH at the archived sources. Some cases vary across invocations. Preserve failed IDs and assertion output as well as totals.
+
+```bash
+checkout=$PWD
+snapshot=$(mktemp -d)
+git archive 11db5345 src tests pyproject.toml Rigging prompts model_config.jsonl | tar -x -C "$snapshot"
+for tree in "$checkout" "$snapshot"; do
+  (
+    cd "$tree" || exit 2
+    export PYTHONPATH="$PWD/src"
+    PYTHONHASHSEED=5 python -m pytest -q \
+      tests/test_cli.py::TestHelpAndVersion::test_uat_git_lock_does_not_change_report_status_and_is_reported \
+      tests/test_diagnose_cli.py::test_help_documents_every_form \
+      tests/test_packaging.py::test_sdist_walks_only_explicit_release_inputs \
+      tests/test_plan_repair.py::test_citation_repair_may_rewrite_a_multi_line_declaration
+    for seed in {1..10}; do
+      PYTHONHASHSEED=$seed python -m pytest -q tests/test_plan_repair.py::test_citation_repair_may_rewrite_a_multi_line_declaration || break
+    done
+    for trial in {1..5}; do
+      python -m pytest -q tests/test_refit_build.py::test_connected_intake_candidate_pass_fail_and_independent_copy
+    done
+  )
+done
+```
+
+Template inspection requires one copy of the pinned tag. Only the fetch requires network. Templates contain placeholders and are parsed here as structural specimens. They were never submitted to a model.
+
+```bash
+upstream=$(mktemp -d)
+git clone --depth 1 --branch v0.0.90 https://github.com/github/spec-kit.git "$upstream"
+git -C "$upstream" rev-parse HEAD
+python - "$upstream/templates" <<'PY'
+import sys
+from pathlib import Path
+from drydock import speckit as s
+templates = Path(sys.argv[1])
+spec = (templates / "spec-template.md").read_text()
+print([(x.number, len(x.scenarios)) for x in s.parse_stories(spec)])
+print(len(s._OBLIGATION_RE.findall(spec)))
+print(len(s.parse_tasks((templates / "tasks-template.md").read_text())))
+print(s.parse_technical_context((templates / "plan-template.md").read_text()))
+PY
+```
+
+The wheel replay uses the cached Hatchling environment found on the review machine. An environment with Hatchling and the runtime dependency wheels available offline can supply the same inputs.
+
+```bash
+wheel_dir=$(mktemp -d)
+backend=/home/barlo/.cache/uv/archive-v0/iby7GtTYdk498jg5aeJnM/lib/python3.12/site-packages
+PYTHONPATH="$backend" .venv/bin/python -m hatchling build -t wheel -d "$wheel_dir"
+.venv/bin/python -m venv "$wheel_dir/env"
+(
+  cd "$wheel_dir" || exit 2
+  unset PYTHONPATH
+  uv pip install --offline --link-mode copy --python env/bin/python ./*.whl
+  env/bin/drydock speckit --help
+  env/bin/python -c 'import drydock; from drydock.paths import get_rigging_root; from drydock.prompts import load_prompt; print(drydock.__file__, get_rigging_root(), [load_prompt(k).name for k in ("speckit_accept","speckit_database")])'
+)
+```
+
+**Handoff.** Each blocking row has a reproducer and a passing condition. Plan 03 can begin from these observations. Plan 04 depends on a passing bound-source revision, failed-candidate recovery, publication and unchanged replay. Ed's five live baseline and Refit runs remain the operator evidence gate. This review requires no new design decision.
