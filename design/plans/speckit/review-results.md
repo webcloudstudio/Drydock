@@ -69,6 +69,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | Gap | Disposition | Evidence |
 |---|---|---|
 | SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
+| SK-02 | Fixed in `22c5dc2a` for existing Python story-body edits without storage | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. Other edit classes and SQLite remain under SK-04. |
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
 
 SK-01 test command and result (40 passed):
@@ -87,6 +88,17 @@ the five initial-activation and repeat-binding cases.
 ```bash
 PYTHONHASHSEED=1 .venv/bin/python -m pytest -n 4 -q tests/test_speckit.py tests/test_config.py tests/test_question_gates.py tests/test_init_target.py
 .venv/bin/python -m pytest -q tests/test_speckit.py -k 'initialized_workspace or repeat_binding'
+```
+
+The SK-02 connected fixture moved source `0d3a856e602e885cde76a7464c51029ba7225b7761ced84e9793222c043723e1`
+to candidate `a65759a29d7508bd1077c113c1dc5d555d49e9ca7b4ee6d098fb91c472aff8c6`.
+The expected and observed reset sets were `001-greeter-us2` and `001-greeter-us3`. Both retained
+their owner IDs and advanced from revision 1 to 2. US1 stayed at revision 1. The rebuilt copy
+accepted the candidate only after US3 passed. The independently built clone retained the old ID.
+
+```bash
+PYTHONHASHSEED=1 .venv/bin/python -m pytest -n 4 -q tests/test_speckit.py tests/test_refit_recovery.py tests/test_score_refit.py
+.venv/bin/python -m pytest -q tests/test_speckit.py -k 'second_refit or competing_target or bound_story_refit'
 ```
 
 ## Regression baseline

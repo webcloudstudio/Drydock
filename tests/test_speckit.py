@@ -907,6 +907,8 @@ def _bound_edit_setup(tmp_path, monkeypatch):
     app = tmp_path / "app"
     initial_result = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
     assert initial_result.exit_code() == 0
+    for step in initial_result.steps:
+        assert {check.source for check in step.owned_acceptance} == {f"speckit/{step.block_id}.md"}
     return source, spec, target, app
 
 

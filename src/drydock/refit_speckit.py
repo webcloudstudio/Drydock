@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from drydock.build_plan import cascade_reset_from_ids, parse_build_plan, set_applied_specs
 from drydock.errors import SpecificationError
@@ -23,6 +25,7 @@ from drydock.speckit import (
     COMPANION_DIR,
     COVERAGE_FILENAME,
     INDEX_FILENAME,
+    RunnerFn,
     admit,
     author_acceptance,
     build_pins,
@@ -42,10 +45,20 @@ from drydock.speckit_revisions import (
     verify_owner_registry,
 )
 
+if TYPE_CHECKING:
+    from drydock.refit import RefitResult
+
 
 def refit_bound_stories(
-    target_dir: Path, *, runner, log_dir, model, llm_provider, on_text, env: RefitEnv
-):
+    target_dir: Path,
+    *,
+    runner: RunnerFn | None,
+    log_dir: Path | None,
+    model: str | None,
+    llm_provider: str | None,
+    on_text: Callable[[str], None] | None,
+    env: RefitEnv,
+) -> RefitResult:
     """Run under the Target lock. Candidate owner metadata has no passing authority."""
     from drydock.llm import run_prompt
     from drydock.refit import RefitReset, RefitResult

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from drydock.errors import SpecificationError
@@ -19,6 +20,10 @@ from drydock.refit_records import (
     read_managed,
     stamp_identity,
 )
+
+if TYPE_CHECKING:
+    from drydock.specification_lineage import Registry
+    from drydock.speckit import Node, SpecKitTree
 
 BINDING_REVISION = "revision_binding"
 
@@ -60,6 +65,8 @@ def binding_revision(value: object) -> SourceRevision | None:
     if value is None:
         return None
     try:
+        if not isinstance(value, dict):
+            raise ValueError("invalid source revision")
         revision = SourceRevision(
             value["source_id"], value["shared"], tuple(WorkOwner(**row) for row in value["owners"])
         )
@@ -89,7 +96,7 @@ def snapshot_id(digests: Mapping[str, str]) -> str:
     return _digest(dict(digests))
 
 
-def story_fingerprints(tree, nodes: Sequence) -> tuple[str, dict[str, str]]:
+def story_fingerprints(tree: SpecKitTree, nodes: Sequence[Node]) -> tuple[str, dict[str, str]]:
     """Fingerprint local stories separately from inputs this edit slice keeps fixed."""
     story_text = {}
     shared = dict(tree.digests)
@@ -133,7 +140,9 @@ def owner_bytes(data: bytes, identity: str, source_id: str) -> bytes:
     )
 
 
-def register_initial_owners(target_dir: Path, tree, nodes: Sequence) -> SourceRevision:
+def register_initial_owners(
+    target_dir: Path, tree: SpecKitTree, nodes: Sequence[Node]
+) -> SourceRevision:
     source_id = snapshot_id(tree.digests)
     shared, fingerprints = story_fingerprints(tree, nodes)
     owners = []
@@ -200,7 +209,11 @@ def verify_owner_artifacts(target: Path, revision: SourceRevision) -> None:
 
 
 def verify_owner_registry(
-    target: Path, revision: SourceRevision, *, registry=None, allow_unregistered: bool = False
+    target: Path,
+    revision: SourceRevision,
+    *,
+    registry: Registry | None = None,
+    allow_unregistered: bool = False,
 ) -> None:
     from drydock.specification_lineage import Registry
 
