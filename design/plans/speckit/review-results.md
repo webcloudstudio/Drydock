@@ -205,6 +205,10 @@ failure. The bound initial build → source edit → Refit → rebuild → uncha
 cases after SK-09 and 264 after SK-10 passed, and the UAT, lifecycle, CLI and QuarterDeck suites
 passed except BASE-02. The plan 04 gate is satisfied, with SK-12 deferred.
 
+After SK-11, an offline `uv build --wheel` installed into a clean virtual environment served
+`speckit_accept` `20261202 V2` from site-packages, exposed `Lifecycle.speckit` and
+`UATFixture.speckit`, and printed `speckit` and `uat` help.
+
 ## Replay
 
 From the reviewed checkout, run the following. The probes import the repository's fake acceptance writer, supply fake builders, run real subprocess criteria and create disposable applications. Their printed observations include deliberately broken baseline behavior. Compare stdout with the matrix when judging a later fix.

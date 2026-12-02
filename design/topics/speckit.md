@@ -57,11 +57,11 @@ Each kit is its own git repository under `uat/<kit>/`, with the case table froze
 
 | Kit and Target | Config | Kit commit | Shape |
 |---|---|---|---|
-| `CsvStat_speckit` | `uat/CsvStat_speckit/uat.json` | `d51901d` | Spec + plan, one story. R01 adds US2 `--range` |
-| `ReadingList_speckit` | `uat/ReadingList_speckit/uat.json` | `ee2ccea` | SQLite, data model, two stories. R01 adds US3 status filter. `persist.py` seeds and verifies published rows |
-| `DupFind_speckit` | `uat/DupFind_speckit/uat.json` | `b7c600b` | Spec + plan, one story. R01 adds US2 `--min-size` |
-| `FxRates_speckit` | `uat/FxRates_speckit/uat.json` | `a4d8dc5` | spec-kit v0.0.90 (`9111699c`) templates, tasks with prerequisites. R01 adds feature `002-rate-history` |
-| `WordCount_speckit` | `uat/WordCount_speckit/uat.json` | `b4fcdb9` | Constitution + spec only; Python from the constitution. R01 adds US2 `--lines` |
+| `CsvStat_speckit` | `uat/CsvStat_speckit/uat.json` | `65b86fd` | Spec + plan, one story. R01 adds US2 `--range` |
+| `ReadingList_speckit` | `uat/ReadingList_speckit/uat.json` | `7597e0c` | SQLite, data model, two stories. R01 adds US3 status filter. `persist.py` seeds and verifies published rows |
+| `DupFind_speckit` | `uat/DupFind_speckit/uat.json` | `d4cbc30` | Spec + plan, one story. R01 adds US2 `--min-size` |
+| `FxRates_speckit` | `uat/FxRates_speckit/uat.json` | `3bd869d` | spec-kit v0.0.90 (`9111699c`) templates, tasks with prerequisites. R01 adds feature `002-rate-history` |
+| `WordCount_speckit` | `uat/WordCount_speckit/uat.json` | `6827e15` | Constitution + spec only; Python from the constitution. R01 adds US2 `--lines` |
 
 Common layout: `speckit/` is the admitted baseline root. `changes/R01/` is an overlay applied by
 `bin/apply_change.py R01 <run-local root>`, which refuses the kit's own tree. `grader/baseline.py`
