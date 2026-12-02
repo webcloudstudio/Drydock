@@ -1,40 +1,72 @@
 #!/usr/bin/env bash
 # Alternate a UAT run with a headless Claude repair session until the kit passes.
 #
-# Usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>
-#   e.g. scripts/uat_repair_loop.sh FxRates_RefitTest --original-run /path/to/original/run
-#   Arguments after --max-iterations (default 5) pass to drydock uat verbatim on every iteration.
+# Usage: scripts/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N]
+#                                   <drydock uat arguments...>
+#   e.g. scripts/uat_repair_loop.sh FxRates_RefitSuite --uat-root "$PWD/uat" \
+#            --original-run "$PWD/uat/FxRates/runs/20261105.034406"
+#   --max-iterations  fresh UAT runs (default 5)
+#   --max-turns       turn cap for each Claude session (default 80)
+#   --step-tries      repair attempts checked against the failing step before giving up (default 2)
+#   Arguments after the options pass to drydock uat verbatim on every fresh run.
 #
-# Stops when the UAT exits 0, when the run declared a BLOCKERS.md halt, when an iteration's repair
-# session commits nothing, or after <max-iterations> runs. Each iteration's console output is kept
-# under logs/uat_loop/<stamp>/.
+# Each iteration:
+#   1. Fresh run. PASSED ends the loop. A declared halt (BLOCKERS.md) ends it without repair.
+#   2. scripts/uat_ledger.py records the failing step, stage and signature in ledger.json/.md.
+#      The loop stops when a fix left the signature unchanged, when a run fails at an earlier stage
+#      than the best so far (the previous iteration's commits are reverted), or after two runs
+#      without beating the best.
+#   3. Repair session: one root cause, a frozen regression case first, then the fix. The ledger is
+#      in the prompt. Commits carry the trailer "Uat-Loop: <loop>/<iteration>".
+#   4. Gate: ruff and the full offline suite. One fix round; still red reverts the iteration.
+#   5. Step check: drydock uat --run <run> --from-step <n> --to-step <n> replays the failing step.
+#      A resumed run is a check, never the verdict: only a fresh run ends the loop PASSED.
+# A failure the session classes as model noise gets one fresh rerun without a commit per loop.
+# Console output and the ledger are kept under logs/uat_loop/<stamp>/.
 set -uo pipefail
 
 max_iterations=5
-if [ "${1:-}" = "--max-iterations" ]; then
-    if [ "$#" -lt 2 ] || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-        echo "error: --max-iterations requires a positive integer" >&2
-        exit 2
-    fi
-    max_iterations="$2"
-    shift 2
-fi
+max_turns=80
+step_tries=2
+while [ "$#" -gt 0 ]; do
+    case "${1:-}" in
+        --max-iterations|--max-turns|--step-tries)
+            if [ "$#" -lt 2 ] || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+                echo "error: $1 requires a positive integer" >&2
+                exit 2
+            fi
+            case "$1" in
+                --max-iterations) max_iterations="$2" ;;
+                --max-turns) max_turns="$2" ;;
+                --step-tries) step_tries="$2" ;;
+            esac
+            shift 2 ;;
+        *) break ;;
+    esac
+done
 uat_args=("$@")
 target="${uat_args[0]:-}"
 for arg in "${uat_args[@]}"; do
     case "$arg" in
-        resume|status|report|--run|--run=*|--from-step|--from-step=*)
+        resume|status|report|--run|--run=*|--from-step|--from-step=*|--to-step|--to-step=*)
             echo "error: the repair loop requires fresh runs; $arg is unsupported" >&2
             exit 2 ;;
     esac
 done
 if [ -z "$target" ] || [[ "$target" = -* ]] || [[ ! "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || [ "$target" = ".." ]; then
-    echo "usage: scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>" >&2
+    echo "usage: scripts/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N] <drydock uat arguments...>" >&2
     exit 2
 fi
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+py="$repo/.venv/bin/python"
+if [ ! -x "$py" ]; then
+    echo "error: $py not found; run uv pip install -e \".[dev]\"" >&2
+    exit 2
+fi
 uat_root="$repo/uat"
+# The step check resumes a recorded run, which refuses --original-run; the run already holds it.
+step_args=()
 for ((i=1; i<${#uat_args[@]}; i++)); do
     case "${uat_args[i]}" in
         --uat-root)
@@ -43,8 +75,12 @@ for ((i=1; i<${#uat_args[@]}; i++)); do
                 echo "error: --uat-root requires a path" >&2
                 exit 2
             fi
-            uat_root="${uat_args[i]}" ;;
-        --uat-root=*) uat_root="${uat_args[i]#*=}" ;;
+            uat_root="${uat_args[i]}"
+            step_args+=(--uat-root "$uat_root") ;;
+        --uat-root=*) uat_root="${uat_args[i]#*=}"; step_args+=("${uat_args[i]}") ;;
+        --original-run) ((i++)) ;;
+        --original-run=*) ;;
+        *) step_args+=("${uat_args[i]}") ;;
     esac
 done
 kit="$uat_root/$target"
@@ -73,17 +109,124 @@ for ((i=1; i<${#uat_args[@]}; i++)); do
         esac
     fi
 done
-log_dir="$repo/logs/uat_loop/$(date +%Y%m%d.%H%M%S)"
+stamp="$(date +%Y%m%d.%H%M%S)"
+log_dir="$repo/logs/uat_loop/$stamp"
+ledger="$log_dir/ledger.json"
 mkdir -p "$log_dir"
+loop_head="$(git -C "$repo" rev-parse HEAD)"
 
-repair_prompt="Run /ddk-uat $target to diagnose the latest UAT run, then implement every \
-Recommended Action it marks to fix now. Fix defects in src/drydock/ and prompts/ with a \
-regression test; never patch generated Target data. Verify with ruff check src/ tests/ and \
-python -m pytest -p no:randomly -q on only the test modules you changed or that import the \
-modules you changed; do not run the full suite. Commit your files by pathspec with no \
-attribution lines. Do not run drydock uat and do not write under uat/. If the diagnosis names \
-no Drydock defect to fix, commit nothing and say so."
+ledger_cmd() { "$py" "$repo/scripts/uat_ledger.py" "$@"; }
 
+# Commits a repair session made in one iteration, newest first, found by their trailer.
+iteration_commits() {
+    git -C "$repo" log --format=%H --grep="^Uat-Loop: $stamp/$1\$" "$loop_head..HEAD"
+}
+
+revert_iteration() {
+    local commits
+    commits="$(iteration_commits "$1")"
+    [ -z "$commits" ] && return 0
+    echo "=== reverting iteration $1 commits ==="
+    # shellcheck disable=SC2086
+    if ! git -C "$repo" revert --no-edit $commits; then
+        git -C "$repo" revert --abort
+        echo "STOPPED: reverting iteration $1 conflicted and was aborted; revert by hand:"
+        echo "  git revert $(echo $commits)"
+        exit 1
+    fi
+}
+
+gate() {
+    (cd "$repo" && ruff check src/ tests/ && "$py" -m pytest -n auto -p no:randomly -q) \
+        > "$1" 2>&1
+}
+
+# A run that declared a halt ends the loop: its BLOCKERS.md names a cause a repair session is
+# not asked to judge. The file sits in the run's sealed workspace and never gates a new run.
+abort_on_halt() {
+    local log="$1" iteration="$2" build_target stop_file
+    grep -q ": stopped at " "$log" || return 0
+    build_target="$(sed -n 's/^- Build target: `\(.*\)`$/\1/p' "$log" | tail -1)"
+    stop_file="$build_target/BLOCKERS.md"
+    echo
+    echo "========================================================================"
+    echo "LOOP ABORTED: drydock uat $target declared a halt on iteration $iteration"
+    echo "========================================================================"
+    grep -m1 "^- Failure: " "$log"
+    if [ -n "$build_target" ] && [ -f "$stop_file" ]; then
+        echo
+        echo "Contents of $stop_file:"
+        echo
+        sed 's/^/  /' "$stop_file"
+    fi
+    echo
+    echo "No repair session was started. The halt is part of that run's sealed evidence;"
+    echo "do not delete it. Fix the cause, then start a new loop, which begins a fresh run:"
+    echo "  scripts/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
+    grep -m1 "^- Failure: " "$log"
+    echo "Ledger: $log_dir/ledger.md"
+    exit 1
+}
+
+repair_prompt() {
+    local iteration="$1" verdict_file="$2"
+    cat <<EOF
+Run /ddk-uat $target to diagnose the latest UAT run. Fix only the earliest root-cause failure:
+the first stage that went wrong, not failures it caused downstream. Before changing code, freeze
+the failure as a regression case under tests/fixtures/regressions/<capability>/<case>/ following
+tests/fixtures/regressions/README.md, holding the recorded model reply and the minimal inputs from
+the run's evidence, and write a test that replays it through the fake runner and fails on the
+current code. Then fix src/drydock/ or prompts/ until it passes. Never patch generated Target data.
+Verify with ruff check src/ tests/ and python -m pytest -p no:randomly -q on the test modules you
+changed or that import the modules you changed; the loop runs the full suite after you. Commit
+your files by pathspec with no attribution lines, and end every commit message with the trailer
+line "Uat-Loop: $stamp/$iteration". Do not run drydock uat and do not write under uat/.
+Finally write one verdict word: DEFECT if you committed a fix, NOISE if the failure is model
+output that no correct harness could have validated or retried and no Drydock change is
+warranted, NONE if the diagnosis names no Drydock defect. Write it to this file:
+$verdict_file
+
+Ledger of this loop so far. A signature that recurred after a commit means that commit did not fix
+it: find a different cause. A signature classed NOISE that recurred is a robustness defect: make
+the harness validate and retry that output.
+
+$(ledger_cmd render "$ledger")
+EOF
+}
+
+# Runs one repair session; prints its verdict word.
+repair() {
+    local iteration="$1" attempt="$2" verdict_file="$log_dir/$1.$2-verdict.txt"
+    echo "=== iteration $iteration: Claude repair session (attempt $attempt) ===" >&2
+    (cd "$repo" && claude -p --permission-mode auto --max-turns "$max_turns" \
+        "$(repair_prompt "$iteration" "$verdict_file")") \
+        2>&1 | tee "$log_dir/$iteration.$attempt-repair.log" >&2
+    tr -dc '[:upper:]' 2>/dev/null < "$verdict_file" || true
+}
+
+fix_gate() {
+    local iteration="$1" gate_log="$2"
+    echo "=== iteration $iteration: Claude gate fix session ==="
+    (cd "$repo" && claude -p --permission-mode auto --max-turns "$max_turns" "The full offline \
+suite or ruff fails after this loop's commits for iteration $iteration (git log --grep \
+'Uat-Loop: $stamp/$iteration'). Fix only failures those commits caused, with python -m pytest \
+-p no:randomly -q on the failing modules; if a failure is unrelated to them, change nothing and \
+say so. Commit by pathspec with no attribution lines and the trailer line \
+\"Uat-Loop: $stamp/$iteration\". Do not run drydock uat and do not write under uat/.
+
+Failure output (tail):
+$(tail -60 "$gate_log")") 2>&1 | tee "$log_dir/$iteration-gatefix.log"
+}
+
+echo "=== baseline gate: ruff and full offline suite ==="
+if ! gate "$log_dir/0-gate.log"; then
+    tail -20 "$log_dir/0-gate.log"
+    echo "STOPPED: the offline suite is red before the loop starts; see $log_dir/0-gate.log"
+    exit 1
+fi
+
+noise_used=0
+last_committed=0
 for iteration in $(seq 1 "$max_iterations"); do
     if [ -d "$kit/runs" ]; then
         echo "=== removing stored runs from $kit/runs ==="
@@ -95,46 +238,100 @@ for iteration in $(seq 1 "$max_iterations"); do
     echo "=== iteration $iteration: drydock uat exited $uat_exit ==="
     if [ "$uat_exit" -eq 0 ]; then
         echo "PASSED: $target on iteration $iteration"
+        echo "Ledger: $log_dir/ledger.md"
         exit 0
     fi
     if [ "$uat_exit" -eq 2 ]; then
         echo "STOPPED: drydock uat usage error"
         exit 2
     fi
-    # A run that declared a halt ends the loop: its BLOCKERS.md names a cause a repair session is
-    # not asked to judge. The file sits in the run's sealed workspace and never gates a new run.
-    if grep -q ": stopped at " "$log_dir/$iteration-uat.log"; then
-        build_target="$(sed -n 's/^- Build target: `\(.*\)`$/\1/p' "$log_dir/$iteration-uat.log" | tail -1)"
-        stop_file="$build_target/BLOCKERS.md"
-        echo
-        echo "========================================================================"
-        echo "LOOP ABORTED: drydock uat $target declared a halt on iteration $iteration"
-        echo "========================================================================"
-        grep -m1 "^- Failure: " "$log_dir/$iteration-uat.log"
-        if [ -n "$build_target" ] && [ -f "$stop_file" ]; then
-            echo
-            echo "Contents of $stop_file:"
-            echo
-            sed 's/^/  /' "$stop_file"
-        fi
-        echo
-        echo "No repair session was started. The halt is part of that run's sealed evidence;"
-        echo "do not delete it. Fix the cause, then start a new loop, which begins a fresh run:"
-        echo "  scripts/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
-        grep -m1 "^- Failure: " "$log_dir/$iteration-uat.log"
+    abort_on_halt "$log_dir/$iteration-uat.log" "$iteration"
+
+    observed=0 run_id="" step=0 outcome="" stall=0 signature=""
+    eval "$(ledger_cmd record "$ledger" "$kit" "$iteration")"
+    if [ "$observed" != 1 ]; then
+        echo "STOPPED: the run left no result.json to diagnose"
+        exit 1
+    fi
+    echo "=== iteration $iteration: $outcome, step $step, signature: $signature ==="
+    if [ "$outcome" = "same" ] && [ "$last_committed" = 1 ]; then
+        echo "STOPPED: iteration $((iteration - 1))'s fix left the failure unchanged"
+        echo "Ledger: $log_dir/ledger.md"
+        exit 1
+    fi
+    if [ "$outcome" = "regressed" ]; then
+        revert_iteration "$((iteration - 1))"
+        echo "STOPPED: the run failed at an earlier stage than the best run; last fix reverted"
+        echo "Ledger: $log_dir/ledger.md"
+        exit 1
+    fi
+    if [ "$stall" -ge 2 ]; then
+        echo "STOPPED: $stall runs without beating the best run"
+        echo "Ledger: $log_dir/ledger.md"
         exit 1
     fi
 
-    head_before="$(git -C "$repo" rev-parse HEAD)"
-    echo "=== iteration $iteration: Claude repair session ==="
-    (cd "$repo" && claude -p --permission-mode auto "$repair_prompt") \
-        2>&1 | tee "$log_dir/$iteration-repair.log"
-    if [ "$(git -C "$repo" rev-parse HEAD)" = "$head_before" ]; then
-        echo "STOPPED: repair session on iteration $iteration committed nothing"
-        exit 1
-    fi
-    git -C "$repo" log --oneline "$head_before..HEAD"
+    attempt=1
+    rerun=0
+    while :; do
+        attempt_head="$(git -C "$repo" rev-parse HEAD)"
+        verdict="$(repair "$iteration" "$attempt")"
+        commits="$(git -C "$repo" log --format=%h --grep="^Uat-Loop: $stamp/$iteration\$" \
+            "$attempt_head..HEAD" | tr '\n' ' ')"
+        ledger_cmd repair "$ledger" "$iteration" "$attempt" "$verdict" "$commits"
+        if [ -z "$commits" ]; then
+            if [ "$verdict" = "NOISE" ] && [ "$noise_used" = 0 ] && [ "$attempt" = 1 ]; then
+                noise_used=1
+                rerun=1
+                echo "=== iteration $iteration: classed as model noise; one fresh rerun ==="
+                break
+            fi
+            echo "STOPPED: repair session on iteration $iteration committed nothing (${verdict:-no verdict})"
+            echo "Ledger: $log_dir/ledger.md"
+            exit 1
+        fi
+        git -C "$repo" log --oneline --grep="^Uat-Loop: $stamp/$iteration\$" "$attempt_head..HEAD"
+
+        echo "=== iteration $iteration: gate ==="
+        if ! gate "$log_dir/$iteration.$attempt-gate.log"; then
+            fix_gate "$iteration" "$log_dir/$iteration.$attempt-gate.log"
+            if ! gate "$log_dir/$iteration.$attempt-gate2.log"; then
+                tail -20 "$log_dir/$iteration.$attempt-gate2.log"
+                revert_iteration "$iteration"
+                ledger_cmd note "$ledger" "$iteration" gate "red; reverted"
+                echo "STOPPED: offline suite still red after the gate fix; iteration $iteration reverted"
+                echo "Ledger: $log_dir/ledger.md"
+                exit 1
+            fi
+        fi
+
+        [ "$step" -gt 0 ] || break
+        echo "=== iteration $iteration: step check, drydock uat $target --run $run_id --from-step $step --to-step $step ==="
+        step_log="$log_dir/$iteration.$attempt-step.log"
+        drydock uat "$target" "${step_args[@]}" --run "$run_id" --from-step "$step" --to-step "$step" \
+            2>&1 | tee "$step_log"
+        step_exit="${PIPESTATUS[0]}"
+        if [ "$step_exit" -eq 2 ]; then
+            echo "=== step check unavailable for step $step; going to a fresh run ==="
+            break
+        fi
+        abort_on_halt "$step_log" "$iteration"
+        step_ok=0
+        eval "$(ledger_cmd step-check "$ledger" "$kit" "$run_id" "$step" "$iteration")"
+        if [ "$step_ok" = 1 ]; then
+            echo "=== iteration $iteration: step $step passes; fresh run next ==="
+            break
+        fi
+        if [ "$attempt" -ge "$step_tries" ]; then
+            echo "STOPPED: step $step still fails after $attempt repair attempts: $signature"
+            echo "Ledger: $log_dir/ledger.md"
+            exit 1
+        fi
+        attempt=$((attempt + 1))
+    done
+    if [ "$rerun" = 1 ]; then last_committed=0; else last_committed=1; fi
 done
 
 echo "STOPPED: $target still failing after $max_iterations iterations"
+echo "Ledger: $log_dir/ledger.md"
 exit 1

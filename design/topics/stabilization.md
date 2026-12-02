@@ -89,7 +89,8 @@ which protections exist and which gaps block those paths; unrepresented adapters
 
 Preserve one minimal case for each demonstrated failure class, plus a successful nearby case.
 Do not preserve an entire build or make every test rerun a model. Reuse existing fixtures where
-they already express the contract. Proposed location for new cases:
+they already express the contract. Location (established 2026-12-02, loader
+`tests/regression_cases.py`, written by `scripts/uat_repair_loop.sh` repair sessions):
 `tests/fixtures/regressions/<capability>/<case>/` with a small `case.json` index.
 
 | Preserve | Required content |

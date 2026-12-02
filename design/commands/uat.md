@@ -153,9 +153,35 @@ non-persistence clone. Live UAT remains unverified.
 
 `scripts/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
 arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
-selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Resume and explicit
-run selection are unsupported. This operator-controlled cleanup removes published evidence;
-the operator must reconcile kit indexes, checksums, and Git history.
+selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Operator-supplied
+resume, `--run`, `--from-step` and `--to-step` are refused. This operator-controlled cleanup
+removes published evidence; the operator must reconcile kit indexes, checksums, and Git history.
+
+`2026-12-02` · **Repair loop contract (Ed directive).** Authority: Ed starts the loop; the script
+runs `drydock uat` and Claude repair sessions never do. Per iteration: fresh run → PASSED exits 0,
+usage error exits 2, a console `: stopped at ` halt aborts without repair (unchanged).
+`scripts/uat_ledger.py record` reads the newest `runs/*/result.json`: failing step = the last
+recorded command when `error` is set; stage = `stage_for_label`, or the nearest attributable stage
+before an unattributable kit step; signature = stage, label and error with paths and numbers
+normalized; rank = `[stage index, steps in that stage]`, or `[len(STAGES), assertions passed]` for
+a completed failing run. Stops: signature equal to the previous fresh run after a committed fix;
+stage index below the best run (the previous iteration's trailer commits are reverted with
+`git revert`, and a conflicting revert is aborted and printed); two runs without beating the best;
+no `result.json`. Repair prompt: one earliest root cause, a frozen case under
+`tests/fixtures/regressions/` and a failing replay test before the fix, the trailer
+`Uat-Loop: <stamp>/<iteration>`, a verdict word (`DEFECT`/`NOISE`/`NONE`) written to
+`<iteration>.<attempt>-verdict.txt`, and the rendered ledger. No commit stops the loop, except the
+first `NOISE` of a loop, which reruns fresh. Gate: `ruff check src/ tests/` and
+`pytest -n auto -p no:randomly` in the repo `.venv`, green before the loop starts, after every
+repair, with one fix session before the iteration's trailer commits are reverted. Step check:
+`drydock uat <kit> --run <run> --from-step <n> --to-step <n>` with the forwarded arguments minus
+`--original-run`. It passes when the resumed `result.json` reached step n with no `error`, and is
+limited by `--step-tries` (default 2). Exit 2 skips to the fresh run. A resumed run is never the
+verdict. Claude sessions get `--max-turns` (default 80, hidden CLI flag, accepted).
+Evidence: `logs/uat_loop/<stamp>/` (`ledger.json`, `ledger.md`, per-step logs). Proof:
+`tests/test_uat_ledger.py`; sandbox runs with stub `drydock`/`claude` covered pass, unchanged
+signature, step check exhausted, noise rerun, gate revert and stage regression. Live loop
+unverified: see Actions.
 
 - The FxRates Refit kit exercises the selected run's Manifest-owned History Core: a direct edit
   adds a 100-point default, then an unassigned ticket changes it to 200. It requires evidence that
@@ -477,6 +503,7 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-12-02` · Repair loop live proof pending: `scripts/uat_ledger.py`, `scripts/uat_repair_loop.sh`. Closes when one live loop shows a ledger row for each fresh run, repair attempt and step check, and a repair commit with the `Uat-Loop:` trailer adds a frozen case under `tests/fixtures/regressions/`. Unverified: whether a `--from-step`/`--to-step` resume over a Refit kit reproduces its step numbering when build passes vary.
 - `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
   Target workspace (git history, Blueprints, Manifest, LINEAGE, refit state, managed SQLite store,
   built application) after each passing phase so a run can start at R(n). Ed doubts it is

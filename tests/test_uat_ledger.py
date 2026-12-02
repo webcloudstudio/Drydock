@@ -1,0 +1,138 @@
+"""Attempt ledger used by scripts/uat_repair_loop.sh."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+_SPEC = importlib.util.spec_from_file_location(
+    "uat_ledger", Path(__file__).resolve().parents[1] / "scripts" / "uat_ledger.py"
+)
+ledger_mod = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(ledger_mod)
+
+
+def _run(kit: Path, run_id: str, *, labels: list[str], error: str = "", mtime: int = 0, **extra):
+    case = kit / "runs" / run_id
+    case.mkdir(parents=True)
+    payload = {
+        "status": "failed" if error else "passed",
+        "error": error,
+        "commands": [{"label": label, "returncode": 0} for label in labels],
+        "observed_verdict": extra.pop("verdict", "FAILED" if error else "PASSED"),
+        "assertions": extra.pop("assertions", {}),
+    }
+    path = case / "result.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    if mtime:
+        os.utime(path, (mtime, mtime))
+    return case
+
+
+def _record(capsys, ledger: Path, kit: Path, iteration: int) -> dict:
+    assert ledger_mod.main(["record", str(ledger), str(kit), str(iteration)]) == 0
+    out = capsys.readouterr().out
+    return dict(line.split("=", 1) for line in out.splitlines())
+
+
+def test_signature_ignores_paths_numbers_and_build_pass(tmp_path):
+    first = _run(
+        tmp_path / "a",
+        "r1",
+        labels=["init", "initial-build-1"],
+        error="X: stopped at initial-build-1: exited 1. /home/u/runs/20261104.1/x.log",
+    )
+    second = _run(
+        tmp_path / "b",
+        "r2",
+        labels=["init", "initial-build-2"],
+        error="X: stopped at initial-build-2: exited 1. /home/u/runs/20261105.9/x.log",
+    )
+    a, b = ledger_mod.observe(first), ledger_mod.observe(second)
+    assert a["signature"] == b["signature"]
+    assert a["stage"] == "build" and a["step"] == 2
+
+
+def test_record_classifies_first_same_improved_regressed_and_stall(tmp_path, capsys):
+    ledger, kit = tmp_path / "ledger.json", tmp_path / "kit"
+    build_fail = dict(labels=["init", "plan", "initial-build-1"], error="stopped at build: boom")
+    _run(kit, "r1", mtime=1, **build_fail)
+    assert _record(capsys, ledger, kit, 1)["outcome"] == "first"
+
+    _run(kit, "r2", mtime=2, **build_fail)
+    assert _record(capsys, ledger, kit, 2)["outcome"] == "same"
+
+    _run(
+        kit,
+        "r3",
+        mtime=3,
+        labels=["init", "plan", "initial-build-1", "test"],
+        error="test failed: grader",
+    )
+    assert _record(capsys, ledger, kit, 3)["outcome"] == "improved"
+
+    _run(kit, "r4", mtime=4, labels=["init", "plan"], error="plan exited 1")
+    recorded = _record(capsys, ledger, kit, 4)
+    assert recorded["outcome"] == "regressed"
+    assert recorded["stall"] == "1"
+    assert "| 4 | run | r4 |" in (tmp_path / "ledger.md").read_text(encoding="utf-8")
+
+
+def test_completed_failing_run_outranks_any_errored_stage(tmp_path, capsys):
+    ledger, kit = tmp_path / "ledger.json", tmp_path / "kit"
+    _run(kit, "r1", mtime=1, labels=["init", "plan", "initial-build-1"], error="boom")
+    _record(capsys, ledger, kit, 1)
+    _run(kit, "r2", mtime=2, labels=["init"], verdict="FAILED", assertions={"passed": 3})
+    recorded = _record(capsys, ledger, kit, 2)
+    assert recorded["outcome"] == "improved"
+    assert recorded["stage"] == "verdict" and recorded["step"] == "0"
+
+
+def test_record_without_result_reports_unobserved(tmp_path, capsys):
+    (tmp_path / "kit" / "runs").mkdir(parents=True)
+    assert _record(capsys, tmp_path / "l.json", tmp_path / "kit", 1) == {"observed": "0"}
+
+
+@pytest.mark.parametrize(
+    ("labels", "error", "ok"),
+    [
+        (["init", "plan", "initial-build-1"], "", "1"),
+        (["init", "plan", "initial-build-1"], "stopped at build: boom", "0"),
+        (["init", "plan"], "", "0"),
+    ],
+)
+def test_step_check_requires_reaching_the_step_without_error(tmp_path, capsys, labels, error, ok):
+    kit, ledger = tmp_path / "kit", tmp_path / "ledger.json"
+    _run(kit, "r1", labels=labels, error=error)
+    assert ledger_mod.main(["step-check", str(ledger), str(kit), "r1", "3", "1"]) == 0
+    assert f"step_ok={ok}" in capsys.readouterr().out
+
+
+def test_note_attaches_to_the_iterations_last_entry(tmp_path, capsys):
+    kit, ledger = tmp_path / "kit", tmp_path / "ledger.json"
+    _run(kit, "r1", labels=["init", "plan"], error="plan exited 1")
+    _record(capsys, ledger, kit, 1)
+    assert ledger_mod.main(["note", str(ledger), "1", "commits", "abc123"]) == 0
+    assert ledger_mod.main(["note", str(ledger), "1", "verdict", "DEFECT"]) == 0
+    entries = json.loads(ledger.read_text(encoding="utf-8"))
+    assert entries[-1]["commits"] == "abc123" and entries[-1]["verdict"] == "DEFECT"
+    assert ledger_mod.main(["render", str(ledger)]) == 0
+    assert "| abc123 | DEFECT |" in capsys.readouterr().out
+
+
+def test_repair_rows_record_each_attempt(tmp_path, capsys):
+    kit, ledger = tmp_path / "kit", tmp_path / "ledger.json"
+    _run(kit, "r1", labels=["init", "plan"], error="plan exited 1")
+    _record(capsys, ledger, kit, 1)
+    assert ledger_mod.main(["repair", str(ledger), "1", "1", "DEFECT", "abc \n"]) == 0
+    assert ledger_mod.main(["repair", str(ledger), "1", "2", "", ""]) == 0
+    entries = json.loads(ledger.read_text(encoding="utf-8"))
+    assert [(e["kind"], e.get("verdict"), e.get("commits")) for e in entries[1:]] == [
+        ("repair", "DEFECT", "abc"),
+        ("repair", "none", ""),
+    ]
+    assert "| attempt 2 |" in (tmp_path / "ledger.md").read_text(encoding="utf-8")
