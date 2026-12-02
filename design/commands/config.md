@@ -26,6 +26,10 @@ repository.
 
 ### Current contract
 
+`2026-12-02` · Spec Kit intake resolves the configured build path without creating it. Once
+intake validates and prepares a seed, the intake publication boundary owns directory creation.
+Other callers retain the existing default creation behavior.
+
 `2026-11-18` · Successful Claude calls record first-request input usage, including cached input,
 and successful text-only Codex calls record the reported turn total in `model_calibration.jsonl`.
 `config calibrate` reports arithmetic means by provider, resolved model when available, mode and

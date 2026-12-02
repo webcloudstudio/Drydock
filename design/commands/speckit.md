@@ -31,16 +31,17 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
-`2026-11-05` · Implements plan slices 0–3 (Decisions 1–4, 7, 8). Decisions 5 and 6 re-entry
-through Refit and slice 4 are not implemented. The way back in is re-running `drydock speckit`.
+`2026-12-02` · Initial intake binds a Target once. It captures the admitted inputs as bytes and
+prepares derived artifacts and any requested application seed before publishing. Repeat intake
+refuses an existing binding. Bound-source Refit remains pending under SK-02.
 
 | Concern | Contract |
 |---|---|
 | Authority | The live Spec Kit tree (`specs/<feature>/`, `.specify/memory/constitution.md`) at the pinned digests. |
-| Preconditions | Initialized Target with no native Blueprint documents (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`); at least one `specs/<dir>/spec.md`. |
+| Preconditions | Initialized Target without an existing Spec Kit binding or native Blueprint documents (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`), with at least one `specs/<dir>/spec.md`. `--code` validates the destination before authoring. |
 | Mutations | `MANIFEST.md`, `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
 | Invariants | One companion per node; criterion ids start with the node id; scenario criteria are `<node>-s<k>`; obligation ids are `<feature>/<local>`, so local `FR-001`/`T001` never collide. |
-| Failure | Usage error exit 2; admission, unsupported scope, inconsistent graph or rejected database exit 1 before the Manifest is written. Build refuses drift before reset and through publication. |
+| Failure | Usage error exit 2. Admission failure, unsupported scope, graph defects, rejected database replies and detected intake drift exit 1 and preserve the prior Target and application. Initial promotion rolls back its owned writes on an exception. Build refuses drift before reset and through publication. |
 | Proof | `tests/test_speckit.py`: fake agents, real acceptance execution, real build. |
 
 ### Syntax
@@ -72,8 +73,8 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   bytes in place.
 - **Questions.** Each `[NEEDS CLARIFICATION: …]` becomes a blocking `DECISIONS.json` record citing
   `path:line`. A marker inside a user story blocks that story's node; elsewhere it blocks every node
-  of the feature; in the constitution it blocks every feature node. Prior `origin: speckit` records
-  are replaced on every run.
+  of the feature; in the constitution it blocks every feature node. Initial intake preserves
+  non-Spec Kit records.
 - **Acceptance.** `speckit_accept` runs once per node with the original sources and the interface
   ledger, never the existing code. The module keeps `## Programmatic Acceptance` and
   `## Database Interface`, prefixes a machine-owned header and the verbatim source scenarios, and

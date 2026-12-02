@@ -302,6 +302,9 @@ ai  drydock diagnose          MyApp            # Root cause; propose Blueprint r
 ai  drydock refit             MyApp            # Blueprint drift -> affected build frontier
 ```
 
+`drydock speckit` binds an initialized Target once. It prepares the Manifest, acceptance files,
+and optional `--code` seed before activation. A refused intake preserves the Target and application.
+
 A Spec Kit Build checks its bound source files before reset and through publication. If an
 admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior
 published output and evidence. Restoring the pinned source bytes allows Build to retry.

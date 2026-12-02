@@ -620,12 +620,230 @@ def test_database_rejected_twice_fails_with_owner_defects(tmp_path):
     )
     (feature / "data-model.md").write_text("# Data Model\n")
     target_dir = _target(tmp_path)
+    (target_dir / "MANIFEST.md").write_text("Prior manifest")
+    (target_dir / "TECHNOLOGY_STACK.md").write_text("Prior stack")
+    (target_dir / "DECISIONS.json").write_text('[{"id":"existing"}]')
+    previous = _tree_hash(target_dir)
+    calls = []
 
     def bad(prompt, working_directory, **kwargs):
+        calls.append(working_directory)
+        assert not working_directory.is_relative_to(target_dir)
         return _Result("## Access Patterns\n\n| Operation | Owner |\n")
 
     with pytest.raises(SpecificationError, match="could not be normalized"):
         speckit.integrate("Demo", target_dir, root, runner=bad)
+    assert len(calls) == 2
+    assert _tree_hash(target_dir) == previous
+
+
+@pytest.mark.parametrize("attempt", ["unchanged", "edited", "other-root", "corrupt-binding"])
+def test_repeat_binding_refuses_before_cli_or_agent_writes(tmp_path, monkeypatch, attempt):
+    from test_cli import run_cli
+
+    _git_env(monkeypatch)
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    build_root = tmp_path / "unused-build-root"
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(build_root))
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, _ = _integrate(tmp_path, source)
+    application = tmp_path / "application"
+
+    def builder(prompt, working_directory, **kwargs):
+        Path(working_directory, "app.py").write_text(_APP)
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    build_target("Demo", target, build_dir=application, runner=builder)
+    if attempt == "edited":
+        path = source / "specs/001-greeter/spec.md"
+        path.write_text(path.read_text() + "\nLater edit.\n")
+    elif attempt == "other-root":
+        source = _tree(tmp_path / "elsewhere", farewell=False)
+    elif attempt == "corrupt-binding":
+        (target / speckit.INDEX_FILENAME).write_text("invalid")
+    accepted = _tree_hash(target)
+    product = _tree_hash(application)
+    source_hash = _tree_hash(source)
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("Initial integration invoked the agent for an existing binding")
+
+    monkeypatch.setattr("drydock.llm.run_prompt", unexpected_runner)
+    rc, out, err = run_cli("speckit", "Demo", str(source), "--code", str(application))
+    assert rc == 1 and "already has a Spec Kit binding" in err, out + err
+    assert _tree_hash(target) == accepted
+    assert _tree_hash(application) == product
+    assert _tree_hash(source) == source_hash
+    assert not build_root.exists()
+
+
+def test_occupied_seed_refuses_before_preparation(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(tmp_path / "build"))
+    source = _tree(tmp_path / "sk", farewell=False)
+    target = _target(tmp_path)
+    (target / "MANIFEST.md").write_text("Prior manifest")
+    (target / "TECHNOLOGY_STACK.md").write_text("Prior stack")
+    companions = target / "blueprint/speckit"
+    companions.mkdir()
+    (companions / "001-greeter-us1.md").write_text("Prior companion")
+    code = tmp_path / "existing"
+    code.mkdir()
+    (code / "app.py").write_text(_APP)
+    build = tmp_path / "build/Demo"
+    build.mkdir(parents=True)
+    (build / "keep.py").write_text("Existing application")
+    accepted = _tree_hash(target)
+    product = _tree_hash(build)
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("Initial integration invoked the agent for an occupied seed destination")
+
+    monkeypatch.setattr("drydock.llm.run_prompt", unexpected_runner)
+    rc, out, err = run_cli("speckit", "Demo", str(source), "--code", str(code))
+    assert rc == 1 and "already holds an application" in err, out + err
+    assert _tree_hash(target) == accepted
+    assert _tree_hash(build) == product
+    assert not (target / ".git").exists()
+
+
+def test_seed_destination_cannot_alias_source_tree(tmp_path):
+    source = _tree(tmp_path / "sk", farewell=False)
+    target = _target(tmp_path)
+    code = tmp_path / "existing"
+    code.mkdir()
+    (code / "app.py").write_text(_APP)
+    alias = tmp_path / "alias"
+    alias.symlink_to(source, target_is_directory=True)
+    before = _tree_hash(source)
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("Initial integration invoked the agent with an aliased seed")
+
+    with pytest.raises(SpecificationError, match="overlaps the Spec Kit tree"):
+        speckit.integrate(
+            "Demo",
+            target,
+            source,
+            code_dir=code,
+            build_dir=alias / "Demo",
+            runner=unexpected_runner,
+        )
+    assert not (target / speckit.INDEX_FILENAME).exists()
+    assert _tree_hash(source) == before
+
+
+def test_manifest_activation_rechecks_sources_after_installing_dependencies(tmp_path, monkeypatch):
+    source = _tree(tmp_path / "sk", farewell=False)
+    target = _target(tmp_path)
+    previous = _tree_hash(target)
+    original = speckit._write_image
+    spec = source / "specs/001-greeter/spec.md"
+
+    def edit_during_publication(path, image):
+        original(path, image)
+        if path == target / speckit.INDEX_FILENAME:
+            assert not (target / "MANIFEST.md").exists()
+            spec.write_text(spec.read_text() + "\nLate edit.\n")
+
+    monkeypatch.setattr(speckit, "_write_image", edit_during_publication)
+    with pytest.raises(speckit.SpecKitDrift, match="spec.md"):
+        _integrate(tmp_path, source, target_dir=target)
+    assert _tree_hash(target) == previous
+    assert spec.read_text().endswith("Late edit.\n")
+
+
+def test_intake_uses_captured_sources_and_refuses_mid_operation_edits(tmp_path):
+    source = _tree(tmp_path / "sk", farewell=False)
+    feature = source / "specs/001-greeter"
+    contracts = feature / "contracts"
+    contracts.mkdir()
+    contract = contracts / "workflow.md"
+    contract.write_text("Original contract.\n")
+    target = _target(tmp_path)
+    prior = _tree_hash(target)
+    code = tmp_path / "existing"
+    code.mkdir()
+    (code / "app.py").write_text(_APP)
+    build = tmp_path / "new-root/Demo"
+    prompts = []
+
+    def edit_contract(prompt, working_directory, **kwargs):
+        assert not working_directory.is_relative_to(target)
+        prompts.append(prompt)
+        contract.write_text("Modified contract.\n")
+        return acceptance_runner(prompt, working_directory, **kwargs)
+
+    with pytest.raises(speckit.SpecKitDrift, match="workflow.md"):
+        speckit.integrate(
+            "Demo", target, source, code_dir=code, build_dir=build, runner=edit_contract
+        )
+    assert len(prompts) == 2
+    assert all("Original contract." in prompt for prompt in prompts)
+    assert all("Modified contract." not in prompt for prompt in prompts)
+    assert contract.read_text() == "Modified contract.\n"
+    assert _tree_hash(target) == prior
+    assert not build.parent.exists()
+
+
+def test_initialized_workspace_and_seed_survive_publication_failure_then_retry(
+    tmp_path, monkeypatch
+):
+    from drydock.init_target import init_target
+
+    _git_env(monkeypatch)
+    target = init_target("Demo", tmp_path / "targets").target_dir
+    decisions = [{"id": "commander", "origin": "plan", "override_text": "Keep this directive."}]
+    (target / "DECISIONS.json").write_text(json.dumps(decisions))
+    (target / "QuarterDeck/console.yaml").write_text("Commander config")
+    initial = _tree_hash(target)
+    source = _tree(tmp_path / "sk", farewell=False)
+    code = tmp_path / "existing"
+    code.mkdir()
+    (code / "app.py").write_bytes(_APP.encode())
+    (code / ".git").mkdir()
+    (code / ".git/ignored").write_text("local Git state")
+    seed = tmp_path / "build/Demo"
+    seed.mkdir(parents=True)
+    seed.chmod(0o750)
+    write_image = speckit._write_image
+
+    def fail_manifest(path, image):
+        if path == target / "MANIFEST.md":
+            assert (seed / "app.py").is_file()
+            assert (target / speckit.INDEX_FILENAME).is_file()
+            assert not path.exists()
+            raise OSError("injected promotion failure")
+        return write_image(path, image)
+
+    monkeypatch.setattr(speckit, "_write_image", fail_manifest)
+    with pytest.raises(SpecificationError, match="injected promotion failure"):
+        speckit.integrate(
+            "Demo", target, source, code_dir=code, build_dir=seed, runner=acceptance_runner
+        )
+    assert _tree_hash(target) == initial
+    assert not tuple(seed.iterdir())
+    assert seed.stat().st_mode & 0o777 == 0o750
+
+    monkeypatch.setattr(speckit, "_write_image", write_image)
+    published = speckit.integrate(
+        "Demo",
+        target,
+        source,
+        code_dir=code,
+        build_dir=seed,
+        runner=acceptance_runner,
+    )
+    assert published.index.is_file()
+    assert all(path.is_file() for path in published.companions)
+    assert (seed / "app.py").read_bytes() == (code / "app.py").read_bytes()
+    assert not (seed / ".git").exists()
+    assert json.loads((target / "DECISIONS.json").read_text()) == decisions
+    assert (target / "QuarterDeck/console.yaml").read_text() == "Commander config"
+    assert (target / "blueprint/sources/.gitkeep").is_file()
+    assert (target / "blueprint/changes/.gitkeep").is_file()
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────────

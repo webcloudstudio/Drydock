@@ -11,14 +11,19 @@ Deterministic parsing, graph derivation and coverage are pure functions; the two
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from stat import S_IMODE
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from types import MappingProxyType
 
 from drydock.errors import SpecificationError
 
@@ -129,6 +134,10 @@ class SpecKitTree:
     constitution: str | None
     features: tuple[Feature, ...]
     digests: Mapping[str, str]
+    inputs: Mapping[str, bytes]
+
+    def text(self, name: str, *, errors: str = "strict") -> str:
+        return io.StringIO(self.inputs[name].decode("utf-8", errors=errors), newline=None).read()
 
 
 @dataclass
@@ -166,10 +175,6 @@ RunnerFn = Callable[..., object]
 
 
 # ── Admission and parsing (deterministic) ──────────────────────────────────────────
-
-
-def _digest(path: Path) -> str:
-    return sha256(path.read_bytes()).hexdigest()
 
 
 def _slug(directory: str) -> str:
@@ -294,12 +299,12 @@ def admit(root: Path) -> SpecKitTree:
             f"{root} is not a Spec Kit tree: no specs/<feature>/spec.md found.\n"
             "  Point drydock speckit at the directory holding specs/ and .specify/."
         )
-    digests: dict[str, str] = {}
+    inputs: dict[str, bytes] = {}
     constitution_path = root / CONSTITUTION
     constitution = None
     if constitution_path.is_file():
-        constitution = constitution_path.read_text(encoding="utf-8")
-        digests[CONSTITUTION] = _digest(constitution_path)
+        inputs[CONSTITUTION] = constitution_path.read_bytes()
+        constitution = io.StringIO(inputs[CONSTITUTION].decode("utf-8"), newline=None).read()
     slugs: dict[str, str] = {}
     raw: list[dict[str, object]] = []
     for directory in directories:
@@ -315,7 +320,7 @@ def admit(root: Path) -> SpecKitTree:
             else []
         )
         for rel in (*files, *contracts):
-            digests[rel] = _digest(root / rel)
+            inputs[rel] = (root / rel).read_bytes()
         slug = _slug(directory)
         if slug in slugs:
             raise SpecificationError(
@@ -323,9 +328,9 @@ def admit(root: Path) -> SpecKitTree:
             )
         slugs[slug] = directory
 
-        def read(name: str, _base: Path = base) -> str:
-            path = _base / name
-            return path.read_text(encoding="utf-8") if path.is_file() else ""
+        def read(name: str, _directory: str = directory) -> str:
+            data = inputs.get(f"specs/{_directory}/{name}", b"")
+            return io.StringIO(data.decode("utf-8"), newline=None).read()
 
         raw.append({
             "directory": directory,
@@ -399,7 +404,11 @@ def admit(root: Path) -> SpecKitTree:
             )
         )
     return SpecKitTree(
-        root=root, constitution=constitution, features=tuple(features), digests=digests
+        root=root,
+        constitution=constitution,
+        features=tuple(features),
+        digests={name: sha256(data).hexdigest() for name, data in inputs.items()},
+        inputs=MappingProxyType(inputs),
     )
 
 
@@ -727,10 +736,7 @@ def interface_ledger(
             m.group(0).strip()
             for text in (
                 feature.plan_text,
-                *[
-                    (tree.root / c).read_text(encoding="utf-8", errors="replace")
-                    for c in feature.contracts
-                ],
+                *[tree.text(c, errors="replace") for c in feature.contracts],
             )
             for m in _HTTP_RE.finditer(text)
         ]
@@ -786,7 +792,7 @@ def questions(
                     node.node_id,
                     item.text or "Clarification needed",
                     f"[NEEDS CLARIFICATION] at {item.source}:{item.line}: {item.text}\n"
-                    "Answer it in the Spec Kit source, then re-run drydock speckit.",
+                    "Answer it in the original Spec Kit source and reconcile the binding.",
                     item.source,
                 )
     if stack.language is None:
@@ -796,7 +802,7 @@ def questions(
                 node.node_id,
                 "Implementation language",
                 "No plan.md, constitution or Target configuration names the language. "
-                "Declare it in plan.md (**Language/Version**), then re-run drydock speckit.",
+                "Declare it in plan.md (**Language/Version**) and reconcile the binding.",
                 "plan.md",
             )
     for slug in database_missing:
@@ -807,7 +813,7 @@ def questions(
                     node.node_id,
                     "Data model",
                     "plan.md declares SQLite storage but the feature has no data-model.md. "
-                    "Add data-model.md, then re-run drydock speckit.",
+                    "Add data-model.md to the Spec Kit source and reconcile the binding.",
                     "data-model.md",
                 )
     return records
@@ -890,9 +896,8 @@ def assemble_acceptance_prompt(
         job.append(feedback)
     sources: list[str] = []
     for name in node.context:
-        path = tree.root / name
-        if path.is_file():
-            sources.append(_fenced(name, path.read_text(encoding="utf-8", errors="replace")))
+        if name in tree.inputs:
+            sources.append(_fenced(name, tree.text(name, errors="replace")))
     if database_text:
         sources.append(_fenced("DATABASE.md", database_text))
     return "\n\n".join([body.rstrip(), "\n".join(job), "## Sources", *sources]) + "\n"
@@ -902,7 +907,7 @@ def _companion_header(tree: SpecKitTree, node: Node) -> str:
     lines = [
         f"# ACCEPTANCE: {node.name}",
         "",
-        "<!-- Machine-owned by drydock speckit. Regenerated on every run; do not edit. -->",
+        "<!-- Drydock-managed acceptance companion. Edit the original Spec Kit source. -->",
         "",
         "| Field | Value |",
         "|---|---|",
@@ -1047,11 +1052,7 @@ def normalize_database(
                 _fenced(f"specs/{feature.directory}/data-model.md", feature.data_model_text)
             )
         for contract in feature.contracts:
-            sources.append(
-                _fenced(
-                    contract, (tree.root / contract).read_text(encoding="utf-8", errors="replace")
-                )
-            )
+            sources.append(_fenced(contract, tree.text(contract, errors="replace")))
     feedback = ""
     defects: tuple[str, ...] = ()
     for _attempt in range(2):
@@ -1233,52 +1234,27 @@ def check_pins(target_dir: Path) -> None:
         pins.verify()
 
 
-def _seed_build_tree(code_dir: Path, build_dir: Path) -> None:
-    if build_dir.exists() and any(build_dir.iterdir()):
-        if build_dir.resolve() == code_dir.resolve():
-            return
-        raise SpecificationError(
-            f"build directory {build_dir} already holds an application; "
-            "--code seeds only an empty build directory"
-        )
-    shutil.copytree(
-        code_dir,
-        build_dir,
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "node_modules"),
-    )
-
-
-def integrate(
+def prepare_integration(
     target: str,
     target_dir: Path,
-    root: Path,
+    tree: SpecKitTree,
     *,
-    code_dir: Path | None = None,
-    build_dir: Path | None = None,
+    configured_language: str | None,
+    code_dir: Path | None,
+    existing_names: Mapping[str, list[str]],
     runner: RunnerFn | None = None,
     llm_provider: str | None = None,
     model: str | None = None,
     log_dir: Path | None = None,
     on_text: Callable[[str], None] | None = None,
 ) -> SpecKitResult:
-    """Configure, pin, ask, plan, accept and report. Never writes to ``root``."""
+    """Derive initial artifacts in a caller-owned private Target staging directory."""
     from drydock.llm import run_prompt
-    from drydock.technology_stack import StackEntry, declared_language, write
+    from drydock.technology_stack import StackEntry, write
 
     run = runner if runner is not None else run_prompt
     blueprint_dir = target_dir / "blueprint"
-    native = _native_documents(blueprint_dir)
-    if native:
-        raise SpecificationError(
-            "Target already holds native Blueprint documents ("
-            + ", ".join(native)
-            + "); a Target is either Spec Kit or native. Use a fresh Target: drydock init <Target>"
-        )
-    if code_dir is not None and not code_dir.is_dir():
-        raise SpecificationError(f"--code directory not found: {code_dir}")
-    tree = admit(root)
-    stack = resolve_stack(tree, declared_language(target_dir))
+    stack = resolve_stack(tree, configured_language)
     if stack.language is not None and stack.language not in SUPPORTED_LANGUAGES:
         raise SpecificationError(
             f"unsupported: language {stack.language!r}; drydock speckit supports Python"
@@ -1310,17 +1286,11 @@ def integrate(
         blocked.setdefault(str(record["story"]), []).append(str(record["id"]))
 
     blueprint_dir.mkdir(parents=True, exist_ok=True)
-    companion_root = blueprint_dir / COMPANION_DIR
-    if companion_root.is_dir():
-        shutil.rmtree(companion_root)
     if stack.language is not None:
         entries = [StackEntry("Python", "python.md")]
         if database:
             entries.append(StackEntry("SQLite", "sqlite.md"))
         write(target_dir, entries, approved=datetime.now(UTC).date().isoformat())
-    if code_dir is not None and build_dir is not None:
-        _seed_build_tree(code_dir, build_dir)
-
     database_text: str | None = None
     if database and not database_missing:
         database_text = normalize_database(
@@ -1334,7 +1304,7 @@ def integrate(
             on_text=on_text,
         ).read_text(encoding="utf-8")
 
-    ledger = interface_ledger(tree, code_names(code_dir))
+    ledger = interface_ledger(tree, existing_names)
     companions: list[Path] = []
     acceptance_issues: dict[str, list[str]] = {}
     for node in nodes:
@@ -1378,7 +1348,7 @@ def integrate(
                 "title": f"Uncovered obligation {row['obligation']}",
                 "description": (
                     f"{row['obligation']} has no runnable criterion: {row['text']}\n"
-                    "Clarify it in the Spec Kit source, then re-run drydock speckit."
+                    "Clarify it in the original Spec Kit source and reconcile the binding."
                 ),
                 "options": [],
                 "system_choice": "",
@@ -1395,7 +1365,8 @@ def integrate(
             "status": "open",
             "archived": False,
             "title": "Acceptance could not be authored",
-            "description": "; ".join(defects) + "\nRe-run drydock speckit.",
+            "description": "; ".join(defects)
+            + "\nResolve the acceptance defect and reconcile the binding.",
             "options": [],
             "system_choice": "",
         })
@@ -1405,7 +1376,7 @@ def integrate(
     _write_questions(target_dir, records)
     from drydock.question_gates import synchronize_manifest_question_gates
 
-    synchronize_manifest_question_gates(manifest_path, blueprint_dir)
+    synchronize_manifest_question_gates(manifest_path, blueprint_dir, retire_tooling=False)
 
     index = {
         "schema_version": SCHEMA_VERSION,
@@ -1481,3 +1452,303 @@ def integrate(
         nodes=len(nodes),
         unresolved=unresolved,
     )
+
+
+def _require_unbound(target: str, target_dir: Path) -> None:
+    index = target_dir / INDEX_FILENAME
+    if index.exists() or index.is_symlink():
+        raise SpecificationError(
+            f"Target {target} already has a Spec Kit binding in {INDEX_FILENAME}. "
+            "Use the bound sources to reconcile existing work."
+        )
+
+
+def _seed_destination(code_dir: Path | None, build_dir: Path | None) -> Path | None:
+    if code_dir is None or build_dir is None:
+        return None
+    if build_dir.is_symlink():
+        raise SpecificationError(f"--code build directory is a symbolic link: {build_dir}")
+    if build_dir.resolve() == code_dir.resolve():
+        return None
+    if build_dir.exists() and (not build_dir.is_dir() or any(build_dir.iterdir())):
+        raise SpecificationError(
+            f"build directory {build_dir} already holds an application; "
+            "--code seeds only an empty build directory"
+        )
+    for parent in build_dir.absolute().parents:
+        if parent.exists():
+            if not parent.is_dir():
+                raise SpecificationError(
+                    f"--code build directory has a non-directory parent: {parent}"
+                )
+            break
+    return build_dir
+
+
+def _file_image(path: Path) -> tuple[bytes, int] | None:
+    if path.is_symlink():
+        raise SpecificationError(f"Spec Kit output cannot replace a symbolic link: {path}")
+    try:
+        return path.read_bytes(), S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise SpecificationError(f"Cannot read Spec Kit output preimage {path}: {exc}") from exc
+
+
+def _write_image(path: Path, image: tuple[bytes, int]) -> None:
+    data, permissions = image
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.chmod(permissions)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _make_output_directory(directory: Path, created: list[Path]) -> None:
+    if directory.is_symlink():
+        raise SpecificationError(f"Spec Kit output directory is a symbolic link: {directory}")
+    if directory.is_dir():
+        return
+    _make_output_directory(directory.parent, created)
+    directory.mkdir()
+    created.append(directory)
+
+
+def _verify_intake_sources(tree: SpecKitTree) -> None:
+    try:
+        drift = pin_drift(tree.root, tree.digests)
+    except (OSError, UnicodeError) as exc:
+        drift = (str(exc),)
+    if drift:
+        raise SpecKitDrift(
+            "Spec Kit sources changed during initial intake:\n  " + "\n  ".join(drift[:20])
+        )
+
+
+def _publish_initial_integration(
+    target_dir: Path,
+    prepared: Path,
+    tree: SpecKitTree,
+    previous: Mapping[Path, tuple[bytes, int] | None],
+    paths: Sequence[Path],
+    seed: Path | None,
+    destination: Path | None,
+) -> None:
+    """Publish the executable Manifest last. Reverse all owned writes on failure."""
+    for path in paths:
+        if _file_image(target_dir / path) != previous.get(path):
+            raise SpecificationError(f"Spec Kit output changed during preparation: {path}")
+    _verify_intake_sources(tree)
+
+    created: list[Path] = []
+    installed: list[tuple[Path, tuple[bytes, int]]] = []
+    seed_installed = False
+    destination_mode = (
+        S_IMODE(destination.stat().st_mode)
+        if destination is not None and destination.exists()
+        else None
+    )
+    try:
+        if seed is not None and destination is not None:
+            _make_output_directory(destination.parent, created)
+            with TemporaryDirectory(prefix=".drydock-speckit-", dir=destination.parent) as staging:
+                sibling_seed = Path(staging) / "application"
+                shutil.copytree(seed, sibling_seed, symlinks=True)
+                if destination_mode is not None:
+                    sibling_seed.chmod(destination_mode)
+                sibling_seed.rename(destination)
+                seed_installed = True
+        for path in paths:
+            if path == Path("MANIFEST.md"):
+                _verify_intake_sources(tree)
+            live = target_dir / path
+            _make_output_directory(live.parent, created)
+            before = previous.get(path)
+            if _file_image(live) != before:
+                raise SpecificationError(f"Spec Kit output changed during publication: {path}")
+            image = _file_image(prepared / path)
+            assert image is not None
+            if before is not None:
+                image = (image[0], before[1])
+            _write_image(live, image)
+            installed.append((path, image))
+    except BaseException:
+        from contextlib import suppress
+
+        for path, after in reversed(installed):
+            live = target_dir / path
+            before = previous.get(path)
+            if live.is_symlink() or _file_image(live) != after:
+                continue
+            if before is None:
+                live.unlink()
+            else:
+                _write_image(live, before)
+        if seed_installed and destination is not None:
+            shutil.rmtree(destination)
+            if destination_mode is not None:
+                destination.mkdir(mode=destination_mode)
+                destination.chmod(destination_mode)
+        for directory in reversed(created):
+            with suppress(OSError):
+                directory.rmdir()
+        raise
+
+
+def _validate_intake_paths(target_dir: Path, tree: SpecKitTree, destination: Path | None) -> None:
+    target_root = target_dir.resolve()
+    for output in (target_dir, target_dir / "blueprint", target_dir / "blueprint" / COMPANION_DIR):
+        resolved = output.resolve()
+        if (
+            resolved.is_relative_to(tree.root)
+            or not resolved.is_relative_to(target_root)
+            or output.is_symlink()
+        ):
+            raise SpecificationError(f"Spec Kit output directory overlaps another owner: {output}")
+    if destination is not None and (
+        destination.resolve().is_relative_to(tree.root)
+        or tree.root.is_relative_to(destination.resolve())
+        or target_root.is_relative_to(destination.resolve())
+        or destination.resolve().is_relative_to(target_root)
+    ):
+        raise SpecificationError("--code build directory overlaps the Spec Kit tree or the Target")
+
+    output_roots = (target_root,) if destination is None else (target_root, destination.resolve())
+    if any(
+        (tree.root / name).resolve().is_relative_to(output)
+        for name in tree.inputs
+        for output in output_roots
+    ):
+        raise SpecificationError("An admitted Spec Kit source resolves inside an intake output")
+
+
+def integrate(
+    target: str,
+    target_dir: Path,
+    root: Path,
+    *,
+    code_dir: Path | None = None,
+    build_dir: Path | None = None,
+    runner: RunnerFn | None = None,
+    llm_provider: str | None = None,
+    model: str | None = None,
+    log_dir: Path | None = None,
+    on_text: Callable[[str], None] | None = None,
+) -> SpecKitResult:
+    """Capture inputs, prepare privately, and activate one initial Target binding."""
+    from contextlib import suppress
+
+    from drydock.refit_transaction import target_lock
+    from drydock.target_git import commit_evidence_paths, is_repo
+    from drydock.technology_stack import declared_language, path_for
+
+    _require_unbound(target, target_dir)
+    native = _native_documents(target_dir / "blueprint")
+    if native:
+        raise SpecificationError(
+            "Target already holds native Blueprint documents ("
+            + ", ".join(native)
+            + "); a Target is either Spec Kit or native. Use a fresh Target: drydock init <Target>"
+        )
+    if code_dir is not None and not code_dir.is_dir():
+        raise SpecificationError(f"--code directory not found: {code_dir}")
+    destination = _seed_destination(code_dir, build_dir)
+    try:
+        tree = admit(root)
+    except (OSError, UnicodeError) as exc:
+        raise SpecificationError(f"Cannot capture Spec Kit source files: {exc}") from exc
+    _validate_intake_paths(target_dir, tree, destination)
+
+    owned = {
+        Path(name)
+        for name in (
+            "MANIFEST.md",
+            INDEX_FILENAME,
+            COVERAGE_FILENAME,
+            "DECISIONS.json",
+            "blueprint/DATABASE.md",
+            path_for(target_dir).name,
+        )
+    }
+    companion_directory = target_dir / "blueprint" / COMPANION_DIR
+    owned.update(path.relative_to(target_dir) for path in companion_directory.glob("*.md"))
+    previous = {path: _file_image(target_dir / path) for path in owned}
+    with TemporaryDirectory(prefix="drydock-speckit-") as directory:
+        temporary = Path(directory)
+        private_target = temporary / "target"
+        private_target.mkdir()
+        decisions = Path("DECISIONS.json")
+        if (before := previous[decisions]) is not None:
+            (private_target / decisions).write_bytes(before[0])
+        seed = None
+        if destination is not None and code_dir is not None:
+            seed = temporary / "application"
+            shutil.copytree(
+                code_dir,
+                seed,
+                ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "node_modules"),
+            )
+        result = prepare_integration(
+            target,
+            private_target,
+            tree,
+            configured_language=declared_language(target_dir),
+            code_dir=code_dir,
+            existing_names=code_names(seed or code_dir),
+            runner=runner,
+            llm_provider=llm_provider,
+            model=model,
+            log_dir=log_dir,
+            on_text=on_text,
+        )
+        paths = [
+            path.relative_to(private_target)
+            for path in (
+                result.coverage,
+                private_target / decisions,
+                path_for(private_target),
+                private_target / "blueprint/DATABASE.md",
+                *result.companions,
+            )
+            if path.is_file()
+        ]
+        paths.extend((Path(INDEX_FILENAME), Path("MANIFEST.md")))
+        refit_directory = target_dir / "refit"
+        remove_empty_lock_directory = (
+            not refit_directory.exists() and not (target_dir / ".git").is_dir()
+        )
+        try:
+            _validate_intake_paths(target_dir, tree, destination)
+            with target_lock(target_dir):
+                _require_unbound(target, target_dir)
+                _seed_destination(code_dir, build_dir)
+                _publish_initial_integration(
+                    target_dir, private_target, tree, previous, paths, seed, destination
+                )
+                if is_repo(target_dir):
+                    commit_evidence_paths(
+                        target_dir, [path.as_posix() for path in paths], "Integrate Spec Kit inputs"
+                    )
+        except OSError as exc:
+            raise SpecificationError(f"Spec Kit initial publication failed: {exc}") from exc
+        finally:
+            if remove_empty_lock_directory:
+                with suppress(OSError):
+                    refit_directory.rmdir()
+        return replace(
+            result,
+            target_dir=target_dir,
+            manifest=target_dir / result.manifest.relative_to(private_target),
+            index=target_dir / result.index.relative_to(private_target),
+            coverage=target_dir / result.coverage.relative_to(private_target),
+            companions=tuple(
+                target_dir / path.relative_to(private_target) for path in result.companions
+            ),
+        )

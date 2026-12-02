@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from drydock.acceptance_requirements import retire_automatic_test_tooling_decisions
+from drydock.decisions import load_decisions
 from drydock.errors import SpecificationError
 from drydock.manifest import DrydockManifest
 from drydock.override import STORY_QUESTION, WaivedGate
@@ -15,6 +16,7 @@ def synchronize_manifest_question_gates(
     blueprint_dir: Path,
     *,
     persist: bool = True,
+    retire_tooling: bool = True,
     override: bool = False,
     waivers: list[WaivedGate] | None = None,
 ) -> DrydockManifest:
@@ -25,7 +27,11 @@ def synchronize_manifest_question_gates(
     """
     del blueprint_dir  # attachment is persisted on the decision record
     manifest = DrydockManifest.load(manifest_path, compatibility=True)
-    decisions = retire_automatic_test_tooling_decisions(manifest_path.parent, persist=persist)
+    decisions = (
+        retire_automatic_test_tooling_decisions(manifest_path.parent, persist=persist)
+        if retire_tooling
+        else load_decisions(manifest_path.parent / "DECISIONS.json")
+    )
     blocking = {item for item in decisions if item.blocks_execution}
     changed = False
     for node in manifest.blocks:

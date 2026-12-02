@@ -47,7 +47,7 @@ P refers to [the offline review probe](review_probe.py). S refers to `tests/test
 
 ## Functional gap register
 
-P0 blocks safe evolution or can destroy accepted work. P1 blocks the corresponding supported path. P2 is scoped follow-up. All entries are open. The final column specifies a control and closure assertion for each proposed change.
+P0 blocks safe evolution or can destroy accepted work. P1 blocks the corresponding supported path. P2 is scoped follow-up. The following table records the Plan 02 baseline. The Plan 03 dispositions below track closure.
 
 | ID, severity, disposition | Expected / observed and minimal reproduction | Fix owner and affected native callers | Regression control and passing condition |
 |---|---|---|---|
@@ -63,6 +63,22 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-10 P2 broken | A feature obligation without an owner must remain actionable on affected work. P FR-099 has both story nodes listed, only first blocked, stored row has no newly created Question link. coverage runs before the fallback Question loop, which breaks at first node. | Adapter coverage/Questions; bind explicit owners, derive final report after questions settle. Native question gates shared. | Two-story missing requirement gets correct cited owner(s), consistent row/Question IDs and unaffected story state. |
 | SK-11 P1 missing, plan 04 | Fixture discovery and lifecycle have no bound-root Spec Kit stage. lifecycle.IMPORT_FORMATS still mentions speckit; import_sources dispatches import; neither the stage sequence nor label/resume maps dispatch initial integration. Prototype has no uat.json. | UAT/lifecycle opted-in fixture dispatch, run-local copy, step lookup and original-run rebinding. Native kit sequence shared. | Private fixture runs init/speckit/build, source edits occur only in copied tree, resume and original-run use same pinned binding. Native stage/replay controls unchanged. Five live receipts require Ed. |
 | SK-12 P2 missing | For a name absent from sources/code, interface_ledger marks source unresolved but questions() checks only markers, language and data model. P plan case has no named route/contract or existing-code ledger, zero Questions. No validation requires criteria citing interface names to cite an actual ledger entry. | Adapter ledger and acceptance validation; preserve per-feature provenance when sharing with native ownership catalog. | A criterion naming an unbound interface blocks with a citation request; explicit source name or supported existing-code name resolves it. Ordinary native ticket routing stays green. |
+
+### Plan 03 dispositions
+
+| Gap | Disposition | Evidence |
+|---|---|---|
+| SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
+
+SK-01 test command and result (40 passed):
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_refit_build.py tests/test_question_gates.py tests/test_build_run.py tests/test_cli.py -k 'speckit or recovery_completes_evidenced_pass or prepared_publication or scope_reset_rolls_back_manifest or full_reset or passing_governed_gate or build_dry_run or build_reset_resets or normalize_order or question_gates'
+```
+
+Full offline run after SK-01 with `PYTHONHASHSEED=1` and six workers reported 5,187 passes,
+two skips, and five failures. Every failed case appears in the regression baseline below
+(BASE-01, both BASE-02 cases, BASE-03, and BASE-05).
 
 ## Regression baseline
 

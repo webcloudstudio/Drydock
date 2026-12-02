@@ -169,11 +169,11 @@ def _default_build_directory() -> Path:
     return get_workspace() / "build"
 
 
-def get_build_directory() -> Path:
+def get_build_directory(*, create: bool = True) -> Path:
     """Resolve the root where ``drydock build`` writes built projects."""
     val, _source = _get("DRYDOCK_BUILD_DIRECTORY")
     resolved = Path(val).expanduser().resolve() if val else _default_build_directory()
-    if not resolved.is_dir():
+    if create and not resolved.is_dir():
         try:
             resolved.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -183,9 +183,9 @@ def get_build_directory() -> Path:
     return resolved
 
 
-def build_dir_for(target: str) -> Path:
+def build_dir_for(target: str, *, create: bool = True) -> Path:
     """The built application directory for a Target: ``$DRYDOCK_BUILD_DIRECTORY/<Target>``."""
-    return get_build_directory() / target
+    return get_build_directory(create=create) / target
 
 
 def get_target_directory() -> Path:

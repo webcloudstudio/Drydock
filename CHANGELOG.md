@@ -66,6 +66,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: `drydock speckit` refuses a second binding and prepares the new Manifest,
+  acceptance, Questions, stack and optional seed privately. Invalid input, source drift and
+  failed promotion preserve the prior Target and application.
+
 - 2026-12-02: `drydock build` checks Spec Kit pins before reset and again before closing or
   publishing work. Drift reports the affected paths and preserves the prior application and
   accepted evidence.

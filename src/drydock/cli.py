@@ -1556,7 +1556,7 @@ def cmd_speckit(args: argparse.Namespace) -> int:
         target_dir,
         _Path(args.root),
         code_dir=code_dir,
-        build_dir=build_dir_for(args.Target) if code_dir is not None else None,
+        build_dir=build_dir_for(args.Target, create=False) if code_dir is not None else None,
         llm_provider=_llm_provider(args),
         model=get_model(getattr(args, "model", None)),
         log_dir=get_workspace() / "logs",
@@ -6215,6 +6215,8 @@ def _target_repository(args: argparse.Namespace) -> Path | None:
             and getattr(args, "refit_route", None) is not None
         )
         or getattr(args, "command", None) in _READ_ONLY_COMMANDS
+        or getattr(args, "command", None)
+        == "speckit"  # intake checkpoints only its published paths
         or _is_score_query(args)
     ):
         return None
