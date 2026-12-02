@@ -385,7 +385,9 @@ def authorization_for(
     return RequirementAuthorization(requirement, False)
 
 
-def retire_automatic_test_tooling_decisions(target_dir: Path) -> tuple[Decision, ...]:
+def retire_automatic_test_tooling_decisions(
+    target_dir: Path, *, persist: bool = True
+) -> tuple[Decision, ...]:
     """Archive obsolete per-check authorization records for test Python packages.
 
     Earlier Drydock versions persisted these records as blocking decisions. Retiring them during
@@ -404,7 +406,7 @@ def retire_automatic_test_tooling_decisions(target_dir: Path) -> tuple[Decision,
         else item
         for item in decisions
     )
-    if updated != decisions:
+    if persist and updated != decisions:
         write_decisions(path, updated)
     return updated
 

@@ -302,6 +302,10 @@ ai  drydock diagnose          MyApp            # Root cause; propose Blueprint r
 ai  drydock refit             MyApp            # Blueprint drift -> affected build frontier
 ```
 
+A Spec Kit Build checks its bound source files before reset and through publication. If an
+admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior
+published output and evidence. Restoring the pinned source bytes allows Build to retry.
+
 `drydock plan` freezes the topology before authoring Blueprints in batches of at most five.
 Before any model call or plan rewrite, it prechecks the plan validator's imports. An import
 failure exits 1 with `PRECHECK FAILURE` and an `ERRORS.md` record identifying an internal planning

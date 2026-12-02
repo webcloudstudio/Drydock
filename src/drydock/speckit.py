@@ -1176,7 +1176,9 @@ def load_index(target_dir: Path) -> dict[str, object] | None:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise SpecificationError(f"{path} is not valid JSON: {exc}") from exc
-    return loaded if isinstance(loaded, dict) else None
+    if not isinstance(loaded, dict):
+        raise SpecificationError(f"Invalid Spec Kit binding: {path}")
+    return loaded
 
 
 def speckit_root(target_dir: Path) -> Path | None:
@@ -1184,18 +1186,51 @@ def speckit_root(target_dir: Path) -> Path | None:
     return Path(str(index["root"])) if index and index.get("root") else None
 
 
+class SpecKitDrift(SpecificationError):
+    """The external tree or its binding changed during a pinned operation."""
+
+
+@dataclass(frozen=True)
+class BuildPins:
+    target_dir: Path
+    root: Path
+    digests: tuple[tuple[str, str], ...]
+
+    def verify(self) -> None:
+        try:
+            current = build_pins(self.target_dir)
+        except (SpecificationError, OSError, UnicodeError):
+            current = None
+        try:
+            drift = pin_drift(self.root, dict(self.digests))
+        except (OSError, UnicodeError) as exc:
+            drift = (str(exc),)
+        if current != self:
+            drift = (*drift, INDEX_FILENAME)
+        if drift:
+            raise SpecKitDrift(
+                "Spec Kit sources changed since they were pinned:\n  "
+                + "\n  ".join(drift[:20])
+                + "\n  Restore the pinned input files before retrying the build."
+            )
+
+
+def build_pins(target_dir: Path) -> BuildPins | None:
+    """Capture the binding once so an active Build cannot adopt replacement pins."""
+    index = load_index(target_dir)
+    if index is None:
+        return None
+    root, digests = index.get("root"), index.get("digests")
+    if not isinstance(root, str) or not isinstance(digests, dict):
+        raise SpecificationError(f"Invalid Spec Kit binding: {target_dir / INDEX_FILENAME}")
+    return BuildPins(target_dir, Path(root), tuple(sorted(digests.items())))
+
+
 def check_pins(target_dir: Path) -> None:
     """Refuse Build when the live Spec Kit tree differs from the pinned digests."""
-    index = load_index(target_dir)
-    if not index:
-        return
-    drift = pin_drift(Path(str(index["root"])), dict(index.get("digests", {})))  # type: ignore[arg-type]
-    if drift:
-        raise SpecificationError(
-            "Spec Kit sources changed since they were pinned:\n  "
-            + "\n  ".join(drift[:20])
-            + f"\n  Re-run: drydock speckit {target_dir.name} {index['root']}"
-        )
+    pins = build_pins(target_dir)
+    if pins is not None:
+        pins.verify()
 
 
 def _seed_build_tree(code_dir: Path, build_dir: Path) -> None:

@@ -135,6 +135,112 @@ def test_publication_recovery_completes_evidenced_pass_once(tmp_path, phase):
     assert not recovered.journal_path.exists()
 
 
+def _bind_spec_kit_sources(tmp_path, target):
+    import json
+
+    from test_speckit import _tree
+
+    from drydock.speckit import INDEX_FILENAME, admit
+
+    tree = admit(_tree(tmp_path / "spec-kit", farewell=False))
+    (target / INDEX_FILENAME).write_text(
+        json.dumps({"root": str(tree.root), "digests": tree.digests})
+    )
+    return tree.root / "specs/001-greeter/spec.md"
+
+
+def test_prepared_publication_discards_stale_external_pins_on_recovery(tmp_path):
+    from drydock.speckit import SpecKitDrift, build_pins
+
+    target, app = setup(tmp_path)
+    spec = _bind_spec_kit_sources(tmp_path, target)
+    publication = BuildPublication(target, app, source_pins=build_pins(target))
+    (publication.candidate / "product.py").write_text("def value(): return 1\n")
+    from drydock import build_git
+
+    build_git.checkpoint(publication.candidate, "passing candidate")
+    publication.begin(parse_build_plan(target / "MANIFEST.md").blocks)
+    from drydock.acceptance import run_programmatic_acceptance
+    from drydock.acceptance_status import classify_baseline, observe_empty_baseline
+
+    empty = observe_empty_baseline(
+        publication.checks, target_dir=target, blueprint_dir=target / "blueprint"
+    )
+    publication.verification({
+        check.check_id: classify_baseline(obs, check, empty=obs)
+        for check, obs in zip(publication.checks, empty, strict=True)
+    })
+
+    results = run_programmatic_acceptance(
+        publication.checks,
+        build_dir=publication.candidate,
+        target_dir=target,
+        blueprint_dir=target / "blueprint",
+    )
+    assert publication.passes(results, {})
+    before_app = files(app)
+    before_manifest = (target / "MANIFEST.md").read_bytes()
+    before_ledger = (target / "refit/criteria.jsonl").read_bytes()
+
+    def interrupt_prepared(phase):
+        if phase == "prepared":
+            raise Crash()
+
+    publication.failpoint = interrupt_prepared
+    with pytest.raises(Crash):
+        publication.publish()
+    spec.write_text(spec.read_text() + "\nEdited while awaiting publication.\n")
+    with pytest.raises(SpecKitDrift, match="spec.md"):
+        BuildPublication(target, app)
+
+    assert files(app) == before_app
+    assert (target / "MANIFEST.md").read_bytes() == before_manifest
+    assert (target / "refit/criteria.jsonl").read_bytes() == before_ledger
+    assert not publication.journal_path.exists()
+    assert not publication.active_path.exists()
+
+
+def test_versioned_scope_reset_rolls_back_manifest_after_source_drift(tmp_path):
+    from drydock.speckit import SpecKitDrift
+
+    target, app = setup(tmp_path)
+    spec = _bind_spec_kit_sources(tmp_path, target)
+    result = build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0)
+    assert result.exit_code() == 0
+    manifest = target / "MANIFEST.md"
+    accepted_manifest = manifest.read_bytes()
+    accepted_product = files(app)
+    accepted_states = passing_states(target)
+    accepted_ledger = (target / "refit/criteria.jsonl").read_bytes()
+    callbacks = []
+
+    def edit_after_reset(message):
+        if message.startswith("run: "):
+            callbacks.append(message)
+            assert parse_build_plan(manifest).by_id()["product"].state == "pending"
+            spec.write_text(spec.read_text() + "\nEdit after reset.\n")
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("A drifted reset invoked the runner")
+
+    with pytest.raises(SpecKitDrift, match="spec.md"):
+        build_target(
+            "Demo",
+            target,
+            build_dir=app,
+            story_id="product",
+            reset=True,
+            runner=unexpected_runner,
+            on_text=edit_after_reset,
+        )
+
+    assert callbacks
+    assert manifest.read_bytes() == accepted_manifest
+    assert files(app) == accepted_product
+    assert passing_states(target) == accepted_states
+    assert (target / "refit/criteria.jsonl").read_bytes() == accepted_ledger
+
+
 def test_concurrent_application_write_preserved_and_refused(tmp_path):
     target, app = setup(tmp_path)
     publication = BuildPublication(target, app)

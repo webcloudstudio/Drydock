@@ -26,7 +26,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from drydock import build_git
 from drydock.acceptance import (
     EXCLUDED_FAILURE_PREFIX,
     FLAKY_FAILURE_PREFIX,
@@ -144,7 +146,7 @@ from drydock.llm import (
     render_rate_limit_error_block,
     run_prompt,
 )
-from drydock.manifest_edit import batch_set_block_fields, reset_all_states
+from drydock.manifest_edit import batch_set_block_fields, optimize_build_blocks, reset_all_states
 from drydock.metadata import set_build_state, set_sub_state, stamp_last
 from drydock.model_config import calibration_notice
 from drydock.override import (
@@ -164,6 +166,7 @@ from drydock.source_roles import (
     stage_build_assets,
     verify_staged_assets,
 )
+from drydock.speckit import BuildPins, SpecKitDrift, build_pins
 from drydock.target_environment import provision_uv_environment
 
 BUILD_FAILURE_HINT = (
@@ -2638,6 +2641,9 @@ def _build_target(
     ungate: bool = False,
     override: bool = False,
     _refit=None,
+    _speckit_pins: BuildPins | None = None,
+    _lineage: BuildLineage | None = None,
+    _normalize_order: bool = False,
 ) -> BuildResult:
     """Build every currently buildable step, stopping at acceptance review gates.
 
@@ -2646,6 +2652,8 @@ def _build_target(
     """
     run = runner if runner is not None else run_prompt
     waivers: list[WaivedGate] = []
+    verify_sources = _speckit_pins.verify if _speckit_pins is not None else lambda: None
+    verify_sources()
 
     manifest_path = target_dir / "MANIFEST.md"
     if not manifest_path.is_file():
@@ -2680,13 +2688,16 @@ def _build_target(
             "Build refused: the plan cannot be built as written.\n" + render_verify(buildability)
         )
 
+    verify_sources()
     # A build owns the current Target error record. Remove the prior run's recovery signal before
     # any new run is observed; a new terminal failure writes a fresh record below.
     if not dry_run:
         clear_error_record(target_dir)
+        if _normalize_order:
+            optimize_build_blocks(manifest_path)
 
     resolved_build_dir = build_dir or build_dir_for(target)
-    lineage = BuildLineage(target, target_dir, resolved_build_dir, on_text)
+    lineage = _lineage or BuildLineage(target, target_dir, resolved_build_dir, on_text)
 
     # Full reset (``--reset`` with no selector): a clean slate. Reset every block to pending
     # and wipe the build directory before anything is staged or observed, so the rebuild
@@ -2701,6 +2712,7 @@ def _build_target(
         else:
             if target_dir.resolve().is_relative_to(resolved_build_dir.resolve()):
                 raise SpecificationError("Full reset requires a build directory outside the Target")
+            verify_sources()
             lineage.prepare()
             reset_count = reset_all_states(manifest_path)
             for child in resolved_build_dir.iterdir():
@@ -2727,10 +2739,6 @@ def _build_target(
         evidence_dir = target_dir / "evidence"
 
     stack_dir = get_stack_dir()
-    from drydock.speckit import check_pins, speckit_root
-
-    # A Spec Kit Target builds from its live tree only while it matches the pinned digests.
-    check_pins(target_dir)
     from drydock.question_gates import synchronize_manifest_question_gates
 
     synchronized_plan = synchronize_manifest_question_gates(
@@ -2783,7 +2791,7 @@ def _build_target(
         blueprint_dir=blueprint_dir,
         stack_dir=stack_dir,
         rigging_dir=get_rigging_root(),
-        speckit_dir=speckit_root(target_dir),
+        speckit_dir=_speckit_pins.root if _speckit_pins is not None else None,
     )
 
     plan = synchronized_plan
@@ -2811,6 +2819,7 @@ def _build_target(
             _emit(on_text, f"dry run: would reset {scoped_selector} and child ACs to pending")
             preview_plan = _preview_reset(parse_build_plan(manifest_path), scoped_selector)
         else:
+            verify_sources()
             _reset_step_for_rebuild(manifest_path, scoped_selector)
 
     steps: list[BuildStepResult] = []
@@ -2825,6 +2834,7 @@ def _build_target(
     proven_green: set[str] = set()
     guard = 0
     while True:
+        verify_sources()
         plan = preview_plan if preview_plan is not None else parse_build_plan(manifest_path)
         unit = _select_build_unit(plan, step_id, target, story_id=story_id)
         if unit is None:
@@ -2943,6 +2953,7 @@ def _build_target(
                 if on_step is not None:
                     on_step(step_result)
             break
+        verify_sources()
         if _refit is not None:
             _refit.run_id = lineage.run_id
         pinned_checks = _refit.begin(unit.steps) if _refit is not None else None
@@ -3171,6 +3182,7 @@ def _build_target(
             if not dry_run
             else ((), {})
         )
+        verify_sources()
         if _refit is not None:
             _refit.observe(pre_acceptance, lineage.run_id)
         # A baseline observation that died inside its own snippet is not a red baseline, and it
@@ -3360,6 +3372,7 @@ def _build_target(
                     )
                 ),
             )
+            verify_sources()
             failed_checks = tuple(
                 check for check in acceptance if _drives_repair(check) and not check.skipped
             )
@@ -3522,6 +3535,7 @@ def _build_target(
                     "The failed candidate was restored to its prior baseline. Reapply useful changes from this failed diff:\n"
                     + _refit.failed_diff,
                 )
+            verify_sources()
             execution_started_at = lineage_now()
             agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
@@ -3570,6 +3584,7 @@ def _build_target(
                         **runner_kwargs,
                     )
             except Exception as exc:
+                verify_sources()
                 evidence_path = evidence_dir / f"{unit.block_id}.md"
                 state_fault = not agent_store.ready or bool(agent_store.violation)
                 detail = agent_store.violation or str(exc)
@@ -3606,6 +3621,7 @@ def _build_target(
                     },
                 )
                 raise
+            verify_sources()
             if _refit is not None:
                 lineage.record(
                     started_at=execution_started_at,
@@ -4189,6 +4205,7 @@ def _build_target(
                     (target_dir / "evidence/persistence-verification.json").write_text(
                         runtime_schema.detail + "\n", encoding="utf-8"
                     )
+            verify_sources()
             if _refit is not None:
                 _refit.review_options = dict(
                     runner=runner, model=model, llm=llm_provider, on_text=on_text
@@ -4328,6 +4345,7 @@ def _build_target(
             )
             if measured:
                 last_measured = attempt_records[-1]
+            verify_sources()
             lineage.record(
                 started_at=execution_started_at,
                 result=result,
@@ -4414,6 +4432,7 @@ def _build_target(
                     "gate passed; recorded against the criteria, not the product",
                 )
 
+        verify_sources()
         refit_passing = _refit is None or (
             status not in {"failed", "blocked"} and _refit.passes(acceptance, gate_results)
         )
@@ -4919,6 +4938,7 @@ def _build_target(
         if status == "failed" or step_id is not None or story_id is not None:
             break
 
+    verify_sources()
     build_failed = any(step.status == "failed" for step in steps)
 
     from drydock.quarterdeck_state import refresh_commanders_chair as _refresh_chair
@@ -4944,10 +4964,12 @@ def _build_target(
         _refresh_chair(target_dir)
 
     unique_waivers = dedupe_waivers(waivers)
-    stamp_override(target_dir, unique_waivers)
+    if not dry_run or _speckit_pins is None:
+        stamp_override(target_dir, unique_waivers)
     if not dry_run:
         lineage.finish()
 
+    verify_sources()
     return BuildResult(
         target=target,
         build_dir=resolved_build_dir,
@@ -4962,28 +4984,141 @@ def _build_target(
     )
 
 
-def build_target(target: str, target_dir: Path, **kwargs) -> BuildResult:
+def _copy_build_path(source: Path, destination: Path) -> None:
+    if source.is_symlink():
+        destination.symlink_to(source.readlink())
+    elif source.is_dir():
+        shutil.copytree(source, destination, symlinks=True)
+    elif source.exists():
+        shutil.copy2(source, destination)
+
+
+def _restore_build_path(saved: Path, live: Path) -> None:
+    if live.is_dir() and not live.is_symlink():
+        shutil.rmtree(live)
+    else:
+        live.unlink(missing_ok=True)
+    if saved.exists() or saved.is_symlink():
+        live.parent.mkdir(parents=True, exist_ok=True)
+        _copy_build_path(saved, live)
+
+
+def _restore_speckit_target_head(lineage: BuildLineage, original_head: str | None) -> None:
+    target_dir = lineage.target_dir
+    if not lineage.target_commits:
+        return
+    current = build_git.head(target_dir)
+    revisions = [f"{original_head}..{current}"] if original_head else [str(current)]
+    commits = set(build_git.git(target_dir, "rev-list", *revisions).splitlines())
+    if commits - lineage.target_commits:
+        raise SpecificationError("Spec Kit Build Target Git history changed concurrently")
+    if current != original_head:
+        if original_head is None:
+            build_git.git(target_dir, "update-ref", "-d", "HEAD", str(current))
+        else:
+            build_git.git(target_dir, "update-ref", "HEAD", original_head, str(current))
+
+
+def _build_initial_speckit(target: str, target_dir: Path, pins: BuildPins, **kwargs) -> BuildResult:
+    """Keep preimages while the initial build executes at its normal application path."""
+    application = Path(kwargs.pop("build_dir", None) or build_dir_for(target)).absolute()
+    if application.is_symlink() or target_dir.resolve().is_relative_to(application.resolve()):
+        raise SpecificationError("Spec Kit Build requires a separate application directory")
+    target_repository = (target_dir / ".git").exists()
+    original_head = build_git.head(target_dir) if target_repository else None
+    lineage = BuildLineage(target, target_dir, application, kwargs.get("on_text"))
+    owned = [
+        application,
+        *(
+            target_dir / name
+            for name in (
+                "MANIFEST.md",
+                "METADATA.md",
+                "ERRORS.md",
+                "DECISIONS.json",
+                "BUILD_LINEAGE.jsonl",
+                "evidence",
+                "snapshots",
+                "QuarterDeck/commanders_chair.html",
+            )
+        ),
+    ]
+    index = (
+        Path(build_git.git(target_dir, "rev-parse", "--git-path", "index").strip())
+        if target_repository
+        else Path(".git/index")
+    )
+    owned.append(target_dir / index)
+    sources = [pins.root, *(pins.root / name for name, _ in pins.digests)]
+    if any(
+        source.absolute().is_relative_to(path.absolute())
+        or source.resolve().is_relative_to(path.resolve())
+        for source in sources
+        for path in owned
+    ):
+        raise SpecificationError("Spec Kit Build output overlaps its bound source tree")
+    with TemporaryDirectory(prefix="drydock-speckit-build-") as directory:
+        backups = [(Path(directory) / str(index), path) for index, path in enumerate(owned)]
+        for saved, live in backups:
+            _copy_build_path(live, saved)
+        try:
+            return _build_target(
+                target,
+                target_dir,
+                build_dir=application,
+                _speckit_pins=pins,
+                _lineage=lineage,
+                **kwargs,
+            )
+        except SpecKitDrift:
+            saved, live = backups[0]
+            _restore_build_path(saved, live)
+            _restore_speckit_target_head(lineage, original_head)
+            for saved, live in backups[1:]:
+                _restore_build_path(saved, live)
+            raise
+
+
+def build_target(
+    target: str, target_dir: Path, *, _speckit_pins: BuildPins | None = None, **kwargs
+) -> BuildResult:
     """Run the established build loop with private candidates for versioned Targets."""
+    pins = _speckit_pins if _speckit_pins is not None else build_pins(target_dir)
+    if pins is not None:
+        pins.verify()
     if not kwargs.get("dry_run") and (target_dir / "refit/specifications.jsonl").exists():
         from drydock.refit import version_preflight
 
         version_preflight(target_dir)
     if kwargs.get("dry_run") or not (target_dir / "refit/specifications.jsonl").exists():
-        return _build_target(target, target_dir, **kwargs)
+        if pins is not None and not kwargs.get("dry_run"):
+            from drydock.refit_transaction import target_lock
+
+            with target_lock(target_dir):
+                pins.verify()
+                return _build_initial_speckit(target, target_dir, pins, **kwargs)
+        return _build_target(target, target_dir, _speckit_pins=pins, **kwargs)
     from drydock.refit_build import BuildPublication
     from drydock.refit_transaction import target_lock
 
     application = kwargs.pop("build_dir", None) or build_dir_for(target)
     with target_lock(target_dir):
-        publication = BuildPublication(target_dir, application)
-        publication.reconcile_manifest()
+        if pins is not None:
+            pins.verify()
+        publication = BuildPublication(target_dir, application, source_pins=pins)
+        manifest = target_dir / "MANIFEST.md"
+        manifest_before = manifest.read_bytes() if pins is not None else None
         try:
+            if pins is not None:
+                pins.verify()
+            publication.reconcile_manifest()
             with publication.resource_environment():
                 result = _build_target(
                     target,
                     target_dir,
                     build_dir=publication.candidate,
                     _refit=publication,
+                    _speckit_pins=pins,
                     **kwargs,
                 )
                 publication.finish()
@@ -5002,5 +5137,13 @@ def build_target(target: str, target_dir: Path, **kwargs) -> BuildResult:
                 return replace(
                     result, build_dir=application, readme_path=readme, env_result=env_result
                 )
+        except SpecKitDrift:
+            publication.recover_candidate()
+            if (
+                manifest_before is not None
+                and publication.state.get("publication_operation") != publication.operation_id
+            ):
+                manifest.write_bytes(manifest_before)
+            raise
         finally:
             publication.abandon()

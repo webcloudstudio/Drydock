@@ -2473,13 +2473,18 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     target_dir = require_target_dir(args.Target)
     from drydock.refit import version_preflight
+    from drydock.speckit import build_pins
 
-    version_preflight(target_dir)
-    # Record BUILDING status at entry
-    record_status(target_dir, "BUILDING", passed=True, command=f"drydock build {args.Target}")
-    from drydock.errors import clear_error_record
+    pins = build_pins(target_dir)
+    if pins is not None:
+        pins.verify()
+    else:
+        version_preflight(target_dir)
+        # Spec Kit Build owns its mutations from the pin preflight through rollback.
+        record_status(target_dir, "BUILDING", passed=True, command=f"drydock build {args.Target}")
+        from drydock.errors import clear_error_record
 
-    clear_error_record(target_dir)
+        clear_error_record(target_dir)
     if getattr(args, "step", None) and getattr(args, "story", None):
         raise UsageError("--step and --story are mutually exclusive.")
     if getattr(args, "continue_", False) and getattr(args, "reset", False):
@@ -2553,7 +2558,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     plan = synchronize_manifest_question_gates(
         target_dir / "MANIFEST.md",
         target_dir / "blueprint",
-        persist=not bool(getattr(args, "dry_run", False)),
+        persist=pins is None and not bool(getattr(args, "dry_run", False)),
         override=bool(getattr(args, "override", False)),
     )
     frontier = plan.buildable_steps()
@@ -2585,7 +2590,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     if getattr(args, "normalize_order", False):
         manifest_path = target_dir / "MANIFEST.md"
         changed = optimize_build_blocks(
-            manifest_path, persist=not bool(getattr(args, "dry_run", False))
+            manifest_path, persist=pins is None and not bool(getattr(args, "dry_run", False))
         )
         if getattr(args, "dry_run", False):
             print(
@@ -2602,7 +2607,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         if getattr(args, "show_prompt", False):
             print("mode: full prompt output enabled by --show-prompt")
     chair_context = nullcontext()
-    if not getattr(args, "dry_run", False):
+    if pins is None and not getattr(args, "dry_run", False):
         from drydock.quarterdeck_state import commanders_chair_command
 
         chair_context = commanders_chair_command(target_dir, _build_running_command(args))
@@ -2611,6 +2616,8 @@ def cmd_build(args: argparse.Namespace) -> int:
             args.Target,
             target_dir,
             build_dir=build_dir,
+            _speckit_pins=pins,
+            _normalize_order=pins is not None and bool(getattr(args, "normalize_order", False)),
             model=model,
             llm_provider=llm_provider,
             log_dir=log_dir,
@@ -2765,7 +2772,8 @@ def cmd_build(args: argparse.Namespace) -> int:
                 command=f"drydock build {args.Target}",
             )
     elif exit_code == 0:
-        record_status(target_dir, "BUILT", passed=True, command=f"drydock build {args.Target}")
+        if pins is None or not result.dry_run:
+            record_status(target_dir, "BUILT", passed=True, command=f"drydock build {args.Target}")
         from drydock.status import execution_state
 
         state, reason = execution_state(target_dir)
@@ -6216,6 +6224,12 @@ def _target_repository(args: argparse.Namespace) -> Path | None:
     from drydock.config import get_target_directory
 
     target_dir = get_target_directory() / target
+    if getattr(args, "command", None) == "build":
+        from drydock.speckit import INDEX_FILENAME
+
+        if (target_dir / INDEX_FILENAME).exists():
+            # The bound Build owns its checkpoints and must validate pins before any write.
+            return None
     return target_dir if target_dir.is_dir() else None
 
 

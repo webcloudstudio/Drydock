@@ -343,10 +343,11 @@ def _describe_changes(before: dict, after: dict, limit: int = 10) -> str:
 
 
 class BuildPublication:
-    def __init__(self, target: Path, application: Path, *, failpoint=None):
+    def __init__(self, target: Path, application: Path, *, failpoint=None, source_pins=None):
         self.target = target.resolve()
         self.application = application.resolve()
         self.failpoint = failpoint or (lambda phase: None)
+        self.source_pins = source_pins
         if self.target.is_relative_to(self.application) or self.application.is_relative_to(
             self.target
         ):
@@ -1218,6 +1219,12 @@ class BuildPublication:
             "measured_files": self.measured_files,
             "source_files": self.source_files,
         }
+        if self.source_pins is not None:
+            self.source_pins.verify()
+            journal["speckit"] = {
+                "root": str(self.source_pins.root),
+                "digests": dict(self.source_pins.digests),
+            }
         write_json_atomic(self.journal_path, journal)
         self.failpoint("prepared")
         self.recover()
@@ -1319,6 +1326,20 @@ class BuildPublication:
         if row["phase"] == "prepared":
             if build_git.head(self.target) != row["target_head"]:
                 raise SpecificationError("Publication recovery refused concurrent Target HEAD")
+            if current == row["initial"] and (binding := row.get("speckit")) is not None:
+                from drydock.speckit import BuildPins, SpecKitDrift
+
+                pins = BuildPins(
+                    self.target,
+                    Path(binding["root"]),
+                    tuple(sorted(binding["digests"].items())),
+                )
+                try:
+                    pins.verify()
+                except SpecKitDrift:
+                    self.recover_candidate()
+                    self.journal_path.unlink()
+                    raise
             for name in row["changed"]:
                 dest = self.application / name
                 if name not in row["post"]:

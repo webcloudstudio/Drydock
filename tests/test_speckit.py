@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from drydock import speckit
+from drydock import build_git, speckit
 from drydock.build_plan import parse_build_plan
 from drydock.build_run import build_target
 from drydock.errors import SpecificationError
@@ -347,6 +347,203 @@ def test_speckit_then_build_runs_real_acceptance_from_original_sources(tmp_path,
     # US1's code already greets loudly, so US2 closes pre-satisfied with no agent call.
     assert any(m.startswith("presatisfied:") for m in messages)
     assert len(prompts) == first_calls + 1
+
+
+@pytest.mark.parametrize("change", ["changed", "added", "missing"])
+def test_full_reset_refuses_source_drift_before_mutation(tmp_path, monkeypatch, change):
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, _ = _integrate(tmp_path, source)
+    application = tmp_path / "application"
+
+    def builder(prompt, working_directory, **kwargs):
+        Path(working_directory, "app.py").write_text(_APP)
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    build_target("Demo", target, build_dir=application, runner=builder)
+    paths = source / "specs/001-greeter"
+    if change == "changed":
+        affected = paths / "spec.md"
+        affected.write_text(affected.read_text() + "\nEdited.\n")
+    elif change == "added":
+        affected = paths / "research.md"
+        affected.write_text("New research.\n")
+    else:
+        affected = paths / "plan.md"
+        affected.unlink()
+    accepted = _tree_hash(target)
+    product = _tree_hash(application)
+
+    def unexpected_builder(*args, **kwargs):
+        pytest.fail("Build invoked the runner with stale Spec Kit pins")
+
+    with pytest.raises(speckit.SpecKitDrift, match=affected.name):
+        build_target("Demo", target, build_dir=application, reset=True, runner=unexpected_builder)
+    assert _tree_hash(application) == product
+    assert _tree_hash(target) == accepted
+
+
+@pytest.mark.parametrize("change_binding", ["unchanged", "rebound", "malformed"])
+def test_inflight_drift_restores_product_manifest_and_evidence(
+    tmp_path, monkeypatch, change_binding
+):
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, _ = _integrate(tmp_path, source)
+    application = tmp_path / "application"
+
+    def builder(prompt, working_directory, **kwargs):
+        assert working_directory == application
+        Path(working_directory, "app.py").write_text(_APP)
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    build_target("Demo", target, build_dir=application, runner=builder)
+    accepted_manifest = (target / "MANIFEST.md").read_bytes()
+    accepted_head = build_git.head(target)
+    accepted_evidence = _tree_hash(target / "evidence")
+    product = _tree_hash(application)
+    changed = source / "specs/001-greeter/contracts/routes.md"
+    changed.parent.mkdir()
+    calls = 0
+
+    def drifting_builder(prompt, working_directory, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = builder(prompt, working_directory, **kwargs)
+        Path(working_directory, "unaccepted.txt").write_text("stale build output")
+        changed.write_text("New external contract")
+        if change_binding == "rebound":
+            path = target / speckit.INDEX_FILENAME
+            index = json.loads(path.read_bytes())
+            index["digests"] = speckit.admit(source).digests
+            path.write_text(json.dumps(index))
+        elif change_binding == "malformed":
+            (target / speckit.INDEX_FILENAME).write_text("[]")
+        return result
+
+    with pytest.raises(speckit.SpecKitDrift, match="routes.md"):
+        build_target("Demo", target, build_dir=application, reset=True, runner=drifting_builder)
+    assert calls == 1
+    assert _tree_hash(application) == product
+    assert (target / "MANIFEST.md").read_bytes() == accepted_manifest
+    assert _tree_hash(target / "evidence") == accepted_evidence
+    assert changed.read_text() == "New external contract"
+    assert build_git.head(target) == accepted_head
+    if change_binding == "rebound":
+        speckit.check_pins(target)
+
+
+def test_drift_after_checkpoint_restores_accepted_heads(tmp_path, monkeypatch):
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", farewell=True)
+    target, _ = _integrate(tmp_path, source)
+    application = tmp_path / "application"
+
+    def builder(prompt, working_directory, **kwargs):
+        Path(working_directory, "app.py").write_text(_APP)
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    build_target("Demo", target, build_dir=application, runner=builder)
+    target_head = build_git.head(target)
+    operator_notes = target / "operator-notes.txt"
+    operator_notes.write_text("Prepared before Build")
+    build_git.git(target, "add", "--", operator_notes.name)
+    original_index = (target / ".git/index").read_bytes()
+    app_head = build_git.head(application)
+    manifest = (target / "MANIFEST.md").read_bytes()
+    evidence = _tree_hash(target / "evidence")
+    calls = 0
+
+    def edit_after_checkpoint(step):
+        nonlocal calls
+        calls += 1
+        assert build_git.head(target) != target_head
+        (source / "specs/001-greeter/spec.md").write_text(_GREETER_SPEC + "\nLate edit.\n")
+
+    with pytest.raises(speckit.SpecKitDrift, match="spec.md"):
+        build_target(
+            "Demo",
+            target,
+            build_dir=application,
+            reset=True,
+            runner=builder,
+            on_step=edit_after_checkpoint,
+        )
+    assert calls >= 1
+    assert build_git.head(target) == target_head
+    assert (target / ".git/index").read_bytes() == original_index
+    assert operator_notes.read_text() == "Prepared before Build"
+    assert build_git.head(application) == app_head
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+    assert _tree_hash(target / "evidence") == evidence
+
+
+def test_bound_build_cli_preview_and_stale_reset_do_not_mutate(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, _ = _integrate(tmp_path, source)
+    decision = {
+        "id": "old-tooling",
+        "type": "text",
+        "severity": "blocking",
+        "origin": "plan",
+        "status": "open",
+        "story": "001-greeter-us1",
+        "description": "Authorize Python-package=example for test scope.",
+    }
+    (target / "DECISIONS.json").write_text(json.dumps([decision]))
+    application = tmp_path / "application"
+    application.mkdir()
+    (application / "app.py").write_text(_APP)
+    (target / "ERRORS.md").write_text("Prior error evidence")
+    accepted = _tree_hash(target)
+    product = _tree_hash(application)
+
+    rc, out, err = run_cli(
+        "build",
+        "Demo",
+        "--normalize-order",
+        "--build-dir",
+        str(application),
+        "--dry-run",
+    )
+    assert rc == 0, out + err
+    assert _tree_hash(target) == accepted
+    assert _tree_hash(application) == product
+
+    spec = source / "specs/001-greeter/spec.md"
+    spec.write_text(spec.read_text() + "\nEdited.\n")
+    rc, out, err = run_cli(
+        "build",
+        "Demo",
+        "--normalize-order",
+        "--build-dir",
+        str(application),
+        "--reset",
+    )
+    assert rc == 1 and "spec.md" in err, out + err
+    assert _tree_hash(target) == accepted
+    assert _tree_hash(application) == product
+
+
+def test_versioned_build_rejects_drift_before_reconciliation(tmp_path, monkeypatch):
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, _ = _integrate(tmp_path, source)
+    ledger = target / "refit/specifications.jsonl"
+    ledger.parent.mkdir()
+    ledger.touch()
+    (source / "specs/001-greeter/spec.md").write_text(_GREETER_SPEC + "\nChanged.\n")
+
+    def unexpected_preflight(*args, **kwargs):
+        pytest.fail("Version reconciliation ran with stale Spec Kit pins")
+
+    monkeypatch.setattr("drydock.refit.version_preflight", unexpected_preflight)
+    before = _tree_hash(target)
+    with pytest.raises(speckit.SpecKitDrift, match="spec.md"):
+        build_target("Demo", target, build_dir=tmp_path / "app")
+    assert _tree_hash(target) == before
 
 
 # ── Database ───────────────────────────────────────────────────────────────────────

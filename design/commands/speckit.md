@@ -40,7 +40,7 @@ through Refit and slice 4 are not implemented. The way back in is re-running `dr
 | Preconditions | Initialized Target with no native Blueprint documents (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`); at least one `specs/<dir>/spec.md`. |
 | Mutations | `MANIFEST.md`, `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
 | Invariants | One companion per node; criterion ids start with the node id; scenario criteria are `<node>-s<k>`; obligation ids are `<feature>/<local>`, so local `FR-001`/`T001` never collide. |
-| Failure | Usage error exit 2; admission, unsupported scope, inconsistent graph or rejected database exit 1 before the Manifest is written. |
+| Failure | Usage error exit 2; admission, unsupported scope, inconsistent graph or rejected database exit 1 before the Manifest is written. Build refuses drift before reset and through publication. |
 | Proof | `tests/test_speckit.py`: fake agents, real acceptance execution, real build. |
 
 ### Syntax
@@ -94,8 +94,9 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 - **Existing code.** `--code` copies the application (without `.git`, caches, virtualenvs) into an
   empty build directory. Build pretests each node; nodes whose criteria all show existing behavior
   close pre-satisfied (see [build](build.md)).
-- **Pinning.** Build refuses when any admitted file changed, appeared or vanished since the pin and
-  directs the operator to re-run `drydock speckit`.
+- **Pinning.** Build compares the live inventory of admitted paths and their digests to its
+  captured binding before reset and through closure and publication. Drift aborts the active work
+  and preserves prior published output and evidence. Restore the pinned source bytes to retry Build.
 
 ## Decisions
 

@@ -85,6 +85,15 @@ Each full run collected 5,183 tests. The matching total failure counts in the hi
 | BASE-04 P2 intermittent, inherited | `tests/test_plan_repair.py::test_citation_repair_may_rewrite_a_multi_line_declaration[Cite: sources/spec.txt:1\nCite: sources/spec.txt:2\n]` rejects a legal replacement. The one-citation control passes. Reproduced independently on HEAD (seed 1) and archived merge (seed 5); full seeded run passed this case. | Plan repair/citation validation. Require identical repair, bytes and verifier verdict across seeds and temporary paths. Seed alone is insufficient to force the failure. |
 | BASE-05 P1 intermittent, reproduced at merge | `tests/test_refit_build.py::test_connected_intake_candidate_pass_fail_and_independent_copy` expected failed candidate exit 1, observed 0 at line 66. Of five standalone repeats per tree, two failed on reviewed HEAD and one at the merge. Cause unverified. | Native Refit/Build candidate execution and criterion measurement. Retain this discriminator: wrong candidate returns 1, baseline files and copy state survive, correct retry publishes once and clone catches up. Isolate the intermittent cause before using the control as release proof. |
 
+Plan 03 pre-change verification used the unmodified `b8aedf21` checkout and a separate Git archive of
+that commit. The focused Spec Kit, Build, Refit and Score suite reported 290 passes and two failures.
+Both failures reproduced in the archive on one of three paired runs. The second test,
+`test_build_leaves_no_candidates_after_publish_or_failure`, fails under the same condition as
+BASE-05. A deterministic archive probe rewrote `product.py` from `return 1` to `return 2` with
+identical length and preserved mtime. With the pretest's `.pyc` present, verification accepted
+and published `return 2` against the `value() == 1` criterion. Removing that cache before
+verification made the same candidate fail and preserved published `return 1`.
+
 ## Replay
 
 From the reviewed checkout, run the following. The probes import the repository's fake acceptance writer, supply fake builders, run real subprocess criteria and create disposable applications. Their printed observations include deliberately broken baseline behavior. Compare stdout with the matrix when judging a later fix.

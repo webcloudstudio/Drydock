@@ -68,6 +68,7 @@ class BuildLineage:
         self.ready = False
         self.context: dict[str, object] = {}
         self.application_head: str | None = None
+        self.target_commits: set[str] = set()
 
     def emit(self, message: str) -> None:
         if self.on_text is not None:
@@ -82,6 +83,8 @@ class BuildLineage:
         for root in dict.fromkeys((self.build_dir, self.target_dir)):
             commit = build_git.checkpoint(root, f"Checkpoint before drydock build {self.target}")
             if commit:
+                if root == self.target_dir:
+                    self.target_commits.add(commit)
                 self.emit(f"git: baseline {root.name} {commit[:12]}")
         self.ready = True
         self.application_head = build_git.head(self.build_dir)
@@ -150,6 +153,7 @@ class BuildLineage:
         build_git.git(self.target_dir, "add", "-f", "--", "BUILD_LINEAGE.jsonl")
         commit = build_git.checkpoint(self.target_dir, message)
         if commit:
+            self.target_commits.add(commit)
             self.emit(
                 f"git: recovered {row['block']} | {', '.join(row['implements'])} | target={commit[:12]}"
             )
@@ -274,6 +278,8 @@ class BuildLineage:
         # Force only the receipt: a broad user ignore must not silently lose lineage.
         build_git.git(self.target_dir, "add", "-f", "--", "BUILD_LINEAGE.jsonl")
         target_commit = build_git.checkpoint(self.target_dir, message)
+        if target_commit:
+            self.target_commits.add(target_commit)
         self._pending_path().unlink()
         self.application_head = build_git.head(self.build_dir)
         app_label = application_commit[:12] if application_commit else "unchanged"
@@ -288,4 +294,6 @@ class BuildLineage:
         for root in dict.fromkeys((self.build_dir, self.target_dir)):
             commit = build_git.checkpoint(root, f"Complete drydock build {self.target}")
             if commit:
+                if root == self.target_dir:
+                    self.target_commits.add(commit)
                 self.emit(f"git: build complete {root.name} {commit[:12]}")
