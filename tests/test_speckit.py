@@ -2242,3 +2242,102 @@ def test_refit_refuses_incomplete_additive_proof_without_replacing_accepted_arti
     assert _published_for(target, app) == prior
     assert speckit.build_pins(target) == pins
     assert spec.read_bytes() == revised_spec
+
+
+def _uncovered(tmp_path, requirement: str, *, clarify: bool = False, story_text: str = ""):
+    source = _tree(tmp_path / "sk", farewell=False, clarify=clarify)
+    spec = source / "specs/001-greeter/spec.md"
+    text = spec.read_text() + requirement
+    if story_text:
+        text = text.replace("A user greets someone loudly.", story_text)
+    spec.write_text(text)
+    before = _tree_hash(source)
+    target = _target(tmp_path)
+    speckit.integrate("Demo", target, source, runner=acceptance_runner)
+    assert _tree_hash(source) == before
+    manifest = parse_build_plan(target / "MANIFEST.md").by_id()
+    decisions = {row["id"]: row for row in json.loads((target / "DECISIONS.json").read_text())}
+    index = json.loads((target / "SPECKIT.json").read_text())
+    row = next(r for r in index["obligations"] if r["obligation"] == "001-greeter/FR-099")
+    return manifest, decisions, index, row, (target / "SPECKIT_COVERAGE.md").read_text()
+
+
+def test_unowned_uncovered_requirement_blocks_every_story_with_linked_questions(tmp_path):
+    manifest, decisions, index, row, report = _uncovered(
+        tmp_path, "- **FR-099**: Reject empty names.\n"
+    )
+    stories = ["001-greeter-us1", "001-greeter-us2"]
+    expected = [f"speckit-{node}-uncovered-fr-099" for node in stories]
+    assert row["disposition"] == "unresolved"
+    assert row["nodes"] == stories
+    assert row["questions"] == expected
+    for node, qid in zip(stories, expected, strict=True):
+        assert manifest[node].state == "blocked/questions"
+        assert decisions[qid]["story"] == node and decisions[qid]["status"] == "open"
+        assert f"`{qid}`" in report
+    assert set(expected) <= set(index["questions"])
+    assert row["obligation"] in decisions[expected[0]]["title"]
+
+
+def test_story_cited_uncovered_requirement_blocks_only_its_owner(tmp_path):
+    manifest, decisions, index, row, _ = _uncovered(
+        tmp_path,
+        "- **FR-099**: Reject empty names.\n",
+        story_text="A user greets someone loudly and FR-099 applies.",
+    )
+    qid = "speckit-001-greeter-us2-uncovered-fr-099"
+    assert row["nodes"] == ["001-greeter-us2"]
+    assert row["questions"] == [qid]
+    assert manifest["001-greeter-us2"].state == "blocked/questions"
+    assert manifest["001-greeter-us1"].state == "pending"
+    assert "speckit-001-greeter-us1-uncovered-fr-099" not in decisions
+    assert decisions[qid]["story"] == "001-greeter-us2"
+
+
+def test_existing_owner_question_is_linked_and_other_owner_still_gated(tmp_path):
+    manifest, decisions, index, row, _ = _uncovered(
+        tmp_path, "- **FR-099**: Reject empty names.\n", clarify=True
+    )
+    clarification = [
+        qid for qid, d in decisions.items() if d["story"] == "001-greeter-us2" and "-q" in qid
+    ]
+    assert clarification
+    assert row["nodes"] == ["001-greeter-us1", "001-greeter-us2"]
+    assert row["questions"] == clarification + ["speckit-001-greeter-us1-uncovered-fr-099"]
+    assert "speckit-001-greeter-us2-uncovered-fr-099" not in decisions
+    assert manifest["001-greeter-us1"].state == "blocked/questions"
+    assert manifest["001-greeter-us2"].state == "blocked/questions"
+
+
+def test_covered_requirement_creates_no_uncovered_question(tmp_path):
+    source = _tree(tmp_path / "sk", farewell=False)
+    target = _target(tmp_path)
+    speckit.integrate("Demo", target, source, runner=acceptance_runner)
+    index = json.loads((target / "SPECKIT.json").read_text())
+    assert all(row["disposition"] == "automated" for row in index["obligations"])
+    assert all(row["questions"] == [] for row in index["obligations"])
+    assert not any("uncovered" in qid for qid in index["questions"])
+
+
+def test_refit_refuses_uncovered_requirement_when_one_owner_is_ungated(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    blueprint = _tree_hash(target / "blueprint")
+    manifest = (target / "MANIFEST.md").read_bytes()
+    pins = speckit.build_pins(target)
+    prior = _published_for(target, app)
+    # US2 gains a clarification gate. US1 and US3 own FR-099 with no gate of their own.
+    spec.write_text(
+        spec.read_text().replace(
+            "A user greets someone loudly.",
+            "A user greets someone loudly. [NEEDS CLARIFICATION: uppercase or exclamation?]",
+        )
+        + "- **FR-099**: Reject empty names.\n"
+    )
+    with pytest.raises(SpecificationError, match="required coverage: 001-greeter/FR-099"):
+        refit_target(target, runner=acceptance_runner)
+    assert _tree_hash(target / "blueprint") == blueprint
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+    assert speckit.build_pins(target) == pins
+    assert _published_for(target, app) == prior

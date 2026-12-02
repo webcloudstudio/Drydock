@@ -307,6 +307,7 @@ Manifest block intake. Drydock prepares the Manifest, acceptance files, and opti
 before activation. A refused intake preserves the Target and application.
 Explicit task prerequisites such as `T014 depends on T012 and T013` order the Manifest owners.
 Clarification markers in admitted source text create path-and-line Questions on the affected work.
+An uncovered requirement blocks each story or task that cites it, or every story of its feature.
 Runnable source scenarios require distinct supplemental proof for a boundary, error or interaction.
 SQLite intake requires runnable acceptance for every declared repository operation before activation.
 

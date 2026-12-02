@@ -1410,7 +1410,8 @@ def coverage(
                         rf"\b{re.escape(obligation.local_id)}\b", intent
                     ):
                         realized.append(f"{node.node_id}#{check_id}")
-            open_questions = [q for n in feature_nodes for q in blocked.get(n.node_id, [])]
+            owners = obligation_owners(feature, feature_nodes, obligation)
+            open_questions = [q for n in owners for q in blocked.get(n.node_id, [])]
             disposition = "automated" if realized else "unresolved"
             rows.append({
                 "obligation": obligation.id,
@@ -1418,10 +1419,37 @@ def coverage(
                 "text": obligation.text,
                 "disposition": disposition,
                 "criteria": realized,
-                "nodes": [n.node_id for n in feature_nodes],
+                "nodes": [n.node_id for n in owners],
                 "questions": open_questions if disposition != "automated" else [],
             })
     return rows
+
+
+def obligation_owners(
+    feature: Feature, feature_nodes: Sequence[Node], obligation: Obligation
+) -> list[Node]:
+    """Nodes that must carry an obligation: its scenario story, its citing stories or tasks,
+    otherwise every node of the feature."""
+    work = [n for n in feature_nodes if n.kind != "database"] or list(feature_nodes)
+    if scenario := re.match(r"US(\d+)-S\d+$", obligation.local_id):
+        cited = [n for n in work if n.story == int(scenario.group(1))]
+        return cited or work
+    pattern = re.compile(rf"\b{re.escape(obligation.local_id)}\b")
+    stories = {s.number for s in feature.stories if pattern.search(s.body)}
+    tasks = {t.local_id for t in feature.tasks if pattern.search(t.description)}
+    cited = [
+        n
+        for n in work
+        if (n.story is not None and n.story in stories) or tasks.intersection(n.source_tasks)
+    ]
+    return cited or work
+
+
+def ungated_owners(row: Mapping[str, object], blocked: Mapping[str, list[str]]) -> list[str]:
+    """Owners of an unresolved obligation that no open Question blocks."""
+    if row["disposition"] == "automated":
+        return []
+    return [n for n in row["nodes"] if not blocked.get(n)]  # type: ignore[union-attr]
 
 
 def render_coverage(
@@ -1673,9 +1701,7 @@ def prepare_integration(
     unresolved = tuple(str(r["obligation"]) for r in rows if r["disposition"] != "automated")
     # Required unresolved obligations block readiness of the nodes that own them.
     for row in rows:
-        if row["disposition"] == "automated" or row["questions"]:
-            continue
-        for node_id in row["nodes"]:  # type: ignore[union-attr]
+        for node_id in ungated_owners(row, blocked):
             qid = f"speckit-{node_id}-uncovered-{str(row['obligation']).split('/')[-1].lower()}"
             records.append({
                 "id": qid,
@@ -1694,7 +1720,7 @@ def prepare_integration(
                 "options": [],
                 "system_choice": "",
             })
-            break
+            row["questions"].append(qid)  # type: ignore[union-attr]
     for node_id, defects in acceptance_issues.items():
         records.append({
             "id": f"speckit-{node_id}-acceptance",

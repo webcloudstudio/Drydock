@@ -40,6 +40,7 @@ from drydock.speckit import (
     questions,
     render_coverage,
     resolve_stack,
+    ungated_owners,
     verify_source_inventory,
 )
 from drydock.speckit_revisions import (
@@ -351,11 +352,7 @@ def refit_bound_stories(
                 revisions.append((rel_path, revised.revision))
 
             rows = coverage(tree, nodes, blueprint, blocked)
-            missing = [
-                row["obligation"]
-                for row in rows
-                if row["disposition"] != "automated" and not row["questions"]
-            ]
+            missing = [row["obligation"] for row in rows if ungated_owners(row, blocked)]
             if missing:
                 raise SpecificationError(
                     "Spec Kit Refit could not preserve required coverage: " + ", ".join(missing)

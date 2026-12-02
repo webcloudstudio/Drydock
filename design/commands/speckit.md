@@ -92,9 +92,13 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   defects. Initial residual defects create a blocking Question for that node. Refit holds a
   candidate whose acceptance still has defects after correction.
 - **Coverage.** Each `FR-`/`SC-` obligation is `automated` when a feature criterion's Intent cites
-  it; each scenario obligation is `automated` when its `-s<k>` criterion exists. An uncovered
-  obligation without an open Question becomes a blocking Question. `SPECKIT_COVERAGE.md` lists
-  obligations, nodes, acceptance defects and open Questions.
+  it; each scenario obligation is `automated` when its `-s<k>` criterion exists. An obligation's
+  owners are its scenario story, else the stories or tasks whose source text cites its ID, else
+  every non-database node of the feature. Each owner of an uncovered obligation that has no open
+  Question gets its own blocking `speckit-<node>-uncovered-<id>` Question. The row's `questions`
+  lists every owner Question, including the ones created. Refit refuses when any owner of an
+  uncovered obligation is ungated. An unrelated open Question on an owner still counts as its gate.
+  `SPECKIT_COVERAGE.md` lists obligations, nodes, acceptance defects and open Questions.
 - **Interface ledger.** Per feature in `SPECKIT.json`: `provides` (contract files), `consumes`
   (prerequisite features), `routes` (HTTP lines in `plan.md`/contracts), `description`, plus
   `existing` names read from `--code` (argparse subcommands/options, route decorators, `CREATE

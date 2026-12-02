@@ -79,6 +79,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Spec Kit coverage binds each uncovered obligation to its owners: the scenario
+  story, the stories or tasks that cite it, or every node of the feature. Every ungated owner
+  receives its own blocking Question, and the `SPECKIT.json` obligation row lists them. Previously
+  only the first feature node was blocked and the row omitted the new Question. `drydock refit`
+  refuses a revision that leaves any owner of an uncovered obligation ungated.
+
 - 2026-12-02: Spec Kit intake requires distinct runnable supplemental acceptance alongside
   supplied scenarios. Missing, duplicated or vacuous supplemental proof triggers a correction
   attempt and leaves the affected work blocked when the defect remains.
