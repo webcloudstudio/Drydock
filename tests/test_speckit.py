@@ -1432,3 +1432,74 @@ def test_storyless_feature_assigns_tagged_tasks_to_one_synthetic_owner(tmp_path)
     manifest = tmp_path / "MANIFEST.md"
     manifest.write_text(speckit.compute_manifest("Demo", nodes))
     assert parse_build_plan(manifest).by_id()["001-greeter"].depends == ("001-greeter-foundation",)
+
+
+def test_supporting_sources_gate_only_their_feature_with_exact_citations(tmp_path):
+    source = _tree(tmp_path / "sk")
+    greeter = source / "specs/001-greeter"
+    names = {
+        "research.md": ("Compare limits", 2),
+        "quickstart.md": ("Choose example behavior", 4),
+        "contracts/http/nested/spec.md": ("Approve route access", 3),
+    }
+    for relative, (question, line) in names.items():
+        path = greeter / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        prefix = ["### User Story 2 - Supporting example", *[""] * (line - 2)]
+        text = [*prefix, f"[NEEDS CLARIFICATION: {question}]"]
+        path.write_bytes(("\r\n".join(text) + "\r\n").encode())
+    (greeter / "contracts/asset.bin").write_bytes(
+        b"\0\xff\n[NEEDS CLARIFICATION: Binary marker is not a Question]\n"
+    )
+    before = _tree_hash(source)
+
+    target = _target(tmp_path)
+    commander = {
+        "id": "native-plan-decision",
+        "type": "text",
+        "severity": "blocking",
+        "origin": "plan",
+        "story": "002-farewell-us1",
+        "status": "open",
+        "title": "Commander directive",
+        "commander_direction": "Keep the exit status.",
+    }
+    (target / "DECISIONS.json").write_text(json.dumps([commander]))
+    _, result = _integrate(tmp_path, source, target_dir=target)
+
+    decisions = json.loads((target / "DECISIONS.json").read_text())
+    assert commander in decisions
+    questions = [row for row in decisions if row["origin"] == "speckit"]
+    assert len(questions) == 2 * len(names)
+    for name, (title, line) in names.items():
+        relative = f"specs/001-greeter/{name}"
+        rows = [row for row in questions if row["blueprint"] == relative]
+        assert {row["story"] for row in rows} == {"001-greeter-us1", "001-greeter-us2"}
+        assert all(
+            row["title"] == title and f"{relative}:{line}:" in row["description"] for row in rows
+        )
+        assert all(row["severity"] == "blocking" and row["status"] == "open" for row in rows)
+    plan = parse_build_plan(result.manifest)
+    assert {block.block_id for block in plan.blocks if block.state == "blocked/questions"} == {
+        "001-greeter-us1",
+        "001-greeter-us2",
+    }
+    assert plan.by_id()["002-farewell-us1"].state == "pending"
+    assert plan.by_id()["integration"].state == "pending"
+    assert "specs/001-greeter/contracts/asset.bin" in dict(speckit.build_pins(target).digests)
+    assert _tree_hash(source) == before
+
+
+def test_constitution_clarification_gates_all_work_including_integration(tmp_path):
+    source = _tree(tmp_path / "sk")
+    (source / speckit.CONSTITUTION).write_text(
+        "# Constitution\n\nSmall Python CLIs only.\n[NEEDS CLARIFICATION: Choose exit policy]\n"
+    )
+
+    target, result = _integrate(tmp_path, source)
+    decisions = json.loads((target / "DECISIONS.json").read_text())
+    plan = parse_build_plan(result.manifest)
+    questions = [row for row in decisions if row["blueprint"] == speckit.CONSTITUTION]
+    assert {row["story"] for row in questions} == {block.block_id for block in plan.blocks}
+    assert all(f"{speckit.CONSTITUTION}:4:" in row["description"] for row in questions)
+    assert all(block.state == "blocked/questions" for block in plan.blocks)

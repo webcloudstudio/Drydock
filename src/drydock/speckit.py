@@ -153,6 +153,7 @@ class SpecKitTree:
     features: tuple[Feature, ...]
     digests: Mapping[str, str]
     inputs: Mapping[str, bytes]
+    governing_clarifications: tuple[Clarification, ...] = ()
 
     def text(self, name: str, *, errors: str = "strict") -> str:
         return io.StringIO(self.inputs[name].decode("utf-8", errors=errors), newline=None).read()
@@ -288,18 +289,16 @@ def parse_tasks(tasks_text: str, *, source: str = "tasks.md") -> tuple[SourceTas
 
 
 def _clarifications(
-    feature: str, source: str, text: str, stories: Sequence[UserStory]
+    feature: str, source: str, text: str, stories: Sequence[UserStory] = ()
 ) -> list[Clarification]:
     found = []
     for match in _CLARIFY_RE.finditer(text):
         line = text.count("\n", 0, match.start()) + 1
         story = None
-        if source.endswith("spec.md"):
-            owner = [s for s in stories if s.line <= line]
-            if owner:
-                end_line = owner[-1].line + owner[-1].body.count("\n")
-                if line <= end_line:
-                    story = owner[-1].number
+        for owner in stories:
+            if owner.line <= line <= owner.line + owner.body.count("\n"):
+                story = owner.number
+                break
         found.append(Clarification(feature, source, line, match.group("text").strip(), story))
     return found
 
@@ -415,7 +414,7 @@ def admit(root: Path) -> SpecKitTree:
             "data_model": read("data-model.md"),
         })
     # A constitution question governs every feature.
-    governing = _clarifications("", CONSTITUTION, constitution or "", ())
+    governing = tuple(_clarifications("", CONSTITUTION, constitution or ""))
     features = []
     for item in raw:
         directory = str(item["directory"])
@@ -445,16 +444,17 @@ def admit(root: Path) -> SpecKitTree:
             for scenario in story.scenarios
         )
         clarifications: list[Clarification] = []
-        for name, text in (
-            ("spec.md", spec_text),
-            ("plan.md", plan_text),
-            ("tasks.md", tasks_text),
-            ("data-model.md", str(item["data_model"])),
-        ):
-            clarifications.extend(_clarifications(slug, f"specs/{directory}/{name}", text, stories))
-        clarifications.extend(
-            Clarification(slug, g.source, g.line, g.text, None) for g in governing
-        )
+        for name in (*item["files"], *item["contracts"]):  # type: ignore[misc]
+            data = inputs[name]
+            if b"\0" in data:
+                continue
+            try:
+                text = io.StringIO(data.decode("utf-8"), newline=None).read()
+            except UnicodeDecodeError:
+                # Binary contract assets stay pinned without contributing textual Questions.
+                continue
+            scope = stories if name == f"specs/{directory}/spec.md" else ()
+            clarifications.extend(_clarifications(slug, name, text, scope))
         features.append(
             Feature(
                 directory=directory,
@@ -481,6 +481,7 @@ def admit(root: Path) -> SpecKitTree:
         features=tuple(features),
         digests={name: sha256(data).hexdigest() for name, data in inputs.items()},
         inputs=MappingProxyType(inputs),
+        governing_clarifications=governing,
     )
 
 
@@ -858,22 +859,28 @@ def questions(
             "system_choice": "",
         })
 
+    def add_marker(item: Clarification, targets: Sequence[Node], key: str) -> None:
+        for node in targets:
+            add(
+                f"speckit-{node.node_id}-{key}",
+                node.node_id,
+                item.text or "Clarification needed",
+                f"[NEEDS CLARIFICATION] at {item.source}:{item.line}: {item.text}\n"
+                "Answer it in the original Spec Kit source and reconcile the binding.",
+                item.source,
+            )
+
     for feature in tree.features:
         feature_nodes = [n for n in nodes if n.feature == feature.slug]
         for number, item in enumerate(feature.clarifications, start=1):
-            if item.story is not None:
-                targets = [n for n in feature_nodes if n.story == item.story]
-            else:
-                targets = feature_nodes
-            for node in targets:
-                add(
-                    f"speckit-{node.node_id}-q{number}",
-                    node.node_id,
-                    item.text or "Clarification needed",
-                    f"[NEEDS CLARIFICATION] at {item.source}:{item.line}: {item.text}\n"
-                    "Answer it in the original Spec Kit source and reconcile the binding.",
-                    item.source,
-                )
+            targets = (
+                [n for n in feature_nodes if n.story == item.story]
+                if item.story is not None
+                else feature_nodes
+            )
+            add_marker(item, targets, f"q{number}")
+    for number, item in enumerate(tree.governing_clarifications, start=1):
+        add_marker(item, nodes, f"constitution-q{number}")
     if stack.language is None:
         for node in nodes:
             add(

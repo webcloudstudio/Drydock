@@ -73,6 +73,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Spec Kit intake turns clarification markers in admitted text, including research,
+  quickstarts and nested contracts, into cited Questions on consuming work. Constitution markers
+  gate the Target's execution nodes.
+
 - 2026-12-02: Spec Kit task prerequisites schedule dependent Manifest owners. Initial intake
   rejects duplicate task IDs, unknown task references and cycles before authoring acceptance.
 

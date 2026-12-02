@@ -72,6 +72,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-02 | Fixed in `22c5dc2a` for existing Python story-body edits without storage | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. Other edit classes and SQLite remain under SK-04. |
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
 | SK-05 | Fixed in `cb9bd333` | Private CLI fixtures return 1 for a native database, valid Manifest, and damaged Manifest with a recognized header. Target and source hashes remain identical. A database added during authoring blocks activation and remains intact. Fresh Spec Kit SQLite and native initialization controls pass. |
+| SK-06 | Fixed in `312bcb2b` | Explicit T-ID prerequisites project only between distinct owners. Intake diagnoses unknown IDs, duplicates and same-owner cycles before authoring. The storyless fixture gives each task one owner. The pinned upstream specimen retains 28 concrete tasks and records both T014 predecessors. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
 SK-01 test command and result (40 passed):
@@ -115,6 +116,14 @@ SK-05 admission and native initialization proof passed 49 cases:
 .venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_init_target.py tests/test_init_specification.py -k 'native_specification_owner or native_database_created or sqlite_data_model_normalizes or occupied_seed or database_rejected_twice or init'
 ```
 
+The SK-06 Spec Kit and native topology run passed 136 tests. The six task-focused cases passed
+after adding the storyless ownership control:
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_plan_graph.py tests/test_plan_topology.py
+.venv/bin/python -m pytest -q tests/test_speckit.py -k 'task_prerequisites_project or invalid_task_dependencies or storyless_feature'
+```
+
 ## Regression baseline
 
 Each full run collected 5,183 tests. The matching total failure counts in the historical and first review runs hide a different failed test. No difference in product or test source exists between the two revisions.
@@ -148,7 +157,8 @@ verification made the same candidate fail and preserved published `return 1`.
 
 The full offline run after SK-02 reported 5,219 passes, three skips and four failures. Supplying
 the cached Hatchling backend cleared BASE-03. Remaining failures were BASE-01, both BASE-02 cases,
-and BASE-06.
+and BASE-06. The branch also gained concurrent commit `40c68003` for the UAT repair loop before
+SK-02. That commit contributes its own offline tests to the new collection total.
 
 ## Replay
 

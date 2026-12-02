@@ -76,10 +76,12 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 - **Context.** Each node's `context:` lists its original Spec Kit paths and the constitution. Build
   resolves them against the Spec Kit root (`StepRoots.speckit_dir`), so the builder reads original
   bytes in place.
-- **Questions.** Each `[NEEDS CLARIFICATION: …]` becomes a blocking `DECISIONS.json` record citing
-  `path:line`. A marker inside a user story blocks that story's node; elsewhere it blocks every node
-  of the feature; in the constitution it blocks every feature node. Initial intake preserves
-  non-Spec Kit records and leaves `DECISIONS.json` byte-identical when its records are unchanged.
+- **Questions.** Each `[NEEDS CLARIFICATION: …]` in admitted UTF-8 source text becomes a blocking
+  `DECISIONS.json` record citing `path:line`. A marker inside a user story in `spec.md` blocks that
+  story. Other feature markers, including those in nested contracts, research and quickstarts,
+  block the feature's work. Constitution markers gate all execution nodes. Binary assets keep
+  their pins. Initial intake preserves non-Spec Kit records and leaves `DECISIONS.json`
+  byte-identical when its records are unchanged.
 - **Acceptance.** `speckit_accept` runs once per node with the original sources and the interface
   ledger, never the existing code. The module keeps `## Programmatic Acceptance` and
   `## Database Interface`, prefixes a machine-owned header and the verbatim source scenarios, and
