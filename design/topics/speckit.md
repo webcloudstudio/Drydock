@@ -36,6 +36,73 @@ friction within a declared compatibility scope.
 
 ## Details
 
+### Execution plan for the merged Refit baseline (2026-12-01)
+
+Execute one numbered slice per session on `speckit`. Read this topic, the command
+memories for each affected route and the current checkout's AGENTS.md. Commit each
+passing slice locally. Record the commit, checks and remaining gate in Actions.
+The November branch separation below is historical once Ed merges local main.
+
+1. **Establish the merged baseline.** Ed repairs the linked checkout and merges local
+   main into speckit. Verify both former tips are ancestors, use a worktree-local
+   environment or `PYTHONPATH="$PWD/src"`, and print the imported package path.
+   Run the Spec Kit, build and Refit regression tests, then the full offline suite.
+   Record failing test IDs and fix integration regressions before changing semantics.
+   Check CLI dispatch, source pins, acceptance history and build publication in
+   particular. Preserve native Target behavior.
+2. **Prove one vertical slice.** Inspect `uat/CsvStat_SpecKit`, `src/drydock/uat.py`,
+   the lifecycle owner and `uat/FxRates_RefitSuite/uat.json`. Add an explicit kit
+   configuration option for a relative Spec Kit source root. Stage only authored
+   inputs into a writable run-local copy, then dispatch init → speckit → build.
+   Preserve native kit defaults, score/report, stage failures and resume semantics.
+   Keep graders and expected results outside the admitted tree. Configure CsvStat
+   as the first runnable kit. Verify command order, path resolution, evidence and
+   failure/resume using a temporary fixture and fake runner. Ed runs the live
+   CsvStat baseline before expanding the matrix.
+3. **Implement Decisions 5 and 6.** Start with a failing temporary-target test:
+   build a two-story baseline, edit one bound story, invoke refit, rebuild, invoke
+   refit again. Compare accepted pins, Manifest states, criterion history, queued
+   work and product output at each boundary. Reuse current main's revision,
+   impact, candidate and publication owners. Read changes from the bound tree,
+   including additions, withdrawals and governing files. Resolve ambiguous removals
+   through Questions. Keep unaffected evidence, invalidate affected dependencies
+   and preserve the last accepted state across failed or interrupted work. Reject
+   source drift during build. Refit with identical input queues zero work. Make
+   speckit initial intake only after this path passes. Cover checkbox-only edits,
+   task dependency changes, clarification answers, retries and concurrent edits
+   with deterministic tests. Update command memories, CLI docs and changelog.
+4. **Author the five-kit portfolio.** Count CsvStat as one. Each row gets an isolated
+   Target, immutable baseline inputs, run-local source edit and independent
+   executable oracle. Use Python with local fixture data. Use an unmodified
+   template layout from a pinned upstream Spec Kit release for at least one new
+   project. Record the tag, commit and authored deviations alongside the fixture.
+   Label hand-authored inputs accordingly.
+
+   | Target | Baseline oracle | Refit edit and discriminating proof |
+   |---|---|---|
+   | CsvStat_SpecKit | Existing integer-profile grader | Add an opt-in range statistic. Check negative and duplicate values plus byte-identical default output. |
+   | ReadingList_SpecKit | SQLite add/list survives process restart | Add a read-status filter. Check pre-refit rows survive and unfiltered list still works. |
+   | DupFind_SpecKit | Group files by content, including equal-size unequal files | Add minimum-size option. Check both sides of the threshold and default grouping. |
+   | FxRates_SpecKit | Parse checked-in rates and return a dated quote | Add date-range history in a second feature. Check inclusive endpoints, order, and unchanged quote results. |
+   | WordCount_SpecKit | Spec-only input builds a word-count CLI | Add a lines mode by editing the story. Check empty input and final unterminated line, then repeat intake with no edit. |
+
+5. **Wire and prove refit phases.** Reuse the existing phase executor. For every
+   kit, require a passing baseline. Capture its accepted revision, story states
+   and grader output. Apply the named edit to the run-local source. Confirm the
+   new oracle distinguishes the baseline binary from the revised requirement.
+   Run refit and assert the expected affected nodes and unaffected evidence before
+   build. Rebuild the same Target, run baseline and delta graders on the published
+   application, then repeat unchanged refit and assert no queued work. Record run,
+   revisions, affected nodes and oracle exits. Keep SQLite data between phases.
+   Verify fixture discovery and phase sequencing offline with temporary directories.
+6. **Release evidence (Ed).** Run the five configured kits with a subscription CLI
+   provider, retain baseline and refit run IDs, and repeat failures from clean
+   fixtures after fixes. Require lint, full offline suite, wheel installation and
+   CLI/prompt smoke checks from outside the checkout. Record actual template
+   version, stack, unsupported cases and results before making compatibility
+   claims. Master specification edits require individual approval. Publication
+   and announcement are separate operator decisions.
+
 ### Branch baseline (2026-11-04)
 
 Implementation happens on `speckit`, branched from `main`. This plan file stays on `refit` in
@@ -465,6 +532,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 - None.
 
 ## Actions
+
+- `2026-12-01` · Execute the six slices in Details from main `c0379289` and speckit `c7ade854`. Close with five independent passing baseline/refit records and the offline/package checks.
 
 - `2026-11-03` · Implement the recommended adapter contracts and delivery slices below.
   Evidence: the current graph ownership and acceptance-loading constraints cited in Details.
