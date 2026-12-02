@@ -822,15 +822,18 @@ def questions(
 def _write_questions(target_dir: Path, records: Sequence[Mapping[str, object]]) -> None:
     """Replace prior ``speckit`` Questions; keep every other record unchanged."""
     path = target_dir / "DECISIONS.json"
-    prior: list[object] = []
+    prior: list[object] | None = None
     if path.is_file():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
-            prior = loaded if isinstance(loaded, list) else []
+            if isinstance(loaded, list):
+                prior = loaded
         except json.JSONDecodeError:
-            prior = []
-    kept = [r for r in prior if not (isinstance(r, dict) and r.get("origin") == "speckit")]
-    path.write_text(json.dumps([*kept, *records], indent=2) + "\n", encoding="utf-8")
+            pass
+    kept = [r for r in prior or () if not (isinstance(r, dict) and r.get("origin") == "speckit")]
+    updated = [*kept, *records]
+    if updated != prior:
+        path.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
 
 
 # ── Acceptance companions ──────────────────────────────────────────────────────────
@@ -1540,7 +1543,7 @@ def _publish_initial_integration(
     paths: Sequence[Path],
     seed: Path | None,
     destination: Path | None,
-) -> None:
+) -> tuple[Path, ...]:
     """Publish the executable Manifest last. Reverse all owned writes on failure."""
     for path in paths:
         if _file_image(target_dir / path) != previous.get(path):
@@ -1577,6 +1580,8 @@ def _publish_initial_integration(
             assert image is not None
             if before is not None:
                 image = (image[0], before[1])
+            if image == before:
+                continue
             _write_image(live, image)
             installed.append((path, image))
     except BaseException:
@@ -1600,6 +1605,7 @@ def _publish_initial_integration(
             with suppress(OSError):
                 directory.rmdir()
         raise
+    return tuple(path for path, _ in installed)
 
 
 def _validate_intake_paths(target_dir: Path, tree: SpecKitTree, destination: Path | None) -> None:
@@ -1729,12 +1735,14 @@ def integrate(
             with target_lock(target_dir):
                 _require_unbound(target, target_dir)
                 _seed_destination(code_dir, build_dir)
-                _publish_initial_integration(
+                published = _publish_initial_integration(
                     target_dir, private_target, tree, previous, paths, seed, destination
                 )
                 if is_repo(target_dir):
                     commit_evidence_paths(
-                        target_dir, [path.as_posix() for path in paths], "Integrate Spec Kit inputs"
+                        target_dir,
+                        [path.as_posix() for path in published],
+                        "Integrate Spec Kit inputs",
                     )
         except OSError as exc:
             raise SpecificationError(f"Spec Kit initial publication failed: {exc}") from exc

@@ -74,7 +74,7 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 - **Questions.** Each `[NEEDS CLARIFICATION: …]` becomes a blocking `DECISIONS.json` record citing
   `path:line`. A marker inside a user story blocks that story's node; elsewhere it blocks every node
   of the feature; in the constitution it blocks every feature node. Initial intake preserves
-  non-Spec Kit records.
+  non-Spec Kit records and leaves `DECISIONS.json` byte-identical when its records are unchanged.
 - **Acceptance.** `speckit_accept` runs once per node with the original sources and the interface
   ledger, never the existing code. The module keeps `## Programmatic Acceptance` and
   `## Database Interface`, prefixes a machine-owned header and the verbatim source scenarios, and

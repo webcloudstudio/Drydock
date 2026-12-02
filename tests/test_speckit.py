@@ -796,7 +796,8 @@ def test_initialized_workspace_and_seed_survive_publication_failure_then_retry(
     _git_env(monkeypatch)
     target = init_target("Demo", tmp_path / "targets").target_dir
     decisions = [{"id": "commander", "origin": "plan", "override_text": "Keep this directive."}]
-    (target / "DECISIONS.json").write_text(json.dumps(decisions))
+    decisions_bytes = json.dumps(decisions).encode()
+    (target / "DECISIONS.json").write_bytes(decisions_bytes)
     (target / "QuarterDeck/console.yaml").write_text("Commander config")
     initial = _tree_hash(target)
     source = _tree(tmp_path / "sk", farewell=False)
@@ -840,7 +841,7 @@ def test_initialized_workspace_and_seed_survive_publication_failure_then_retry(
     assert all(path.is_file() for path in published.companions)
     assert (seed / "app.py").read_bytes() == (code / "app.py").read_bytes()
     assert not (seed / ".git").exists()
-    assert json.loads((target / "DECISIONS.json").read_text()) == decisions
+    assert (target / "DECISIONS.json").read_bytes() == decisions_bytes
     assert (target / "QuarterDeck/console.yaml").read_text() == "Commander config"
     assert (target / "blueprint/sources/.gitkeep").is_file()
     assert (target / "blueprint/changes/.gitkeep").is_file()
