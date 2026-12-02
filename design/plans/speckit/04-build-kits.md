@@ -1,0 +1,27 @@
+# 04 · Specify the cases and build five complete UAT kits
+
+Work on `speckit` in `/home/barlo/projects/drydock`. Read AGENTS.md, plans 02–03 and their results, the UAT and lifecycle memories, `uat/FxRates_RefitSuite/uat.json`, and the original-run and refit-phase implementations. This session authors the kits and their automated checks. Ed executes live UAT after plan 05.
+
+## Freeze the case definitions first
+
+For each kit, put a case table in its README before authoring the grader. Give each assertion an ID, input, invocation, exact expected stdout/exit or normalized structured result, affected story/dependencies, preserved behavior and evidence location. Specify ordering, encoding and error behavior in the authored inputs where graded. Keep private test data and expected answers outside build context.
+
+| Exact kit and Target | Baseline tests | R01 edit and discriminating cases |
+|---|---|---|
+| CsvStat_speckit | Adopt the existing Python integer-profile spec and byte-output grader. Cover normal input, duplicates, negatives, malformed value, missing file and missing argument. | Add opt-in range (max minus min). Cover negative-only, mixed-sign and single-value data. Default bytes and error behavior remain stable. |
+| ReadingList_speckit | Python with greenfield SQLite. Add read/unread entries, list them in specified order and reopen the process. Seed persistent rows before Refit. | Add read-status filtering. Assert read, unread and empty selections, unchanged unfiltered output and original row identities/values after rebuild. |
+| DupFind_speckit | Group duplicate bytes across directories. Include equal-size unequal contents, empty files, singleton and deterministic output ordering. | Add inclusive minimum byte size. Test threshold minus one, exact threshold, threshold plus one and omitted option. Check untouched groups and default ordering. |
+| FxRates_speckit | Use fixed local dated currency data. Check exact dated quotes, two currencies, missing date and unknown currency. Use a feature layout that exercises separate owners. | Add a history feature depending on quote data. Check inclusive endpoints, ascending dates, one-day window, empty interval and no leakage between currencies. Preserve dated quotes. |
+| WordCount_speckit | Minimal spec-only feature with Python stack resolved through a supported input identified by the review. Count words for empty, whitespace-only and multi-line input. | Add lines mode. Test empty input, trailing newline and final unterminated line against authored semantics. Original word counts still pass. |
+
+## Make each directory independently runnable
+
+1. Use exactly `uat/<kit>/` with the five names above and the identical case-sensitive Target name in its config. Inventory the existing `CsvStat_SpecKit` prototype's tracked files, Git ownership and evidence before migrating it. Preserve useful inputs and grader history; use a two-step case rename where required. Verify discovery sees exactly one CsvStat Spec Kit fixture. Leave the original native kits and published run evidence intact.
+2. Ship each kit with its own `uat.json`, README, buildable Spec Kit inputs (`.specify/` and `specs/` as applicable), fixtures, R01 source edit, independent executable baseline and delta graders, and all required local assets. No download or dependency on a sibling kit at execution time. Use a pinned upstream template in at least one kit and record release, commit and authored deviations. Mark hand-authored fixtures. Follow existing per-kit Git ownership; verify new files are committed in the repository that actually owns them.
+3. If the runner lacks a Spec Kit path, implement an opt-in fixture field for a kit-relative source root with validation. Copy admitted baseline files into a private run directory. Bind that copy. Preserve it across phases and resume. Dispatch init → speckit → build using existing score, evidence and recovery owners. Native fixtures retain their existing stage sequence. Reject missing/escaping roots and keep grader files out of admitted inputs. Verify schema, dispatch and stage ordering with a fake runner before configuring all five kits.
+4. Reuse the existing original-run and refit phase mechanisms. Require a passing baseline for the same kit/revision. Record source pins, graph, story state, acceptance evidence, published application and any persistent fixture rows. Apply R01 only to the run-local Spec Kit tree. Prove the new behavior fails on the baseline for its intended reason; a crash or missing binary cannot satisfy that check.
+5. Invoke Refit, assert the expected scheduled set and preserved evidence, rebuild the same Target, run both graders against the published application, then repeat unchanged Refit and assert zero new work. Fail the phase on any unexpected result. Record the commands, revisions, oracle exits and relevant observed outputs. Never manufacture a passing live receipt.
+
+## Authoring gate
+
+Use temporary fixture discovery, fake dispatch and independent grader self-tests. Check all required inputs exist, commands resolve outside the checkout working directory, untouched kit hashes are stable, and every case ID maps to an executable assertion. Include a native fixture control. Commit runner changes with tests, docs, changelog and memory as applicable. Record each kit commit and config path in the topic. Hand all five complete kits and the case matrix to plan 05 together.
