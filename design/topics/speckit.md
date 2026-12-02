@@ -51,6 +51,37 @@ Work on `speckit` in `/home/barlo/projects/drydock`. Merge `11db5345` establishe
 
 Ed runs the five live baseline and Refit cases after the handoff. The historical branch notes below describe the pre-merge environment.
 
+### Spec Kit UAT kits (2026-12-02, plan 04 authoring)
+
+Each kit is its own git repository under `uat/<kit>/`, with the case table frozen in its README.
+
+| Kit and Target | Config | Kit commit | Shape |
+|---|---|---|---|
+| `CsvStat_speckit` | `uat/CsvStat_speckit/uat.json` | `d51901d` | Spec + plan, one story. R01 adds US2 `--range` |
+| `ReadingList_speckit` | `uat/ReadingList_speckit/uat.json` | `ee2ccea` | SQLite, data model, two stories. R01 adds US3 status filter. `persist.py` seeds and verifies published rows |
+| `DupFind_speckit` | `uat/DupFind_speckit/uat.json` | `b7c600b` | Spec + plan, one story. R01 adds US2 `--min-size` |
+| `FxRates_speckit` | `uat/FxRates_speckit/uat.json` | `a4d8dc5` | spec-kit v0.0.90 (`9111699c`) templates, tasks with prerequisites. R01 adds feature `002-rate-history` |
+| `WordCount_speckit` | `uat/WordCount_speckit/uat.json` | `b4fcdb9` | Constitution + spec only; Python from the constitution. R01 adds US2 `--lines` |
+
+Common layout: `speckit/` is the admitted baseline root. `changes/R01/` is an overlay applied by
+`bin/apply_change.py R01 <run-local root>`, which refuses the kit's own tree. `grader/baseline.py`
+and `grader/delta.py` exit 0/1/2 (pass/fail/absent application). `delta.py --against-baseline`
+passes only when every `new` case fails without a crash and every `preserve` case passes.
+`neutral` cases are ignored. `bin/scenario.py scheduled|nothing-owed` asserts pending Manifest
+nodes. `grader/selftest.py` drives the controls, maps README IDs to assertions, applies the
+overlay to a copy, admits both trees through `speckit.admit` and checks kit hashes. All five pass.
+`CsvStat_SpecKit` was untracked; it was renamed in two steps to `CsvStat_speckit`, and its first
+kit commit `dca08d9` imports the prototype unchanged.
+
+Expected R01 schedules derive from `derive_nodes`: the new story, optionally its feature
+siblings. FxRates also schedules the new cross-feature `integration` node, and no `001-*` node.
+ReadingList must not schedule `database`.
+
+`uat.json` declares the proposed opt-in fields that SK-11 must implement: `speckit` (kit-relative
+root), `{kit}` in `acceptance.full`, and the `{speckit_root}` phase placeholder. `sources` lists
+the baseline tree so the current loader accepts the kit. The current loader discovers all five and
+treats them as native kits.
+
 ### Branch baseline (2026-11-04)
 
 Implementation happens on `speckit`, branched from `main`. This plan file stays on `refit` in
@@ -480,6 +511,9 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 - None.
 
 ## Actions
+
+- `2026-12-02` · Plan 04 kits are authored and self-tested (see Spec Kit UAT kits), but plan 04 step 3 (SK-11 runner) is not implemented. Until it is, a bare `drydock uat` sweep picks up the five `*_speckit` kits and runs them through the native lifecycle, where `{kit}` and `{speckit_root}` are not expanded. Implement: validated `speckit` root field, private run-local copy preserved across phases and resume, init → speckit → build dispatch, `{kit}` in `acceptance.full`, the `{speckit_root}` placeholder and a native control, all tested with a fake runner. Closure: fake-runner tests for the schema, dispatch, stage order and a native control.
+- `2026-12-02` · Expected R01 schedules in the five `uat.json` files assume plan 03's Refit reopens only the edited or new story nodes. Confirm them against the finished plan 03 Refit before plan 05. Closure: an offline fake-runner Refit on each kit's R01 overlay produces the declared set.
 
 - `2026-12-02` · Plan 02 reviewed HEAD `25bc9a3a` against merge `11db5345`. [Plan 03 backlog and regression controls](../plans/speckit/review-results.md). Close SK-01–SK-10 and SK-12 according to the five-kit scope or explicitly defer with evidence. SK-11 belongs to plan 04. Keep the intermittent native candidate failure (BASE-05) visible alongside the earlier suite failures. Close with repeatable passing publication, source-drift refusal without mutation and recorded native controls.
 

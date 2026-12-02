@@ -34,6 +34,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-12-02` · **Five `*_speckit` kits authored, runner support pending.** `CsvStat_speckit`, `ReadingList_speckit`, `DupFind_speckit`, `FxRates_speckit` and `WordCount_speckit` declare a proposed `speckit` root field plus `{kit}` / `{speckit_root}` placeholders that the runner does not implement yet (SK-11). The current loader discovers them as native kits, so a bare sweep would run them natively. Kit commits, layout and the open runner work: [speckit topic](../topics/speckit.md#spec-kit-uat-kits-2026-12-02-plan-04-authoring).
+
 `2026-11-24` · Final fixture testing and scoring use the existing Target `.venv` interpreter directory first on PATH. A present but incomplete environment stops with a repair message; no environment is installed automatically. Build and other Drydock children keep their original environment. Targets without `.venv` retain the inherited PATH. Proof: `tests/test_uat.py` final test/scoring environment and missing/Windows layout checks. FxRates RS-18 scratch grader passed 35/35; UAT proof remains pending.
 
 `2026-11-17` · Status gate probes (labels ending `-ready`, `-unstarted-check`, `-complete`) are
