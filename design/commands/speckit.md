@@ -33,7 +33,8 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 `2026-12-02` · Initial intake binds a Target once. It captures the admitted inputs as bytes and
 prepares derived artifacts and any requested application seed before publishing. Repeat intake
-refuses an existing binding. Bound-source Refit remains pending under SK-02.
+refuses an existing binding. New Python bindings without storage record stable work owners and
+their source revision. `drydock refit <Target>` reconciles supported edits to the bound stories.
 
 | Concern | Contract |
 |---|---|
@@ -97,7 +98,8 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   close pre-satisfied (see [build](build.md)).
 - **Pinning.** Build compares the live inventory of admitted paths and their digests to its
   captured binding before reset and through closure and publication. Drift aborts the active work
-  and preserves prior published output and evidence. Restore the pinned source bytes to retry Build.
+  and preserves prior published output and evidence. Versioned bindings use Refit to take in
+  supported edits. Earlier bindings can retry Build after restoring the pinned source bytes.
 
 ## Decisions
 

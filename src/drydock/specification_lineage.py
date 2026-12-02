@@ -250,6 +250,18 @@ def discover_sources(target_dir: Path, registry: Registry) -> tuple[list[SourceF
     blueprint_dir = _blueprint_dir(target_dir)
     if not blueprint_dir.is_dir():
         return [], []
+    from drydock.speckit import build_pins
+    from drydock.speckit_revisions import verify_owner_registry
+
+    binding = build_pins(target_dir)
+    if binding is not None and binding.revision is not None:
+        verify_owner_registry(
+            target_dir, binding.revision, registry=registry, allow_unregistered=True
+        )
+        return [
+            SourceFile(owner.path, ROLE_CORE, owner.path.removeprefix("blueprint/"))
+            for owner in binding.revision.owners
+        ], []
     rel = lambda path: path.relative_to(target_dir).as_posix()  # noqa: E731
     tickets: list[tuple[Path, str, str, str]] = []
     core_names: set[str] = set()

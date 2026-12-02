@@ -35,6 +35,11 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-12-02: `drydock refit` accepts edits within existing stories in a versioned Python
+  Spec Kit Target without storage. It journals candidate revisions and reopens the changed
+  owners and their required dependents. Build records the accepted source revision per
+  application copy when its affected work publishes with passing evidence.
+
 - 2026-12-02: The [Spec Kit builder review](design/plans/speckit/review-results.md) records the pinned upstream template comparison, executable offline probes, native regression baseline and functional gap register for the five-kit workflow.
 
 - 2026-11-29: QuarterDeck supports opt-in sidebar expanders and nested groups by item type. Opening a document reveals its sidebar entry, and sidebar refreshes preserve expanded sections.

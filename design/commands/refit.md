@@ -42,6 +42,17 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ## Details
 
+### Current contract
+
+`2026-12-02` · On a versioned Python Spec Kit Target without storage, `drydock refit <Target>`
+captures the bound source tree. Supported story edits generate new Core revisions for changed
+owners and their required Manifest dependents. Refit commits the candidate pins, companions and
+scoped reset through the source operation journal. Unchanged input emits no new revisions or
+resets. `SPECKIT.json` carries the candidate `revision_binding.source_id` and its owner map.
+Build owns the per-copy `speckit_accepted_source` in `refit/builds/<id>.json` and advances it
+with passing publication. Proof is recorded under SK-02 in the
+[Spec Kit gap register](../plans/speckit/review-results.md).
+
 ### Lessons from FxRates_RefitSuite (2026-11-14 → 2026-11-17)
 
 Run `20261105.034406` passed R01–R12 (115 steps, execution and acceptance PASS) on `2a7157b`,

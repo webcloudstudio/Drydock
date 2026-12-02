@@ -1187,6 +1187,9 @@ class BuildPublication:
             "directories": sorted(directories(self.candidate)),
             "resources": self.initial_resources,
         }
+        source_revision = self.source_pins.revision if self.source_pins is not None else None
+        if source_revision is not None and source_revision.accepted_by(state["applied"]):
+            state["speckit_accepted_source"] = source_revision.source_id
         ledger = self.target / "refit/criteria.jsonl"
         before = ledger.read_bytes() if ledger.exists() else b""
         from drydock.refit_records import validate_record
@@ -1224,6 +1227,7 @@ class BuildPublication:
             journal["speckit"] = {
                 "root": str(self.source_pins.root),
                 "digests": dict(self.source_pins.digests),
+                "revision": source_revision.payload() if source_revision is not None else None,
             }
         write_json_atomic(self.journal_path, journal)
         self.failpoint("prepared")
@@ -1236,6 +1240,41 @@ class BuildPublication:
             name: environment_digest(self.application / name) for name in (".venv", "venv")
         }
         self.baseline_manifest = None
+
+    def discard_superseded_speckit(self, row, binding, previous_revision):
+        """An untouched prepared candidate can yield to a newer journaled Refit."""
+        if (
+            row["phase"] != "prepared"
+            or previous_revision is None
+            or self.source_pins is None
+            or self.source_pins.revision is None
+            or str(self.source_pins.root) != binding["root"]
+            or self.source_pins.revision == previous_revision
+        ):
+            return False
+        old_owners = {owner.identity: owner.revision for owner in previous_revision.owners}
+        new_owners = {owner.identity: owner.revision for owner in self.source_pins.revision.owners}
+        if (
+            old_owners.keys() != new_owners.keys()
+            or new_owners == old_owners
+            or any(new_owners[identity] < version for identity, version in old_owners.items())
+            or files(self.application) != row["initial"]
+            or directories(self.application) != set(row["initial_directories"])
+            or build_git.head(self.application) != row["initial_head"]
+            or read_state(self.state_path) != row["prior_state"]
+            or any(
+                environment_digest(self.application / name) != digest
+                for name, digest in row["resources"].items()
+            )
+        ):
+            return False
+        from drydock.speckit_revisions import verify_owner_registry
+
+        self.source_pins.verify()
+        verify_owner_registry(self.target, self.source_pins.revision)
+        self.journal_path.unlink()
+        self.active_path.unlink(missing_ok=True)
+        return True
 
     def recover(self):
         if not self.journal_path.exists():
@@ -1271,6 +1310,22 @@ class BuildPublication:
             != row["state"].get("last_step", {}).get("consumed_contracts", {})
         ):
             raise SpecificationError("Publication state differs from its passing evidence")
+        binding = row.get("speckit")
+        source_revision = None
+        if binding is not None:
+            from drydock.speckit_revisions import binding_revision
+
+            source_revision = binding_revision(binding.get("revision"))
+        if source_revision is not None:
+            accepted = row["prior_state"].get("speckit_accepted_source")
+            if source_revision.accepted_by(row["state"]["applied"]):
+                accepted = source_revision.source_id
+            if row["state"].get("speckit_accepted_source") != accepted:
+                raise SpecificationError(
+                    "Publication accepted Spec Kit source differs from applied owners"
+                )
+            if self.discard_superseded_speckit(row, binding, source_revision):
+                return
         if "executed_owners" in row["governing"]:
             from drydock.service_contracts import consumption_snapshot
 
@@ -1326,13 +1381,14 @@ class BuildPublication:
         if row["phase"] == "prepared":
             if build_git.head(self.target) != row["target_head"]:
                 raise SpecificationError("Publication recovery refused concurrent Target HEAD")
-            if current == row["initial"] and (binding := row.get("speckit")) is not None:
+            if current == row["initial"] and binding is not None:
                 from drydock.speckit import BuildPins, SpecKitDrift
 
                 pins = BuildPins(
                     self.target,
                     Path(binding["root"]),
                     tuple(sorted(binding["digests"].items())),
+                    source_revision,
                 )
                 try:
                     pins.verify()

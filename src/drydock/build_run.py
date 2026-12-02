@@ -2978,6 +2978,10 @@ def _build_target(
         checks = tuple(gathered_checks)
         if pinned_checks is not None:
             owners = {check.source: story_by_check[check.check_id] for check in checks}
+            if _speckit_pins is not None and _speckit_pins.revision is not None:
+                for owner in _speckit_pins.revision.owners:
+                    if (block := plan.by_id().get(owner.node)) is not None:
+                        owners[owner.path.removeprefix("blueprint/")] = block
             checks = pinned_checks
             story_by_check = {
                 check.check_id: owners.get(check.source, unit.steps[0]) for check in checks
@@ -5086,11 +5090,16 @@ def build_target(
     pins = _speckit_pins if _speckit_pins is not None else build_pins(target_dir)
     if pins is not None:
         pins.verify()
-    if not kwargs.get("dry_run") and (target_dir / "refit/specifications.jsonl").exists():
+    versioned = (target_dir / "refit/specifications.jsonl").exists() or (
+        pins is not None and pins.revision is not None
+    )
+    if versioned and not kwargs.get("dry_run"):
         from drydock.refit import version_preflight
 
+        if pins is not None and pins.revision is not None and not (target_dir / ".git").exists():
+            build_git.prepare(target_dir)
         version_preflight(target_dir)
-    if kwargs.get("dry_run") or not (target_dir / "refit/specifications.jsonl").exists():
+    if kwargs.get("dry_run") or not versioned:
         if pins is not None and not kwargs.get("dry_run"):
             from drydock.refit_transaction import target_lock
 
@@ -5105,6 +5114,10 @@ def build_target(
     with target_lock(target_dir):
         if pins is not None:
             pins.verify()
+            if pins.revision is not None:
+                from drydock.speckit_revisions import verify_owner_registry
+
+                verify_owner_registry(target_dir, pins.revision)
         publication = BuildPublication(target_dir, application, source_pins=pins)
         manifest = target_dir / "MANIFEST.md"
         manifest_before = manifest.read_bytes() if pins is not None else None

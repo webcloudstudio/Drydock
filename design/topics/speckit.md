@@ -38,7 +38,7 @@ friction within a declared compatibility scope.
 
 ### Current contract
 
-The external Spec Kit tree owns authored intent. The Manifest owns execution. Decisions 1–8 govern the target behavior. Initial intake prepares and activates one binding and refuses later `speckit` calls on that Target. On the merged branch, the initial Python/no-DB build and greenfield SQLite build with runnable store acceptance have offline proof. Build refuses source drift before reset and through publication. Source edits do not enter Refit. See the [review, SK-01–SK-12 and offline regression baseline](../plans/speckit/review-results.md) for the scope, owners, recovery boundaries and passing conditions. Ed owns live validation.
+The external Spec Kit tree owns authored intent. The Manifest owns execution. Decisions 1–8 govern the target behavior. Initial intake prepares and activates one binding and refuses later `speckit` calls on that Target. Build refuses source drift before reset and through publication. New Python bindings without storage support Refit for existing story edits, with candidate source pins, scoped resets, and per-copy passing publication. Broader edit classes and populated SQLite Refit are tracked separately. See the [review, SK-01–SK-12 and offline regression baseline](../plans/speckit/review-results.md) for the scope, owners, recovery boundaries and passing conditions. Ed owns live validation.
 
 ### Execution plans (2026-12-01)
 

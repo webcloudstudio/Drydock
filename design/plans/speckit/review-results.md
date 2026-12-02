@@ -69,6 +69,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | Gap | Disposition | Evidence |
 |---|---|---|
 | SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
+| SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
 
 SK-01 test command and result (40 passed):
 
@@ -79,6 +80,14 @@ SK-01 test command and result (40 passed):
 Full offline run after SK-01 with `PYTHONHASHSEED=1` and six workers reported 5,187 passes,
 two skips, and five failures. Every failed case appears in the regression baseline below
 (BASE-01, both BASE-02 cases, BASE-03, and BASE-05).
+
+Independent SK-03 controls passed 144 cases. The subsequent byte-preservation refinement passed
+the five initial-activation and repeat-binding cases.
+
+```bash
+PYTHONHASHSEED=1 .venv/bin/python -m pytest -n 4 -q tests/test_speckit.py tests/test_config.py tests/test_question_gates.py tests/test_init_target.py
+.venv/bin/python -m pytest -q tests/test_speckit.py -k 'initialized_workspace or repeat_binding'
+```
 
 ## Regression baseline
 

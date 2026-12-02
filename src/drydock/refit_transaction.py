@@ -228,15 +228,31 @@ def _restore_owned_writes(target_dir: Path, operation: Operation) -> None:
             path.write_bytes(base64.b64decode(write["pre"]))
 
 
+def _verify_bound_source(operation: Operation) -> None:
+    if operation.kind == "speckit-refit":
+        from drydock.speckit import verify_source_inventory
+
+        verify_source_inventory(
+            Path(operation.payload["root"]), operation.payload["digests"], operation="Refit"
+        )
+
+
 def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> None:
     _check_no_competing_change(target_dir, operation)
     paths = sorted(operation.writes)
-    if operation.kind.startswith("integration"):
+    if operation.kind.startswith("integration") or operation.kind == "speckit-refit":
         if target_git.full_head(target_dir) != operation.expected_head:
-            raise SpecificationError(
-                "Integration cannot resume: repository HEAD changed concurrently"
-            )
-        target_git.require_source_index_isolation(target_dir, paths)
+            label = "Spec Kit Refit" if operation.kind == "speckit-refit" else "Integration"
+            raise SpecificationError(f"{label} cannot resume: repository HEAD changed concurrently")
+        if operation.kind == "speckit-refit":
+            from drydock import build_git
+
+            staged = build_git.git(target_dir, "diff", "--cached", "--name-only", "--", *paths)
+            if staged.strip():
+                raise SpecificationError("Spec Kit Refit cannot replace staged owned Target files")
+        else:
+            target_git.require_source_index_isolation(target_dir, paths)
+    _verify_bound_source(operation)
     for rel_path in paths:
         write = operation.writes[rel_path]
         path = target_dir / rel_path
@@ -245,7 +261,21 @@ def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> Non
         if not path.is_file() or path.read_bytes() != data:
             path.write_bytes(data)
     env.hit("before_source_commit")
-    operation.source_commit = target_git.commit_source_paths(target_dir, paths, operation.message)
+    _verify_bound_source(operation)
+    try:
+        operation.source_commit = target_git.commit_source_paths(
+            target_dir, paths, operation.message
+        )
+    except SpecificationError:
+        if (
+            operation.kind == "speckit-refit"
+            and target_git.full_head(target_dir) == operation.expected_head
+        ):
+            from drydock import build_git
+
+            # The index isolation check proved these paths had no staged operator changes.
+            build_git.git(target_dir, "reset", "-q", "HEAD", "--", *paths)
+        raise
     env.hit("after_source_commit")
     # Pre-images and post bytes are recoverable from Git now; evidence does not carry copies.
     operation.writes = {
@@ -313,15 +343,16 @@ def _finish(target_dir: Path, operation: Operation, env: RefitEnv) -> None:
     from drydock.refit_ticket import apply_operation_effects
     from drydock.specification_lineage import write_catalog
 
-    if operation.kind == "integration" and operation.phase in {
+    if operation.kind in {"integration", "speckit-refit"} and operation.phase in {
         PHASE_SOURCE_COMMITTED,
         PHASE_RECORDED,
     }:
         for rel_path, write in operation.writes.items():
             path = target_dir / rel_path
             if not path.is_file() or sha256_bytes(path.read_bytes()) != write["post_sha256"]:
+                label = "Spec Kit Refit" if operation.kind == "speckit-refit" else "Integration"
                 raise SpecificationError(
-                    f"Integration cannot resume: {rel_path} changed concurrently; file preserved"
+                    f"{label} cannot resume: {rel_path} changed concurrently; file preserved"
                 )
     if operation.phase == PHASE_SOURCE_COMMITTED:
         if operation.source_commit and not target_git.is_ancestor(
@@ -362,8 +393,9 @@ def execute(target_dir: Path, operation: Operation, env: RefitEnv | None = None)
             operation.phase = PHASE_SOURCE_COMMITTED
             _save(target_dir, operation)
     except Exception:
-        _restore_owned_writes(target_dir, operation)
-        operation_path(target_dir, operation.operation_id).unlink(missing_ok=True)
+        if operation.kind != "speckit-refit" or operation.source_commit is None:
+            _restore_owned_writes(target_dir, operation)
+            operation_path(target_dir, operation.operation_id).unlink(missing_ok=True)
         raise
     _finish(target_dir, operation, env)
     return operation
@@ -387,7 +419,14 @@ def recover_operations(target_dir: Path, env: RefitEnv | None = None) -> list[Op
                 operation.phase = PHASE_SOURCE_COMMITTED
                 _save(target_dir, operation)
             elif not _resume_source_commit(target_dir, operation):
-                _commit_source(target_dir, operation, env)
+                from drydock.speckit import SpecKitDrift
+
+                try:
+                    _commit_source(target_dir, operation, env)
+                except SpecKitDrift:
+                    _restore_owned_writes(target_dir, operation)
+                    operation_path(target_dir, operation.operation_id).unlink()
+                    raise
         _finish(target_dir, operation, env)
         recovered.append(operation)
     _commit_unrecorded_evidence(target_dir)

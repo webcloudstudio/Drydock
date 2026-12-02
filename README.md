@@ -307,7 +307,9 @@ and optional `--code` seed before activation. A refused intake preserves the Tar
 
 A Spec Kit Build checks its bound source files before reset and through publication. If an
 admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior
-published output and evidence. Restoring the pinned source bytes allows Build to retry.
+published output and evidence. For versioned Python Spec Kit Targets without storage, edit the
+bound story in place and run `drydock refit <Target>`. Refit queues the changed story and its
+dependent work. Build advances the application's accepted source revision with passing publication.
 
 `drydock plan` freezes the topology before authoring Blueprints in batches of at most five.
 Before any model call or plan rewrite, it prechecks the plan validator's imports. An import

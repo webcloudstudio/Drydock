@@ -33,6 +33,11 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-12-02` · Versioned Spec Kit binds Manifest stories to native committed Core and criterion
+revisions. Build uses the private candidate, existing acceptance authority and publication
+journal. Each passing step applies its selected owner revisions to the application copy. The
+copy's `speckit_accepted_source` advances when its applied versions satisfy the whole binding.
+
 `2026-12-02` · A Spec Kit Build checks its bound source inventory and digests before mutating
 the application, Manifest, or evidence, including destructive reset. It retains that binding
 throughout execution and verifies it before closure and publication. Drift refuses the build,

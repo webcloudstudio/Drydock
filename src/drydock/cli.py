@@ -6226,11 +6226,12 @@ def _target_repository(args: argparse.Namespace) -> Path | None:
     from drydock.config import get_target_directory
 
     target_dir = get_target_directory() / target
-    if getattr(args, "command", None) == "build":
+    if getattr(args, "command", None) in {"build", "refit"}:
         from drydock.speckit import INDEX_FILENAME
 
-        if (target_dir / INDEX_FILENAME).exists():
-            # The bound Build owns its checkpoints and must validate pins before any write.
+        binding = target_dir / INDEX_FILENAME
+        if binding.exists() or binding.is_symlink():
+            # Bound Build and Refit own their scoped checkpoints and refusal is read-only.
             return None
     return target_dir if target_dir.is_dir() else None
 

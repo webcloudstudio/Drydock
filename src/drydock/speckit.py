@@ -26,6 +26,13 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import MappingProxyType
 
 from drydock.errors import SpecificationError
+from drydock.speckit_revisions import (
+    BINDING_REVISION,
+    SourceRevision,
+    binding_revision,
+    register_initial_owners,
+    snapshot_id,
+)
 
 INDEX_FILENAME = "SPECKIT.json"
 COVERAGE_FILENAME = "SPECKIT_COVERAGE.md"
@@ -1199,6 +1206,7 @@ class BuildPins:
     target_dir: Path
     root: Path
     digests: tuple[tuple[str, str], ...]
+    revision: SourceRevision | None = None
 
     def verify(self) -> None:
         try:
@@ -1215,7 +1223,11 @@ class BuildPins:
             raise SpecKitDrift(
                 "Spec Kit sources changed since they were pinned:\n  "
                 + "\n  ".join(drift[:20])
-                + "\n  Restore the pinned input files before retrying the build."
+                + (
+                    f"\n  Run: drydock refit {self.target_dir.name}"
+                    if self.revision is not None
+                    else "\n  Restore the pinned input files before retrying the build."
+                )
             )
 
 
@@ -1227,7 +1239,10 @@ def build_pins(target_dir: Path) -> BuildPins | None:
     root, digests = index.get("root"), index.get("digests")
     if not isinstance(root, str) or not isinstance(digests, dict):
         raise SpecificationError(f"Invalid Spec Kit binding: {target_dir / INDEX_FILENAME}")
-    return BuildPins(target_dir, Path(root), tuple(sorted(digests.items())))
+    revision = binding_revision(index.get(BINDING_REVISION))
+    if revision is not None and revision.source_id != snapshot_id(digests):
+        raise SpecificationError("Spec Kit revision does not match its pinned source inventory")
+    return BuildPins(target_dir, Path(root), tuple(sorted(digests.items())), revision)
 
 
 def check_pins(target_dir: Path) -> None:
@@ -1439,6 +1454,8 @@ def prepare_integration(
         "obligations": rows,
         "questions": [str(r["id"]) for r in records],
     }
+    if stack.language == "python" and not database and all(path.is_file() for path in companions):
+        index[BINDING_REVISION] = register_initial_owners(target_dir, tree, nodes).payload()
     index_path = target_dir / INDEX_FILENAME
     index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
     coverage_path = target_dir / COVERAGE_FILENAME
@@ -1524,15 +1541,19 @@ def _make_output_directory(directory: Path, created: list[Path]) -> None:
     created.append(directory)
 
 
-def _verify_intake_sources(tree: SpecKitTree) -> None:
+def verify_source_inventory(root: Path, digests: Mapping[str, str], *, operation: str) -> None:
     try:
-        drift = pin_drift(tree.root, tree.digests)
+        drift = pin_drift(root, digests)
     except (OSError, UnicodeError) as exc:
         drift = (str(exc),)
     if drift:
         raise SpecKitDrift(
-            "Spec Kit sources changed during initial intake:\n  " + "\n  ".join(drift[:20])
+            f"Spec Kit sources changed during {operation}:\n  " + "\n  ".join(drift[:20])
         )
+
+
+def _verify_intake_sources(tree: SpecKitTree) -> None:
+    verify_source_inventory(tree.root, tree.digests, operation="initial intake")
 
 
 def _publish_initial_integration(

@@ -1749,6 +1749,26 @@ def refit_target(
 
     if not target_dir.is_dir():
         raise SpecificationError(f"Target directory not found: {target_dir}")
+    from drydock.speckit import INDEX_FILENAME
+
+    binding_path = target_dir / INDEX_FILENAME
+    if binding_path.exists() or binding_path.is_symlink():
+        from drydock.refit_speckit import refit_bound_stories
+
+        if not is_repo(target_dir):
+            raise SpecificationError(
+                "The Spec Kit Target has no Git history for Refit. Complete its initial Build first."
+            )
+        with target_lock(target_dir):
+            return refit_bound_stories(
+                target_dir,
+                runner=runner,
+                log_dir=log_dir,
+                model=model,
+                llm_provider=llm_provider,
+                on_text=on_text,
+                env=env or RefitEnv(),
+            )
     if not is_repo(target_dir):
         setup_target(target_dir)
         commit_target(target_dir, "Initialize project workspace", quiet=True)

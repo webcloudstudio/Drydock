@@ -316,6 +316,13 @@ def _git_env(monkeypatch):
     )
 
 
+def _remove_owner_lineage(index_path):
+    """Retain a v1-binding fixture for the in-place Build recovery controls."""
+    index = json.loads(index_path.read_text())
+    index.pop("revision_binding")
+    index_path.write_text(json.dumps(index))
+
+
 def test_speckit_then_build_runs_real_acceptance_from_original_sources(tmp_path, monkeypatch):
     _git_env(monkeypatch)
     root = _tree(tmp_path / "sk", farewell=False)
@@ -389,7 +396,8 @@ def test_inflight_drift_restores_product_manifest_and_evidence(
 ):
     _git_env(monkeypatch)
     source = _tree(tmp_path / "sk", farewell=False)
-    target, _ = _integrate(tmp_path, source)
+    target, binding = _integrate(tmp_path, source)
+    _remove_owner_lineage(binding.index)
     application = tmp_path / "application"
 
     def builder(prompt, working_directory, **kwargs):
@@ -436,7 +444,8 @@ def test_inflight_drift_restores_product_manifest_and_evidence(
 def test_drift_after_checkpoint_restores_accepted_heads(tmp_path, monkeypatch):
     _git_env(monkeypatch)
     source = _tree(tmp_path / "sk", farewell=True)
-    target, _ = _integrate(tmp_path, source)
+    target, binding = _integrate(tmp_path, source)
+    _remove_owner_lineage(binding.index)
     application = tmp_path / "application"
 
     def builder(prompt, working_directory, **kwargs):
@@ -875,3 +884,401 @@ def test_story_prerequisite_cycle_fails_before_the_manifest_is_written(tmp_path)
         speckit.integrate("Demo", target_dir, root, runner=acceptance_runner)
     assert not (target_dir / "MANIFEST.md").exists()
     assert acceptance_runner.calls == []  # type: ignore[attr-defined]
+
+
+# ── Versioned Refit ────────────────────────────────────────────────────────────────
+
+
+def _bound_edit_setup(tmp_path, monkeypatch):
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", farewell=False)
+    feature = source / "specs/001-greeter"
+    spec = feature / "spec.md"
+    spec.write_text(
+        _GREETER_SPEC.replace(
+            "## Requirements",
+            "### User Story 3 - Confirm default output (Priority: P3)\n\n"
+            "1. **Given** Bob, **When** the user uses the default option, "
+            "**Then** it prints `Hello, Bob`.\n\n## Requirements",
+        )
+    )
+    (feature / "tasks.md").write_text("# Tasks\n\nUS3 depends on US2.\n")
+    target, _ = _integrate(tmp_path, source)
+    app = tmp_path / "app"
+    initial_result = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
+    assert initial_result.exit_code() == 0
+    return source, spec, target, app
+
+
+def _versioned_builder(data):
+    def build(prompt, working_directory, **kwargs):
+        (working_directory / "app.py").write_text(data)
+        return _Result("RESULT: SUCCESS\nCHANGED_FILES: app.py\n")
+
+    return build
+
+
+def _edited_acceptance(prompt, working_directory, **kwargs):
+    result = acceptance_runner(prompt, working_directory, **kwargs)
+    if kwargs["parameters"]["node"] == "001-greeter-us2":
+        assert "GREETINGS, BOB" in prompt
+        return _Result(result.text.replace("HELLO, BOB", "GREETINGS, BOB"))
+    return result
+
+
+def _edit_loud_story(spec):
+    spec.write_text(spec.read_text().replace("HELLO, BOB", "GREETINGS, BOB"))
+
+
+def _owner_map(pins):
+    return {owner.node: owner for owner in pins.revision.owners}
+
+
+def _published_for(target, app):
+    from drydock.refit_build import passing_states
+
+    return next(state for state in passing_states(target) if state["workspace"] == str(app))
+
+
+def test_bound_story_refit_revisions_and_publication_recovery(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+    from drydock.refit_build import BuildPublication
+    from drydock.refit_records import read_records
+    from drydock.specification_lineage import Registry
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    old_pins = speckit.build_pins(target)
+    old = _owner_map(old_pins)
+    before = _published_for(target, app)
+    assert before["speckit_accepted_source"] == old_pins.revision.source_id
+    assert before["applied"] == {owner.identity: 1 for owner in old.values()}
+
+    clone = tmp_path / "clone"
+    build_git.git(tmp_path, "clone", "-q", str(app), str(clone))
+    assert (
+        build_target("Demo", target, build_dir=clone, runner=_versioned_builder(_APP)).exit_code()
+        == 0
+    )
+    clone_before = _published_for(target, clone)
+
+    source_path = target / "refit/specifications.jsonl"
+    proof_path = target / "refit/criteria.jsonl"
+    old_proof = read_records(proof_path)
+    old_companion = (target / old["001-greeter-us1"].path).read_bytes()
+    initial_state = parse_build_plan(target / "MANIFEST.md").by_id()["001-greeter-us1"].state
+    _edit_loud_story(spec)
+    edited = spec.read_bytes()
+    calls = []
+
+    def author(prompt, working_directory, **kwargs):
+        calls.append(kwargs["parameters"]["node"])
+        return _edited_acceptance(prompt, working_directory, **kwargs)
+
+    refitted = refit_target(target, runner=author)
+    assert refitted.exit_code() == 0
+    assert calls == ["001-greeter-us2"]
+    candidate_pins = speckit.build_pins(target)
+    candidate = _owner_map(candidate_pins)
+    assert candidate_pins.revision.source_id != old_pins.revision.source_id
+    assert {node: owner.identity for node, owner in candidate.items()} == {
+        node: owner.identity for node, owner in old.items()
+    }
+    assert refitted.revisions == [
+        (candidate[node].path, 2) for node in ("001-greeter-us2", "001-greeter-us3")
+    ]
+    plan = parse_build_plan(target / "MANIFEST.md")
+    expected_reset = ("001-greeter-us2", "001-greeter-us3")
+    assert refitted.resets[0].reset_ids == expected_reset
+    assert all(plan.by_id()[node].state == "pending" for node in expected_reset)
+    assert plan.by_id()["001-greeter-us1"].state == initial_state
+    assert old["001-greeter-us1"] == candidate["001-greeter-us1"]
+    assert (target / old["001-greeter-us1"].path).read_bytes() == old_companion
+    assert _published_for(target, app) == before
+    assert read_records(proof_path) == old_proof
+    registry = Registry.load(target)
+    assert [
+        row["revision"] for row in registry.revisions[candidate["001-greeter-us2"].identity]
+    ] == [1, 2]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unchanged bound Refit invoked the author")
+
+    proposal_receipt = source_path.read_bytes()
+    assert not refit_target(target, runner=unexpected).revisions
+    assert source_path.read_bytes() == proposal_receipt
+    failed = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        story_id="001-greeter-us2",
+        runner=_versioned_builder("print('wrong candidate output')\n"),
+        repair_attempts=0,
+    )
+    assert failed.exit_code() == 1
+    assert (app / "app.py").read_text() == _APP
+    assert _published_for(target, app) == before
+    assert _published_for(target, clone) == clone_before
+    assert read_records(proof_path)[: len(old_proof)] == old_proof
+
+    class Interrupted(RuntimeError):
+        pass
+
+    original_init = BuildPublication.__init__
+
+    def interrupt(phase):
+        if phase == "prepared":
+            raise Interrupted("stop before application publication")
+
+    def inject(self, *args, **kwargs):
+        return original_init(self, *args, failpoint=interrupt, **kwargs)
+
+    monkeypatch.setattr(BuildPublication, "__init__", inject)
+    updated_app = _APP.replace(
+        "print(f'Hello, {args[0]}'.upper())", "print(f'GREETINGS, {args[0].upper()}')"
+    )
+    with pytest.raises(Interrupted, match="stop before application publication"):
+        build_target(
+            "Demo",
+            target,
+            build_dir=app,
+            story_id="001-greeter-us2",
+            runner=_versioned_builder(updated_app),
+            repair_attempts=0,
+        )
+    assert (app / "app.py").read_text() == _APP
+    assert _published_for(target, app) == before
+    monkeypatch.setattr(BuildPublication, "__init__", original_init)
+
+    recovered = BuildPublication(target, app, source_pins=candidate_pins)
+    recovered.abandon()
+    assert (app / "app.py").read_text() == updated_app
+    partial = _published_for(target, app)
+    assert partial["applied"][candidate["001-greeter-us2"].identity] == 2
+    assert partial["applied"][candidate["001-greeter-us3"].identity] == 1
+    assert partial["speckit_accepted_source"] == old_pins.revision.source_id
+    assert not recovered.journal_path.exists()
+
+    final = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=_versioned_builder(updated_app),
+        repair_attempts=0,
+    )
+    assert final.exit_code() == 0
+    passing = _published_for(target, app)
+    assert passing["applied"] == {owner.identity: owner.revision for owner in candidate.values()}
+    assert passing["speckit_accepted_source"] == candidate_pins.revision.source_id
+    assert _published_for(target, clone) == clone_before
+    assert not refit_target(target, runner=unexpected).revisions
+    assert source_path.read_bytes() == proposal_receipt
+    assert spec.read_bytes() == edited
+
+
+def test_bound_refit_recovers_committed_intake_without_reauthoring(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+    from drydock.refit_records import read_records
+    from drydock.refit_transaction import RefitEnv, incomplete_operations
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    old_pins = speckit.build_pins(target)
+    before = _published_for(target, app)
+    source_records = target / "refit/specifications.jsonl"
+    old_rows = read_records(source_records)
+    _edit_loud_story(spec)
+
+    def interrupt(phase):
+        if phase == "after_source_commit":
+            raise RuntimeError("injected after source commit")
+
+    with pytest.raises(RuntimeError, match="injected after source commit"):
+        refit_target(target, runner=_edited_acceptance, env=RefitEnv(failpoint=interrupt))
+    assert len(incomplete_operations(target)) == 1
+    assert read_records(source_records) == old_rows
+    assert _published_for(target, app) == before
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Refit reauthored a journaled proposal")
+
+    assert not refit_target(target, runner=unexpected).revisions
+    assert not incomplete_operations(target)
+    assert len(read_records(source_records)) == len(old_rows) + 2
+    assert speckit.build_pins(target).revision.source_id != old_pins.revision.source_id
+    assert _published_for(target, app) == before
+
+
+def test_bound_refit_rejects_journal_boundary_drift_and_local_question(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+    from drydock.refit_transaction import RefitEnv, incomplete_operations
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    pins = speckit.build_pins(target)
+    manifest = (target / "MANIFEST.md").read_bytes()
+    before = _published_for(target, app)
+    _edit_loud_story(spec)
+
+    def edit_at_commit(phase):
+        if phase == "before_source_commit":
+            spec.write_text(
+                spec.read_text().replace(
+                    "A user greets someone loudly.",
+                    "A user greets loudly. [NEEDS CLARIFICATION: punctuation?]",
+                )
+            )
+
+    with pytest.raises(speckit.SpecKitDrift, match="during Refit"):
+        refit_target(target, runner=_edited_acceptance, env=RefitEnv(failpoint=edit_at_commit))
+    assert not incomplete_operations(target)
+    assert speckit.build_pins(target) == pins
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+    assert _published_for(target, app) == before
+    with pytest.raises(SpecificationError, match="Questions"):
+        refit_target(target, runner=_edited_acceptance)
+
+
+def test_v1_bound_refit_refuses_without_writing(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    _git_env(monkeypatch)
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = _tree(tmp_path / "sk", farewell=False)
+    target, result = _integrate(tmp_path, source)
+    _remove_owner_lineage(result.index)
+    build_git.prepare(target)
+    build_git.checkpoint(target, "Legacy binding fixture")
+    before = _tree_hash(target)
+    rc, out, err = run_cli("refit", "Demo")
+    assert rc == 1 and "no immutable story-owner lineage" in err, out + err
+    assert _tree_hash(target) == before
+
+
+def test_versioned_build_pins_owner_map_even_when_input_digests_match(tmp_path, monkeypatch):
+    _, _, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    before = _published_for(target, app)
+    manifest = (target / "MANIFEST.md").read_bytes()
+    index_path = target / speckit.INDEX_FILENAME
+    captured = json.loads(index_path.read_text())
+    calls = []
+
+    def change_map(prompt, working_directory, **kwargs):
+        calls.append(working_directory)
+        replaced = json.loads(index_path.read_text())
+        replaced["revision_binding"]["owners"][0]["revision"] += 1
+        assert replaced["digests"] == captured["digests"]
+        index_path.write_text(json.dumps(replaced))
+        return _versioned_builder("print('new candidate')\n")(prompt, working_directory, **kwargs)
+
+    with pytest.raises(speckit.SpecKitDrift, match=speckit.INDEX_FILENAME):
+        build_target("Demo", target, build_dir=app, runner=change_map, reset=True)
+    assert len(calls) == 1 and calls[0] != app
+    assert (app / "app.py").read_text() == _APP
+    assert _published_for(target, app) == before
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+
+
+def test_bound_refit_preserves_a_competing_target_edit_during_authoring(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    _edit_loud_story(spec)
+    pins = speckit.build_pins(target)
+    old_state = _published_for(target, app)
+    manifest = target / "MANIFEST.md"
+    competing_bytes = manifest.read_bytes() + b"\n<!-- Concurrent operator note -->\n"
+
+    def mutate_target(prompt, working_directory, **kwargs):
+        manifest.write_bytes(competing_bytes)
+        return _edited_acceptance(prompt, working_directory, **kwargs)
+
+    with pytest.raises(SpecificationError, match="Target changed during Refit authoring"):
+        refit_target(target, runner=mutate_target)
+    assert manifest.read_bytes() == competing_bytes
+    assert speckit.build_pins(target) == pins
+    assert _published_for(target, app) == old_state
+
+
+def test_second_refit_can_supersede_untouched_prepared_candidate(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+    from drydock.refit_build import BuildPublication
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    old = _published_for(target, app)
+    _edit_loud_story(spec)
+    refit_target(target, runner=_edited_acceptance)
+    first_pins = speckit.build_pins(target)
+    original_init = BuildPublication.__init__
+
+    def stop_prepared(phase):
+        if phase == "prepared":
+            raise RuntimeError("interrupted candidate")
+
+    def inject(self, *args, **kwargs):
+        return original_init(self, *args, failpoint=stop_prepared, **kwargs)
+
+    monkeypatch.setattr(BuildPublication, "__init__", inject)
+    first_app = _APP.replace(
+        "print(f'Hello, {args[0]}'.upper())", "print(f'GREETINGS, {args[0].upper()}')"
+    )
+    with pytest.raises(RuntimeError, match="interrupted candidate"):
+        build_target(
+            "Demo",
+            target,
+            build_dir=app,
+            story_id="001-greeter-us2",
+            runner=_versioned_builder(first_app),
+            repair_attempts=0,
+        )
+    assert _published_for(target, app) == old
+    assert (app / "app.py").read_text() == _APP
+    monkeypatch.setattr(BuildPublication, "__init__", original_init)
+
+    spec.write_text(spec.read_text().replace("GREETINGS, BOB", "WELCOME, BOB"))
+
+    def reauthor(prompt, working_directory, **kwargs):
+        result = acceptance_runner(prompt, working_directory, **kwargs)
+        assert "WELCOME, BOB" in prompt
+        return _Result(result.text.replace("HELLO, BOB", "WELCOME, BOB"))
+
+    refitted = refit_target(target, runner=reauthor)
+    assert {revision for _, revision in refitted.revisions} == {3}
+    latest = speckit.build_pins(target)
+    assert latest.revision.source_id != first_pins.revision.source_id
+    assert _published_for(target, app) == old
+    updated = first_app.replace("GREETINGS", "WELCOME")
+    assert (
+        build_target("Demo", target, build_dir=app, runner=_versioned_builder(updated)).exit_code()
+        == 0
+    )
+    assert (app / "app.py").read_text() == updated
+    assert _published_for(target, app)["speckit_accepted_source"] == latest.revision.source_id
+
+
+def test_bound_refit_git_refusal_restores_its_worktree_and_index(tmp_path, monkeypatch):
+    from drydock import target_git
+    from drydock.refit import refit_target
+    from drydock.refit_transaction import incomplete_operations
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    _edit_loud_story(spec)
+    (target / "operator.txt").write_text("Prepared operator change")
+    build_git.git(target, "add", "--", "operator.txt")
+    staged = build_git.git(target, "diff", "--cached")
+    state = _published_for(target, app)
+    before = speckit.build_pins(target)
+    manifest = (target / "MANIFEST.md").read_bytes()
+    original = target_git.commit_source_paths
+
+    def refuse_commit(root, paths, message):
+        if message == "Record bound Spec Kit source revision":
+            build_git.git(root, "add", "--", *paths)
+            raise SpecificationError("injected Git source commit refusal")
+        return original(root, paths, message)
+
+    monkeypatch.setattr(target_git, "commit_source_paths", refuse_commit)
+    with pytest.raises(SpecificationError, match="injected Git"):
+        refit_target(target, runner=_edited_acceptance)
+    assert build_git.git(target, "diff", "--cached") == staged
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+    assert speckit.build_pins(target) == before
+    assert _published_for(target, app) == state
+    assert not incomplete_operations(target)
