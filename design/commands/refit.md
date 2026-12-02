@@ -5,7 +5,7 @@
 | Version | 2026-11-17 V13 |
 | Description | Turn a change to a built Target into ordered work the build implements. |
 | Route | refit |
-| Modules | `refit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
+| Modules | `refit.py`, `refit_speckit.py`, `refit_build.py`, `refit_measurement.py`, `refit_ticket.py`, `refit_records.py`, `refit_transaction.py`, `specification_lineage.py`, `normalized_ticket.py`, `change_ticket.py`, `manifest_edit.py`, `lineage.py`, `refit_governing.py`, `criterion_history.py`, `refit_conflicts.py`, `refit_integration.py`, `refit_routing.py`, `service_contracts.py` |
 | Prompts | `refit_conflict_review.md`, `refit.md`, `refit_change_set.md`, `refit_sources.md`, `refit_sources_route.md` |
 | Tests | `tests/test_refit*.py` (`_records`, `_intake`, `_recovery` hold stage 1), `tests/test_change_ticket.py`, `tests/test_normalized_ticket.py` |
 | Topics | — |
@@ -44,13 +44,15 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
-`2026-12-02` · On a versioned Python Spec Kit Target without storage, `drydock refit <Target>`
-captures the bound source tree. Supported story edits generate new Core revisions for changed
-owners and their required Manifest dependents. Refit commits the candidate pins, companions and
-scoped reset through the source operation journal. Unchanged input emits no new revisions or
-resets. `SPECKIT.json` carries the candidate `revision_binding.source_id` and its owner map.
-Build owns the per-copy `speckit_accepted_source` in `refit/builds/<id>.json` and advances it
-with passing publication. Proof is recorded under SK-02 in the
+`2026-12-02` · `drydock refit <Target>` captures the bound Spec Kit tree for versioned Python
+Targets. Story edits, new features, task intent and edges, feature contracts and governing or
+clarification changes yield scoped Core revisions and Manifest resets. Refit preserves known
+block numbers and non-Spec Kit decisions, and journals the candidate artifacts together. The
+binding stores the semantic source ID and raw inventory identity. Checkbox-only intake refreshes
+raw pins and task provenance with no new executable revision. Withdrawal, ambiguous renumbering,
+stack changes and existing SQLite model, plan or contract changes require review. Build owns the
+per-copy `speckit_accepted_source` in `refit/builds/<id>.json` and advances it with passing
+publication. Proof is recorded under SK-02 and SK-04 in the
 [Spec Kit gap register](../plans/speckit/review-results.md).
 
 ### Lessons from FxRates_RefitSuite (2026-11-14 → 2026-11-17)

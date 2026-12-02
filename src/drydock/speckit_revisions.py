@@ -47,6 +47,7 @@ class SourceRevision:
     source_id: str
     shared: str
     owners: tuple[WorkOwner, ...]
+    raw_id: str | None = None
 
     def accepted_by(self, versions: Mapping[str, int]) -> bool:
         return bool(self.owners) and all(
@@ -58,6 +59,7 @@ class SourceRevision:
             "source_id": self.source_id,
             "shared": self.shared,
             "owners": [vars(owner) for owner in self.owners],
+            "raw_id": self.raw_id,
         }
 
 
@@ -68,18 +70,30 @@ def binding_revision(value: object) -> SourceRevision | None:
         if not isinstance(value, dict):
             raise ValueError("invalid source revision")
         revision = SourceRevision(
-            value["source_id"], value["shared"], tuple(WorkOwner(**row) for row in value["owners"])
+            value["source_id"],
+            value["shared"],
+            tuple(WorkOwner(**row) for row in value["owners"]),
+            value.get("raw_id"),
         )
         owners = revision.owners
         if (
             not owners
             or not revision.source_id
+            or (
+                revision.raw_id is not None
+                and revision.source_id
+                != _digest({owner.node: owner.fingerprint for owner in owners})
+            )
             or len({owner.node for owner in owners}) != len(owners)
             or len({owner.path for owner in owners}) != len(owners)
             or len({owner.identity for owner in owners}) != len(owners)
             or any(
-                owner.path != f"blueprint/speckit/{owner.node}.md"
-                or Path(owner.path).name != f"{owner.node}.md"
+                owner.path
+                not in {
+                    work_owner_path(owner.node),
+                    work_owner_path(owner.node, database=owner.node == "database"),
+                }
+                or "/" in owner.node
                 or not owner.identity
                 or type(owner.revision) is not int
                 or owner.revision < 1
@@ -96,34 +110,67 @@ def snapshot_id(digests: Mapping[str, str]) -> str:
     return _digest(dict(digests))
 
 
-def story_fingerprints(tree: SpecKitTree, nodes: Sequence[Node]) -> tuple[str, dict[str, str]]:
-    """Fingerprint local stories separately from inputs this edit slice keeps fixed."""
-    story_text = {}
-    shared = dict(tree.digests)
+def work_owner_path(node_id: str, *, database: bool = False) -> str:
+    return "blueprint/DATABASE.md" if database else f"blueprint/speckit/{node_id}.md"
+
+
+def semantic_identity(tree: SpecKitTree, nodes: Sequence[Node]) -> tuple[str, str, dict[str, str]]:
+    """Project raw sources into build-owned semantics, excluding only checkbox provenance."""
+    from drydock.speckit import CONSTITUTION, task_supporting_text
+
+    features = {feature.slug: feature for feature in tree.features}
+    shared: dict[str, dict] = {}
     for feature in tree.features:
-        shared_text = feature.spec_text
+        primary = f"specs/{feature.directory}/spec.md"
+        shared_spec = feature.spec_text
         for story in feature.stories:
-            story_text[(feature.slug, story.number)] = story.body
-            shared_text = shared_text.replace(story.body, f"<story {story.number}>", 1)
-        shared[f"specs/{feature.directory}/spec.md"] = _digest(shared_text)
-    clarifications = [
-        (item.feature, item.source, item.text, item.story)
-        for feature in tree.features
-        for item in feature.clarifications
-    ]
-    topology = [
-        (node.node_id, node.kind, node.feature, node.story, node.source_tasks, node.depends)
-        for node in nodes
-    ]
-    story_headers = [
-        (feature.slug, story.number, story.title, story.priority)
-        for feature in tree.features
-        for story in feature.stories
-    ]
-    return _digest([shared, topology, clarifications, story_headers]), {
-        node.node_id: _digest(story_text.get((node.feature, node.story), node.node_id))
-        for node in nodes
-    }
+            shared_spec = shared_spec.replace(story.body, f"<story {story.number}>", 1)
+        shared[feature.slug] = {
+            "spec": shared_spec,
+            "task_support": task_supporting_text(feature.tasks_text),
+            "inputs": {
+                path: tree.digests[path]
+                for path in (*feature.files, *feature.contracts)
+                if path not in {primary, f"specs/{feature.directory}/tasks.md"}
+            },
+        }
+    model = _digest({
+        path: digest for path, digest in tree.digests.items() if path.endswith("/data-model.md")
+    })
+    fingerprints = {}
+    for node in nodes:
+        feature = features.get(node.feature)
+        story_text = None
+        tasks = []
+        if feature is not None:
+            story_text = next((s.body for s in feature.stories if s.number == node.story), None)
+            tasks = [
+                (t.local_id, t.description, t.phase, t.phase_title, t.story, t.prerequisites)
+                for t in feature.tasks
+                if t.local_id in node.source_tasks
+            ]
+        scoped_questions = (
+            [
+                (item.source, item.text, item.story)
+                for item in feature.clarifications
+                if item.story is None or item.story == node.story
+            ]
+            if feature is not None
+            else []
+        )
+        fingerprints[node.node_id] = _digest([
+            scoped_questions,
+            node.name,
+            node.kind,
+            node.depends,
+            node.instructions,
+            tasks,
+            story_text,
+            shared.get(node.feature),
+            tree.digests.get(CONSTITUTION),
+            model if node.kind == "database" else None,
+        ])
+    return _digest(fingerprints), model, fingerprints
 
 
 def owner_bytes(data: bytes, identity: str, source_id: str) -> bytes:
@@ -143,11 +190,10 @@ def owner_bytes(data: bytes, identity: str, source_id: str) -> bytes:
 def register_initial_owners(
     target_dir: Path, tree: SpecKitTree, nodes: Sequence[Node]
 ) -> SourceRevision:
-    source_id = snapshot_id(tree.digests)
-    shared, fingerprints = story_fingerprints(tree, nodes)
+    source_id, shared, fingerprints = semantic_identity(tree, nodes)
     owners = []
     for node in nodes:
-        path = f"blueprint/{node.companion}"
+        path = work_owner_path(node.node_id, database=node.kind == "database")
         companion = target_dir / path
         identity = str(uuid4())
         data = owner_bytes(companion.read_bytes(), identity, source_id)
@@ -157,7 +203,7 @@ def register_initial_owners(
                 node.node_id, path, identity, 1, fingerprints[node.node_id], authored_sha256(data)
             )
         )
-    return SourceRevision(source_id, shared, tuple(owners))
+    return SourceRevision(source_id, shared, tuple(owners), snapshot_id(tree.digests))
 
 
 def owner_event(operation_id: str, serial: int, owner: WorkOwner, data: bytes) -> dict:

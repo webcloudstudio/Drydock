@@ -74,6 +74,9 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-05 | Fixed in `cb9bd333` | Private CLI fixtures return 1 for a native database, valid Manifest, and damaged Manifest with a recognized header. Target and source hashes remain identical. A database added during authoring blocks activation and remains intact. Fresh Spec Kit SQLite and native initialization controls pass. |
 | SK-06 | Fixed in `312bcb2b` | Explicit T-ID prerequisites project only between distinct owners. Intake diagnoses unknown IDs, duplicates and same-owner cycles before authoring. The storyless fixture gives each task one owner. The pinned upstream specimen retains 28 concrete tasks and records both T014 predecessors. |
 | SK-07 | Fixed in `3e59cd77` | Captured research, quickstart and nested contracts produce path-and-line Questions. Feature-level gates preserve independent work and native decisions. Constitution gates include the integration node. Binary contracts remain pinned without textual Questions. Resolution by Refit is verified under SK-04. |
+| SK-08 | Fixed in `354072b3` | Schema-only, malformed, dead, uncalled and vacuous operation proof fail before activation. A corrected reply passes native Plan Verify and a real greenfield Build against generated SQLite. The write check rolls back its test row. Source bytes remain identical. Installed wheel loads the updated `speckit_database` V2 prompt. |
+| SK-11 | Deferred to Plan 04 | The reviewed lifecycle has no Spec Kit fixture dispatch or run-local binding. Plan 04 owns the fixture schema, original-run rebind, stage maps, runner tests and kit authoring. |
+| SK-12 | Deferred | The Plan 02 plan-only probe still identifies an unresolved interface without creating a Question. Plan 04's five cases can declare their CLI names in their authored inputs and verify them independently. General validation of interface names inferred from arbitrary criterion code has no offline proof in this slice. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
 SK-01 test command and result (40 passed):
@@ -129,6 +132,14 @@ The SK-07 Spec Kit and native Question suite passed all 59 cases:
 
 ```bash
 .venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_question_gates.py tests/test_questions.py
+```
+
+SK-08 passed 296 cases across the affected database and Plan verification modules. An offline
+wheel installed outside the checkout resolved Rigging, both Spec Kit prompts, the Refit adapter,
+and `speckit`, `refit` and `build` help from site-packages.
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_plan_verify.py tests/test_database_contract.py tests/test_database_changeset.py tests/test_refit_database_consumers.py tests/test_database_emit.py tests/test_database_verification.py
 ```
 
 ## Regression baseline

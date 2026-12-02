@@ -739,8 +739,10 @@ def test_sqlite_normalization_retries_before_greenfield_build(tmp_path, monkeypa
     assert "declares no Programmatic Acceptance" in database_prompts[1]
     assert verify("Demo", target).ok
     assert (
-        target / "blueprint/DATABASE.md"
-    ).read_text() == _DATABASE_TEXT.rstrip() + "\n" + _DATABASE_PROOF
+        (target / "blueprint/DATABASE.md")
+        .read_text()
+        .endswith(_DATABASE_TEXT.rstrip() + "\n" + _DATABASE_PROOF)
+    )
 
     built = build_target(
         "Demo",
@@ -752,8 +754,8 @@ def test_sqlite_normalization_retries_before_greenfield_build(tmp_path, monkeypa
     assert built.exit_code() == 0
     database_step = next(step for step in built.steps if step.block_id == "database")
     assert database_step.execution_id is None
-    assert [(check.check_id, check.passed) for check in database_step.owned_acceptance] == [
-        ("database-create", True)
+    assert [(check.source, check.passed) for check in database_step.owned_acceptance] == [
+        ("DATABASE.md", True)
     ]
     assert parse_build_plan(result.manifest).by_id()["database"].state == "closed/verified"
     assert (built.build_dir / "persistence/testing.py").is_file()
@@ -1048,7 +1050,13 @@ def _bound_edit_setup(tmp_path, monkeypatch):
             "**Then** it prints `Hello, Bob`.\n\n## Requirements",
         )
     )
-    (feature / "tasks.md").write_text("# Tasks\n\nUS3 depends on US2.\n")
+    (feature / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "- [ ] T001 [US1] Provide default greeting\n"
+        "- [ ] T002 [US2] Provide loud greeting\n"
+        "- [ ] T003 [US3] Confirm default output\n\n"
+        "US3 depends on US2.\n"
+    )
     target, _ = _integrate(tmp_path, source)
     app = tmp_path / "app"
     initial_result = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
@@ -1255,7 +1263,9 @@ def test_bound_refit_recovers_committed_intake_without_reauthoring(tmp_path, mon
     assert _published_for(target, app) == before
 
 
-def test_bound_refit_rejects_journal_boundary_drift_and_local_question(tmp_path, monkeypatch):
+def test_bound_refit_rejects_journal_boundary_drift_then_applies_local_question(
+    tmp_path, monkeypatch
+):
     from drydock.refit import refit_target
     from drydock.refit_transaction import RefitEnv, incomplete_operations
 
@@ -1280,8 +1290,11 @@ def test_bound_refit_rejects_journal_boundary_drift_and_local_question(tmp_path,
     assert speckit.build_pins(target) == pins
     assert (target / "MANIFEST.md").read_bytes() == manifest
     assert _published_for(target, app) == before
-    with pytest.raises(SpecificationError, match="Questions"):
-        refit_target(target, runner=_edited_acceptance)
+    refitted = refit_target(target, runner=_edited_acceptance)
+    assert refitted.resets[0].reset_ids == ("001-greeter-us2", "001-greeter-us3")
+    nodes = parse_build_plan(target / "MANIFEST.md").by_id()
+    assert nodes["001-greeter-us2"].state == "blocked/questions"
+    assert nodes["001-greeter-us1"].state == "closed/verified"
 
 
 def test_v1_bound_refit_refuses_without_writing(tmp_path, monkeypatch):
@@ -1345,11 +1358,12 @@ def test_bound_refit_preserves_a_competing_target_edit_during_authoring(tmp_path
     assert _published_for(target, app) == old_state
 
 
-def test_second_refit_can_supersede_untouched_prepared_candidate(tmp_path, monkeypatch):
+@pytest.mark.parametrize("new_intake", ["story", "checkbox", "feature"])
+def test_second_refit_can_supersede_untouched_prepared_candidate(tmp_path, monkeypatch, new_intake):
     from drydock.refit import refit_target
     from drydock.refit_build import BuildPublication
 
-    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    source, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
     old = _published_for(target, app)
     _edit_loud_story(spec)
     refit_target(target, runner=_edited_acceptance)
@@ -1380,19 +1394,38 @@ def test_second_refit_can_supersede_untouched_prepared_candidate(tmp_path, monke
     assert (app / "app.py").read_text() == _APP
     monkeypatch.setattr(BuildPublication, "__init__", original_init)
 
-    spec.write_text(spec.read_text().replace("GREETINGS, BOB", "WELCOME, BOB"))
+    author = acceptance_runner
+    updated = first_app
+    if new_intake == "story":
+        spec.write_text(spec.read_text().replace("GREETINGS, BOB", "WELCOME, BOB"))
+        updated = first_app.replace("GREETINGS", "WELCOME")
 
-    def reauthor(prompt, working_directory, **kwargs):
-        result = acceptance_runner(prompt, working_directory, **kwargs)
-        assert "WELCOME, BOB" in prompt
-        return _Result(result.text.replace("HELLO, BOB", "WELCOME, BOB"))
+        def author(prompt, working_directory, **kwargs):
+            result = acceptance_runner(prompt, working_directory, **kwargs)
+            assert "WELCOME, BOB" in prompt
+            return _Result(result.text.replace("HELLO, BOB", "WELCOME, BOB"))
 
-    refitted = refit_target(target, runner=reauthor)
-    assert {revision for _, revision in refitted.revisions} == {3}
+    elif new_intake == "checkbox":
+        tasks = source / "specs/001-greeter/tasks.md"
+        tasks.write_text(tasks.read_text().replace("[ ] T002", "[x] T002"))
+        author = _forbidden_refit_author
+    else:
+        future = source / "specs/002-farewell-new/spec.md"
+        future.parent.mkdir()
+        future.write_text(_FAREWELL_SPEC)
+
+    refitted = refit_target(target, runner=author)
     latest = speckit.build_pins(target)
-    assert latest.revision.source_id != first_pins.revision.source_id
+    assert latest.digests != first_pins.digests
+    if new_intake == "checkbox":
+        assert not refitted.revisions and not refitted.resets
+        assert latest.revision.source_id == first_pins.revision.source_id
+    else:
+        assert {revision for _, revision in refitted.revisions} == (
+            {3} if new_intake == "story" else {1}
+        )
+        assert latest.revision.source_id != first_pins.revision.source_id
     assert _published_for(target, app) == old
-    updated = first_app.replace("GREETINGS", "WELCOME")
     assert (
         build_target("Demo", target, build_dir=app, runner=_versioned_builder(updated)).exit_code()
         == 0
@@ -1649,3 +1682,398 @@ def test_constitution_clarification_gates_all_work_including_integration(tmp_pat
     assert {row["story"] for row in questions} == {block.block_id for block in plan.blocks}
     assert all(f"{speckit.CONSTITUTION}:4:" in row["description"] for row in questions)
     assert all(block.state == "blocked/questions" for block in plan.blocks)
+
+
+def _forbidden_refit_author(*args, **kwargs):
+    pytest.fail("This Refit must not invoke acceptance authoring")
+
+
+@pytest.mark.parametrize("edit", ["task-description", "dependency", "checkbox", "task-guidance"])
+def test_bound_refit_classifies_task_changes(tmp_path, monkeypatch, edit):
+    from drydock.refit import refit_target
+    from drydock.refit_transaction import RefitEnv
+
+    source, _, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    tasks = source / "specs/001-greeter/tasks.md"
+    before = speckit.build_pins(target)
+    published = _published_for(target, app)
+    plan_path = target / "MANIFEST.md"
+    manifest = plan_path.read_bytes()
+    old_plan = parse_build_plan(plan_path)
+    ledger = target / "refit/specifications.jsonl"
+    proof = (target / "refit/criteria.jsonl").read_bytes()
+    before_rows = ledger.read_bytes()
+    callers = []
+
+    def author(prompt, working_directory, **kwargs):
+        callers.append(kwargs["parameters"]["node"])
+        return acceptance_runner(prompt, working_directory, **kwargs)
+
+    if edit == "task-description":
+        tasks.write_text(
+            tasks.read_text().replace("Provide loud greeting", "Provide joint loud greeting")
+        )
+        expected = {"001-greeter-us2", "001-greeter-us3"}
+        expected_calls = ["001-greeter-us2"]
+    elif edit == "dependency":
+        tasks.write_text(
+            tasks.read_text().replace(
+                "Provide default greeting", "Provide default greeting (depends on T003)"
+            )
+        )
+        expected = {"001-greeter-us1"}
+        expected_calls = ["001-greeter-us1"]
+    elif edit == "checkbox":
+        tasks.write_text(tasks.read_text().replace("[ ] T002", "[x] T002"))
+        expected = set()
+        expected_calls = []
+    else:
+        tasks.write_text(tasks.read_text() + "Prefer deterministic output.\n")
+        expected = {"001-greeter-us1", "001-greeter-us2", "001-greeter-us3"}
+        expected_calls = ["001-greeter-us1", "001-greeter-us2", "001-greeter-us3"]
+
+    pinned_at = "2026-12-03T13:00:00+00:00"
+    result = refit_target(target, runner=author, env=RefitEnv(clock=lambda: pinned_at))
+    assert result.exit_code() == 0
+    assert {identity for row in result.resets for identity in row.reset_ids} == expected
+    assert callers == expected_calls
+    pins = speckit.build_pins(target)
+    assert pins.digests != before.digests
+    assert speckit.load_index(target)["pinned_at"] == pinned_at
+    assert _published_for(target, app) == published
+    assert (target / "refit/criteria.jsonl").read_bytes() == proof
+    plan = parse_build_plan(plan_path)
+    assert {node.block_id for node in plan.blocks if node.state == "pending"} == expected
+    assert {n.block_id: n.block for n in plan.blocks} == {
+        n.block_id: n.block for n in old_plan.blocks
+    }
+    if edit == "dependency":
+        assert plan.by_id()["001-greeter-us1"].depends == ("001-greeter-us3",)
+        assert [block.block_id for block in plan.blocks] == [
+            "001-greeter-us2",
+            "001-greeter-us3",
+            "001-greeter-us1",
+        ]
+        native = tmp_path / "native.md"
+        native.write_text(
+            "\n".join(
+                line
+                for line in plan_path.read_text().splitlines()
+                if not line.startswith("source:")
+            )
+        )
+        with pytest.raises(SpecificationError, match="computed block numbers are not contiguous"):
+            parse_build_plan(native)
+    if edit == "checkbox":
+        assert (
+            pins.revision.source_id
+            == before.revision.source_id
+            == published["speckit_accepted_source"]
+        )
+        assert pins.revision.owners == before.revision.owners
+        assert result.revisions == []
+        assert plan_path.read_bytes() == manifest
+        assert ledger.read_bytes() == before_rows
+        index = speckit.load_index(target)
+        assert next(task for task in index["features"][0]["tasks"] if task["local_id"] == "T002")[
+            "upstream_checked"
+        ]
+    else:
+        assert {Path(path).stem for path, _ in result.revisions} == expected
+    after = _tree_hash(target)
+    replay = refit_target(target, runner=_forbidden_refit_author)
+    assert replay.revisions == [] and replay.resets == []
+    assert _tree_hash(target) == after
+
+
+@pytest.mark.parametrize("edit", ["contract", "constitution", "feature"])
+def test_bound_refit_keeps_independent_blocks_and_reprojects_shared_sources(
+    tmp_path, monkeypatch, edit
+):
+    from drydock.refit import refit_target
+
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk")
+    independent = source / "specs/002-farewell/spec.md"
+    independent.write_text(_FAREWELL_SPEC.replace("Depends on 001-greeter for name handling.", ""))
+    contract = source / "specs/001-greeter/contracts/greet.md"
+    contract.parent.mkdir()
+    contract.write_text("GET /greet\n")
+    target, _ = _integrate(tmp_path, source)
+    app = tmp_path / "app"
+    assert (
+        build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP)).exit_code()
+        == 0
+    )
+    published = _published_for(target, app)
+    before = _owner_map(speckit.build_pins(target))
+    manifest = target / "MANIFEST.md"
+    initial_plan = parse_build_plan(manifest)
+    if edit == "contract":
+        contract.write_text("GET /greet\nReturn the named greeting.\n")
+        expected = {"001-greeter-us1", "001-greeter-us2", "integration"}
+    elif edit == "constitution":
+        path = source / speckit.CONSTITUTION
+        path.write_text(path.read_text() + "\nKeep exit codes stable.\n")
+        expected = set(before)
+    else:
+        path = source / "specs/003-farewell-extra/spec.md"
+        path.parent.mkdir()
+        path.write_text(independent.read_text())
+        expected = {"003-farewell-extra-us1", "integration"}
+    before_source = _tree_hash(source)
+    delta = refit_target(target, runner=acceptance_runner)
+    assert {identity for reset in delta.resets for identity in reset.reset_ids} == expected
+    changed = _owner_map(speckit.build_pins(target))
+    plan = parse_build_plan(manifest)
+    assert {node.block_id: node.block for node in plan.blocks if node.block_id in before} == {
+        node.block_id: node.block for node in initial_plan.blocks
+    }
+    for name in before.keys() - expected:
+        assert changed[name] == before[name]
+        assert plan.by_id()[name].state == initial_plan.by_id()[name].state
+    assert _published_for(target, app) == published
+    assert _tree_hash(source) == before_source
+    if edit == "feature":
+        assert plan.by_id()["003-farewell-extra-us1"].block > plan.by_id()["integration"].block
+        assert "003-farewell-extra-us1" in plan.by_id()["integration"].depends
+        final = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
+        assert final.exit_code() == 0
+        assert (
+            _published_for(target, app)["speckit_accepted_source"]
+            == speckit.build_pins(target).revision.source_id
+        )
+
+
+def test_bound_refit_resolves_only_the_cited_story_gate(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", clarify=True, farewell=False)
+    target, result = _integrate(tmp_path, source)
+    app = tmp_path / "app"
+    initial = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
+    assert initial.stalled_blocks == ("001-greeter-us2",)
+    before = parse_build_plan(result.manifest).by_id()
+    spec = source / "specs/001-greeter/spec.md"
+    spec.write_text(_GREETER_SPEC)
+    refitted = refit_target(target, runner=acceptance_runner)
+    assert refitted.resets[0].reset_ids == ("001-greeter-us2",)
+    after = parse_build_plan(result.manifest).by_id()
+    assert after["001-greeter-us1"].state == before["001-greeter-us1"].state == "closed/verified"
+    assert before["001-greeter-us2"].state == "blocked/questions"
+    assert after["001-greeter-us2"].state == "pending"
+    assert not speckit.load_index(target)["questions"]
+    assert not refit_target(target, runner=_forbidden_refit_author).revisions
+
+
+@pytest.mark.parametrize("edit", ["task", "source", "renumber"])
+def test_bound_refit_holds_withdrawal_without_erasing_work(tmp_path, monkeypatch, edit):
+    from drydock.refit import refit_target
+
+    source, _, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    tasks = source / "specs/001-greeter/tasks.md"
+    original = tasks.read_text()
+    if edit == "task":
+        tasks.write_text(
+            "".join(line for line in original.splitlines(keepends=True) if "T002" not in line)
+        )
+    elif edit == "source":
+        tasks.unlink()
+    else:
+        tasks.write_text(original.replace("T002", "T999"))
+    preserved = _tree_hash(target)
+    product = _tree_hash(app)
+    with pytest.raises(SpecificationError, match="withdrawal"):
+        refit_target(target, runner=_forbidden_refit_author)
+    assert _tree_hash(target) == preserved
+    assert _tree_hash(app) == product
+
+
+def test_bound_sqlite_refit_preserves_populated_scored_store_on_failure_and_retry(
+    tmp_path, monkeypatch
+):
+    import sqlite3
+    from contextlib import closing
+
+    from drydock.refit import refit_target
+    from drydock.refit_build import BuildPublication
+    from drydock.score import verify_acs
+
+    _git_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DRYDOCK_BUILD_DIRECTORY", str(tmp_path / "build"))
+    source = _sqlite_source(tmp_path)
+    target, result = _integrate(tmp_path, source)
+    app = tmp_path / "build/Demo"
+    store = app / "data/app.db"
+    initial = build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP))
+    assert initial.exit_code() == 0
+    assert (
+        _published_for(target, app)["speckit_accepted_source"]
+        == speckit.build_pins(target).revision.source_id
+    )
+    original_db = _owner_map(speckit.build_pins(target))["database"]
+    assert original_db.path == "blueprint/DATABASE.md"
+
+    with closing(sqlite3.connect(store)) as connection:
+        connection.executescript("INSERT INTO greetings(id, name) VALUES (7, 'Lin'), (42, 'Ed');")
+    expected_rows = [(7, "Lin"), (42, "Ed")]
+
+    def rows(path):
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+            return connection.execute("SELECT id, name FROM greetings ORDER BY id").fetchall()
+
+    assert rows(store) == expected_rows
+    score = verify_acs("Demo", target)
+    assert score.exit_code() == 0 and score.passing_commit == build_git.head(app)
+    baseline = _published_for(target, app)
+    assert rows(store) == expected_rows
+
+    spec = source / "specs/001-greeter/spec.md"
+    _edit_loud_story(spec)
+    edited = _tree_hash(source)
+    delta = refit_target(target, runner=_edited_acceptance)
+    assert delta.resets[0].reset_ids == ("001-greeter-us2",)
+    assert _owner_map(speckit.build_pins(target))["database"] == original_db
+    assert (target / "blueprint/DATABASE.md").is_file()
+    assert parse_build_plan(result.manifest).by_id()["database"].state == "closed/verified"
+
+    recovered = []
+    restore = BuildPublication.restore_attempt
+
+    def record_restore(publication):
+        restore(publication)
+        assert rows(publication.candidate / "data/app.db") == expected_rows
+        recovered.append(publication.candidate)
+
+    monkeypatch.setattr(BuildPublication, "restore_attempt", record_restore)
+
+    def broken(prompt, working_directory, **kwargs):
+        assert working_directory != app
+        assert rows(Path(kwargs["environment"]["DATABASE_PATH"])) == expected_rows
+        with closing(sqlite3.connect(working_directory / "data/app.db")) as connection:
+            connection.executescript(
+                "UPDATE greetings SET name = 'Lost'; DELETE FROM greetings WHERE id = 42;"
+            )
+        return _versioned_builder("print('wrong product')\n")(prompt, working_directory, **kwargs)
+
+    failed = build_target("Demo", target, build_dir=app, runner=broken, repair_attempts=0)
+    assert failed.exit_code() == 1
+    assert recovered and all(not path.exists() for path in recovered)
+    snapshots = list((target / "evidence/managed-state").glob("sqlite-*/app.db"))
+    assert snapshots and rows(snapshots[-1]) == expected_rows
+    assert rows(store) == expected_rows
+    assert _published_for(target, app) == baseline
+    assert (app / "app.py").read_text() == _APP
+    updated = _APP.replace(
+        "print(f'Hello, {args[0]}'.upper())", "print(f'GREETINGS, {args[0].upper()}')"
+    )
+    pending_sidecars = []
+    original_init = BuildPublication.__init__
+
+    def pause_with_private_wal(publication, *args, **kwargs):
+        def inject(phase):
+            if phase == "prepared":
+                private_wal = publication.candidate / "data/app.db-wal"
+                private_wal.write_bytes(b"uncheckpointed candidate WAL data")
+                pending_sidecars.append(private_wal)
+
+        return original_init(publication, *args, failpoint=inject, **kwargs)
+
+    monkeypatch.setattr(BuildPublication, "__init__", pause_with_private_wal)
+    with pytest.raises(SpecificationError, match="closed, checkpointed application store"):
+        build_target("Demo", target, build_dir=app, runner=_versioned_builder(updated))
+    assert len(pending_sidecars) == 1 and pending_sidecars[0].is_file()
+    assert _published_for(target, app) == baseline
+    assert rows(store) == expected_rows and (app / "app.py").read_text() == _APP
+    monkeypatch.setattr(BuildPublication, "__init__", original_init)
+    pending_sidecars[0].unlink()
+    passed = build_target("Demo", target, build_dir=app, runner=_forbidden_refit_author)
+    assert passed.exit_code() == 0
+    assert rows(store) == expected_rows
+    assert (
+        _published_for(target, app)["speckit_accepted_source"]
+        == speckit.build_pins(target).revision.source_id
+    )
+    assert not refit_target(target, runner=_forbidden_refit_author).revisions
+    assert _tree_hash(source) == edited
+
+    model = source / "specs/001-greeter/data-model.md"
+    model.write_text(model.read_text() + "\n- locale\n")
+    before_hold = _tree_hash(target)
+    with pytest.raises(SpecificationError, match="existing-store migration requires review"):
+        refit_target(target, runner=_forbidden_refit_author)
+    assert _tree_hash(target) == before_hold and rows(store) == expected_rows
+
+
+def test_bound_sqlite_build_holds_active_wal_before_candidate_copy(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    _git_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    source = _sqlite_source(tmp_path)
+    target, _ = _integrate(tmp_path, source)
+    app = tmp_path / "app"
+    assert (
+        build_target("Demo", target, build_dir=app, runner=_versioned_builder(_APP)).exit_code()
+        == 0
+    )
+    state = _published_for(target, app)
+    with closing(sqlite3.connect(app / "data/app.db")) as store:
+        assert store.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        store.execute("INSERT INTO greetings(id, name) VALUES (13, 'Ed')")
+        store.commit()
+        assert (app / "data/app.db-wal").is_file()
+        with pytest.raises(SpecificationError, match="closed, checkpointed application store"):
+            build_target("Demo", target, build_dir=app, runner=_forbidden_refit_author)
+        assert store.execute("SELECT id, name FROM greetings").fetchall() == [(13, "Ed")]
+        assert _published_for(target, app) == state
+
+
+def test_bound_refit_refuses_artifact_alias_to_source(tmp_path, monkeypatch):
+    from drydock.refit import refit_target
+
+    source, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    _edit_loud_story(spec)
+    contract = source / "specs/001-greeter/contracts/aliased.md"
+    contract.parent.mkdir()
+    coverage = target / speckit.COVERAGE_FILENAME
+    contract.write_bytes(coverage.read_bytes())
+    coverage.unlink()
+    coverage.symlink_to(contract)
+    before = contract.read_bytes()
+    with pytest.raises(SpecificationError, match="output overlaps another owner"):
+        refit_target(target, runner=_forbidden_refit_author)
+    assert coverage.is_symlink() and contract.read_bytes() == before
+    assert (app / "app.py").read_text() == _APP
+
+
+def test_new_task_dependency_splits_old_build_block_without_reusing_its_unaffected_evidence_id(
+    tmp_path, monkeypatch
+):
+    from drydock.refit import refit_target
+
+    source, _, target, _ = _bound_edit_setup(tmp_path, monkeypatch)
+    manifest = target / "MANIFEST.md"
+    old = parse_build_plan(manifest)
+    old.set_fields("001-greeter-us2", block="1")
+    old.set_fields("001-greeter-us3", block="2")
+    old.set_metadata(blocks="2")
+    old.save()
+    tasks = source / "specs/001-greeter/tasks.md"
+    tasks.write_text(tasks.read_text() + "US2 depends on US1.\n")
+    result = refit_target(target, runner=acceptance_runner)
+
+    assert result.resets[0].reset_ids == ("001-greeter-us2", "001-greeter-us3")
+    updated = parse_build_plan(manifest).by_id()
+    assert {node_id: node.block for node_id, node in updated.items()} == {
+        "001-greeter-us1": 1,
+        "001-greeter-us2": 3,
+        "001-greeter-us3": 2,
+    }
+    assert updated["001-greeter-us2"].depends == ("001-greeter-us1",)
+    assert updated["001-greeter-us1"].state == "closed/verified"

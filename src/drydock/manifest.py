@@ -1062,7 +1062,16 @@ class DrydockManifest:
                     )
 
             expected_order = list(range(1, len(order) + 1))
-            if order != expected_order:
+            spec_kit = self.metadata.fields.get("source") == "speckit" and all(
+                node.fields.get("implements")
+                in {
+                    (f"speckit/{node.block_id}.md",),
+                    ("DATABASE.md",) if node.block_id == "database" else (),
+                }
+                for node in executable
+            )
+            numeric_order = sorted(order) if spec_kit else order
+            if numeric_order != expected_order:
                 add(
                     None,
                     "computed block numbers are not contiguous from 1",

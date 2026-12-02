@@ -360,6 +360,8 @@ class BuildPublication:
             raise SpecificationError(
                 "Refit candidate cannot recover PostgreSQL writes: isolated resource ownership is unavailable; the build remains incomplete"
             )
+        self.speckit_sqlite = self._bound_sqlite_store()
+        self._require_quiescent_sqlite()
         build_git.prepare(self.application)
         identity = _git_path(self.application, "drydock-build-identity.json")
         if identity.exists():
@@ -434,6 +436,19 @@ class BuildPublication:
             dest = self.candidate / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.application / name, dest)
+        if self.speckit_sqlite is not None:
+            try:
+                self._require_quiescent_sqlite()
+                name = self.speckit_sqlite.relative_to(self.application).as_posix()
+                if (
+                    name in self.initial
+                    and sha256((self.candidate / name).read_bytes()).hexdigest()
+                    != self.initial[name]
+                ):
+                    raise SpecificationError("Spec Kit SQLite store changed during candidate copy")
+            except (OSError, SpecificationError):
+                shutil.rmtree(self.directory)
+                raise
         # Environments are disposable; share the application's when the inputs match, otherwise
         # reproduce one from the candidate's own inputs.
         if not share_python_environment(self.candidate, self.application):
@@ -476,6 +491,53 @@ class BuildPublication:
                 "phase": "candidate",
             },
         )
+
+    def _bound_sqlite_store(self):
+        revision = self.source_pins.revision if self.source_pins is not None else None
+        if revision is None or not any(
+            owner.path == "blueprint/DATABASE.md" for owner in revision.owners
+        ):
+            return None
+        from drydock.database_apply import DEFAULT_DSN
+
+        configured = (
+            os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_PATH") or DEFAULT_DSN
+        )
+        scheme, separator, location = configured.partition("://")
+        if separator and scheme != "sqlite":
+            raise SpecificationError(
+                "Spec Kit SQLite publication requires a local application-owned store"
+            )
+        path = Path(location if separator else configured).expanduser()
+        path = (self.application / path).resolve()
+        if not path.is_relative_to(self.application):
+            raise SpecificationError(
+                "Spec Kit SQLite publication requires an application-owned store"
+            )
+        return path
+
+    def _require_quiescent_sqlite(self, candidate=None):
+        if self.speckit_sqlite is None:
+            return
+        store = (
+            candidate / self.speckit_sqlite.relative_to(self.application)
+            if candidate is not None
+            else self.speckit_sqlite
+        )
+        # SQLite readers can leave a zero-byte WAL and a shared-memory index after
+        # Score. They hold no rows. An outstanding transaction journal can hold state
+        # absent from the main file and must never be silently left behind by a copy.
+        for suffix in ("-wal", "-journal"):
+            journal = Path(f"{store}{suffix}")
+            try:
+                has_data = journal.stat().st_size > 0
+            except FileNotFoundError:
+                has_data = False
+            if has_data:
+                raise SpecificationError(
+                    "Spec Kit SQLite candidate requires a closed, checkpointed application store; "
+                    "close active connections before retrying"
+                )
 
     @contextmanager
     def resource_environment(self):
@@ -1100,6 +1162,10 @@ class BuildPublication:
         for name in set(files(self.candidate)) - set(self.step_files):
             (self.candidate / name).unlink()
         # Restore ignored outputs as well as tracked ones from the previous passing copy.
+        if self.speckit_sqlite is not None:
+            private_store = self.candidate / self.speckit_sqlite.relative_to(self.application)
+            for suffix in ("-wal", "-shm", "-journal"):
+                Path(f"{private_store}{suffix}").unlink(missing_ok=True)
         for name, digest in self.step_files.items():
             source = self.snapshot / name
             if source.exists() and sha256(source.read_bytes()).hexdigest() == digest:
@@ -1126,6 +1192,8 @@ class BuildPublication:
             synchronize_python_environment(self.candidate)
 
     def publish(self):
+        self._require_quiescent_sqlite()
+        self._require_quiescent_sqlite(self.candidate)
         if build_git.git(self.application, "diff", "--cached", "--name-only").strip():
             raise SpecificationError(
                 "Application index changed concurrently; staged work preserved"
@@ -1255,8 +1323,11 @@ class BuildPublication:
         old_owners = {owner.identity: owner.revision for owner in previous_revision.owners}
         new_owners = {owner.identity: owner.revision for owner in self.source_pins.revision.owners}
         if (
-            old_owners.keys() != new_owners.keys()
-            or new_owners == old_owners
+            not old_owners.keys() <= new_owners.keys()
+            or (
+                new_owners == old_owners
+                and self.source_pins.revision.source_id != previous_revision.source_id
+            )
             or any(new_owners[identity] < version for identity, version in old_owners.items())
             or files(self.application) != row["initial"]
             or directories(self.application) != set(row["initial_directories"])
@@ -1379,6 +1450,7 @@ class BuildPublication:
                     f"Publication dependency environment changed concurrently: {name}"
                 )
         if row["phase"] == "prepared":
+            self._require_quiescent_sqlite(candidate)
             if build_git.head(self.target) != row["target_head"]:
                 raise SpecificationError("Publication recovery refused concurrent Target HEAD")
             if current == row["initial"] and binding is not None:

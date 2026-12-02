@@ -35,6 +35,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-12-02: Bound Spec Kit Refit reconciles new features, task intent and dependencies,
+  contracts, constitution changes and clarification resolution. Checkbox-only edits refresh raw
+  source pins without adding build work. Versioned SQLite Targets support behavior-only Refit
+  against their application-owned store. Withdrawal, ambiguous renumbering and changes requiring
+  existing-store migration stop for review.
+
 - 2026-12-02: `drydock refit` accepts edits within existing stories in a versioned Python
   Spec Kit Target without storage. It journals candidate revisions and reopens the changed
   owners and their required dependents. Build records the accepted source revision per

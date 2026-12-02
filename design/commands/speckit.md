@@ -5,7 +5,7 @@
 | Version | 2026-11-05 V1 |
 | Description | Integrate a Spec Kit tree in place as a Target's Blueprint: pin it, ask its clarifications, derive the Manifest and author acceptance. |
 | Route | speckit |
-| Modules | `speckit.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
+| Modules | `speckit.py`, `speckit_revisions.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
 | Prompts | `speckit_accept.md`, `speckit_database.md` |
 | Tests | `tests/test_speckit.py` |
 | Topics | Plan: `design/topics/speckit.md` (in the main drydock checkout) |
@@ -33,8 +33,9 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 `2026-12-02` · Initial intake binds a Target once. It captures the admitted inputs as bytes and
 prepares derived artifacts and any requested application seed before publishing. Repeat intake
-refuses an existing binding. New Python bindings without storage record stable work owners and
-their source revision. `drydock refit <Target>` reconciles supported edits to the bound stories.
+refuses an existing binding. New buildable Python bindings with no database or an admitted
+SQLite owner record stable work owners, a semantic source revision and a raw inventory identity.
+`drydock refit <Target>` reconciles supported changes to the bound sources.
 
 | Concern | Contract |
 |---|---|

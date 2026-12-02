@@ -3543,7 +3543,9 @@ def _build_target(
             execution_started_at = lineage_now()
             agent_store = AgentStore(resolved_build_dir, target_dir)
             try:
-                if attempt > 0:
+                if attempt > 0 and (_refit is None or _refit.speckit_sqlite is None):
+                    # Versioned Spec Kit SQLite already restores the copy's own private step
+                    # snapshot. A Target-wide snapshot may belong to a different copy.
                     # A retry starts from the store the step last landed on, not from whatever
                     # the failed pass or its acceptance left behind.
                     restored = restore_last_good(resolved_build_dir, target_dir)

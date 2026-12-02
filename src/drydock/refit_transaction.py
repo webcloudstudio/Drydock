@@ -217,6 +217,14 @@ def _check_no_competing_change(target_dir: Path, operation: Operation) -> None:
 
 def _restore_owned_writes(target_dir: Path, operation: Operation) -> None:
     for rel_path, write in operation.writes.items():
+        if operation.kind == "speckit-refit":
+            from drydock.refit_speckit import verify_refit_paths
+
+            root, digests = Path(operation.payload["root"]), operation.payload["digests"]
+            try:
+                verify_refit_paths(target_dir, root, digests, (rel_path,))
+            except SpecificationError:
+                continue  # A competing alias never becomes a rollback destination.
         path = target_dir / rel_path
         current = sha256_bytes(path.read_bytes()) if path.is_file() else None
         if current not in {write["pre_sha256"], write["post_sha256"]}:
@@ -228,13 +236,14 @@ def _restore_owned_writes(target_dir: Path, operation: Operation) -> None:
             path.write_bytes(base64.b64decode(write["pre"]))
 
 
-def _verify_bound_source(operation: Operation) -> None:
+def _verify_bound_source(target: Path, operation: Operation) -> None:
     if operation.kind == "speckit-refit":
+        from drydock.refit_speckit import verify_refit_paths
         from drydock.speckit import verify_source_inventory
 
-        verify_source_inventory(
-            Path(operation.payload["root"]), operation.payload["digests"], operation="Refit"
-        )
+        root, digests = Path(operation.payload["root"]), operation.payload["digests"]
+        verify_refit_paths(target, root, digests, operation.writes)
+        verify_source_inventory(root, digests, operation="Refit")
 
 
 def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> None:
@@ -252,7 +261,7 @@ def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> Non
                 raise SpecificationError("Spec Kit Refit cannot replace staged owned Target files")
         else:
             target_git.require_source_index_isolation(target_dir, paths)
-    _verify_bound_source(operation)
+    _verify_bound_source(target_dir, operation)
     for rel_path in paths:
         write = operation.writes[rel_path]
         path = target_dir / rel_path
@@ -261,7 +270,7 @@ def _commit_source(target_dir: Path, operation: Operation, env: RefitEnv) -> Non
         if not path.is_file() or path.read_bytes() != data:
             path.write_bytes(data)
     env.hit("before_source_commit")
-    _verify_bound_source(operation)
+    _verify_bound_source(target_dir, operation)
     try:
         operation.source_commit = target_git.commit_source_paths(
             target_dir, paths, operation.message

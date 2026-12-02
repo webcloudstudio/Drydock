@@ -556,6 +556,17 @@ def _context_for(tree: SpecKitTree, feature: Feature) -> tuple[str, ...]:
     return tuple(names)
 
 
+def task_supporting_text(text: str) -> str:
+    """Preserve authored task guidance after removing entries projected into node ownership."""
+    text = _TASK_DEP_LINE_RE.sub("", _TASK_RE.sub("", text))
+    retained = []
+    for line in text.splitlines():
+        subject = _PHASE_STORY_RE.search(line) or re.search(r"\bUS(?P<num>\d+)\b", line)
+        if subject is None or not _STORY_DEP_RE.search(line[subject.end() :]):
+            retained.append(line.rstrip())
+    return "\n".join(line for line in retained if line).strip()
+
+
 def derive_nodes(tree: SpecKitTree, *, database: bool) -> list[Node]:
     """Derive execution nodes. Order is computed later by the native graph owner."""
     nodes: list[Node] = []
@@ -735,12 +746,15 @@ def _phases(nodes: Sequence[Node]) -> dict[str, int]:
     return phase
 
 
-def compute_manifest(project: str, nodes: Sequence[Node]) -> str:
+def compute_manifest(
+    project: str, nodes: Sequence[Node], *, historical_blocks: Mapping[str, int] | None = None
+) -> str:
     """Order, verify and render nodes through the native graph owner."""
     from drydock.plan_graph import PlannedStory, compute_plan
     from drydock.plan_topology import render_manifest
 
     phases = _phases(nodes)
+    historical_blocks = historical_blocks or {}
     stories = [
         PlannedStory(
             story_id=node.node_id,
@@ -752,6 +766,8 @@ def compute_manifest(project: str, nodes: Sequence[Node]) -> str:
             implements="DATABASE.md" if node.kind == "database" else node.companion,
             depends=tuple(node.depends),
             stack=("python.md",),
+            block=historical_blocks.get(node.node_id, 0),
+            built=node.node_id in historical_blocks,
             fields={
                 "instructions": node.instructions,
                 "context": ", ".join(node.context),
@@ -759,7 +775,7 @@ def compute_manifest(project: str, nodes: Sequence[Node]) -> str:
         )
         for node in nodes
     ]
-    computation = compute_plan(stories)
+    computation = compute_plan(stories, preserve_existing=bool(historical_blocks))
     if computation.fatal:
         raise SpecificationError(
             "Spec Kit work graph is inconsistent:\n  "
@@ -1418,7 +1434,7 @@ def build_pins(target_dir: Path) -> BuildPins | None:
     if not isinstance(root, str) or not isinstance(digests, dict):
         raise SpecificationError(f"Invalid Spec Kit binding: {target_dir / INDEX_FILENAME}")
     revision = binding_revision(index.get(BINDING_REVISION))
-    if revision is not None and revision.source_id != snapshot_id(digests):
+    if revision is not None and (revision.raw_id or revision.source_id) != snapshot_id(digests):
         raise SpecificationError("Spec Kit revision does not match its pinned source inventory")
     return BuildPins(target_dir, Path(root), tuple(sorted(digests.items())), revision)
 
@@ -1428,6 +1444,56 @@ def check_pins(target_dir: Path) -> None:
     pins = build_pins(target_dir)
     if pins is not None:
         pins.verify()
+
+
+def binding_inventory(tree: SpecKitTree, nodes: Sequence[Node]) -> dict[str, object]:
+    """Project non-executable feature, task and owner provenance into the binding."""
+    return {
+        "features": [
+            {
+                "id": f.slug,
+                "directory": f.directory,
+                "files": list(f.files) + list(f.contracts),
+                "stories": [
+                    {"number": s.number, "title": s.title, "priority": s.priority}
+                    for s in f.stories
+                ],
+                "tasks": [
+                    {
+                        "id": f"{f.slug}/{t.local_id}",
+                        "local_id": t.local_id,
+                        "node": next(
+                            (
+                                n.node_id
+                                for n in nodes
+                                if t.local_id in n.source_tasks and n.feature == f.slug
+                            ),
+                            None,
+                        ),
+                        "upstream_checked": t.checked,
+                        "description": t.description,
+                        "depends": [f"{f.slug}/{task_id}" for task_id in t.prerequisites],
+                    }
+                    for t in f.tasks
+                ],
+                "prerequisites": list(f.prerequisites),
+            }
+            for f in tree.features
+        ],
+        "nodes": [
+            {
+                "id": n.node_id,
+                "kind": n.kind,
+                "feature": n.feature or None,
+                "story": n.story,
+                "implements": "DATABASE.md" if n.kind == "database" else n.companion,
+                "context": list(n.context),
+                "source_tasks": list(n.source_tasks),
+                "depends": list(n.depends),
+            }
+            for n in nodes
+        ],
+    }
 
 
 def prepare_integration(
@@ -1586,54 +1652,16 @@ def prepare_integration(
             "storage": stack.storage,
             "source": stack.language_source,
         },
-        "features": [
-            {
-                "id": f.slug,
-                "directory": f.directory,
-                "files": list(f.files) + list(f.contracts),
-                "stories": [
-                    {"number": s.number, "title": s.title, "priority": s.priority}
-                    for s in f.stories
-                ],
-                "tasks": [
-                    {
-                        "id": f"{f.slug}/{t.local_id}",
-                        "local_id": t.local_id,
-                        "node": next(
-                            (
-                                n.node_id
-                                for n in nodes
-                                if t.local_id in n.source_tasks and n.feature == f.slug
-                            ),
-                            None,
-                        ),
-                        "upstream_checked": t.checked,
-                        "depends": [f"{f.slug}/{task_id}" for task_id in t.prerequisites],
-                    }
-                    for t in f.tasks
-                ],
-                "prerequisites": list(f.prerequisites),
-            }
-            for f in tree.features
-        ],
-        "nodes": [
-            {
-                "id": n.node_id,
-                "kind": n.kind,
-                "feature": n.feature or None,
-                "story": n.story,
-                "implements": "DATABASE.md" if n.kind == "database" else n.companion,
-                "context": list(n.context),
-                "source_tasks": list(n.source_tasks),
-                "depends": list(n.depends),
-            }
-            for n in nodes
-        ],
+        **binding_inventory(tree, nodes),
         "ledger": ledger,
         "obligations": rows,
         "questions": [str(r["id"]) for r in records],
     }
-    if stack.language == "python" and not database and all(path.is_file() for path in companions):
+    if (
+        stack.language == "python"
+        and (not database or (blueprint_dir / "DATABASE.md").is_file())
+        and all(path.is_file() for path in companions)
+    ):
         index[BINDING_REVISION] = register_initial_owners(target_dir, tree, nodes).payload()
     index_path = target_dir / INDEX_FILENAME
     index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")

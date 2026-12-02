@@ -311,9 +311,12 @@ SQLite intake requires runnable acceptance for every declared repository operati
 
 A Spec Kit Build checks its bound source files before reset and through publication. If an
 admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior
-published output and evidence. For versioned Python Spec Kit Targets without storage, edit the
-bound story in place and run `drydock refit <Target>`. Refit queues the changed story and its
-dependent work. Build advances the application's accepted source revision with passing publication.
+published output and evidence. For versioned Python Spec Kit Targets, edit the
+bound sources in place and run `drydock refit <Target>`. Refit admits new features and supported
+story, task and contract edits, refreshes Questions, and queues affected work. Build advances the
+application's accepted source revision with passing publication. SQLite Refit accepts behavior edits
+against a checkpointed application-owned store and its existing plan, data model and contracts. If the
+store's contents changed since its passing record, verify the current copy with `drydock score ac`.
 
 `drydock plan` freezes the topology before authoring Blueprints in batches of at most five.
 Before any model call or plan rewrite, it prechecks the plan validator's imports. An import

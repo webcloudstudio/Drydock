@@ -33,6 +33,12 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-12-02` · Versioned Spec Kit SQLite Build uses an application-owned store and a private
+Refit candidate. The published store must be checkpointed at candidate preparation,
+publication and recovery. If user rows changed since the passing record, a passing `score ac`
+captures the current copy. The native snapshot and candidate records preserve accepted rows on
+failure and successful behavior-only Refit.
+
 `2026-12-02` · Programmatic Acceptance isolates Python bytecode reads from the application cache.
 The native Refit control forces the pretest and edited file to share size and timestamp and
 asserts that the failed candidate preserves the passing application and copy record.
