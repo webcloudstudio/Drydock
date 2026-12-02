@@ -503,11 +503,16 @@ class TestHelpAndVersion:
         )
 
     @pytest.mark.parametrize("report_exit", [0, 1])
-    def test_uat_git_lock_does_not_change_report_status_and_is_reported(
+    def test_uat_stale_git_lock_is_cleared_reported_and_keeps_report_status(
         self, tmp_path, monkeypatch, report_exit
     ):
+        # Ed (2026-11-22): a kit checkpoint never fails on a Git lock; it clears and reports it.
         import drydock.cli as cli_module
 
+        for name in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
+            monkeypatch.setenv(name, "Drydock Test")
+        for name in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
+            monkeypatch.setenv(name, "drydock@example.test")
         kit = tmp_path / "uat" / "ReadingList"
         kit.mkdir(parents=True)
         (kit / "uat.json").write_text("{}\n", encoding="utf-8")
@@ -518,9 +523,15 @@ class TestHelpAndVersion:
         rc, out, err = run_cli("uat", "report", "ReadingList", "--uat-root", str(tmp_path / "uat"))
 
         assert rc == report_exit
-        assert "index.lock" not in out
-        # The failed kit commit is reported, never silent; it does not change the exit code.
-        assert err.startswith("WARNING: UAT kit not committed")
+        assert f"UAT kit - cleared stale git lock {kit / '.git' / 'index.lock'}" in out
+        assert not (kit / ".git" / "index.lock").exists()
+        assert "WARNING: UAT kit not committed" not in err
+        assert (
+            subprocess.run(
+                ["git", "rev-parse", "--verify", "HEAD"], cwd=kit, capture_output=True
+            ).returncode
+            == 0
+        )
 
     def test_uat_usage_exit_still_commits_selected_kit(self, tmp_path, monkeypatch):
         monkeypatch.setenv("GIT_AUTHOR_NAME", "Drydock Test")
@@ -1576,7 +1587,9 @@ class TestLlmOverrideFlags:
             seen["kwargs"] = kwargs
             kwargs["on_text"]("[plan-score]Topology Created:  True\nBlueprints Created: 5 / 10\n")
             kwargs["on_text"]("[plan] blueprint prompt: 90,000 estimated tokens (target 50,000)\n")
-            kwargs["on_text"]("[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: source 80,000\n")
+            kwargs["on_text"](
+                "[plan] WARNING: blueprint prompt exceeds 80,000 tokens; largest: source 80,000\n"
+            )
             kwargs["on_text"]("[output] artifacts repaired: FEATURE-X.md: completed close\n")
             kwargs["on_text"]("raw model body must stay hidden\n")
             return SimpleNamespace(

@@ -86,6 +86,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Acceptance parsing and the requirement checks for the build `pyproject.toml` and
+  `TECHNOLOGY_STACK.md` re-read a file whose content changed while its size and modification time
+  stayed the same. Previously `drydock plan` citation repair could be rejected intermittently
+  because verification judged the Blueprint as it was before the repair.
+- 2026-12-02: The `dev` extra installs `hatchling`, so the sdist packaging test runs in the
+  development environment.
+
 - 2026-12-02: Spec Kit coverage binds each uncovered obligation to its owners: the scenario
   story, the stories or tasks that cite it, or every node of the feature. Every ungated owner
   receives its own blocking Question, and the `SPECKIT.json` obligation row lists them. Previously

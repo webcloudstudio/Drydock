@@ -1565,18 +1565,16 @@ def retyped_expectations(code: str) -> tuple[str, ...]:
 
 def parse_programmatic_acceptance(path: Path) -> tuple[ProgrammaticAcceptance, ...]:
     """Return Python acceptance snippets from one Blueprint spec file."""
-    stat = path.stat()
-    return _parse_programmatic_acceptance_file(str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    # Keyed on content: a same-size rewrite inside one mtime tick must not return a stale parse.
+    return _parse_programmatic_acceptance_file(
+        str(path.resolve()), path.read_text(encoding="utf-8")
+    )
 
 
 @cache
-def _parse_programmatic_acceptance_file(
-    path: str, _mtime_ns: int, _size: int
-) -> tuple[ProgrammaticAcceptance, ...]:
+def _parse_programmatic_acceptance_file(path: str, text: str) -> tuple[ProgrammaticAcceptance, ...]:
     source = Path(path)
-    checks = parse_programmatic_acceptance_text(
-        source.read_text(encoding="utf-8"), source=source.name
-    )
+    checks = parse_programmatic_acceptance_text(text, source=source.name)
     if not any(check.cite for check in checks):
         return checks
     blueprint_dir = _blueprint_root(source)

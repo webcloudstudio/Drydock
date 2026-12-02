@@ -257,15 +257,19 @@ def _manifest_packages(build_dir: Path) -> frozenset[str]:
     path = build_dir / "pyproject.toml"
     if not path.is_file():
         return frozenset()
-    stat = path.stat()
-    return _manifest_packages_file(str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return frozenset()
+    # Keyed on content: a same-size rewrite inside one mtime tick must not return stale packages.
+    return _manifest_packages_file(text)
 
 
 @cache
-def _manifest_packages_file(path: str, _mtime_ns: int, _size: int) -> frozenset[str]:
+def _manifest_packages_file(text: str) -> frozenset[str]:
     try:
-        doc = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
         return frozenset()
     project = doc.get("project", {})
     values = list(project.get("dependencies", [])) if isinstance(project, dict) else []
@@ -335,16 +339,8 @@ def requirement_available(requirement: AcceptanceRequirement, build_dir: Path) -
     return requirement.scope == "test" and wanted in _active_python_packages()
 
 
-@cache
-def _technology_stack_text(path: str, _mtime_ns: int, _size: int) -> str:
-    return Path(path).read_text(encoding="utf-8").lower()
-
-
 def _technology_stack_contains(path: Path, value: str) -> bool:
-    stat = path.stat()
-    return value.lower() in _technology_stack_text(
-        str(path.resolve()), stat.st_mtime_ns, stat.st_size
-    )
+    return value.lower() in path.read_text(encoding="utf-8").lower()
 
 
 def _decision_authorizes(requirement: AcceptanceRequirement, decision: Decision) -> bool:

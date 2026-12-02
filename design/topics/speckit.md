@@ -514,6 +514,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ## Actions
 
+- `2026-12-02` · Inherited suite failures BASE-01–BASE-04 and BASE-06 fixed. *Closed 2026-12-02*. Proof: [review register](../plans/speckit/review-results.md), full offline suite 5,300 passed, 0 failed.
+
 - `2026-12-02` · Plan 04 runner (SK-11) and R01 schedule checks are implemented and offline-tested. *Closed 2026-12-02*. Proof: `tests/test_uat_speckit.py`. Five live baseline and Refit receipts remain for Ed after plan 05.
 
 - `2026-12-02` · Plan 02 reviewed HEAD `25bc9a3a` against merge `11db5345`. [Plan 03 backlog and regression controls](../plans/speckit/review-results.md). Close SK-01–SK-10 and SK-12 according to the five-kit scope or explicitly defer with evidence. SK-11 belongs to plan 04. Keep the intermittent native candidate failure (BASE-05) visible alongside the earlier suite failures. Close with repeatable passing publication, source-drift refusal without mutation and recorded native controls.

@@ -32,7 +32,7 @@ def test_help_documents_every_form():
     assert rc == 0
     assert "drydock diagnose <Target> --apply" in out
     assert "--no-apply" in out
-    assert "One LLM call" in out
+    assert "A recorded deterministic stop needs no model call." in out
 
 
 def test_help_names_the_amendable_files():

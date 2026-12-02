@@ -1441,7 +1441,8 @@ def test_provider_runs_in_its_own_process_group(tmp_path, monkeypatch):
         captured["kwargs"] = kwargs
         return real_popen(command, **kwargs)
 
-    _fake_shell_command(monkeypatch, 'echo \'{"type":"x"}\'')
+    # The fake provider consumes the prompt so Drydock's stdin write cannot race its exit.
+    _fake_shell_command(monkeypatch, 'cat >/dev/null; echo \'{"type":"x"}\'')
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
 
     run_prompt("ignored", tmp_path, llm="codex")

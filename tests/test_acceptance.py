@@ -2096,3 +2096,34 @@ def test_numbered_case_must_match_the_cited_source_example(tmp_path):
         )
         is None
     )
+
+
+def test_same_size_rewrite_with_preserved_mtime_is_parsed_again(tmp_path):
+    """A rewrite inside one mtime tick must not return the previous parse."""
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    path = tmp_path / "FEATURE_Tick.md"
+    body = "# FEATURE: Tick\n\n## Programmatic Acceptance\n\n### tick\nThe value is {}.\n\n```python\nassert {} == {}\n```\n"
+    path.write_text(body.format(1, 1, 1), encoding="utf-8")
+    before = path.stat()
+    assert "assert 1 == 1" in parse_programmatic_acceptance(path)[0].code
+
+    path.write_text(body.format(2, 2, 2), encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert path.stat().st_size == before.st_size
+
+    assert "assert 2 == 2" in parse_programmatic_acceptance(path)[0].code
+
+
+def test_same_size_manifest_rewrite_with_preserved_mtime_is_read_again(tmp_path):
+    from drydock.acceptance_requirements import _manifest_packages
+
+    path = tmp_path / "pyproject.toml"
+    path.write_text('[project]\ndependencies = ["aaaa"]\n', encoding="utf-8")
+    before = path.stat()
+    assert _manifest_packages(tmp_path) == frozenset({"aaaa"})
+
+    path.write_text('[project]\ndependencies = ["bbbb"]\n', encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert _manifest_packages(tmp_path) == frozenset({"bbbb"})

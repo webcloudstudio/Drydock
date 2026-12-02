@@ -212,6 +212,14 @@ After SK-11, an offline `uv build --wheel` installed into a clean virtual enviro
 Plan 04 exit run at `17480d8a`, six workers, PYTHONHASHSEED=1: 5,294 passes, three skips and four
 failures, all inherited (BASE-01, both BASE-02 cases and BASE-03).
 
+Inherited failures closed 2026-12-02. BASE-01 and BASE-02 were stale assertions superseded by
+recorded contracts: diagnose help (`2b8f03e3`) and stale kit-lock clearing (uat memory
+2026-11-22). Both tests now assert the current contract. BASE-03: `hatchling` joined the `dev`
+extra. BASE-04 was a product defect: same-size, same-mtime Blueprint rewrites returned a cached
+acceptance parse. The parse caches are now keyed on content, and a deterministic regression covers
+this. BASE-06: the fake provider consumes stdin. Full run, six workers, PYTHONHASHSEED=1: 5,300
+passes, three skips, zero failures.
+
 ## Replay
 
 From the reviewed checkout, run the following. The probes import the repository's fake acceptance writer, supply fake builders, run real subprocess criteria and create disposable applications. Their printed observations include deliberately broken baseline behavior. Compare stdout with the matrix when judging a later fix.

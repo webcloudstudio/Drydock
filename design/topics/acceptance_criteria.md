@@ -32,6 +32,13 @@ The installed application and its existing caches remain available to the operat
 Score grade against the current source bytes even when an edit preserves size and timestamp.
 Proof is recorded under BASE-05 in the [Spec Kit review](../plans/speckit/review-results.md).
 
+`2026-12-02` · Parsed Programmatic Acceptance, the build directory's `pyproject.toml` package set
+and `TECHNOLOGY_STACK.md` lookups are keyed on file content, not path, mtime and size. A Plan
+repair that rewrites `Cite: sources/spec.txt:9` as `:2` keeps the size and can land inside one
+mtime tick. Verification then judged the stale parse and rejected a correct repair (BASE-04).
+Proof: `tests/test_acceptance.py::test_same_size_rewrite_with_preserved_mtime_is_parsed_again`,
+`test_same_size_manifest_rewrite_with_preserved_mtime_is_read_again`.
+
 2026-11-19 · Selector probes suppress Python bytecode writes. Verification commits and environment fingerprints use the same staged fixture inventory, including existing hidden inputs and excluding Python cache paths. Old evidence keeps its recorded environment identity. A cache-contaminated identity cannot provide a cache hit under the corrected inventory. A change to a real fixture still invalidates the fingerprint. Proof: `test_selector_probe_does_not_write_bytecode_in_staged_sources` and `test_verification_inputs_skip_legacy_tracked_bytecode`.
 
 2026-11-19 · A numbered JSON case listing with section, example and source span binds its AC to an original corpus range through `Cite:`. A correction retains independently executable numbered objectives. Plan and Build retain separate check and case counts. See [Plan](../commands/plan.md).
