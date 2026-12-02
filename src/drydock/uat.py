@@ -159,6 +159,10 @@ class UATFixture:
     #: Ordered changes applied to the built Target before the final test and scores.
     refit_phases: tuple[RefitPhase, ...] = ()
     requires_original_run: bool = False
+    #: Optional kit-relative Spec Kit root, declared as ``speckit``. The run copies it to
+    #: ``<run>/speckit/`` and binds that copy with ``drydock speckit`` in place of import,
+    #: analyze, plan and verify. Refit phases edit the copy through ``{speckit_root}``.
+    speckit: Path | None = None
 
 
 Runner = Callable[[Sequence[str], Path, dict[str, str], Path, str], CommandResult]
@@ -438,6 +442,40 @@ def _canonical_kit_dir(root: Path, selected: str) -> Path:
     return candidate
 
 
+def _fixture_speckit(kit: Path, value: object, argv: Sequence[str], *, where: str) -> Path | None:
+    """Validate a kit's Spec Kit root: a directory strictly inside the kit with ``specs/``.
+
+    The whole root is admitted, so it may not contain a file the kit's graders or oracles use.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise SpecificationError(f"UAT fixture speckit must be a kit-relative path: {where}")
+    kit = kit.resolve()
+    root = (kit / value).resolve()
+    if root == kit or not root.is_relative_to(kit):
+        raise SpecificationError(f"UAT fixture speckit root must lie inside the kit: {value}")
+    if not (root / "specs").is_dir():
+        raise SpecificationError(f"UAT fixture speckit root has no specs/ directory: {value}")
+    prefix = "{kit}/"
+    for item in argv:
+        for token in item.split():
+            kit_path = (
+                (kit / token[len(prefix) :]).resolve()
+                if token.startswith(prefix)
+                else Path(token).resolve()
+                if token.startswith(str(kit) + os.sep)
+                else None
+            )
+            if kit_path is not None and kit_path.is_relative_to(root):
+                raise SpecificationError(
+                    f"UAT fixture speckit root contains a grader or oracle file: {token}"
+                )
+    if (root / "uat.json").exists():
+        raise SpecificationError(f"UAT fixture speckit root contains uat.json: {value}")
+    return root
+
+
 def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixture, ...]:
     """Discover the configured UAT kits under ``root``.
 
@@ -475,9 +513,12 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         raw_compass = config.get("compass")
         raw_metadata = config.get("metadata")
         expected_verdict = _expected_verdict(config.get("expect"), where=str(config_path))
+        raw_speckit = config.get("speckit")
+        if raw_speckit is not None and raw_sources is None:
+            raw_sources = []
         if (
             not isinstance(raw_sources, list)
-            or not raw_sources
+            or (not raw_sources and raw_speckit is None)
             or not all(isinstance(item, str) and item.strip() for item in raw_sources)
         ):
             raise SpecificationError(
@@ -494,6 +535,9 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         if type(requires_original_run) is not bool:
             raise SpecificationError(f"requires_original_run must be a boolean: {config_path}")
         acceptance = contract_from_config(raw_acceptance, where=str(config_path))
+        # ``{kit}`` names the kit's own directory, so a grader is never copied into build context.
+        kit_values = {"kit": str(directory.resolve())}
+        acceptance = replace(acceptance, full=expand(acceptance.full, kit_values))
         story_guidance = guidance_from_config(raw_acceptance, where=str(config_path))
         # The scoring entry point and the run's test command are the same command by construction;
         # a fixture only states it twice when it wants them to differ.
@@ -507,6 +551,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             raise SpecificationError(
                 f"UAT fixture test_command must be a nonempty argv list: {config_path}"
             )
+        raw_test_command = list(expand(tuple(raw_test_command), kit_values))
 
         def resolve_paths(items: list[str], field: str) -> tuple[Path, ...]:
             resolved: list[Path] = []
@@ -525,6 +570,29 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             return resolve_paths([value], field)[0]
 
         sources = resolve_paths(raw_sources, "source")
+        speckit_root = _fixture_speckit(
+            directory,
+            raw_speckit,
+            (
+                *acceptance.full,
+                *raw_test_command,
+                *(a for p in refit_phases for s in p.steps for a in s.argv),
+            ),
+            where=str(config_path),
+        )
+        if speckit_root is None and any(
+            "{speckit_root}" in a for p in refit_phases for s in p.steps for a in s.argv
+        ):
+            raise SpecificationError(
+                f"UAT fixture uses {{speckit_root}} without a speckit root: {config_path}"
+            )
+        if speckit_root is not None:
+            outside = [s for s in sources if not s.is_relative_to(speckit_root)]
+            if outside:
+                raise SpecificationError(
+                    f"UAT fixture source lies outside its speckit root: {outside[0]}"
+                )
+            sources = sources or tuple(sorted(p for p in speckit_root.rglob("*") if p.is_file()))
         declared_sea_trials = resolve_optional_path(raw_sea_trials, "sea_trials")
         declared_stack = resolve_optional_path(raw_stack, "technology_stack")
         declared_compass = _fixture_compass(resolve_optional_path(raw_compass, "compass"))
@@ -532,7 +600,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
             resolve_optional_path(raw_metadata, "metadata"), target
         )
         source_names = [source.name for source in sources]
-        if len(source_names) != len(set(source_names)):
+        if speckit_root is None and len(source_names) != len(set(source_names)):
             raise SpecificationError(
                 f"UAT fixture sources collide after import flattening: {config_path}"
             )
@@ -563,6 +631,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 declared_metadata,
                 refit_phases,
                 requires_original_run,
+                speckit_root,
             )
         )
     if not fixtures:
@@ -1194,6 +1263,7 @@ def record_latest_run(fixture: UATFixture, run_id: str) -> None:
 _EXACT_LABEL_STAGES: dict[str, str] = {
     "init": "init",
     "import-sources": "import",
+    "speckit": "import",
     "analyze": "analyze",
     "plan": "plan",
     "test": "test",
@@ -1202,6 +1272,7 @@ _EXACT_LABEL_STAGES: dict[str, str] = {
 _PREFIX_LABEL_STAGES: tuple[tuple[str, str], ...] = (
     # Verification and its repair are independently resumable. They consume the generated
     # Blueprint and must complete before Build can resume.
+    ("after-speckit-", "import"),
     ("after-plan-", "verify"),
     ("plan-verify", "verify"),
     ("plan-repair", "verify"),
@@ -1323,10 +1394,17 @@ _STAGE_PREREQUISITES: dict[str, tuple[str, str]] = {
 
 def verify_resume_prerequisite(fixture: UATFixture, case_root: Path, start_stage: str) -> None:
     """Reject a resume whose entry stage has no input, naming the stage that produces it."""
+    if fixture.speckit is not None and start_stage in {"analyze", "plan", "verify"}:
+        raise SpecificationError(
+            f"Cannot resume {fixture.name} at {start_stage!r}: a Spec Kit kit binds its plan "
+            "at 'import'. Resume at 'import' or 'build' instead."
+        )
     required = _STAGE_PREREQUISITES.get(start_stage)
     if required is None:
         return
     artifact, producer = required
+    if fixture.speckit is not None and producer == "plan":
+        producer = "import"
     path = case_root / "workspace" / "targets" / fixture.target / artifact
     if path.is_file():
         return
@@ -1404,9 +1482,22 @@ def run_fixture(
         path.mkdir(parents=True, exist_ok=True)
     # Resuming past `import` must not restore the base sources: an update already applied to the
     # bundle is part of the state the resumed stage is expected to see.
+    # A Spec Kit kit binds a private copy of its tree. Refit edits apply to the copy only, and a
+    # resume after import keeps the copy the Target is bound to.
+    speckit_copy = case_root / "speckit"
     if start <= stage_index("import"):
-        for source in fixture.sources:
-            shutil.copyfile(source, source_root / source.name)
+        if fixture.speckit is not None:
+            if speckit_copy.exists():
+                shutil.rmtree(speckit_copy)
+            shutil.copytree(fixture.speckit, speckit_copy, symlinks=False)
+        else:
+            for source in fixture.sources:
+                shutil.copyfile(source, source_root / source.name)
+    elif fixture.speckit is not None and not speckit_copy.is_dir():
+        raise SpecificationError(
+            f"Cannot resume {fixture.name} at {start_stage!r}: the bound Spec Kit copy "
+            f"{speckit_copy} does not exist. Resume at 'import' instead."
+        )
     if start <= stage_index("init"):
         for lifecycle_input in (fixture.sea_trials, fixture.stack, fixture.metadata):
             if lifecycle_input is not None:
@@ -1569,6 +1660,8 @@ def run_fixture(
             "app": str(app_dir.resolve()),
             "run": str(case_root.resolve()),
         }
+        if fixture.speckit is not None:
+            values["speckit_root"] = str(speckit_copy.resolve())
         if on_event:
             on_event(f"{fixture.name}: phase {phase.id} — {phase.title or 'untitled'}")
         for number, step in enumerate(phase.steps, start=1):
@@ -1692,13 +1785,22 @@ def run_fixture(
             seed_acceptance_contract(fixture, workspace)
             seed_story_guidance(fixture, workspace)
             seed_prior_decisions(fixture, workspace, case_root)
-        if start <= stage_index("import"):
+        if fixture.speckit is not None:
+            # init -> speckit -> build: the binding supplies the Manifest and acceptance that
+            # import, analyze, plan and verify produce for a native kit.
+            if start <= stage_index("import"):
+                lifecycle.speckit(speckit_copy.resolve())
+                capture_status("after-speckit")
+                halted = stopped()
+                if halted is not None:
+                    raise DrydockError(f"{fixture.name}: stopped at {halted.line()}")
+        elif start <= stage_index("import"):
             lifecycle.import_sources((SourceInput(source_root, "markdown"),))
-        if start <= stage_index("analyze"):
+        if fixture.speckit is None and start <= stage_index("analyze"):
             lifecycle.analyze()
-        if start <= stage_index("plan"):
+        if fixture.speckit is None and start <= stage_index("plan"):
             lifecycle.plan()
-        if start <= stage_index("verify"):
+        if fixture.speckit is None and start <= stage_index("verify"):
             repair_unrunnable_acceptance()
             capture_status("after-plan")
             # Checked here rather than at the shared halt below: a build over criteria that

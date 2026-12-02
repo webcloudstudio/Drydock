@@ -35,6 +35,13 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-12-02: `drydock uat` runs Spec Kit kits. A `speckit` root in `uat.json` makes the run copy
+  that tree to `runs/<run>/speckit/` and dispatch `init` → `drydock speckit` → `build`, skipping
+  import, analyze, plan and verify. `{kit}` expands in `acceptance.full` and `test_command`, and
+  `{speckit_root}` names the run-local copy in Refit phases. Discovery validates the root and
+  refuses graders inside it. Resume after `import` keeps the bound copy, and `--original-run`
+  rebinds `SPECKIT.json` to the copied tree. Native kits keep their stage sequence.
+
 - 2026-12-02: Bound Spec Kit Refit reconciles new features, task intent and dependencies,
   contracts, constitution changes and clarification resolution. Checkbox-only edits refresh raw
   source pins without adding build work. Versioned SQLite Targets support behavior-only Refit

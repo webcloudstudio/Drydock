@@ -250,6 +250,10 @@ class Lifecycle:
                 label="import-sources" if index == 1 else f"import-sources-{index}",
             )
 
+    def speckit(self, root: Path) -> None:
+        """Bind a Spec Kit tree; it replaces import, analyze and plan for that Target."""
+        self.run("speckit", self.target, str(root), label="speckit")
+
     def analyze(self) -> None:
         self.run("analyze", self.target, label="analyze")
 

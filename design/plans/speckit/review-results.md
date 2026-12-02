@@ -78,7 +78,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-08 | Fixed in `354072b3` | Schema-only, malformed, dead, uncalled and vacuous operation proof fail before activation. A corrected reply passes native Plan Verify and a real greenfield Build against generated SQLite. The write check rolls back its test row. Source bytes remain identical. Installed wheel loads the updated `speckit_database` V2 prompt. |
 | SK-09 | Fixed in `e60c7f58` | Before the change, all eight new cases failed on committed code. Intake now refuses scenario-only, duplicated, vacuous, constant-red, uncalled and malformed supplements, retries once with the defect and blocks only the affected story with a cited Question. A distinct FR-002 boundary check turns red against an app lacking it and green after correction, while the scenario check stays green. Refit holds a scenario-only candidate and leaves Blueprint, Manifest, criterion history, registry, pins and published output byte-identical. `speckit_accept` V2 requires one supplemental criterion per node. |
 | SK-10 | Fixed in `728c876a` | Before the change, an unowned FR-099 blocked only US1, the stored row cited no Question, a story-cited FR blocked US1 instead of its citing story, and Refit accepted FR-099 with only US2 gated. Owners are now the scenario story, the citing stories or tasks, or every non-database feature node. Each ungated owner gets a distinct cited Question whose ID appears in the row, `SPECKIT.json` and the coverage report. An uncited owner stays `pending`. Refit refuses an uncovered obligation with any ungated owner and leaves Blueprint, Manifest, pins and published state unchanged. |
-| SK-11 | Deferred to Plan 04 | The reviewed lifecycle has no Spec Kit fixture dispatch or run-local binding. Plan 04 owns the fixture schema, original-run rebind, stage maps, runner tests and kit authoring. |
+| SK-11 | Fixed in Plan 04, `<SK11>` | Before the change, 19 of 21 new runner tests failed and all five kits discovered as native fixtures with `{kit}` unexpanded. Spec Kit kits now copy their root to `<run>/speckit/`, dispatch `init` → `speckit` → `build`, expand `{kit}` and `{speckit_root}`, refuse invalid or grader-holding roots, keep the copy on resume and rebind it on `--original-run`. The native fixture control keeps its stage sequence. Kit `apply_change.py` accepted no run-local root and now accepts `<kit>/runs/` only. Each kit's R01 overlay reproduces its declared Refit schedule offline. |
 | SK-12 | Deferred | The Plan 02 plan-only probe still identifies an unresolved interface without creating a Question. Plan 04's five cases can declare their CLI names in their authored inputs and verify them independently. General validation of interface names inferred from arbitrary criterion code has no offline proof in this slice. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
@@ -194,6 +194,16 @@ The full offline run after SK-02 reported 5,219 passes, three skips and four fai
 the cached Hatchling backend cleared BASE-03. Remaining failures were BASE-01, both BASE-02 cases,
 and BASE-06. The branch also gained concurrent commit `40c68003` for the UAT repair loop before
 SK-02. That commit contributes its own offline tests to the new collection total.
+
+Plan 03 exit run at `dd0835a0` (SK-01–SK-10 closed), six workers, PYTHONHASHSEED=1: 5,266 passes,
+three skips and six failures. Five are BASE-01, both BASE-02 cases, BASE-03 and BASE-04. The sixth,
+`tests/test_plan_repair.py::test_invalid_citation_repair_preserves_a_successfully_repaired_sibling`,
+failed with the BASE-04 case in one of three isolated reruns and passed in the other two. Plan
+repair is untouched by plan 03, so it is recorded with BASE-04 as an intermittent inherited
+failure. The bound initial build → source edit → Refit → rebuild → unchanged Refit fixtures in
+`tests/test_speckit.py` passed (88 cases) after SK-09 and SK-10. Native controls: 597 affected
+cases after SK-09 and 264 after SK-10 passed, and the UAT, lifecycle, CLI and QuarterDeck suites
+passed except BASE-02. The plan 04 gate is satisfied, with SK-12 deferred.
 
 ## Replay
 

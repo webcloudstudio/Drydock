@@ -456,6 +456,14 @@ exit. Git checkpoint failures are silent and do not change the command's result.
 UAT run receipts report the models recorded for executed LLM calls; a requested `--model` is
 retained separately in `result.json`. A run that used multiple models lists each in first-use order.
 
+A kit that declares `"speckit": "<kit-relative root>"` in `uat.json` is a Spec Kit kit. The run
+copies that tree to `runs/<run>/speckit/` and runs `init`, `drydock speckit <Target> <copy>` and
+`build` in place of import, analyze, plan and verify. `sources` is optional and defaults to the
+whole tree. `{kit}` in `acceptance.full`, `test_command` and phase steps names the kit directory.
+`{speckit_root}` names the run-local copy, so a Refit phase edits the copy and never the kit.
+Discovery refuses a root outside the kit, without `specs/`, or holding a grader the kit runs.
+Resume after `import` keeps the bound copy. `analyze`, `plan` and `verify` are not resumable.
+
 `drydock uat <Project> --original-run <run-directory>` copies a passing run into the selected
 kit's `runs/` under its original directory name and starts that kit's Refit phases. The Target
 name remains unchanged. The source is read-only; an existing destination is refused. Copied

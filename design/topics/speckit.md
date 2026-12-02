@@ -77,10 +77,12 @@ Expected R01 schedules derive from `derive_nodes`: the new story, optionally its
 siblings. FxRates also schedules the new cross-feature `integration` node, and no `001-*` node.
 ReadingList must not schedule `database`.
 
-`uat.json` declares the proposed opt-in fields that SK-11 must implement: `speckit` (kit-relative
-root), `{kit}` in `acceptance.full`, and the `{speckit_root}` phase placeholder. `sources` lists
-the baseline tree so the current loader accepts the kit. The current loader discovers all five and
-treats them as native kits.
+`uat.json` declares `speckit` (kit-relative root), `{kit}` in `acceptance.full` and the
+`{speckit_root}` phase placeholder, implemented by SK-11 ([uat](../commands/uat.md)). The run binds
+`<run>/speckit/`, and `apply_change.py` accepts roots under `<kit>/runs/` only. A per-kit test
+reproduces Refit's R01 schedule from the overlay. CsvStat, DupFind and WordCount schedule both
+stories. ReadingList schedules US1–US3, not `database`, and passes the SQLite migration guard.
+FxRates schedules `002-rate-history-us1` and `integration` only.
 
 ### Branch baseline (2026-11-04)
 
@@ -512,8 +514,7 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ## Actions
 
-- `2026-12-02` · Plan 04 kits are authored and self-tested (see Spec Kit UAT kits), but plan 04 step 3 (SK-11 runner) is not implemented. Until it is, a bare `drydock uat` sweep picks up the five `*_speckit` kits and runs them through the native lifecycle, where `{kit}` and `{speckit_root}` are not expanded. Implement: validated `speckit` root field, private run-local copy preserved across phases and resume, init → speckit → build dispatch, `{kit}` in `acceptance.full`, the `{speckit_root}` placeholder and a native control, all tested with a fake runner. Closure: fake-runner tests for the schema, dispatch, stage order and a native control.
-- `2026-12-02` · Expected R01 schedules in the five `uat.json` files assume plan 03's Refit reopens only the edited or new story nodes. Confirm them against the finished plan 03 Refit before plan 05. Closure: an offline fake-runner Refit on each kit's R01 overlay produces the declared set.
+- `2026-12-02` · Plan 04 runner (SK-11) and R01 schedule checks are implemented and offline-tested. *Closed 2026-12-02*. Proof: `tests/test_uat_speckit.py`. Five live baseline and Refit receipts remain for Ed after plan 05.
 
 - `2026-12-02` · Plan 02 reviewed HEAD `25bc9a3a` against merge `11db5345`. [Plan 03 backlog and regression controls](../plans/speckit/review-results.md). Close SK-01–SK-10 and SK-12 according to the five-kit scope or explicitly defer with evidence. SK-11 belongs to plan 04. Keep the intermittent native candidate failure (BASE-05) visible alongside the earlier suite failures. Close with repeatable passing publication, source-drift refusal without mutation and recorded native controls.
 
