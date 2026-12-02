@@ -209,6 +209,9 @@ After SK-11, an offline `uv build --wheel` installed into a clean virtual enviro
 `speckit_accept` `20261202 V2` from site-packages, exposed `Lifecycle.speckit` and
 `UATFixture.speckit`, and printed `speckit` and `uat` help.
 
+Plan 04 exit run at `17480d8a`, six workers, PYTHONHASHSEED=1: 5,294 passes, three skips and four
+failures, all inherited (BASE-01, both BASE-02 cases and BASE-03).
+
 ## Replay
 
 From the reviewed checkout, run the following. The probes import the repository's fake acceptance writer, supply fake builders, run real subprocess criteria and create disposable applications. Their printed observations include deliberately broken baseline behavior. Compare stdout with the matrix when judging a later fix.
