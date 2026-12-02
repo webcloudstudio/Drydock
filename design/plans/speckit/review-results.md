@@ -71,6 +71,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
 | SK-02 | Fixed in `22c5dc2a` for existing Python story-body edits without storage | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. Other edit classes and SQLite remain under SK-04. |
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
+| BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
 SK-01 test command and result (40 passed):
 
@@ -99,6 +100,12 @@ accepted the candidate only after US3 passed. The independently built clone reta
 ```bash
 PYTHONHASHSEED=1 .venv/bin/python -m pytest -n 4 -q tests/test_speckit.py tests/test_refit_recovery.py tests/test_score_refit.py
 .venv/bin/python -m pytest -q tests/test_speckit.py -k 'second_refit or competing_target or bound_story_refit'
+```
+
+The candidate cache regression and affected native controls passed six focused cases:
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_refit_build.py tests/test_build_run.py tests/test_score_refit.py -k 'timestamp_cache or leaves_no_candidates or connected_intake_candidate_pass_fail_and_independent_copy or passing_governed_gate or score_refit'
 ```
 
 ## Regression baseline

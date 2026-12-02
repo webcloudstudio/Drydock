@@ -39,7 +39,7 @@ their source revision. `drydock refit <Target>` reconciles supported edits to th
 | Concern | Contract |
 |---|---|
 | Authority | The live Spec Kit tree (`specs/<feature>/`, `.specify/memory/constitution.md`) at the pinned digests. |
-| Preconditions | Initialized Target without an existing Spec Kit binding or native Blueprint documents (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`), with at least one `specs/<dir>/spec.md`. `--code` validates the destination before authoring. |
+| Preconditions | Initialized Target without an existing binding, recognized native Manifest, or native Blueprint owner (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`, `DATABASE.md`), with at least one `specs/<dir>/spec.md`. `--code` validates the destination before authoring. Intake rechecks ownership before activation. |
 | Mutations | `MANIFEST.md`, `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
 | Invariants | One companion per node; criterion ids start with the node id; scenario criteria are `<node>-s<k>`; obligation ids are `<feature>/<local>`, so local `FR-001`/`T001` never collide. |
 | Failure | Usage error exit 2. Admission failure, unsupported scope, graph defects, rejected database replies and detected intake drift exit 1 and preserve the prior Target and application. Initial promotion rolls back its owned writes on an exception. Build refuses drift before reset and through publication. |

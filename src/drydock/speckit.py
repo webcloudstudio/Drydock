@@ -45,7 +45,7 @@ SUPPORTED_LANGUAGES = frozenset({"python"})
 SUPPORTED_STORAGE = frozenset({"none", "sqlite"})
 #: Native Blueprint documents; their presence means the Target is not Spec Kit owned.
 _NATIVE_PREFIXES = ("FEATURE-", "SCREEN-")
-_NATIVE_FILES = ("ARCHITECTURE.md",)
+_NATIVE_FILES = ("ARCHITECTURE.md", "DATABASE.md")
 
 _STORY_RE = re.compile(
     r"^###\s+User Story\s+(?P<num>\d+)\s*[-–—:]\s*(?P<title>.+?)"
@@ -280,14 +280,39 @@ def _prerequisites(texts: Iterable[str], own: str, directories: Iterable[str]) -
     return tuple(found)
 
 
-def _native_documents(blueprint_dir: Path) -> list[str]:
-    if not blueprint_dir.is_dir():
-        return []
-    return sorted(
-        path.name
-        for path in blueprint_dir.iterdir()
-        if path.is_file() and (path.name.startswith(_NATIVE_PREFIXES) or path.name in _NATIVE_FILES)
+def _require_no_native_owners(target_dir: Path) -> None:
+    from drydock.manifest import DrydockManifest, ManifestError
+
+    blueprint_dir = target_dir / "blueprint"
+    native = (
+        [
+            f"blueprint/{path.name}"
+            for path in sorted(blueprint_dir.iterdir())
+            if (path.is_file() or path.is_symlink())
+            and (path.name.startswith(_NATIVE_PREFIXES) or path.name in _NATIVE_FILES)
+        ]
+        if blueprint_dir.is_dir()
+        else []
     )
+    manifest = target_dir / "MANIFEST.md"
+    if manifest.is_symlink():
+        native.append(manifest.name)
+    elif manifest.is_file():
+        try:
+            DrydockManifest.load(manifest, compatibility=True)
+        except ManifestError as exc:
+            # A damaged Manifest with a recognized header still claims ownership. A plain
+            # placeholder with no Manifest header does not.
+            if all(defect.field != "header" for defect in exc.defects):
+                native.append(manifest.name)
+        else:
+            native.append(manifest.name)
+    if native:
+        raise SpecificationError(
+            "Target already holds native Blueprint or Manifest owners ("
+            + ", ".join(native)
+            + "); a Target is either Spec Kit or native. Use a fresh Target: drydock init <Target>"
+        )
 
 
 def admit(root: Path) -> SpecKitTree:
@@ -1677,16 +1702,10 @@ def integrate(
     from drydock.technology_stack import declared_language, path_for
 
     _require_unbound(target, target_dir)
-    native = _native_documents(target_dir / "blueprint")
-    if native:
-        raise SpecificationError(
-            "Target already holds native Blueprint documents ("
-            + ", ".join(native)
-            + "); a Target is either Spec Kit or native. Use a fresh Target: drydock init <Target>"
-        )
     if code_dir is not None and not code_dir.is_dir():
         raise SpecificationError(f"--code directory not found: {code_dir}")
     destination = _seed_destination(code_dir, build_dir)
+    _require_no_native_owners(target_dir)
     try:
         tree = admit(root)
     except (OSError, UnicodeError) as exc:
@@ -1756,6 +1775,7 @@ def integrate(
             with target_lock(target_dir):
                 _require_unbound(target, target_dir)
                 _seed_destination(code_dir, build_dir)
+                _require_no_native_owners(target_dir)
                 published = _publish_initial_integration(
                     target_dir, private_target, tree, previous, paths, seed, destination
                 )

@@ -73,6 +73,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Initial `drydock speckit` intake refuses a native `DATABASE.md` or a recognized
+  native Manifest before authoring and rechecks ownership before publication.
+
 - 2026-12-02: Programmatic Acceptance and its Python child processes read source through an
   isolated bytecode cache path. A same-size, same-timestamp edit can no longer reuse pretest
   bytecode to pass verification and publish a failing Refit candidate.

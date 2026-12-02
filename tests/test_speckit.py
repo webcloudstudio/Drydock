@@ -1284,3 +1284,55 @@ def test_bound_refit_git_refusal_restores_its_worktree_and_index(tmp_path, monke
     assert speckit.build_pins(target) == before
     assert _published_for(target, app) == state
     assert not incomplete_operations(target)
+
+
+@pytest.mark.parametrize("owner", ["database", "manifest", "damaged-manifest"])
+def test_cli_refuses_native_specification_owner_before_mutating(tmp_path, monkeypatch, owner):
+    from test_cli import run_cli
+
+    from drydock.init_target import init_target
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    _git_env(monkeypatch)
+    target = init_target("Demo", tmp_path / "targets").target_dir
+    source = _tree(tmp_path / "sk", farewell=False)
+    if owner == "database":
+        path = target / "blueprint/DATABASE.md"
+        path.write_text(_DATABASE_TEXT)
+    else:
+        path = target / "MANIFEST.md"
+        path.write_text(
+            "# MANIFEST: Demo\nstate: approved\n\n"
+            "## story 1: Native\nid: native\nimplements: NATIVE.md\nstate: pending\n"
+            if owner == "manifest"
+            else "# MANIFEST: Demo\n\n## damaged block\n"
+        )
+    inputs_before = _tree_hash(source)
+    target_before = _tree_hash(target)
+
+    def unexpected_runner(*args, **kwargs):
+        pytest.fail("Spec Kit invoked intake authoring for a native Target")
+
+    monkeypatch.setattr("drydock.llm.run_prompt", unexpected_runner)
+    rc, out, err = run_cli("speckit", "Demo", str(source))
+    assert rc == 1 and path.relative_to(target).as_posix() in err, out + err
+    assert "drydock init" in err
+    assert _tree_hash(target) == target_before
+    assert _tree_hash(source) == inputs_before
+
+
+def test_intake_preserves_native_database_created_during_authoring(tmp_path):
+    target = _target(tmp_path)
+    source = _tree(tmp_path / "sk", farewell=False)
+    database = target / "blueprint/DATABASE.md"
+
+    def competing_writer(prompt, working_directory, **kwargs):
+        database.write_text(_DATABASE_TEXT)
+        return acceptance_runner(prompt, working_directory, **kwargs)
+
+    with pytest.raises(SpecificationError, match="blueprint/DATABASE.md"):
+        speckit.integrate("Demo", target, source, runner=competing_writer)
+    assert database.read_text() == _DATABASE_TEXT
+    assert not (target / "MANIFEST.md").exists()
+    assert not (target / speckit.INDEX_FILENAME).exists()
+    assert not (target / "blueprint/speckit").exists()
