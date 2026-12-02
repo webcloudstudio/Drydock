@@ -73,6 +73,9 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Spec Kit task prerequisites schedule dependent Manifest owners. Initial intake
+  rejects duplicate task IDs, unknown task references and cycles before authoring acceptance.
+
 - 2026-12-02: Initial `drydock speckit` intake refuses a native `DATABASE.md` or a recognized
   native Manifest before authoring and rechecks ownership before publication.
 

@@ -19,6 +19,7 @@ import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 from pathlib import Path
 from stat import S_IMODE
@@ -58,6 +59,15 @@ _CLARIFY_RE = re.compile(r"\[NEEDS CLARIFICATION:?\s*(?P<text>[^\]]*)\]")
 _CONTEXT_RE = re.compile(r"^\s*\*\*(?P<key>[A-Za-z/ ]+)\*\*:\s*(?P<value>.+?)\s*$", re.MULTILINE)
 _PHASE_RE = re.compile(r"^##\s+Phase\s+(?P<num>\d+)\s*:\s*(?P<title>.+?)\s*$", re.MULTILINE)
 _TASK_RE = re.compile(r"^\s*-\s+\[(?P<done>[ xX])\]\s+(?P<id>T\d{3,})\b(?P<rest>.*)$", re.MULTILINE)
+_TASK_ID_RE = re.compile(r"\bT\d{3,}\b", re.IGNORECASE)
+_TASK_PREREQUISITES = r"(?P<ids>`?T\d{3,}\b`?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)\s*`?T\d{3,}\b`?)*)"
+_TASK_PREREQUISITE_VERB = r"(?:depends\s+on|requires)"
+_TASK_DEP_RE = re.compile(rf"\b{_TASK_PREREQUISITE_VERB}\s+{_TASK_PREREQUISITES}", re.IGNORECASE)
+_TASK_DEP_LINE_RE = re.compile(
+    rf"^\s*(?:[-*+]\s+|\d+\.\s+)?`?(?P<task>T\d{{3,}})\b`?\s+"
+    rf"{_TASK_PREREQUISITE_VERB}\s+{_TASK_PREREQUISITES}",
+    re.IGNORECASE | re.MULTILINE,
+)
 _TASK_STORY_RE = re.compile(r"\[US(?P<num>\d+)\]")
 _PHASE_STORY_RE = re.compile(r"User Story\s+(?P<num>\d+)", re.IGNORECASE)
 _STORY_DEP_RE = re.compile(
@@ -113,6 +123,7 @@ class SourceTask:
     phase_title: str
     story: int | None
     checked: bool
+    prerequisites: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -222,10 +233,14 @@ def parse_technical_context(plan_text: str) -> dict[str, str]:
     }
 
 
-def parse_tasks(tasks_text: str) -> tuple[SourceTask, ...]:
+def parse_tasks(tasks_text: str, *, source: str = "tasks.md") -> tuple[SourceTask, ...]:
     phases = list(_PHASE_RE.finditer(tasks_text))
-    tasks: list[SourceTask] = []
+    tasks: dict[str, SourceTask] = {}
+    dependencies: dict[str, list[str]] = {}
     for match in _TASK_RE.finditer(tasks_text):
+        task_id = match.group("id")
+        if task_id in tasks:
+            raise SpecificationError(f"{source}: duplicate task ID {task_id}")
         phase = next((p for p in reversed(phases) if p.start() < match.start()), None)
         phase_num = int(phase.group("num")) if phase else 0
         phase_title = phase.group("title") if phase else ""
@@ -234,17 +249,42 @@ def parse_tasks(tasks_text: str) -> tuple[SourceTask, ...]:
             _PHASE_STORY_RE.search(phase_title) if phase_title else None
         )
         description = re.sub(r"\[(?:P|US\d+)\]\s*", "", rest).strip()
-        tasks.append(
-            SourceTask(
-                local_id=match.group("id"),
-                description=description,
-                phase=phase_num,
-                phase_title=phase_title,
-                story=int(story_match.group("num")) if story_match else None,
-                checked=match.group("done") != " ",
-            )
+        tasks[task_id] = SourceTask(
+            local_id=task_id,
+            description=description,
+            phase=phase_num,
+            phase_title=phase_title,
+            story=int(story_match.group("num")) if story_match else None,
+            checked=match.group("done") != " ",
         )
-    return tuple(tasks)
+        dependencies[task_id] = [
+            reference.upper()
+            for clause in _TASK_DEP_RE.finditer(description)
+            for reference in _TASK_ID_RE.findall(clause.group("ids"))
+        ]
+    for clause in _TASK_DEP_LINE_RE.finditer(tasks_text):
+        task_id = clause.group("task").upper()
+        if task_id not in tasks:
+            raise SpecificationError(f"{source}: dependencies declared for unknown task {task_id}")
+        dependencies[task_id].extend(
+            reference.upper() for reference in _TASK_ID_RE.findall(clause.group("ids"))
+        )
+    for task_id, prerequisites in dependencies.items():
+        for prerequisite in prerequisites:
+            if prerequisite not in tasks:
+                raise SpecificationError(
+                    f"{source}: {task_id} depends on unknown task {prerequisite}"
+                )
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError as exc:
+        raise SpecificationError(
+            f"{source}: task dependency cycle: {' -> '.join(exc.args[1])}"
+        ) from exc
+    return tuple(
+        replace(task, prerequisites=tuple(dict.fromkeys(dependencies[task_id])))
+        for task_id, task in tasks.items()
+    )
 
 
 def _clarifications(
@@ -428,7 +468,7 @@ def admit(root: Path) -> SpecKitTree:
                 stories=stories,
                 obligations=obligations,
                 clarifications=tuple(clarifications),
-                tasks=parse_tasks(tasks_text),
+                tasks=parse_tasks(tasks_text, source=f"specs/{directory}/tasks.md"),
                 technical=parse_technical_context(plan_text),
                 prerequisites=_prerequisites(
                     (spec_text, plan_text, tasks_text), directory, directories
@@ -598,7 +638,7 @@ def derive_nodes(tree: SpecKitTree, *, database: bool) -> list[Node]:
                 if node is not None and dst != src and any(n.node_id == dst for n in story_nodes):
                     if dst not in node.depends:
                         node.depends.append(dst)
-        if polish:
+        if polish and feature.stories:
             polish_node = Node(
                 node_id=f"{feature.slug}-polish",
                 name=f"{feature.directory} polish",
@@ -612,6 +652,13 @@ def derive_nodes(tree: SpecKitTree, *, database: bool) -> list[Node]:
             terminal[feature.slug] = [polish_node.node_id]
         else:
             terminal[feature.slug] = [n.node_id for n in story_nodes]
+        task_owners = {task_id: node for node in own for task_id in node.source_tasks}
+        for task in feature.tasks:
+            owner = task_owners[task.local_id]
+            for prerequisite in task.prerequisites:
+                dependency = task_owners[prerequisite]
+                if dependency is not owner and dependency.node_id not in owner.depends:
+                    owner.depends.append(dependency.node_id)
         nodes.extend(own)
     by_directory = {f.directory: f.slug for f in tree.features}
     for feature in tree.features:
@@ -1455,6 +1502,7 @@ def prepare_integration(
                             None,
                         ),
                         "upstream_checked": t.checked,
+                        "depends": [f"{f.slug}/{task_id}" for task_id in t.prerequisites],
                     }
                     for t in f.tasks
                 ],

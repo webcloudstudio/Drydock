@@ -69,6 +69,10 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   Ordering, verification and blocking use `plan_graph.compute_plan`; rendering uses
   `plan_topology.render_manifest` (`source: speckit` preamble). Upstream checkboxes are recorded as
   `upstream_checked` and never treated as completion.
+- **Task prerequisites.** Explicit `T014 depends on T012 and T013` declarations and inline task
+  prerequisites resolve within the feature. Intake rejects duplicate IDs, unknown IDs and task
+  cycles before authoring. Prerequisites across owners become Manifest dependencies. The adapter
+  index records each namespaced task prerequisite, including those within one owner.
 - **Context.** Each node's `context:` lists its original Spec Kit paths and the constitution. Build
   resolves them against the Spec Kit root (`StepRoots.speckit_dir`), so the builder reads original
   bytes in place.

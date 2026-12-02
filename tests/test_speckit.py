@@ -1336,3 +1336,99 @@ def test_intake_preserves_native_database_created_during_authoring(tmp_path):
     assert not (target / "MANIFEST.md").exists()
     assert not (target / speckit.INDEX_FILENAME).exists()
     assert not (target / "blueprint/speckit").exists()
+
+
+def test_task_prerequisites_project_only_cross_owner_edges(tmp_path):
+    source = _tree(tmp_path / "sk", farewell=False)
+    feature = source / "specs/001-greeter"
+    spec = feature / "spec.md"
+    spec.write_text(
+        _GREETER_SPEC.replace(
+            "## Requirements",
+            "### User Story 3 - Confirm default output (Priority: P3)\n\n"
+            "1. **Given** Bob, **When** the user uses the default option, "
+            "**Then** it prints `Hello, Bob`.\n\n## Requirements",
+        )
+    )
+    (feature / "tasks.md").write_text(
+        "# Tasks\n\n"
+        "- [x] T001 [US1] Provide greeting\n"
+        "- [ ] T002 [US2] Provide loud output\n"
+        "- [ ] T003 [US3] Combine outputs (depends on T001, T002)\n"
+        "- [ ] T004 [US3] Document the combined CLI (depends on T003)\n\n"
+        "## Dependencies\n\n"
+        "- `T004` requires `T001` and `T002`\n"
+    )
+    before = _tree_hash(source)
+
+    _, result = _integrate(tmp_path, source)
+    plan = parse_build_plan(result.manifest).by_id()
+    first, second, third = [plan[f"001-greeter-us{number}"] for number in (1, 2, 3)]
+    assert first.state == "pending" and not first.depends
+    assert not second.depends
+    assert third.depends == (first.block_id, second.block_id)
+    index = json.loads(result.index.read_text())
+    tasks = {task["local_id"]: task for task in index["features"][0]["tasks"]}
+    assert tasks["T001"]["upstream_checked"] is True
+    assert tasks["T003"]["node"] == tasks["T004"]["node"] == third.block_id
+    assert tasks["T004"]["depends"] == ["001-greeter/T003", "001-greeter/T001", "001-greeter/T002"]
+    assert _tree_hash(source) == before
+
+
+@pytest.mark.parametrize(
+    ("tasks", "message"),
+    [
+        ("- [ ] T001 [US1] Gather inputs (depends on T999)\n", "T001 depends on unknown task T999"),
+        (
+            "- [ ] T001 [US1] Gather inputs\n- T999 depends on T001\n",
+            "dependencies declared for unknown task T999",
+        ),
+        (
+            "- [ ] T001 [US1] Gather inputs\n- [ ] T001 [US2] Provide output\n",
+            "duplicate task ID T001",
+        ),
+        (
+            "- [ ] T001 [US1] Gather inputs (depends on T002)\n"
+            "- [ ] T002 [US1] Gather defaults (depends on T001)\n",
+            "task dependency cycle",
+        ),
+    ],
+)
+def test_invalid_task_dependencies_refuse_before_intake_outputs(tmp_path, tasks, message):
+    source = _tree(tmp_path / "sk", farewell=False)
+    (source / "specs/001-greeter/tasks.md").write_text(tasks)
+    target = _target(tmp_path)
+    before = _tree_hash(target)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("An invalid Spec Kit task graph invoked the author")
+
+    with pytest.raises(SpecificationError, match=f"specs/001-greeter/tasks.md: {message}"):
+        speckit.integrate("Demo", target, source, runner=unexpected)
+    assert _tree_hash(target) == before
+    assert not (target / "MANIFEST.md").exists()
+    assert not (target / speckit.INDEX_FILENAME).exists()
+
+
+def test_storyless_feature_assigns_tagged_tasks_to_one_synthetic_owner(tmp_path):
+    source = _tree(tmp_path / "sk", farewell=False)
+    feature = source / "specs/001-greeter"
+    (feature / "spec.md").write_text(
+        "# Feature Specification: Greeter\n\n## Requirements\n\n- **FR-001**: Print a greeting.\n"
+    )
+    (feature / "tasks.md").write_text(
+        "## Phase 1: Setup\n\n"
+        "- [ ] T001 Prepare the CLI setup\n\n"
+        "## Phase 2: Implementation\n\n"
+        "- [ ] T002 [US9] Print a greeting (depends on T001)\n"
+        "- [ ] T003 [US9] Demonstrate the greeting (depends on T002)\n"
+    )
+
+    nodes = speckit.derive_nodes(speckit.admit(source), database=False)
+    assert [(node.node_id, node.source_tasks, node.depends) for node in nodes] == [
+        ("001-greeter-foundation", ("T001",), []),
+        ("001-greeter", ("T002", "T003"), ["001-greeter-foundation"]),
+    ]
+    manifest = tmp_path / "MANIFEST.md"
+    manifest.write_text(speckit.compute_manifest("Demo", nodes))
+    assert parse_build_plan(manifest).by_id()["001-greeter"].depends == ("001-greeter-foundation",)

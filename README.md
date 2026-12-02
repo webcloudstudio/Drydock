@@ -305,6 +305,7 @@ ai  drydock refit             MyApp            # Blueprint drift -> affected bui
 `drydock speckit` binds an initialized Target once. Existing native Blueprint owners or a native
 Manifest block intake. Drydock prepares the Manifest, acceptance files, and optional `--code` seed
 before activation. A refused intake preserves the Target and application.
+Explicit task prerequisites such as `T014 depends on T012 and T013` order the Manifest owners.
 
 A Spec Kit Build checks its bound source files before reset and through publication. If an
 admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior

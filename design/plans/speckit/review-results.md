@@ -71,6 +71,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
 | SK-02 | Fixed in `22c5dc2a` for existing Python story-body edits without storage | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. Other edit classes and SQLite remain under SK-04. |
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
+| SK-05 | Fixed in `cb9bd333` | Private CLI fixtures return 1 for a native database, valid Manifest, and damaged Manifest with a recognized header. Target and source hashes remain identical. A database added during authoring blocks activation and remains intact. Fresh Spec Kit SQLite and native initialization controls pass. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
 SK-01 test command and result (40 passed):
@@ -108,6 +109,12 @@ The candidate cache regression and affected native controls passed six focused c
 .venv/bin/python -m pytest -q -n 4 tests/test_refit_build.py tests/test_build_run.py tests/test_score_refit.py -k 'timestamp_cache or leaves_no_candidates or connected_intake_candidate_pass_fail_and_independent_copy or passing_governed_gate or score_refit'
 ```
 
+SK-05 admission and native initialization proof passed 49 cases:
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_init_target.py tests/test_init_specification.py -k 'native_specification_owner or native_database_created or sqlite_data_model_normalizes or occupied_seed or database_rejected_twice or init'
+```
+
 ## Regression baseline
 
 Each full run collected 5,183 tests. The matching total failure counts in the historical and first review runs hide a different failed test. No difference in product or test source exists between the two revisions.
@@ -128,6 +135,7 @@ Each full run collected 5,183 tests. The matching total failure counts in the hi
 | BASE-03 environment | `tests/test_packaging.py::test_sdist_walks_only_explicit_release_inputs` cannot import Hatchling from the checkout venv on either tree. Same test passes with the cached build backend on PYTHONPATH. | Packaging environment. Supply the build dependency in the release test environment and rerun the sdist boundary check. |
 | BASE-04 P2 intermittent, inherited | `tests/test_plan_repair.py::test_citation_repair_may_rewrite_a_multi_line_declaration[Cite: sources/spec.txt:1\nCite: sources/spec.txt:2\n]` rejects a legal replacement. The one-citation control passes. Reproduced independently on HEAD (seed 1) and archived merge (seed 5); full seeded run passed this case. | Plan repair/citation validation. Require identical repair, bytes and verifier verdict across seeds and temporary paths. Seed alone is insufficient to force the failure. |
 | BASE-05 P1 intermittent, reproduced at merge | `tests/test_refit_build.py::test_connected_intake_candidate_pass_fail_and_independent_copy` expected failed candidate exit 1, observed 0 at line 66. Of five standalone repeats per tree, two failed on reviewed HEAD and one at the merge. Cause unverified. | Native Refit/Build candidate execution and criterion measurement. Retain this discriminator: wrong candidate returns 1, baseline files and copy state survive, correct retry publishes once and clone catches up. Isolate the intermittent cause before using the control as release proof. |
+| BASE-06 P2 intermittent, reproduced at `b8aedf21` | `test_provider_runs_in_its_own_process_group` can see a broken pipe when its fake shell writes one line and exits before Drydock writes the prompt. It passed on isolated checkout rerun. Waiting for the fake provider to exit immediately after creation forced the same failure on the archived baseline. | Deferred. The provider adapter is outside Plan 03 and the process-group contract requires a fake provider that consumes stdin. |
 
 Plan 03 pre-change verification used the unmodified `b8aedf21` checkout and a separate Git archive of
 that commit. The focused Spec Kit, Build, Refit and Score suite reported 290 passes and two failures.
@@ -137,6 +145,10 @@ BASE-05. A deterministic archive probe rewrote `product.py` from `return 1` to `
 identical length and preserved mtime. With the pretest's `.pyc` present, verification accepted
 and published `return 2` against the `value() == 1` criterion. Removing that cache before
 verification made the same candidate fail and preserved published `return 1`.
+
+The full offline run after SK-02 reported 5,219 passes, three skips and four failures. Supplying
+the cached Hatchling backend cleared BASE-03. Remaining failures were BASE-01, both BASE-02 cases,
+and BASE-06.
 
 ## Replay
 
