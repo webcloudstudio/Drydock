@@ -86,8 +86,11 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 - **Acceptance.** `speckit_accept` runs once per node with the original sources and the interface
   ledger, never the existing code. The module keeps `## Programmatic Acceptance` and
   `## Database Interface`, prefixes a machine-owned header and the verbatim source scenarios, and
-  validates: at least one criterion, one per source scenario, node-prefixed ids. One retry carries
-  the defects; residual defects become a blocking Question for that node.
+  validates runnable proof, one criterion per source scenario and node-prefixed IDs. A distinct
+  supplemental check exercises a source-supported boundary, error or interaction. Copies of
+  scenario code and vacuous checks do not satisfy supplemental readiness. One retry carries the
+  defects. Initial residual defects create a blocking Question for that node. Refit holds a
+  candidate whose acceptance still has defects after correction.
 - **Coverage.** Each `FR-`/`SC-` obligation is `automated` when a feature criterion's Intent cites
   it; each scenario obligation is `automated` when its `-s<k>` criterion exists. An uncovered
   obligation without an open Question becomes a blocking Question. `SPECKIT_COVERAGE.md` lists

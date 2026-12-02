@@ -2077,3 +2077,168 @@ def test_new_task_dependency_splits_old_build_block_without_reusing_its_unaffect
     }
     assert updated["001-greeter-us2"].depends == ("001-greeter-us1",)
     assert updated["001-greeter-us1"].state == "closed/verified"
+
+
+@pytest.mark.parametrize(
+    "supplement", ["missing", "duplicate", "vacuous", "constant-red", "uncalled", "malformed"]
+)
+def test_scenario_alone_does_not_make_spec_kit_story_ready(tmp_path, supplement):
+    source = _tree(tmp_path / "sk", farewell=False)
+    before = _tree_hash(source)
+    prompts = []
+
+    def author(prompt, working_directory, **kwargs):
+        node = kwargs["parameters"]["node"]
+        if node != "001-greeter-us1":
+            return acceptance_runner(prompt, working_directory, **kwargs)
+        prompts.append(prompt)
+        scenario = _expected(node, f"{node}-s1")
+        candidate = "## Programmatic Acceptance\n\n" + _criterion(
+            f"{node}-s1",
+            "Scenario (FR-001).",
+            scenario,
+        )
+        body = {
+            "missing": None,
+            "duplicate": scenario + "  # same criterion\nassert True",
+            "vacuous": "assert True",
+            "constant-red": "assert False",
+            "uncalled": "def invalid_proof():\n    assert run('Bob') == 'hello'",
+            "malformed": "assert (",
+        }[supplement]
+        if body is not None:
+            candidate += "\n" + _criterion(f"{node}-other", "Supplement (FR-001).", body)
+        return _Result(candidate)
+
+    target = _target(tmp_path)
+    result = speckit.integrate("Demo", target, source, runner=author)
+    manifest = parse_build_plan(result.manifest)
+    assert len(prompts) == 2
+    assert "missing distinct supplemental Drydock proof" in prompts[1]
+    assert manifest.by_id()["001-greeter-us1"].state == "blocked/questions"
+    assert manifest.by_id()["001-greeter-us2"].state == "pending"
+    decisions = json.loads((target / "DECISIONS.json").read_text())
+    question = next(row for row in decisions if row["id"] == "speckit-001-greeter-us1-acceptance")
+    assert question["status"] == "open" and question["severity"] == "blocking"
+    assert "missing distinct supplemental Drydock proof" in question["description"]
+    if supplement == "duplicate":
+        assert "duplicates a source scenario" in prompts[1]
+    assert _tree_hash(source) == before
+
+
+def test_source_scenario_and_supplemental_boundary_measure_different_behavior(
+    tmp_path, monkeypatch
+):
+    _git_env(monkeypatch)
+    source = _tree(tmp_path / "sk", farewell=False)
+    spec = source / "specs/001-greeter/spec.md"
+    spec.write_text(
+        spec.read_text()
+        + "- **FR-002**: Reject an empty name with exit status 2 and report `empty name`.\n"
+    )
+    before = _tree_hash(source)
+    scope = "001-greeter-us1"
+    prompts = []
+
+    def author(prompt, working_directory, **kwargs):
+        node = kwargs["parameters"]["node"]
+        if node != scope:
+            return acceptance_runner(prompt, working_directory, **kwargs)
+        prompts.append(prompt)
+        realization = "## Programmatic Acceptance\n\n" + _criterion(
+            f"{node}-s1", "Source scenario (FR-001).", _expected(node, f"{node}-s1")
+        )
+        if len(prompts) == 1:
+            return _Result(realization)
+        return _Result(
+            realization
+            + "\n"
+            + _criterion(
+                f"{node}-empty-name",
+                "Reject an empty name (FR-002).",
+                "result = subprocess.run([sys.executable, 'app.py', ''], capture_output=True)\n"
+                "assert result.returncode == 2\n"
+                "assert result.stderr.strip() == b'empty name'",
+            )
+        )
+
+    target = _target(tmp_path)
+    admitted = speckit.integrate("Demo", target, source, runner=author)
+    companion = (target / "blueprint/speckit/001-greeter-us1.md").read_text()
+    scenario = speckit.admit(source).features[0].stories[0].scenarios[0].text
+    assert f"`{scope}-s1` — {scenario}" in companion
+    assert not admitted.questions
+    assert len(prompts) == 2 and "missing distinct supplemental Drydock proof" in prompts[1]
+    app = tmp_path / "app"
+
+    wrong = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        story_id=scope,
+        runner=_versioned_builder(_APP),
+        repair_attempts=0,
+    )
+    assert wrong.exit_code() == 1
+    outcomes = {check.intent: check.passed for check in wrong.steps[0].owned_acceptance}
+    assert outcomes == {"Source scenario (FR-001).": True, "Reject an empty name (FR-002).": False}
+    assert not (app / "app.py").exists()
+
+    corrected = _APP.replace(
+        "args = sys.argv[1:]",
+        "args = sys.argv[1:]\nif not args[0]:\n    print('empty name', file=sys.stderr)\n    raise SystemExit(2)",
+    )
+    valid = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        story_id=scope,
+        runner=_versioned_builder(corrected),
+        repair_attempts=0,
+    )
+    assert valid.exit_code() == 0
+    assert len(valid.steps[0].owned_acceptance) == 2
+    assert all(check.passed for check in valid.steps[0].owned_acceptance)
+    assert (app / "app.py").read_text() == corrected
+    assert _tree_hash(source) == before
+
+
+def test_refit_refuses_incomplete_additive_proof_without_replacing_accepted_artifacts(
+    tmp_path, monkeypatch
+):
+    from drydock.refit import refit_target
+
+    _, spec, target, app = _bound_edit_setup(tmp_path, monkeypatch)
+    original = _tree_hash(target / "blueprint")
+    manifest = (target / "MANIFEST.md").read_bytes()
+    prior = _published_for(target, app)
+    pins = speckit.build_pins(target)
+    proof = (target / "refit/criteria.jsonl").read_bytes()
+    registry = (target / "refit/specifications.jsonl").read_bytes()
+    _edit_loud_story(spec)
+    revised_spec = spec.read_bytes()
+    calls = []
+
+    def scenario_only(prompt, working_directory, **kwargs):
+        node = kwargs["parameters"]["node"]
+        assert node == "001-greeter-us2"
+        calls.append(node)
+        return _Result(
+            "## Programmatic Acceptance\n\n"
+            + _criterion(
+                f"{node}-s1",
+                "Loud greeting (FR-001).",
+                "assert run('Bob', '--loud') == 'GREETINGS, BOB'",
+            )
+        )
+
+    with pytest.raises(SpecificationError, match="missing distinct supplemental Drydock proof"):
+        refit_target(target, runner=scenario_only)
+    assert len(calls) == 2
+    assert _tree_hash(target / "blueprint") == original
+    assert (target / "MANIFEST.md").read_bytes() == manifest
+    assert (target / "refit/criteria.jsonl").read_bytes() == proof
+    assert (target / "refit/specifications.jsonl").read_bytes() == registry
+    assert _published_for(target, app) == prior
+    assert speckit.build_pins(target) == pins
+    assert spec.read_bytes() == revised_spec

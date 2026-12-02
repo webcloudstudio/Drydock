@@ -1048,21 +1048,100 @@ def _extract_acceptance(text: str) -> str:
     return "\n".join(keep)
 
 
+class _ProofShape(ast.NodeTransformer):
+    """Remove non-measuring padding when comparing executable acceptance."""
+
+    def visit_Assert(self, node: ast.Assert) -> ast.Assert | None:
+        from drydock.proof_integrity import _vacuous_assert_reason
+
+        if isinstance(node.test, ast.Constant) or _vacuous_assert_reason(node):
+            return None
+        node.msg = None
+        return self.generic_visit(node)
+
+    def visit_Pass(self, node: ast.Pass) -> None:
+        return None
+
+    def visit_Expr(self, node: ast.Expr) -> ast.Expr | None:
+        if isinstance(node.value, ast.Constant):
+            return None
+        return self.generic_visit(node)
+
+
+def _proof_signature(syntax: ast.Module) -> str:
+    """Identify a copied Python check independently of its prose, layout or inert padding."""
+    return ast.dump(_ProofShape().visit(syntax), include_attributes=False)
+
+
 def acceptance_defects(tree: SpecKitTree, node: Node, companion_text: str, path: Path) -> list[str]:
-    from drydock.acceptance import acceptance_checks_from_text
+    from drydock.acceptance import (
+        acceptance_checks_from_text,
+        syntax_defect,
+        uncalled_function_defect,
+    )
+    from drydock.proof_integrity import analyze_proof
 
     defects: list[str] = []
     checks = acceptance_checks_from_text(companion_text, source=path.name, defects=defects)
     if not checks:
         defects.append("no runnable `## Programmatic Acceptance` criteria were written")
         return defects
+    scenario_ids = {cid for cid, _ in _scenarios_for(tree, node)}
     ids = {check.check_id for check in checks}
-    missing = [cid for cid, _ in _scenarios_for(tree, node) if cid not in ids]
-    if missing:
+    if missing := sorted(scenario_ids - ids):
         defects.append("missing criteria for source scenarios: " + ", ".join(missing))
-    foreign = [cid for cid in ids if not cid.startswith(f"{node.node_id}-")]
+    foreign = sorted(cid for cid in ids if not cid.startswith(f"{node.node_id}-"))
     if foreign:
         defects.append(f"criterion ids must start with `{node.node_id}-`: " + ", ".join(foreign))
+
+    scenarios: set[str] = set()
+    supplements: dict[str, str] = {}
+    for check in checks:
+        is_scenario = check.check_id in scenario_ids
+        if reason := syntax_defect(check.code):
+            defects.append(f"`{check.check_id}`: {reason}")
+            continue
+        syntax = ast.parse(check.code)
+        proof = check.code
+        if scenario_ids and not is_scenario:
+            # Imports alone can prove a package exists, but cannot supplement a source
+            # scenario with an independently observable boundary or interaction.
+            for statement in ast.walk(syntax):
+                if isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant):
+                    statement.test = ast.Constant(value=True)
+            excluded = (ast.Import, ast.ImportFrom)
+            if uncalled_function_defect(check.code):
+                # A leftover helper may coexist with a valid top-level check. Its
+                # assertions cannot be the reason the supplemental proof qualifies.
+                excluded += (ast.FunctionDef, ast.AsyncFunctionDef)
+            proof = ast.unparse(
+                ast.Module(
+                    body=[stmt for stmt in syntax.body if not isinstance(stmt, excluded)],
+                    type_ignores=[],
+                )
+            )
+        integrity = analyze_proof(proof)
+        if not integrity.ok:
+            defects.append(
+                f"`{check.check_id}` has no effective proof: " + ", ".join(integrity.reasons)
+            )
+            continue
+        signature = _proof_signature(syntax)
+        if is_scenario:
+            scenarios.add(signature)
+        elif check.check_id.startswith(f"{node.node_id}-") and not re.search(
+            r"-s\d+$", check.check_id
+        ):
+            supplements[check.check_id] = signature
+
+    for check_id, signature in supplements.items():
+        if signature in scenarios:
+            defects.append(f"`{check_id}` duplicates a source scenario criterion")
+    if not any(signature not in scenarios for signature in supplements.values()):
+        defects.append(
+            "missing distinct supplemental Drydock proof: add a runnable criterion for a "
+            "source-supported boundary, error or interaction using a non-scenario id"
+        )
     return defects
 
 

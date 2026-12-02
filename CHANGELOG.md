@@ -79,6 +79,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Spec Kit intake requires distinct runnable supplemental acceptance alongside
+  supplied scenarios. Missing, duplicated or vacuous supplemental proof triggers a correction
+  attempt and leaves the affected work blocked when the defect remains.
+
 - 2026-12-02: Spec Kit SQLite intake validates the normalized `DATABASE.md` with the native
   readiness checks before activation. A missing or unusable store criterion, or a declared
   operation without fixture-based proof, triggers one correction attempt and then refusal.

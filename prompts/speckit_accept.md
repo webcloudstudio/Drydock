@@ -1,7 +1,7 @@
 ---
 name: speckit_accept
 description: Author runnable acceptance criteria for one Manifest node derived from Spec Kit sources.
-version: 20261105 V1
+version: 20261202 V2
 intent: Preserve every supplied Given/When/Then scenario as a runnable criterion and add boundary, error, dependency and integration criteria, using only the Spec Kit sources and the interface ledger.
 command: drydock speckit
 output: blueprint/speckit/<node>.md (Programmatic Acceptance sections; the module writes the file)
@@ -21,6 +21,9 @@ not assume any behavior the sources do not state.
   sources imply. Their ids start with the node prefix and do not end in `-s<number>`. Never
   invent a product requirement; every added criterion cites the source requirement it measures
   (`FR-001`, `SC-002`, a scenario id) in its Intent.
+- Write at least one such added criterion for every node. It measures a boundary, error or
+  interaction that no scenario criterion measures. A copy of a scenario check, an import-only
+  check or a constant assertion does not count.
 - Take every interface name (command, option, route, module, function, table) from the interface
   ledger or the sources. When neither names it, state that in the Intent and assert observable
   behavior only.

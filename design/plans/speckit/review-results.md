@@ -69,12 +69,14 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | Gap | Disposition | Evidence |
 |---|---|---|
 | SK-01 | Fixed in `2d63c7fd` | On the original review probe, a drifted reset deleted `app.py` and an in-flight contract edit allowed both stories to close. The committed tests cover changed, added and missing inputs, binding replacement, first Build drift, versioned reset and prepared-journal recovery. The tests assert application bytes, Manifest, Target HEAD/index and accepted evidence at the appropriate boundaries. The Build/CLI native controls recorded 253 passes. |
-| SK-02 | Fixed in `22c5dc2a` for existing Python story-body edits without storage | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. Other edit classes and SQLite remain under SK-04. |
+| SK-02 | Fixed in `22c5dc2a` with verification in `9fe1b10c` | The original probe returned no revisions or resets on either intake. The connected fixture now reads all three persisted ledgers and compares exact reset IDs, historic evidence, application bytes and per-copy accepted records. It injects failed candidates, interruption before publication, Git source refusal and post-commit interruption. An unchanged replay allocates no revisions or evidence. SK-04 extends this existing-story slice. |
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
+| SK-04 | Fixed in `e458cf44` for the reviewed edit classes | Tests assert exact reset sets for task descriptions, dependency edits, a new feature, a revised contract, constitution edits and clarification resolution. Checkbox-only changes replace raw pins and task provenance while the semantic revision, Manifest and criterion history persist. Source/task withdrawal, renumbering and existing SQLite migration hold read-only. A scored populated store keeps `(7, Lin)` and `(42, Ed)` across a failed candidate, private snapshot restore, a prepared-publication retry and final acceptance. Active or uncheckpointed WAL pages stop before file publication. |
 | SK-05 | Fixed in `cb9bd333` | Private CLI fixtures return 1 for a native database, valid Manifest, and damaged Manifest with a recognized header. Target and source hashes remain identical. A database added during authoring blocks activation and remains intact. Fresh Spec Kit SQLite and native initialization controls pass. |
 | SK-06 | Fixed in `312bcb2b` | Explicit T-ID prerequisites project only between distinct owners. Intake diagnoses unknown IDs, duplicates and same-owner cycles before authoring. The storyless fixture gives each task one owner. The pinned upstream specimen retains 28 concrete tasks and records both T014 predecessors. |
 | SK-07 | Fixed in `3e59cd77` | Captured research, quickstart and nested contracts produce path-and-line Questions. Feature-level gates preserve independent work and native decisions. Constitution gates include the integration node. Binary contracts remain pinned without textual Questions. Resolution by Refit is verified under SK-04. |
 | SK-08 | Fixed in `354072b3` | Schema-only, malformed, dead, uncalled and vacuous operation proof fail before activation. A corrected reply passes native Plan Verify and a real greenfield Build against generated SQLite. The write check rolls back its test row. Source bytes remain identical. Installed wheel loads the updated `speckit_database` V2 prompt. |
+| SK-09 | Fixed in `<SK09>` | Before the change, all eight new cases failed on committed code. Intake now refuses scenario-only, duplicated, vacuous, constant-red, uncalled and malformed supplements, retries once with the defect and blocks only the affected story with a cited Question. A distinct FR-002 boundary check turns red against an app lacking it and green after correction, while the scenario check stays green. Refit holds a scenario-only candidate and leaves Blueprint, Manifest, criterion history, registry, pins and published output byte-identical. `speckit_accept` V2 requires one supplemental criterion per node. |
 | SK-11 | Deferred to Plan 04 | The reviewed lifecycle has no Spec Kit fixture dispatch or run-local binding. Plan 04 owns the fixture schema, original-run rebind, stage maps, runner tests and kit authoring. |
 | SK-12 | Deferred | The Plan 02 plan-only probe still identifies an unresolved interface without creating a Question. Plan 04's five cases can declare their CLI names in their authored inputs and verify them independently. General validation of interface names inferred from arbitrary criterion code has no offline proof in this slice. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
@@ -141,6 +143,20 @@ and `speckit`, `refit` and `build` help from site-packages.
 ```bash
 .venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_plan_verify.py tests/test_database_contract.py tests/test_database_changeset.py tests/test_refit_database_consumers.py tests/test_database_emit.py tests/test_database_verification.py
 ```
+
+SK-04 passed 270 affected cases, including shared native Manifest, Refit and SQLite change-set controls:
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_manifest.py tests/test_plan_graph.py tests/test_plan_topology.py tests/test_refit_build.py tests/test_refit_recovery.py tests/test_database_changeset.py tests/test_refit_database_consumers.py tests/test_score_refit.py
+```
+
+A separate temporary CLI run with fake model execution passed `init` → `speckit` → `build` →
+bound-source edit → `refit` → `build` → unchanged `refit` → `score ac` → `status` →
+`report manifest`. Refit reset only `001-greeter-us2`. The original application still returned
+`HELLO, BOB` after intake, and the rebuilt application returned `GREETINGS, BOB`. The accepted
+semantic source ID moved from `f2ae3da8940b45ec661855ba5c46dec98bd89320adb937b845f0303bdc2acf35`
+to `b861940794140c9ed5f1f1271fed2d93787386e3545a1a388096175a96a993e4` only at publication.
+Unchanged intake emitted zero revisions or resets and preserved the source revision ledger bytes.
 
 ## Regression baseline
 
