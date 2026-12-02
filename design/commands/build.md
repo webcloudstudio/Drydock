@@ -33,6 +33,10 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-12-02` · Programmatic Acceptance isolates Python bytecode reads from the application cache.
+The native Refit control forces the pretest and edited file to share size and timestamp and
+asserts that the failed candidate preserves the passing application and copy record.
+
 `2026-12-02` · Versioned Spec Kit binds Manifest stories to native committed Core and criterion
 revisions. Build uses the private candidate, existing acceptance authority and publication
 journal. Each passing step applies its selected owner revisions to the application copy. The

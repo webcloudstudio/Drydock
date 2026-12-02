@@ -73,6 +73,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Programmatic Acceptance and its Python child processes read source through an
+  isolated bytecode cache path. A same-size, same-timestamp edit can no longer reuse pretest
+  bytecode to pass verification and publish a failing Refit candidate.
+
 - 2026-12-02: `drydock speckit` refuses a second binding and prepares the new Manifest,
   acceptance, Questions, stack and optional seed privately. Invalid input, source drift and
   failed promotion preserve the prior Target and application.

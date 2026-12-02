@@ -26,6 +26,12 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-12-02` · Programmatic Acceptance uses a fresh bytecode cache prefix for each check and
+suppresses cache writes. Python children that inherit the check environment use the same prefix.
+The installed application and its existing caches remain available to the operator. Build and
+Score grade against the current source bytes even when an edit preserves size and timestamp.
+Proof is recorded under BASE-05 in the [Spec Kit review](../plans/speckit/review-results.md).
+
 2026-11-19 · Selector probes suppress Python bytecode writes. Verification commits and environment fingerprints use the same staged fixture inventory, including existing hidden inputs and excluding Python cache paths. Old evidence keeps its recorded environment identity. A cache-contaminated identity cannot provide a cache hit under the corrected inventory. A change to a real fixture still invalidates the fingerprint. Proof: `test_selector_probe_does_not_write_bytecode_in_staged_sources` and `test_verification_inputs_skip_legacy_tracked_bytecode`.
 
 2026-11-19 · A numbered JSON case listing with section, example and source span binds its AC to an original corpus range through `Cite:`. A correction retains independently executable numbered objectives. Plan and Build retain separate check and case counts. See [Plan](../commands/plan.md).

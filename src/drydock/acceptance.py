@@ -2852,7 +2852,13 @@ def _run_programmatic_acceptance(
             # space so a runaway is stopped by the kernel long before the timeout.
             from drydock.refit_measurement import measure
 
-            check_env = dict(env)
+            # Timestamp caches can still match after a same-size source rewrite. Use an
+            # empty cache location for the check and its inherited Python subprocesses.
+            check_env = {
+                **env,
+                "PYTHONPYCACHEPREFIX": str(Path(tmp) / "pycache"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            }
             with measure(
                 check, build_dir=build_dir, target_dir=target_dir, environment=check_env
             ) as measured_env:

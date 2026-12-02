@@ -95,6 +95,74 @@ def test_connected_intake_candidate_pass_fail_and_independent_copy(tmp_path):
     assert states[second.build_id]["last_passing_commit"] is not None
 
 
+def test_candidate_acceptance_ignores_timestamp_cache_in_checks_and_children(tmp_path):
+    import os
+    import py_compile
+    from pathlib import Path
+
+    target, app = setup(tmp_path)
+    assert (
+        build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0).exit_code()
+        == 0
+    )
+    baseline = passing_states(target)[0]
+    original = (app / "product.py").read_bytes()
+    operator_cache = Path(py_compile.compile(str(app / "product.py"), doraise=True))
+    operator_bytes = operator_cache.read_bytes()
+    child_ac = """
+=== AC child_value ===
+Intent: Child Python observes the actual product value
+import subprocess
+import sys
+result = subprocess.run(
+    [sys.executable, "-c", "from product import value; print(value())"],
+    capture_output=True, text=True, check=True,
+)
+assert result.stdout.strip() == "1"
+=== END AC child_value ===
+"""
+    intake_ticket(target, "SERVICE", "Keep value\n" + AC + child_ac, env=verified())
+
+    def replace_preserving_cache(prompt, working_directory, **kwargs):
+        product = working_directory / "product.py"
+        cache = Path(
+            py_compile.compile(
+                str(product),
+                doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+            )
+        )
+        timestamp = product.stat()
+        changed = product.read_bytes().replace(b"return 1", b"return 2")
+        assert changed != original and len(changed) == timestamp.st_size
+        product.write_bytes(changed)
+        os.utime(product, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
+        assert product.stat().st_mtime_ns == timestamp.st_mtime_ns and cache.is_file()
+        return FakeResult(text="RESULT: SUCCESS\nSUMMARY: Candidate written")
+
+    failed = build_target(
+        "Demo",
+        target,
+        build_dir=app,
+        runner=replace_preserving_cache,
+        repair_attempts=0,
+    )
+    assert failed.exit_code() == 1
+    assert (app / "product.py").read_bytes() == original
+    assert passing_states(target)[0] == baseline
+    results = {result.intent: result for step in failed.steps for result in step.acceptance}
+    assert not results["Product value"].passed
+    assert not results["Child Python observes the actual product value"].passed
+    assert operator_cache.read_bytes() == operator_bytes
+    assert not _candidates(app)
+
+    passed = build_target("Demo", target, build_dir=app, runner=runner(), repair_attempts=0)
+    assert passed.exit_code() == 0
+    assert (app / "product.py").read_bytes() == original
+    assert len(passing_states(target)[0]["applied"]) == len(baseline["applied"]) + 1
+    assert operator_cache.read_bytes() == operator_bytes
+
+
 class Crash(BaseException):
     pass
 
