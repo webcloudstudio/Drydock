@@ -97,8 +97,11 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   TABLE`). Names only; behavior comes from the specification.
 - **Database.** SQLite features without `data-model.md` raise a blocking Question and no
   `DATABASE.md` is generated. Otherwise `speckit_database` normalizes data models and contracts
-  into `DATABASE.md`, validated by `database_contract_defects` and `validate_sqlite_schema`; one
-  retry carries the defects, then the command fails. `--code` with SQLite is unsupported.
+  into `DATABASE.md`. Intake validates schema, contract and acceptance readiness before
+  activation. Each declared repository operation needs a criterion calling it through the
+  generated `persistence.testing.db_session` fixture. One retry carries the defects, then the
+  command fails. Build executes the checks against generated persistence. `--code` with SQLite
+  is unsupported.
 - **Existing code.** `--code` copies the application (without `.git`, caches, virtualenvs) into an
   empty build directory. Build pretests each node; nodes whose criteria all show existing behavior
   close pre-satisfied (see [build](build.md)).

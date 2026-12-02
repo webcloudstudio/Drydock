@@ -73,6 +73,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: Spec Kit SQLite intake validates the normalized `DATABASE.md` with the native
+  readiness checks before activation. A missing or unusable store criterion, or a declared
+  operation without fixture-based proof, triggers one correction attempt and then refusal.
+
 - 2026-12-02: Spec Kit intake turns clarification markers in admitted text, including research,
   quickstarts and nested contracts, into cited Questions on consuming work. Constitution markers
   gate the Target's execution nodes.

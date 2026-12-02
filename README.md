@@ -307,6 +307,7 @@ Manifest block intake. Drydock prepares the Manifest, acceptance files, and opti
 before activation. A refused intake preserves the Target and application.
 Explicit task prerequisites such as `T014 depends on T012 and T013` order the Manifest owners.
 Clarification markers in admitted source text create path-and-line Questions on the affected work.
+SQLite intake requires runnable acceptance for every declared repository operation before activation.
 
 A Spec Kit Build checks its bound source files before reset and through publication. If an
 admitted file appears, changes, or disappears, Build refuses the stale inputs and preserves prior

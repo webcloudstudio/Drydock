@@ -73,6 +73,7 @@ P0 blocks safe evolution or can destroy accepted work. P1 blocks the correspondi
 | SK-03 | Fixed in `bcb92f0a` and `2237104c` | The original probe reset both closed stories on repeat and deleted acceptance companions on a refused seed. Tests assert no reauthoring or writes for unchanged, edited and alternate roots. Private preparation preserves native scaffolding and ignores a live edit until the drift check refuses publication. A failure before activation restores the empty seed and unchanged Target, and one retry publishes. Unchanged Commander decisions retain their exact bytes. |
 | SK-05 | Fixed in `cb9bd333` | Private CLI fixtures return 1 for a native database, valid Manifest, and damaged Manifest with a recognized header. Target and source hashes remain identical. A database added during authoring blocks activation and remains intact. Fresh Spec Kit SQLite and native initialization controls pass. |
 | SK-06 | Fixed in `312bcb2b` | Explicit T-ID prerequisites project only between distinct owners. Intake diagnoses unknown IDs, duplicates and same-owner cycles before authoring. The storyless fixture gives each task one owner. The pinned upstream specimen retains 28 concrete tasks and records both T014 predecessors. |
+| SK-07 | Fixed in `3e59cd77` | Captured research, quickstart and nested contracts produce path-and-line Questions. Feature-level gates preserve independent work and native decisions. Constitution gates include the integration node. Binary contracts remain pinned without textual Questions. Resolution by Refit is verified under SK-04. |
 | BASE-05 | Fixed in `f4a2e8c9` | An unchanged-size, preserved-timestamp rewrite now fails acceptance in both direct and child Python checks. Failed publication preserves the previous application, per-copy passing state and existing operator caches. The correct retry publishes. Both formerly intermittent native Refit controls passed. |
 
 SK-01 test command and result (40 passed):
@@ -122,6 +123,12 @@ after adding the storyless ownership control:
 ```bash
 .venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_plan_graph.py tests/test_plan_topology.py
 .venv/bin/python -m pytest -q tests/test_speckit.py -k 'task_prerequisites_project or invalid_task_dependencies or storyless_feature'
+```
+
+The SK-07 Spec Kit and native Question suite passed all 59 cases:
+
+```bash
+.venv/bin/python -m pytest -q -n 4 tests/test_speckit.py tests/test_question_gates.py tests/test_questions.py
 ```
 
 ## Regression baseline

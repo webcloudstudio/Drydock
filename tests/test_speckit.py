@@ -147,7 +147,7 @@ def acceptance_runner(prompt: str, working_directory, **kwargs):
     acceptance_runner.calls.append(kwargs.get("parameters", {}))
     node = kwargs["parameters"]["node"]
     if node == "database":
-        return _Result(_DATABASE_TEXT)
+        return _Result(_DATABASE_TEXT + _DATABASE_PROOF)
     scenario_ids = sorted(set(re.findall(rf"`({re.escape(node)}-s\d+)`", prompt)))
     parts = ["## Programmatic Acceptance\n"]
     for check_id in scenario_ids:
@@ -592,6 +592,22 @@ Output: Greeting
 """
 
 
+_DATABASE_PROOF = """
+## Programmatic Acceptance
+
+=== AC database-create ===
+Intent: The repository records a named greeting.
+from persistence.testing import db_session
+
+name = "Alice"
+with db_session() as db:
+    row = db.greetings.create(name=name)
+    assert row.name == name
+    assert row.id > 0
+=== END AC database-create ===
+"""
+
+
 def test_sqlite_without_data_model_is_a_question(tmp_path):
     root = _tree(tmp_path / "sk", farewell=False)
     plan = root / "specs" / "001-greeter" / "plan.md"
@@ -619,6 +635,136 @@ def test_sqlite_data_model_normalizes_into_database_owner(tmp_path):
     nodes = parse_build_plan(result.manifest).by_id()
     assert nodes["database"].fields["implements"] == ("DATABASE.md",)
     assert "database" in nodes["001-greeter-us1"].fields["depends"]
+
+
+def _sqlite_source(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    feature = root / "specs/001-greeter"
+    (feature / "plan.md").write_text(
+        _GREETER_PLAN.replace("**Storage**: N/A", "**Storage**: SQLite")
+    )
+    (feature / "data-model.md").write_text("# Data Model\n\n## Greeting\n- id\n- name\n")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("", "declares no Programmatic Acceptance"),
+        ("assert (", "criterion is not valid Python"),
+        (
+            "from persistence.testing import db_session\n"
+            "with db_session() as db:\n"
+            "    # db.greetings.create(name='A')\n"
+            "    assert db is not None",
+            "repository operation `greetings.create`",
+        ),
+        (
+            "from persistence.testing import db_session\n"
+            "with db_session() as db:\n"
+            "    if False:\n"
+            "        db.greetings.create(name='A')\n"
+            "    assert db is not None",
+            "repository operation `greetings.create`",
+        ),
+        (
+            "from persistence.testing import db_session\n"
+            "with db_session() as db:\n"
+            "    def unused():\n"
+            "        db.greetings.create(name='A')\n"
+            "    assert db is not None",
+            "repository operation `greetings.create`",
+        ),
+        (
+            "from persistence.testing import db_session\n"
+            "with db_session() as db:\n"
+            "    db.greetings.create(name='A')\n"
+            "    assert True",
+            "repository operation `greetings.create`",
+        ),
+    ],
+    ids=["schema-only", "syntax", "comment", "dead-branch", "uncalled-helper", "vacuous"],
+)
+def test_sqlite_normalization_refuses_unusable_or_unexercised_proof(tmp_path, code, reason):
+    proof = (
+        f"\n## Programmatic Acceptance\n\n=== AC candidate ===\n"
+        f"Intent: Exercise the store.\n{code}\n=== END AC candidate ===\n"
+        if code
+        else ""
+    )
+    source = _sqlite_source(tmp_path)
+    target = _target(tmp_path)
+    source_before = _tree_hash(source)
+    target_before = _tree_hash(target)
+    prompts = []
+
+    def invalid(prompt, working_directory, **kwargs):
+        assert kwargs["parameters"]["node"] == "database"
+        assert not working_directory.is_relative_to(target)
+        prompts.append(prompt)
+        return _Result(_DATABASE_TEXT + proof)
+
+    with pytest.raises(SpecificationError, match=reason):
+        speckit.integrate("Demo", target, source, runner=invalid)
+    assert len(prompts) == 2
+    assert "Previous attempt rejected" in prompts[1]
+    assert reason in prompts[1]
+    assert _tree_hash(source) == source_before
+    assert _tree_hash(target) == target_before
+    assert not (target / "blueprint/DATABASE.md").exists()
+
+
+def test_sqlite_normalization_retries_before_greenfield_build(tmp_path, monkeypatch):
+    import sqlite3
+
+    from drydock.plan_verify import verify
+
+    _git_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    source = _sqlite_source(tmp_path)
+    source_before = _tree_hash(source)
+    target = _target(tmp_path)
+    database_prompts = []
+
+    def correct_second_reply(prompt, working_directory, **kwargs):
+        if kwargs["parameters"]["node"] != "database":
+            return acceptance_runner(prompt, working_directory, **kwargs)
+        assert not (target / "blueprint/DATABASE.md").exists()
+        database_prompts.append(prompt)
+        return _Result(_DATABASE_TEXT + (_DATABASE_PROOF if len(database_prompts) == 2 else ""))
+
+    result = speckit.integrate("Demo", target, source, runner=correct_second_reply)
+    assert len(database_prompts) == 2
+    assert "declares no Programmatic Acceptance" in database_prompts[1]
+    assert verify("Demo", target).ok
+    assert (
+        target / "blueprint/DATABASE.md"
+    ).read_text() == _DATABASE_TEXT.rstrip() + "\n" + _DATABASE_PROOF
+
+    built = build_target(
+        "Demo",
+        target,
+        build_dir=tmp_path / "app",
+        runner=_versioned_builder(_APP),
+        repair_attempts=0,
+    )
+    assert built.exit_code() == 0
+    database_step = next(step for step in built.steps if step.block_id == "database")
+    assert database_step.execution_id is None
+    assert [(check.check_id, check.passed) for check in database_step.owned_acceptance] == [
+        ("database-create", True)
+    ]
+    assert parse_build_plan(result.manifest).by_id()["database"].state == "closed/verified"
+    assert (built.build_dir / "persistence/testing.py").is_file()
+    path = built.build_dir / "data/app.db"
+    with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as store:
+        assert [column[1] for column in store.execute("PRAGMA table_info(greetings)")] == [
+            "id",
+            "name",
+        ]
+        assert store.execute("SELECT count(*) FROM greetings").fetchone() == (0,)
+    assert _tree_hash(source) == source_before
 
 
 def test_database_rejected_twice_fails_with_owner_defects(tmp_path):

@@ -11,6 +11,7 @@ Deterministic parsing, graph derivation and coverage are pure functions; the two
 
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
@@ -1111,10 +1112,101 @@ def database_defects(text: str) -> tuple[str, ...]:
     defects = list(database_contract_defects(text))
     if not defects:
         try:
-            validate_sqlite_schema(text)
+            if not validate_sqlite_schema(text):
+                defects.append("DATABASE.md declares no SQLite tables")
         except SpecificationError as exc:
             defects.append(str(exc))
     return tuple(defects)
+
+
+def _sqlite_repository_calls(code: str) -> tuple[str, ...]:
+    """Return live repository calls through the generated SQLite fixture."""
+    from drydock.proof_integrity import _live_block, analyze_proof
+
+    tree = ast.parse(code)
+    assertions = ast.Module(
+        body=[stmt for stmt in tree.body if not isinstance(stmt, (ast.Import, ast.ImportFrom))],
+        type_ignores=[],
+    )
+    if not analyze_proof(ast.unparse(assertions)).ok:
+        return ()
+    deferred = {
+        node
+        for definition in ast.walk(tree)
+        if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))
+        for node in ast.walk(definition)
+    }
+    live = set(_live_block(tree.body, [])) - deferred
+    fixtures = {"persistence.testing.db_session"}
+    for node in live:
+        if isinstance(node, ast.ImportFrom) and node.module == "persistence.testing":
+            fixtures.update(
+                alias.asname or alias.name for alias in node.names if alias.name == "db_session"
+            )
+        elif isinstance(node, ast.ImportFrom) and node.module == "persistence":
+            fixtures.update(
+                f"{alias.asname or alias.name}.db_session"
+                for alias in node.names
+                if alias.name == "testing"
+            )
+        elif isinstance(node, ast.Import):
+            fixtures.update(
+                f"{alias.asname}.db_session"
+                for alias in node.names
+                if alias.name == "persistence.testing" and alias.asname
+            )
+
+    calls = []
+    for node in live:
+        if not isinstance(node, ast.With):
+            continue
+        stores = {
+            item.optional_vars.id
+            for item in node.items
+            if isinstance(item.optional_vars, ast.Name)
+            and isinstance(item.context_expr, ast.Call)
+            and ast.unparse(item.context_expr.func) in fixtures
+        }
+        if not stores:
+            continue
+        for statement in node.body:
+            for use in ast.walk(statement):
+                if (
+                    isinstance(use, ast.Call)
+                    and use in live
+                    and isinstance(use.func, ast.Attribute)
+                    and isinstance(use.func.value, ast.Attribute)
+                    and isinstance(use.func.value.value, ast.Name)
+                    and use.func.value.value.id in stores
+                ):
+                    calls.append(f"db.{use.func.value.attr}.{use.func.attr}(")
+    return tuple(calls)
+
+
+def _database_acceptance_defects(target: str, path: Path) -> tuple[str, ...]:
+    """Reuse native readiness rules, then check scoped calls in the SQLite proof."""
+    from drydock.acceptance import parse_programmatic_acceptance
+    from drydock.plan_verify import (
+        criteria_missing_reason,
+        untested_operation_reason,
+        untested_operations,
+        verify,
+    )
+
+    try:
+        checks = parse_programmatic_acceptance(path)
+    except ValueError as exc:
+        return (str(exc),)
+    if not checks:
+        return (criteria_missing_reason("database", path.name),)
+    readiness = verify(target, path.parent.parent)
+    if readiness.defects:
+        return tuple(defect.rendered for defect in readiness.defects)
+    calls = (call for check in checks for call in _sqlite_repository_calls(check.code))
+    return tuple(
+        untested_operation_reason(operation)
+        for operation in untested_operations(path.read_text(encoding="utf-8"), calls)
+    )
 
 
 def normalize_database(
@@ -1128,7 +1220,7 @@ def normalize_database(
     log_dir: Path | None,
     on_text: Callable[[str], None] | None,
 ) -> Path:
-    """Write ``DATABASE.md`` from the data models; refuse when it fails the database owner."""
+    """Prepare ``DATABASE.md`` privately and require the database owner's readiness checks."""
     from drydock.prompts import load_prompt
 
     prompt = load_prompt("speckit_database")
@@ -1144,6 +1236,7 @@ def normalize_database(
             sources.append(_fenced(contract, tree.text(contract, errors="replace")))
     feedback = ""
     defects: tuple[str, ...] = ()
+    path = blueprint_dir / "DATABASE.md"
     for _attempt in range(2):
         text = (
             prompt.body.rstrip()
@@ -1168,11 +1261,17 @@ def normalize_database(
         output = str(getattr(result, "text", "") or "").strip()
         start = output.find("# DATABASE")
         candidate = (output[start:] if start >= 0 else output) + "\n"
-        defects = database_defects(candidate)
+        defects = (
+            database_defects(candidate)
+            if getattr(result, "ok", True)
+            else ("database normalization agent failed",)
+        )
         if not defects:
-            path = blueprint_dir / "DATABASE.md"
             path.write_text(candidate, encoding="utf-8", newline="\n")
-            return path
+            defects = _database_acceptance_defects(target, path)
+            if not defects:
+                return path
+            path.unlink()
         feedback = (
             "## Previous attempt rejected\n\nThe database owner rejected the last DATABASE.md. "
             "Correct exactly these defects:\n" + "\n".join(f"- {d}" for d in defects) + "\n\n"
