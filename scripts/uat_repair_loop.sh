@@ -21,6 +21,8 @@
 #   4. Gate: ruff and the full offline suite. One fix round; still red reverts the iteration.
 #   5. Step check: drydock uat --run <run> --from-step <n> --to-step <n> replays the failing step.
 #      A resumed run is a check, never the verdict: only a fresh run ends the loop PASSED.
+# A provider rate limit pauses the loop until Enter or the reset time the message states, then
+# resumes the recorded run at its failed stage (a step check repeats itself); no ledger entry.
 # A failure the session classes as model noise gets one fresh rerun without a commit per loop.
 # Console output and the ledger are kept under logs/uat_loop/<stamp>/.
 set -uo pipefail
@@ -168,6 +170,71 @@ abort_on_halt() {
     exit 1
 }
 
+# Seconds until the reset time a provider rate-limit message states ("try again at 9:56 PM",
+# "resets 10pm"), plus a minute; prints nothing when the message states no time.
+rate_limit_wait_seconds() {
+    local when reset now
+    when="$(grep -oiE '(try again at|resets?( at)?) [0-9]{1,2}(:[0-9]{2})? ?[ap]\.?m' "$1" \
+        | tail -1 | grep -oiE '[0-9]{1,2}(:[0-9]{2})? ?[ap]' )" || return 0
+    reset="$(date -d "${when}m" +%s 2>/dev/null)" || return 0
+    now="$(date +%s)"
+    # A time more than an hour past is tomorrow's; one just past means resume now.
+    (( reset <= now - 3600 )) && reset=$((reset + 86400))
+    (( reset < now )) && reset="$now"
+    echo $((reset - now + 60))
+}
+
+# Pauses after a provider rate limit until Enter or the stated reset time. Fails when the attempt
+# was not a rate limit, or when no terminal is attached and no reset time is known.
+wait_for_rate_limit() {
+    local log="$1" seconds
+    grep -q "provider rate limit" "$log" || return 1
+    seconds="$(rate_limit_wait_seconds "$log")"
+    echo
+    echo "========================================================================"
+    echo "PAUSED: provider rate limit at $(date +%H:%M)"
+    grep -m1 -o "provider rate limit: .*" "$log" | cut -c1-200
+    if [ -n "$seconds" ]; then
+        echo "Resumes automatically at $(date -d "@$(( $(date +%s) + seconds ))" +%H:%M)."
+    fi
+    if { : </dev/tty; } 2>/dev/null; then
+        echo "Press Enter to resume now."
+        echo "========================================================================"
+        if [ -n "$seconds" ]; then
+            read -r -t "$seconds" _ </dev/tty || true
+        else
+            read -r _ </dev/tty
+        fi
+    elif [ -n "$seconds" ]; then
+        echo "========================================================================"
+        sleep "$seconds"
+    else
+        echo "No terminal and no reset time; stopping."
+        return 1
+    fi
+    echo "=== resuming after provider rate limit ==="
+}
+
+# Runs drydock uat into $1, then reruns after each provider rate limit. A fresh run resumes its
+# recorded run at the failed stage; a step check repeats itself. $1 holds only the last attempt;
+# rate-limited attempts are kept beside it. Sets uat_exit.
+run_uat() {
+    local log="$1" mode="$2" pauses=0
+    shift 2
+    drydock uat "$@" 2>&1 | tee "$log"
+    uat_exit="${PIPESTATUS[0]}"
+    while [ "$uat_exit" -ne 0 ] && [ "$uat_exit" -ne 2 ] && wait_for_rate_limit "$log"; do
+        pauses=$((pauses + 1))
+        mv "$log" "${log%.log}.ratelimit$pauses.log"
+        if [ "$mode" = fresh ]; then
+            drydock uat resume "$target" "${step_args[@]}" 2>&1 | tee "$log"
+        else
+            drydock uat "$@" 2>&1 | tee "$log"
+        fi
+        uat_exit="${PIPESTATUS[0]}"
+    done
+}
+
 repair_prompt() {
     local iteration="$1" verdict_file="$2"
     cat <<EOF
@@ -233,8 +300,7 @@ for iteration in $(seq 1 "$max_iterations"); do
         find "$kit/runs" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1
     fi
     echo "=== iteration $iteration/$max_iterations: drydock uat ${uat_args[*]} ==="
-    drydock uat "${uat_args[@]}" 2>&1 | tee "$log_dir/$iteration-uat.log"
-    uat_exit="${PIPESTATUS[0]}"
+    run_uat "$log_dir/$iteration-uat.log" fresh "${uat_args[@]}"
     echo "=== iteration $iteration: drydock uat exited $uat_exit ==="
     if [ "$uat_exit" -eq 0 ]; then
         echo "PASSED: $target on iteration $iteration"
@@ -308,9 +374,9 @@ for iteration in $(seq 1 "$max_iterations"); do
         [ "$step" -gt 0 ] || break
         echo "=== iteration $iteration: step check, drydock uat $target --run $run_id --from-step $step --to-step $step ==="
         step_log="$log_dir/$iteration.$attempt-step.log"
-        drydock uat "$target" "${step_args[@]}" --run "$run_id" --from-step "$step" --to-step "$step" \
-            2>&1 | tee "$step_log"
-        step_exit="${PIPESTATUS[0]}"
+        run_uat "$step_log" step "$target" "${step_args[@]}" --run "$run_id" \
+            --from-step "$step" --to-step "$step"
+        step_exit="$uat_exit"
         if [ "$step_exit" -eq 2 ]; then
             echo "=== step check unavailable for step $step; going to a fresh run ==="
             break

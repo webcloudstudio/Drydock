@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-02: `scripts/uat_repair_loop.sh` pauses on a provider rate limit instead of aborting. It waits for Enter, or until the reset time the provider message states plus a minute, then resumes the recorded run at its failed stage with `drydock uat resume` (a step check repeats itself). Without a terminal it sleeps to the stated reset, or stops when none is stated. Rate-limited attempt logs are kept as `<n>-uat.ratelimit<k>.log`. Previously the rate-limit stop read as a declared halt and ended the loop.
+
 - 2026-12-02: `drydock import <Target> <dir>` recognizes a Spec Kit tree. A directory with both
   `.specify/` and `specs/` runs Spec Kit integration in place (the `drydock speckit` path), with
   `--code <app-dir>` available. A directory with neither is imported as before. A directory with
