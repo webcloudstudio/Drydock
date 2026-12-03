@@ -85,6 +85,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 - [FxRates](ddk-uat/targets/FxRates.md) — grader provisioning, init source fidelity and managed-state alert.
 - [FxRates_speckit](ddk-uat/targets/FxRates_speckit.md) — invalid-date acceptance matched a missing CLI (FXS-001).
 - [WordCount_speckit](ddk-uat/targets/WordCount_speckit.md) — score release refused a Spec Kit Target with no SEA_TRIALS.md (WCS-001).
+- [CsvStat_speckit](ddk-uat/targets/CsvStat_speckit.md) — FR-003 exercised only by an uncited scenario blocked readiness on a Question (CSS-001).
 - [FxRates_RefitTest](ddk-uat/targets/FxRates_RefitTest.md) — Refit release kit; tracer overhead at F00.
 - [FxRates_RefitSuite](ddk-uat/targets/FxRates_RefitSuite.md) — Refit suite kit; R04 multi-owner request refused.
 
