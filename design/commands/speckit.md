@@ -112,7 +112,12 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
   into `DATABASE.md`. Intake validates schema, contract and acceptance readiness before
   activation. Each declared repository operation needs a criterion calling it through the
   generated `persistence.testing.db_session` fixture. One retry carries the defects, then the
-  command fails. Build executes the checks against generated persistence. `--code` with SQLite
+  command fails. `2026-12-02` · The prompt states the operation grammar the database owner
+  enforces: a non-verb name declares `| Kind |`, the per-Kind Match/Input table (an `update`
+  Input carries the Match plus at least one column it sets, so a fixed-value write such as
+  mark-read passes `status`), and `| Order |` for a stated list order. Regression
+  `tests/fixtures/regressions/speckit/database-operation-grammar` (ReadingList_speckit
+  20261203.040659). Build executes the checks against generated persistence. `--code` with SQLite
   is unsupported.
 - **Existing code.** `--code` copies the application (without `.git`, caches, virtualenvs) into an
   empty build directory. Build pretests each node; nodes whose criteria all show existing behavior

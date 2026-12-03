@@ -1,7 +1,7 @@
 ---
 name: speckit_database
 description: Normalize Spec Kit data models and contracts into Drydock's typed DATABASE.md for SQLite.
-version: 20261202 V2
+version: 20261202 V3
 intent: Preserve authored entities, fields, relationships, constraints and operations in the DATABASE.md form the existing database owner validates, without inventing decisions the sources leave open.
 command: drydock speckit
 output: blueprint/DATABASE.md (the module validates and writes it)
@@ -38,6 +38,33 @@ Then `## Access Patterns`. Each operation the sources represent is one `###` hea
 
 followed by `Input: <Name>` and `Output: <Name>` field tables (`| Field | Type | Required |` and
 `| Field | Type |`) naming table columns.
+
+The operation name is the method callers use, `db.<table>.<name>(...)`. Its Kind is one of
+`get`, `list`, `create`, `update`, `upsert`, or `delete`. A name that is one of those words is
+its own Kind, such as `entries.get`. Any other name, such as `entries.mark_read`, adds a
+`| Kind | <kind> |` row after the operation row.
+
+An optional `| Match |` row names the Input fields, each in backticks, that select the rows,
+joined with AND. Each Kind uses its Input exactly as follows:
+
+| Kind | Match | Input fields |
+|---|---|---|
+| `get` | a unique key; defaults to every Input field | exactly the Match |
+| `list` | optional filters | the filters, all optional |
+| `create` | not declared | the values inserted |
+| `update` | defaults to the `PK` | the Match plus at least one column it sets |
+| `upsert` | required; exactly one unique key | the Match plus the columns it sets, including every `NOT NULL` column without a `DEFAULT` |
+| `delete` | defaults to every Input field | exactly the Match |
+
+An update that writes a fixed value still carries that column in its Input, and the caller
+passes the value: marking an entry read by id is `entries.update` with Input `id` and `status`.
+A `list` whose order the sources state adds an `| Order |` row: one or more columns, each in
+backticks and followed by `asc` or `desc`.
+
+```markdown
+| Repository operation | `entries.list` |
+| Order | `id` asc |
+```
 
 Add a `## Programmatic Acceptance` section. Start each criterion with `=== AC <id> ===` and an
 `Intent:` line, then top-level Python with no fence, then `=== END AC <id> ===`. Import

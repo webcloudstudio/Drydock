@@ -1,0 +1,113 @@
+# DATABASE: ReadingList
+
+## `entries`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | AUTOINCREMENT preserves insertion-order assignment and prevents reuse of deleted IDs. |
+| title | TEXT | Required, nonempty, and stored stripped of leading and trailing whitespace. The application must strip whitespace before insertion; SQLite’s default `trim` does not cover every character Python treats as whitespace. Reject tabs and newlines. |
+| status | TEXT | Required; defaults to `unread`. Must be `unread` or `read`. |
+
+## Access Patterns
+
+### FEATURE-READING-001 — Insert an entry
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.insert` |
+| Compatibility | rebuild |
+
+Input: EntryInput
+
+| Field | Type | Required |
+|---|---|---|
+| title | TEXT | Yes |
+
+Output: EntryId
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+
+### FEATURE-READING-002 — Mark an entry read
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.mark_read` |
+| Compatibility | rebuild |
+
+Input: MarkReadInput
+
+| Field | Type | Required |
+|---|---|---|
+| id | INTEGER | Yes |
+
+Output: MarkReadOutput
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| status | TEXT |
+
+### FEATURE-READING-003 — List entries by id
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | read |
+| Repository operation | `entries.list` |
+| Compatibility | rebuild |
+
+Input: ListEntriesInput
+
+| Field | Type | Required |
+|---|---|---|
+
+Output: EntryList
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+## Programmatic Acceptance
+
+=== AC FEATURE-READING-001 ===
+Intent: Inserting a stripped, nonempty title returns its assigned id and creates an unread entry.
+from persistence.testing import db_session
+
+with db_session() as db:
+    entry_id = db.entries.insert(title="  Example title  ")
+    assert isinstance(entry_id, int)
+    assert entry_id >= 1
+    entry = db.entries.get(entry_id)
+    assert entry["title"] == "Example title"
+    assert entry["status"] == "unread"
+=== END AC FEATURE-READING-001 ===
+
+=== AC FEATURE-READING-002 ===
+Intent: Marking an existing entry read by id sets its status to read.
+from persistence.testing import db_session
+
+with db_session() as db:
+    entry_id = db.entries.insert(title="Example title")
+    result = db.entries.mark_read(id=entry_id)
+    assert result["id"] == entry_id
+    assert result["status"] == "read"
+=== END AC FEATURE-READING-002 ===
+
+=== AC FEATURE-READING-003 ===
+Intent: Listing entries returns all entries in ascending id order.
+from persistence.testing import db_session
+
+with db_session() as db:
+    first_id = db.entries.insert(title="First")
+    second_id = db.entries.insert(title="Second")
+    entries = db.entries.list()
+    assert [entry["id"] for entry in entries] == [first_id, second_id]
+=== END AC FEATURE-READING-003 ===

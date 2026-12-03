@@ -1,0 +1,8 @@
+{
+  "id": "speckit/database-operation-grammar",
+  "stage": "drydock speckit (database normalization)",
+  "origin": {"kit": "ReadingList_speckit", "run": "20261203.040659", "step": "02-speckit", "commit": "d351a99f"},
+  "contract": "The speckit_database prompt states every operation rule the database owner enforces: a non-verb operation name declares its Kind, an update's Input carries the Match plus at least one column it sets, and a stated list order is an Order row.",
+  "expected": "The recorded replies stay rejected; the assembled prompt carries the Kind, Match, update-Input and Order grammar; a reply that declares mark-read as an update whose Input carries status passes the database owner.",
+  "replies": ["reply-1.txt", "reply-2.txt"]
+}

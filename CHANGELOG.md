@@ -96,6 +96,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-02: `drydock speckit` database normalization (`prompts/speckit_database.md` V3) now
+  states the repository-operation grammar the database owner enforces: `| Kind |` for a non-verb
+  operation name, the per-Kind Match and Input rules (an `update` Input carries the columns it
+  sets), and `| Order |` for a stated list order. Previously the prompt showed only
+  `<table>.<verb>`, so a data model with a fixed-value write such as "mark one entry read" was
+  rejected twice and intake exited 1.
 - 2026-12-02: Acceptance parsing and the requirement checks for the build `pyproject.toml` and
   `TECHNOLOGY_STACK.md` re-read a file whose content changed while its size and modification time
   stayed the same. Previously `drydock plan` citation repair could be rejected intermittently

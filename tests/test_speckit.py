@@ -2428,3 +2428,77 @@ def test_import_refuses_code_seed_for_a_plain_tree(tmp_path, monkeypatch):
     (source / "spec.md").write_text("# Spec\n")
     rc, out, err = run_cli("import", "Demo", str(source), "--format", "markdown", "--code", "x")
     assert rc == 2 and "--code applies only to a Spec Kit tree" in err, out + err
+
+
+# ── Frozen regression: speckit/database-operation-grammar ──────────────────────────
+
+
+def _reading_list_database(tmp_path, replies):
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "database-operation-grammar")
+    root = tmp_path / "sk"
+    shutil.copytree(case.dir / "inputs", root)
+    blueprint = _target(tmp_path) / "blueprint"
+    prompts = []
+    queue = list(replies if replies is not None else case.replies())
+
+    def recorded(prompt, working_directory, **kwargs):
+        assert kwargs["parameters"]["node"] == "database"
+        prompts.append(prompt)
+        return _Result(queue.pop(0))
+
+    def normalize():
+        return speckit.normalize_database(
+            "Demo",
+            speckit.admit(root),
+            blueprint,
+            runner=recorded,
+            llm_provider=None,
+            model=None,
+            log_dir=None,
+            on_text=None,
+        )
+
+    return case, prompts, normalize
+
+
+def test_database_prompt_states_the_operation_grammar_the_owner_enforces(tmp_path):
+    case, prompts, normalize = _reading_list_database(tmp_path, None)
+
+    with pytest.raises(SpecificationError, match="sets nothing"):
+        normalize()
+
+    assert len(prompts) == 2
+    first = prompts[0]
+    # A non-verb name such as `entries.mark_read` declares its Kind.
+    assert "| Kind |" in first
+    for kind in ("get", "list", "create", "update", "upsert", "delete"):
+        assert f"`{kind}`" in first
+    # An update's Input carries the Match plus the columns it sets.
+    assert "| Match |" in first
+    assert "at least one column it sets" in first
+    # "list all entries ordered by id ascending" is an Order row.
+    assert "| Order |" in first
+
+
+def test_database_mark_read_as_update_with_status_input_passes_owner(tmp_path):
+    from regression_cases import load_case
+
+    reply = load_case("speckit", "database-operation-grammar").replies()[1]
+    corrected = reply.replace(
+        "Input: EntryId\n\n| Field | Type | Required |\n|---|---|---|\n| id | INTEGER | yes |\n",
+        "Input: EntryStatus\n\n| Field | Type | Required |\n|---|---|---|\n"
+        "| id | INTEGER | yes |\n| status | TEXT | yes |\n",
+    ).replace(
+        'db.entries.update(id=created["id"])', 'db.entries.update(id=created["id"], status="read")'
+    )
+    assert corrected != reply
+    _, prompts, normalize = _reading_list_database(tmp_path, [corrected])
+
+    path = normalize()
+
+    assert len(prompts) == 1
+    assert speckit.database_defects(path.read_text()) == ()

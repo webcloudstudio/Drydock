@@ -1,0 +1,115 @@
+# DATABASE: ReadingList
+
+## `entries`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | Assigned in insertion order starting at 1; use `AUTOINCREMENT` so deleted IDs are never reused. |
+| title | TEXT | Required; store stripped of leading and trailing whitespace; must be nonempty and contain no tab or newline. |
+| status | TEXT | Required; defaults to `unread`; allowed values are `unread` and `read`. |
+
+## Access Patterns
+
+### FEATURE-READING-001 — Add an entry
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.create` |
+| Kind | create |
+| Compatibility | rebuild |
+
+Input: EntryTitle
+
+| Field | Type | Required |
+|---|---|---|
+| title | TEXT | yes |
+
+Output: CreatedEntry
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+
+### FEATURE-READING-002 — Mark an entry read
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.update` |
+| Kind | update |
+| Compatibility | rebuild |
+
+Input: EntryId
+
+| Field | Type | Required |
+|---|---|---|
+| id | INTEGER | yes |
+
+Output: ReadEntry
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| status | TEXT |
+
+### FEATURE-READING-003 — List entries
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | read |
+| Repository operation | `entries.list` |
+| Kind | list |
+| Compatibility | rebuild |
+
+Input: EntryListQuery
+
+| Field | Type | Required |
+|---|---|---|
+
+Output: EntryList
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+## Programmatic Acceptance
+
+=== AC READING-001 ===
+Intent: Create an entry and verify its generated ID.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="The Left Hand of Darkness")
+    assert created["id"] >= 1
+=== END AC READING-001 ===
+
+=== AC READING-002 ===
+Intent: Mark an existing entry read by ID.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="Kindred")
+    updated = db.entries.update(id=created["id"])
+    assert updated["id"] == created["id"]
+    assert updated["status"] == "read"
+=== END AC READING-002 ===
+
+=== AC READING-003 ===
+Intent: List entries in ascending ID order.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    first = db.entries.create(title="Dune")
+    second = db.entries.create(title="Neuromancer")
+    entries = db.entries.list()
+    assert [entry["id"] for entry in entries] == [first["id"], second["id"]]
+=== END AC READING-003 ===

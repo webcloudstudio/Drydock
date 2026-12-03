@@ -77,6 +77,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 ### Target diagnosis memories
 
 - [ReadingList](ddk-uat/targets/ReadingList.md) — WAL store guard false positive (RL-001); finished ungoverned build halted in diagnose instead of scored (RL-002).
+- [ReadingList_speckit](ddk-uat/targets/ReadingList_speckit.md) — speckit_database prompt omitted the enforced operation grammar (RLS-001).
 - [Toml](ddk-uat/targets/Toml.md) — empty scoped conformance selection and Build recovery guidance.
 
 - [jq](ddk-uat/targets/jq.md) — scoped corpus probe declaration failure.
