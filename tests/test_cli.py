@@ -2896,15 +2896,10 @@ class TestImport:
         assert "--format auto requires a file" in err
         assert not (tmp_target_root / "Tgt").exists()
 
-    def test_import_auto_never_detects_another_tools_layout(
+    def test_import_refuses_a_partial_spec_kit_layout(
         self, tmp_path, tmp_target_root, isolated_config, monkeypatch
     ):
-        """Automatic detection does not go looking for a Spec Kit tree.
-
-        A directory carrying a Spec Kit layout is rejected like any other directory, and the
-        remedy names only Drydock's own formats. Spec Kit trees are integrated by
-        ``drydock speckit``.
-        """
+        """`.specify/` without `specs/` is neither a Spec Kit tree nor a plain import."""
         self._configure(tmp_target_root, monkeypatch)
         src_dir = tmp_path / "sk"
         (src_dir / ".specify" / "memory").mkdir(parents=True)
@@ -2913,8 +2908,7 @@ class TestImport:
         rc, out, err = run_cli("import", "Tgt", str(src_dir), "--format", "auto")
 
         assert rc == 2
-        assert "--format auto requires a file" in err
-        assert "speckit" not in err
+        assert "Incomplete Spec Kit tree" in err and "specs/" in err
 
     def test_import_compass_rejects_directory(
         self, tmp_path, tmp_target_root, isolated_config, monkeypatch

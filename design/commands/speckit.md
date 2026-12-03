@@ -31,6 +31,10 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-02` · `drydock import <Target> <dir>` reaches the same intake when `<dir>` holds both
+`.specify/` and `specs/`. See [import](import.md). `drydock speckit` remains the explicit form,
+and the UAT runner still invokes it.
+
 `2026-12-02` · Initial intake binds a Target once. It captures the admitted inputs as bytes and
 prepares derived artifacts and any requested application seed before publishing. Repeat intake
 refuses an existing binding. New buildable Python bindings with no database or an admitted

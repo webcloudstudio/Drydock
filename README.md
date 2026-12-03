@@ -282,8 +282,8 @@ uses actual ticket paths in its prompts and Manifest references.
     drydock report uat_summary                 # passed-kit matrix: Claude / Codex
 
 # ── A ── ANALYZE ─────────────────────────────────────────────────────────
-    drydock import            MyApp <file|dir> # Import sources into the workspace
-ai  drydock speckit           MyApp <root>     # Build from a Spec Kit tree in place (replaces import/analyze/plan)
+    drydock import            MyApp <file|dir> # Import sources; a Spec Kit tree is integrated in place
+ai  drydock speckit           MyApp <root>     # Same Spec Kit integration, named explicitly
 ai  drydock analyze           MyApp            # Epic decomposition into stories & blockers
     drydock validate          MyApp            # Validate Build Plan
 ai  drydock score spec        MyApp            # Audit imported raw specifications
@@ -301,6 +301,11 @@ ai  drydock score release     MyApp            # Score project success criteria 
 ai  drydock diagnose          MyApp            # Root cause; propose Blueprint repairs (known terminal failures do not call an LLM)
 ai  drydock refit             MyApp            # Blueprint drift -> affected build frontier
 ```
+
+`drydock import <Target> <dir>` decides from the directory. With both `.specify/` and `specs/`
+it runs Spec Kit integration (as `drydock speckit`), which replaces import, analyze and plan.
+With neither it is a normal import. With only one it exits 2. `--format` is refused for a
+Spec Kit tree, and `--code <app-dir>` is accepted only for one.
 
 `drydock speckit` binds an initialized Target once. Existing native Blueprint owners or a native
 Manifest block intake. Drydock prepares the Manifest, acceptance files, and optional `--code` seed

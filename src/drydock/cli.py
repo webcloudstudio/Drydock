@@ -1544,6 +1544,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 def cmd_speckit(args: argparse.Namespace) -> int:
     """Integrate a Spec Kit tree as the Target's Blueprint and derive its Manifest."""
+    return _integrate_speckit(args, Path(args.root))
+
+
+def _integrate_speckit(args: argparse.Namespace, root: Path) -> int:
+    """Shared by ``drydock speckit`` and ``drydock import`` of a Spec Kit tree."""
     from pathlib import Path as _Path
 
     from drydock.config import build_dir_for, get_model, get_workspace, require_target_dir
@@ -1554,7 +1559,7 @@ def cmd_speckit(args: argparse.Namespace) -> int:
     result = integrate(
         args.Target,
         target_dir,
-        _Path(args.root),
+        root,
         code_dir=code_dir,
         build_dir=build_dir_for(args.Target, create=False) if code_dir is not None else None,
         llm_provider=_llm_provider(args),
@@ -1681,7 +1686,7 @@ def _commit_and_stamp(target_dir: Path, message: str) -> str | None:
 
 def cmd_import(args: argparse.Namespace) -> int:
     from drydock.config import get_target_directory
-    from drydock.import_markdown import detect_import_format
+    from drydock.import_markdown import detect_import_format, is_speckit_tree
     from drydock.project_status import record_failure, record_status
 
     td = get_target_directory()
@@ -1721,6 +1726,14 @@ def cmd_import(args: argparse.Namespace) -> int:
 
         source = Path(args.Source)
         fmt = args.format
+        if is_speckit_tree(source.expanduser()):
+            if fmt != "auto":
+                raise UsageError(
+                    f"{source} is a Spec Kit tree (.specify/ and specs/); omit --format"
+                )
+            return _integrate_speckit(args, source.expanduser())
+        if getattr(args, "code", None):
+            raise UsageError("--code applies only to a Spec Kit tree (.specify/ and specs/)")
         if fmt == "auto":
             if source.expanduser().is_dir():
                 raise UsageError(
@@ -4438,7 +4451,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # ── import ────────────────────────────────────────────────────────────────
-    p_import = sub.add_parser("import", help="Reverse-engineer a project into a Blueprint.")
+    p_import = sub.add_parser(
+        "import",
+        help="Import sources into a Blueprint; a Spec Kit tree (.specify/ and specs/) is integrated in place.",
+    )
     _add_llm_override_flags(p_import)
     p_import.add_argument("Target", metavar="<Target>")
     p_import.add_argument("Source", metavar="<Source>", nargs="?", default=None)
@@ -4456,6 +4472,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--update",
         action="store_true",
         help="Refresh the previously imported source snapshot; takes no <Source>.",
+    )
+    p_import.add_argument(
+        "--code",
+        default=None,
+        metavar="<app-dir>",
+        help="Spec Kit trees only: existing application that seeds an empty build directory.",
     )
 
     return parser

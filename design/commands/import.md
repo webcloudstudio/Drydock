@@ -27,6 +27,16 @@ changes only on an explicit import.
 
 ### Current contract
 
+`2026-12-02` · **Spec Kit routing.** `import_markdown.is_speckit_tree` checks a directory
+`<Source>` before format detection. Both `.specify/` and `specs/` present: `cmd_import` calls
+`cli._integrate_speckit` (shared with `drydock speckit`) and nothing is copied into
+`blueprint/sources/`. Exactly one present: usage error exit 2, nothing written. Neither:
+existing import. A non-`auto` `--format` on a Spec Kit tree exits 2. `--code <app-dir>` is
+accepted only for a Spec Kit tree. A failed Spec Kit import records a failed `IMPORTED` status.
+This reverses the 2026-11-05 rule that detection never inspects another tool's layout.
+Proof: `tests/test_speckit.py` `test_import_*`, `tests/test_cli.py`
+`test_import_refuses_a_partial_spec_kit_layout`.
+
 `2026-11-19` · Readers of the imported snapshot use `source_files.iter_source_files`, which excludes `__pycache__`, `.pyc`, and `.pyo` from discovery and subsequent source attribution. Specification readers skip hidden bookkeeping. Verification retains its established hidden fixture inputs. Existing source snapshots and historical lineage records remain intact.
 
 ### History
@@ -44,6 +54,7 @@ replacement contract.
 
 ```text
 drydock import <Target> <Source> [--format auto|markdown|source|compass|intent] [--force]
+drydock import <Target> <speckit-root> [--code <app-dir>]
 drydock import <Target> --update
 ```
 

@@ -55,14 +55,31 @@ class ImportResult:
     initialized: bool
 
 
+def is_speckit_tree(source: Path) -> bool:
+    """True when a directory holds both ``.specify/`` and ``specs/``; neither means a plain import.
+
+    Exactly one of the two is an incomplete Spec Kit tree, so the caller cannot tell which
+    import was meant and the tree is refused.
+    """
+    if not source.is_dir():
+        return False
+    present = [name for name in (".specify", "specs") if (source / name).is_dir()]
+    if len(present) == 1:
+        missing = ".specify/" if present == ["specs"] else "specs/"
+        raise UsageError(
+            f"Incomplete Spec Kit tree: {source} has {present[0]}/ but no {missing}. "
+            "A Spec Kit import needs both; a plain import needs neither."
+        )
+    return len(present) == 2
+
+
 def detect_import_format(source: Path) -> str:
     """Infer the import format from the source path.
 
     Precedence: source (code files present) → markdown. Raises UsageError when the format
     cannot be determined.
 
-    Detection never inspects another tool's layout. A Spec Kit project is integrated in place
-    by ``drydock speckit``, never imported.
+    A Spec Kit tree is recognized earlier by :func:`is_speckit_tree` and integrated in place.
     """
     if source.is_dir() and any(
         p.suffix in _CODE_EXTENSIONS for p in source.rglob("*") if p.is_file()

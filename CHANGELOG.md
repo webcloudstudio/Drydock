@@ -10,6 +10,12 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-02: `drydock import <Target> <dir>` recognizes a Spec Kit tree. A directory with both
+  `.specify/` and `specs/` runs Spec Kit integration in place (the `drydock speckit` path), with
+  `--code <app-dir>` available. A directory with neither is imported as before. A directory with
+  only one exits 2 as an incomplete Spec Kit tree. `--format` is refused for a Spec Kit tree.
+  Previously import ignored the layout and a Spec Kit tree could be copied as plain markdown.
+
 - 2026-12-02: The five Spec Kit UAT kits grade baseline and R01 in separate runs. The R01
   command requires the passing baseline for the same kit and input revision. Operators can
   retry from that receipt and retain both sets of command logs.

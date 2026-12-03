@@ -2341,3 +2341,90 @@ def test_refit_refuses_uncovered_requirement_when_one_owner_is_ungated(tmp_path,
     assert (target / "MANIFEST.md").read_bytes() == manifest
     assert speckit.build_pins(target) == pins
     assert _published_for(target, app) == prior
+
+
+def test_import_of_a_spec_kit_tree_reaches_spec_kit_intake(tmp_path, monkeypatch):
+    """`drydock import` on a tree with .specify/ and specs/ runs the real Spec Kit intake."""
+    from test_cli import run_cli
+
+    from drydock.init_target import init_target
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    _git_env(monkeypatch)
+    target = init_target("Demo", tmp_path / "targets").target_dir
+    source = _tree(tmp_path / "sk", farewell=False)
+    (target / "MANIFEST.md").write_text(
+        "# MANIFEST: Demo\nstate: approved\n\n"
+        "## story 1: Native\nid: native\nimplements: NATIVE.md\nstate: pending\n"
+    )
+    from drydock.project_status import STATUS_FILENAME
+
+    status = target / STATUS_FILENAME
+    status.unlink(missing_ok=True)
+    before = _tree_hash(target)
+    monkeypatch.setattr(
+        "drydock.llm.run_prompt", lambda *a, **k: pytest.fail("intake refused before authoring")
+    )
+    rc, out, err = run_cli("import", "Demo", str(source))
+    assert rc == 1 and "MANIFEST.md" in err and "drydock init" in err, out + err
+    # Only the failed IMPORTED status row is recorded.
+    status.unlink(missing_ok=True)
+    assert _tree_hash(target) == before
+
+
+def test_import_routes_a_spec_kit_tree_with_its_code_seed(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    import drydock.cli as cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = _tree(tmp_path / "sk", farewell=False)
+    calls = []
+
+    def integrate(args, root):
+        calls.append((args.Target, root, args.code))
+        return 0
+
+    monkeypatch.setattr(cli, "_integrate_speckit", integrate)
+    rc, out, err = run_cli("import", "Demo", str(source), "--code", "app")
+    assert rc == 0, out + err
+    assert calls == [("Demo", source, "app")]
+
+
+@pytest.mark.parametrize("present", [".specify", "specs"])
+def test_import_refuses_a_tree_with_only_one_spec_kit_directory(tmp_path, monkeypatch, present):
+    from test_cli import run_cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = tmp_path / "half"
+    (source / present).mkdir(parents=True)
+    (source / present / "notes.md").write_text("# Notes\n")
+    rc, out, err = run_cli("import", "Demo", str(source), "--format", "markdown")
+    assert rc == 2 and "Incomplete Spec Kit tree" in err, out + err
+    assert not (tmp_path / "targets/Demo/blueprint/sources").exists()
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [(["--format", "markdown"], "omit --format"), (["--format", "source"], "omit --format")],
+)
+def test_import_refuses_an_explicit_format_for_a_spec_kit_tree(
+    tmp_path, monkeypatch, extra, message
+):
+    from test_cli import run_cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = _tree(tmp_path / "sk", farewell=False)
+    rc, out, err = run_cli("import", "Demo", str(source), *extra)
+    assert rc == 2 and message in err, out + err
+
+
+def test_import_refuses_code_seed_for_a_plain_tree(tmp_path, monkeypatch):
+    from test_cli import run_cli
+
+    monkeypatch.setenv("DRYDOCK_WORKSPACE", str(tmp_path))
+    source = tmp_path / "plain"
+    source.mkdir()
+    (source / "spec.md").write_text("# Spec\n")
+    rc, out, err = run_cli("import", "Demo", str(source), "--format", "markdown", "--code", "x")
+    assert rc == 2 and "--code applies only to a Spec Kit tree" in err, out + err
