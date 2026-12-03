@@ -134,7 +134,13 @@ def cmd_step_check(ledger: Path, kit: Path, run_id: str, step: int, iteration: i
         observed = observe(case_root)
         result = json.loads((case_root / "result.json").read_text(encoding="utf-8"))
         commands = result.get("commands") or []
-        entry.update(observed, step_ok=len(commands) >= step and not observed["error"])
+        if result.get("stopped_at_step") == step and len(commands) >= step:
+            # A bounded replay never reaches the verdict, so its ``error`` names the stages it
+            # skipped. The replayed step's own exit status is the check.
+            step_ok = commands[step - 1].get("returncode") == 0
+        else:
+            step_ok = len(commands) >= step and not observed["error"]
+        entry.update(observed, step_ok=step_ok)
         if entry["step_ok"]:
             label = commands[step - 1].get("label") or ""
             entry.update(stage=stage_for_label(label, default=""), signature="")

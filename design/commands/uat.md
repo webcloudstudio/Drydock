@@ -34,6 +34,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-12-03` · **Bounded runs.** A `--to-step` run records `stopped_at_step` in `result.json` and skips the `refit_from_baseline` campaign-evidence check, which a replay cannot satisfy. The repair loop's step check judges step n by its exit code. Cause: ReadingList_speckit step check at `8644ea59` passed `02-speckit` but read as DEFECT. Proof: `tests/test_uat_speckit.py::test_a_bounded_step_replay_of_a_campaign_kit_is_not_a_campaign_shortfall`, `tests/test_uat_ledger.py::test_step_check_judges_a_bounded_replay_by_the_replayed_steps_exit`.
+
 `2026-12-02` · A Spec Kit fixture declaring `refit_from_baseline: true` grades the baseline on
 a fresh run. R01 starts from a passed receipt for that kit and input revision, in a distinct
 run directory. The original baseline remains available for retries. After an interrupted R01,
@@ -187,7 +189,7 @@ first `NOISE` of a loop, which reruns fresh. Gate: `ruff check src/ tests/` and
 `pytest -n auto -p no:randomly` in the repo `.venv`, green before the loop starts, after every
 repair, with one fix session before the iteration's trailer commits are reverted. Step check:
 `drydock uat <kit> --run <run> --from-step <n> --to-step <n>` with the forwarded arguments minus
-`--original-run`. It passes when the resumed `result.json` reached step n with no `error`, and is
+`--original-run`. It passes when the resumed `result.json` records `stopped_at_step` = n and step n exited 0 (2026-12-03: a bounded replay always carries an `error` naming the unreached stages, so the earlier no-`error` rule could never pass mid-run), and is
 limited by `--step-tries` (default 2). Exit 2 skips to the fresh run. A resumed run is never the
 verdict. Claude sessions get `--max-turns` (default 80, hidden CLI flag, accepted).
 Evidence: `logs/uat_loop/<stamp>/` (`ledger.json`, `ledger.md`, per-step logs). Proof:

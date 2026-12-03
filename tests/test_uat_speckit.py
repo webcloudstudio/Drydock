@@ -530,3 +530,13 @@ def test_campaign_degrades_when_kit_inputs_change_during_execution(tmp_path):
     receipt = json.loads((Path(result.output_dir) / "result.json").read_text())
     assert receipt["execution_status"] == "ERROR"
     assert "kit inputs changed during execution" in json.dumps(receipt)
+
+
+def test_a_bounded_step_replay_of_a_campaign_kit_is_not_a_campaign_shortfall(tmp_path):
+    """A ``--to-step`` replay never reaches scoring; it must not read as a degraded campaign."""
+    kit = _private_kit(tmp_path, "ReadingList_speckit")
+    result = _campaign_run(kit, _CampaignRunner(kit.name), 1, to_step=2)
+    receipt = json.loads((Path(result.output_dir) / "result.json").read_text())
+    assert receipt["stopped_at_step"] == 2
+    assert [c["label"] for c in receipt["commands"]] == ["01-init", "02-speckit"]
+    assert not any("campaign requires" in item for item in receipt["degraded"])

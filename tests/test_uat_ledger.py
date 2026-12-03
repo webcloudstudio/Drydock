@@ -112,6 +112,20 @@ def test_step_check_requires_reaching_the_step_without_error(tmp_path, capsys, l
     assert f"step_ok={ok}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("returncode", "ok"), [(0, "1"), (1, "0")])
+def test_step_check_judges_a_bounded_replay_by_the_replayed_steps_exit(
+    tmp_path, capsys, returncode, ok
+):
+    kit, ledger = tmp_path / "kit", tmp_path / "ledger.json"
+    case = _run(kit, "r1", labels=["init", "speckit"], error="execution PASS, acceptance NOT_RUN")
+    payload = json.loads((case / "result.json").read_text(encoding="utf-8"))
+    payload.update(status="degraded", stopped_at_step=2)
+    payload["commands"][1]["returncode"] = returncode
+    (case / "result.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert ledger_mod.main(["step-check", str(ledger), str(kit), "r1", "2", "1"]) == 0
+    assert f"step_ok={ok}" in capsys.readouterr().out
+
+
 def test_note_attaches_to_the_iterations_last_entry(tmp_path, capsys):
     kit, ledger = tmp_path / "kit", tmp_path / "ledger.json"
     _run(kit, "r1", labels=["init", "plan"], error="plan exited 1")

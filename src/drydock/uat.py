@@ -203,6 +203,9 @@ class UATResult:
     #: Stage this run was re-entered at, empty for a run executed from the beginning. A resumed
     #: run reuses prior state, so its receipt must not present itself as a clean lifecycle.
     resumed_from: str = ""
+    #: Step ``to_step`` truncated the run after, or 0 for a run that was not bounded. A bounded
+    #: run is a step replay, never a verdict: its ``error`` names the stages it did not reach.
+    stopped_at_step: int = 0
     #: Whether Drydock ran the lifecycle without an infrastructure fault: PASS or ERROR.
     execution_status: str = "PASS"
     #: Whether the product passed governed acceptance: PASS, FAIL, or NOT_RUN.
@@ -1807,6 +1810,7 @@ def run_fixture(
     test_failures: list[str] = []
     test_skipped = False
     campaign_stopped = False
+    stopped_at_step = 0
     try:
         if start <= stage_index("init"):
             lifecycle.init()
@@ -1897,6 +1901,7 @@ def run_fixture(
             result = execute(parts, f"score-{name}", required=False)
             scores[name] = result.returncode
     except _StepBoundReached:
+        stopped_at_step = to_step or 0
         # ``to_step`` truncated the run where asked. Fall through to the same post-processing
         # every run gets: whatever scores and verdicts didn't get a chance to run read out as
         # they normally would (NOT_RUN, missing, etc.) rather than a manufactured status.
@@ -1921,7 +1926,13 @@ def run_fixture(
     # Decisions this run recorded — including any Drydock made on the author's behalf —
     # become an input to the next run of this project.
     capture_decisions(fixture, workspace, case_root)
-    if fixture.refit_from_baseline and not campaign_stopped and status != "failed":
+    # A step replay stops before the campaign could score; its absence is not a shortfall.
+    if (
+        fixture.refit_from_baseline
+        and not campaign_stopped
+        and not stopped_at_step
+        and status != "failed"
+    ):
         if scores != {"acceptance": 0, "build-report": 0, "release": 0} or not release_verdict:
             degraded.append("campaign requires completed scores and fresh release evidence")
         if campaign_revision(fixture.root) != revision:
@@ -2008,6 +2019,7 @@ def run_fixture(
         evidence_dir=str(evidence_dir),
         environment=environment,
         resumed_from=start_stage if start else "",
+        stopped_at_step=stopped_at_step,
         degraded=tuple(degraded),
         execution_status=execution_status,
         acceptance_status=acceptance_status,
