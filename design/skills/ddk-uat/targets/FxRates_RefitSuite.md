@@ -321,7 +321,7 @@ measured-overlapping, review-`incompatible` criterion retires the earlier one (`
   refit Conform requires and dry-runs `## Change Set` + `## Contract Changes` + store AC (one stated retry); build migrates
   the store and generates persistence from baseline + change sets before the agent; refit stdout no longer streams the
   reply. Outcome `unverified`; closes on step 85 exit 0 with TICKET-004 carrying `## Change Set`, step 88 build green.
-  Rerun: fresh `refitsuite.sh` (ticket format changed).
+  Rerun: fresh `helpers/uat_refit_suite.sh` (ticket format changed).
 
 ### RS-15 — R09 build refused: conform rewrite left TICKET-004 PROPOSED (unverified, Drydock refit; regression from RS-14 fix)
 

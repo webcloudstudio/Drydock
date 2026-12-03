@@ -34,6 +34,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-12-03` · The checkout launchers for FxRates Refit runs live at `helpers/uat_refit_run.sh`, `helpers/uat_refit_suite.sh`, and `helpers/uat_test.sh`. The two Refit launchers clear their respective run directories before starting a fresh run.
+
 `2026-12-03` · Checkout operator scripts use flat `helpers/uat_*` paths. The repair loop calls its sibling ledger. The listing and cleanup helpers use the same failed-receipt selection, covered by temporary-fixture tests.
 
 `2026-12-03` · **Bounded runs.** A `--to-step` run records `stopped_at_step` in `result.json` and skips the `refit_from_baseline` campaign-evidence check, which a replay cannot satisfy. The repair loop's step check judges step n by its exit code. Cause: ReadingList_speckit step check at `8644ea59` passed `02-speckit` but read as DEFECT. Proof: `tests/test_uat_speckit.py::test_a_bounded_step_replay_of_a_campaign_kit_is_not_a_campaign_shortfall`, `tests/test_uat_ledger.py::test_step_check_judges_a_bounded_replay_by_the_replayed_steps_exit`.

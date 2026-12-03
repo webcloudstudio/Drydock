@@ -58,7 +58,7 @@ box: `BUILD COMPLETE` (exit 0), `BUILD INCOMPLETE`, `BUILD STOPPED`, or `BLOCKED
 `NO SOURCES` (exit 2). `--infile` (default format `auto`) and `--indir` (default `markdown`)
 repeat, accept a `<format>=` prefix (`compass=INTENT.md`), run in command-line order as one
 `drydock import` each, and apply only while the Target has no imported sources. A bad path is a
-usage error. `--diagnose-attempts` defaults to 3. `drydock_runner.sh` is a deprecated shim that
+usage error. `--diagnose-attempts` defaults to 3. `helpers/build_runner.sh` is a deprecated shim that
 forwards `<target> <model>`; `drydock_build_loop.sh` is removed, and `DRYDOCK_RUNNER_MAX_BUILDS`
 is no longer read. `helpers/marina_import_and_build.sh` is the import-list form: it builds `--infile` arguments and
 execs `drydock run builder Marina "$@"`. Cost when broken: two workflows that drift apart.

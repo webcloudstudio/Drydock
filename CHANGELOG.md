@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: The deprecated builder shim and FxRates UAT launchers moved from the repository root to `helpers/`. The dated run list is `helpers/uat_run_history.txt`. Checkout tests start at `bin/test.sh`.
+
 - 2026-12-03: `helpers/uat_push.sh` publishes every UAT kit. It exits 1 before committing anything when any `uat/<Kit>/` has no `origin` remote. It commits each kit through `drydock.uat_git.checkpoint_kit_repository`, so run directories holding nested `.git` stores are committed as files instead of empty gitlinks, then pushes each kit and stops on the first failure.
 - 2026-12-03: Checkout helpers for PyPI, documentation, and UAT use workflow-prefixed names in a flat `helpers/` directory. CI, Nox, and the release and UAT operator instructions use the new paths.
 

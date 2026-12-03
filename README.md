@@ -367,7 +367,7 @@ arguments, each optionally prefixed `<format>=`, import in command-line order wh
 has no sources. After a failed build or an unfinished Target, `drydock diagnose --apply` repairs
 the work up to `--diagnose-attempts` times (default 3). The run ends with `BUILD COMPLETE` (exit
 0); scoring is separate. Each run is journaled to `<Target>/logs/runs/<run-id>/RUN.jsonl`, one
-record per step. `drydock_runner.sh` is a deprecated shim for `drydock run builder <target>
+record per step. `helpers/build_runner.sh` is a deprecated shim for `drydock run builder <target>
 --model <model>`; `helpers/marina_import_and_build.sh` shows the import-list form.
 
 `<Target>/BLOCKERS.md` is the one file that blocks a Target. A rate or usage limit, expired

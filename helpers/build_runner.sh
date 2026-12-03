@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 
 if [ "$#" -ne 2 ]; then
-  echo "drydock_runner.sh is deprecated. Use:" >&2
+  echo "helpers/build_runner.sh is deprecated. Use:" >&2
   echo "  drydock run builder <Target> --model <model> [--infile [<format>=]<file>]... [--indir [<format>=]<dir>]..." >&2
   if [ "$#" -eq 3 ]; then
     echo "Import scripts are retired; run the import script itself (see helpers/marina_import_and_build.sh)." >&2
@@ -13,5 +13,5 @@ if [ "$#" -ne 2 ]; then
   exit 2
 fi
 
-echo "drydock_runner.sh is deprecated; running: drydock run builder $1 --model $2" >&2
+echo "helpers/build_runner.sh is deprecated; running: drydock run builder $1 --model $2" >&2
 exec drydock run builder "$1" --model "$2"

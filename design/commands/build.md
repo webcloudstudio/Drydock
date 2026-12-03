@@ -553,7 +553,7 @@ before each pass and after any failing step; the entry below is historical.
 `2026-10-24` · The normal `drydock_build_loop.sh` driver checks the resolved Target's
 `BLOCKERS.md` before building and before or after recovery diagnosis. Any blocker ends the
 driver with exit `1`, no further diagnosis/build call, and the blocked cause last. The parent
-`drydock_runner.sh` also stops on that exit. Temporary fake-CLI scenarios verify pre-existing,
+`helpers/build_runner.sh` also stops on that exit. Temporary fake-CLI scenarios verify pre-existing,
 build-time, and diagnosis-time provider blocks in `tests/test_diagnose_recovery.py`.
 
 - `2026-11-04` · Baseline: a pre-build pass whose stderr shows its launched script/command is

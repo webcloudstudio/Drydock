@@ -9,7 +9,7 @@ do
 done
 
 # TEST REFITS
-LAST_FX_RUN=`ls -tr $PWD/uat/FxRates/Runs | tail -1
+LAST_FX_RUN="$(ls -tr "$PWD/uat/FxRates/runs" | tail -1)"
 drydock uat FxRates_RefitTest --uat-root "$PWD/uat"  --original-run "$PWD/uat/FxRates/runs/$LAST_FX_RUN"
 
 exit
