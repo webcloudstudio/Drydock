@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: A Spec Kit-bound Target (`SPECKIT.json`) validates without `README.md` and `blueprint/ARCHITECTURE.md` at the Implement phase, and `drydock speckit` intake fills an empty `METADATA.md` `short_description` from the features' `spec.md` titles. Previously `drydock status` reported `Blueprint ✗ 3 errors` after every Spec Kit build, for files intake never produces and an `ARCHITECTURE.md` it refuses as a conflicting owner (CsvStat_speckit 20261203.221107).
+
+- 2026-12-03: `speckit_accept` (V4) requires a criterion that runs an entry file to assert the file exists before asserting an exit status. Python exits 2 with empty output when its script is missing, so usage-error criteria passed on the empty tree, were excluded as `PREBUILD_PASSES empty-tree` and lowered proof coverage.
+
 - 2026-12-03: `drydock speckit` coverage credits a scenario criterion `<story>-sN` with every `FR-`/`SC-` id its source acceptance scenario cites. A Spec Kit author can bind a requirement to the scenario that proves it, and a reply whose scenario Intent omits the id no longer leaves that requirement unresolved. Previously only an Intent citation counted, so a byte-exact scenario check left its requirement uncovered and raised a blocking `speckit-<story>-uncovered-<fr>` Question with no buildable story (CsvStat_speckit 20261203.181212).
 
 - 2026-12-03: The deprecated builder shim and FxRates UAT launchers moved from the repository root to `helpers/`. The dated run list is `helpers/uat_run_history.txt`. Checkout tests start at `bin/test.sh`.

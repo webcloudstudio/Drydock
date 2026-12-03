@@ -206,8 +206,10 @@ def validate_specification(
         p(section, "METADATA.md exists")
     else:
         f(section, "METADATA.md is missing")
-    # README.md and ARCHITECTURE.md are Implement-phase deliverables
-    if _phase == "implement":
+    # README.md and ARCHITECTURE.md are Implement-phase deliverables. A Spec Kit binding
+    # produces neither: intake refuses a native ARCHITECTURE.md and never runs import.
+    _speckit_bound = (root_dir / "SPECKIT.json").is_file()
+    if _phase == "implement" and not _speckit_bound:
         for required, base in (("README.md", root_dir), ("ARCHITECTURE.md", spec_dir)):
             if (base / required).exists():
                 p(section, f"{required} exists")

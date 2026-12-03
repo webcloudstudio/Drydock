@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-05 V1 |
+| Version | 2026-12-03 V2 |
 | Description | Integrate a Spec Kit tree in place as a Target's Blueprint: pin it, ask its clarifications, derive the Manifest and author acceptance. |
 | Route | speckit |
 | Modules | `speckit.py`, `speckit_revisions.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
@@ -31,6 +31,13 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-03` · Intake fills an empty `METADATA.md` `short_description` with the features' `spec.md`
+titles (`project_description`, `; `-joined, `Feature Specification:` stripped); a set value is kept.
+`METADATA.md` is an owned write and rolls back with the rest. `speckit_accept` V4 requires a
+criterion that runs an entry file to assert the file exists before its exit status, because Python
+exits 2 with empty stdout for a missing script. Proof: `test_bound_target_validates_without_native_deliverables`,
+`test_bound_intake_keeps_an_existing_description`, `test_acceptance_prompt_requires_the_entry_file_before_an_exit_status`.
+
 `2026-12-03` · Model replies for DATABASE.md and story companions pass through `acceptance.repair_acceptance_markers` before validation. The single retry for either now carries the rejected candidate in a `<rejected path="...">` block and asks for that candidate with only the named defects corrected. Cause: RLS-002 attempt 2 regenerated DATABASE.md and introduced a new defect. Proof: `tests/test_speckit.py::test_sqlite_normalization_refuses_unusable_or_unexercised_proof`, `test_acceptance_retry_carries_the_rejected_candidate`.
 
 `2026-12-02` · `drydock import <Target> <dir>` reaches the same intake when `<dir>` holds both
@@ -47,7 +54,7 @@ SQLite owner record stable work owners, a semantic source revision and a raw inv
 |---|---|
 | Authority | The live Spec Kit tree (`specs/<feature>/`, `.specify/memory/constitution.md`) at the pinned digests. |
 | Preconditions | Initialized Target without an existing binding, recognized native Manifest, or native Blueprint owner (`FEATURE-*`, `SCREEN-*`, `ARCHITECTURE.md`, `DATABASE.md`), with at least one `specs/<dir>/spec.md`. `--code` validates the destination before authoring. Intake rechecks ownership before activation. |
-| Mutations | `MANIFEST.md`, `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
+| Mutations | `MANIFEST.md`, `METADATA.md` (`short_description` when empty), `SPECKIT.json`, `SPECKIT_COVERAGE.md`, `DECISIONS.json` (`origin: speckit` records only), `blueprint/speckit/<node>.md`, `blueprint/DATABASE.md` (SQLite), the technology stack, and with `--code` an empty build directory. Never the Spec Kit tree. |
 | Invariants | One companion per node; criterion ids start with the node id; scenario criteria are `<node>-s<k>`; obligation ids are `<feature>/<local>`, so local `FR-001`/`T001` never collide. |
 | Failure | Usage error exit 2. Admission failure, unsupported scope, graph defects, rejected database replies and detected intake drift exit 1 and preserve the prior Target and application. Initial promotion rolls back its owned writes on an exception. Build refuses drift before reset and through publication. |
 | Proof | `tests/test_speckit.py`: fake agents, real acceptance execution, real build. |

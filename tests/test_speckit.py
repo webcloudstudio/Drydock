@@ -2625,3 +2625,69 @@ def test_uncited_scenario_does_not_realize_the_requirement(tmp_path):
     assert rows["001-csv-profile/FR-003"]["disposition"] == "unresolved"
     assert "speckit-001-csv-profile-us1-uncovered-fr-003" in index["questions"]
     assert manifest["001-csv-profile-us1"].state == "blocked/questions"
+
+
+# ── Blueprint validation of a bound Target (CSS-002) ───────────────────────────────
+
+
+_METADATA = "name: Demo\ndisplay_name: Demo\nshort_description: {d}\nversion: 0.01\nupdated: \n"
+
+
+def _required_and_metadata_failures(target_dir: Path) -> list[str]:
+    from drydock.validate_specification import Severity, validate_specification
+
+    result = validate_specification("Demo", target_dir)
+    return [
+        f.message
+        for f in result.findings
+        if f.severity is Severity.FAIL and f.section in {"Required files", "METADATA fields"}
+    ]
+
+
+def test_bound_target_validates_without_native_deliverables(tmp_path):
+    target_dir = _target(tmp_path)
+    (target_dir / "METADATA.md").write_text(_METADATA.format(d=""), encoding="utf-8")
+
+    _integrate(tmp_path, _tree(tmp_path / "sk"), target_dir=target_dir)
+
+    metadata = (target_dir / "METADATA.md").read_text()
+    assert "short_description: Greeter; Farewell\n" in metadata
+    assert (target_dir / "MANIFEST.md").is_file()  # Implement phase
+    assert _required_and_metadata_failures(target_dir) == []
+
+
+def test_bound_intake_keeps_an_existing_description(tmp_path):
+    target_dir = _target(tmp_path)
+    (target_dir / "METADATA.md").write_text(_METADATA.format(d="Mine"), encoding="utf-8")
+
+    _integrate(tmp_path, _tree(tmp_path / "sk"), target_dir=target_dir)
+
+    assert "short_description: Mine\n" in (target_dir / "METADATA.md").read_text()
+
+
+def test_native_target_at_implement_phase_still_requires_its_deliverables(tmp_path):
+    target_dir = _target(tmp_path)
+    (target_dir / "METADATA.md").write_text(_METADATA.format(d="Native"), encoding="utf-8")
+    (target_dir / "blueprint" / "FEATURE-X.md").write_text("# X\n", encoding="utf-8")
+    (target_dir / "MANIFEST.md").write_text("# Manifest\n", encoding="utf-8")
+
+    failures = _required_and_metadata_failures(target_dir)
+
+    assert "README.md is missing" in failures and "ARCHITECTURE.md is missing" in failures
+
+
+def test_acceptance_prompt_requires_the_entry_file_before_an_exit_status(tmp_path):
+    """CSS-003: Python exits 2 for a missing script, which matches a usage-error exit 2."""
+    tree = speckit.admit(_tree(tmp_path / "sk"))
+    nodes = speckit.derive_nodes(tree, database=False)
+    node = next(n for n in nodes if n.node_id == "001-greeter-us1")
+
+    from drydock.prompts import load_prompt
+
+    body = load_prompt("speckit_accept").body
+    prompt = speckit.assemble_acceptance_prompt(
+        body, tree, node, ledger={}, database_text=None, feedback=None
+    )
+
+    assert "Python exits 2 with empty standard output when it cannot" in prompt
+    assert 'assert os.path.isfile("<entry file>")' in prompt

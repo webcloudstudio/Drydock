@@ -1871,6 +1871,19 @@ def prepare_integration(
     )
 
 
+def project_description(tree: SpecKitTree) -> str:
+    """One-line project description from the features' ``spec.md`` titles."""
+    titles: list[str] = []
+    for feature in tree.features:
+        for line in feature.spec_text.splitlines():
+            if line.startswith("# "):
+                title = re.sub(r"^Feature Specification:\s*", "", line[2:].strip(), flags=re.I)
+                if title:
+                    titles.append(title)
+                break
+    return "; ".join(titles)
+
+
 def _require_unbound(target: str, target_dir: Path) -> None:
     index = target_dir / INDEX_FILENAME
     if index.exists() or index.is_symlink():
@@ -2091,6 +2104,7 @@ def integrate(
             INDEX_FILENAME,
             COVERAGE_FILENAME,
             "DECISIONS.json",
+            "METADATA.md",
             "blueprint/DATABASE.md",
             path_for(target_dir).name,
         )
@@ -2105,6 +2119,9 @@ def integrate(
         decisions = Path("DECISIONS.json")
         if (before := previous[decisions]) is not None:
             (private_target / decisions).write_bytes(before[0])
+        metadata = Path("METADATA.md")
+        if (before := previous[metadata]) is not None:
+            (private_target / metadata).write_bytes(before[0])
         seed = None
         if destination is not None and code_dir is not None:
             seed = temporary / "application"
@@ -2126,11 +2143,16 @@ def integrate(
             log_dir=log_dir,
             on_text=on_text,
         )
+        if (description := project_description(tree)) and (private_target / metadata).is_file():
+            from drydock.metadata import set_field
+
+            set_field(private_target / metadata, "short_description", description)
         paths = [
             path.relative_to(private_target)
             for path in (
                 result.coverage,
                 private_target / decisions,
+                private_target / metadata,
                 path_for(private_target),
                 private_target / "blueprint/DATABASE.md",
                 *result.companions,

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-12-03 V2 |
 | Description | Structurally validate a Target's Blueprint without a model: required files for the current SAIL phase, `METADATA.md` fields, naming, typed headers, relationships, and Programmatic Acceptance syntax. |
 | Route | validate |
 | Modules | `validate_specification.py` |
@@ -41,6 +41,13 @@ not the empty-tree baseline's product-coverage check. Cost when broken: a Python
 expression is labelled as retyped and the suggested binding change leaves its Go story untested.
 
 `2026-10-22` · `VERIFICATION.md` is a standard release-verification Blueprint name. Cost when broken: a generated release gate produces a spurious naming warning.
+
+`2026-12-03` · **A Spec Kit binding exempts the native deliverables.** When `SPECKIT.json` exists,
+`README.md` and `ARCHITECTURE.md` are not required at Implement: intake never runs import and
+refuses a native `ARCHITECTURE.md`. `METADATA.md` and its fields stay required. Proof:
+`tests/test_speckit.py::test_bound_target_validates_without_native_deliverables`,
+`test_native_target_at_implement_phase_still_requires_its_deliverables`. Cost when broken: every
+Spec Kit build reports `Blueprint ✗` errors no step can clear (CSS-002).
 
 `2026-06-10` · **Required files are gated by phase.** The phase is read from the filesystem:
 Set Up (empty Blueprint), Arrange (content, no `MANIFEST.md`), Implement (Manifest exists).
