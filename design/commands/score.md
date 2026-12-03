@@ -26,6 +26,8 @@ stamps its verdict onto one regenerated `SCORECARD.md`, which is the project's r
 
 ### Current contract
 
+`2026-12-03` · **A Spec Kit Target's release exam is its bound obligations.** `score release` loads `SEA_TRIALS.md` through `sea_trials.load_release_trials`; when the file is absent and `SPECKIT.json` binds a tree, `speckit.release_trials` re-reads the pinned tree (refusing drift via `check_pins`) and grades one required, `blocks` trial per `FR-`/`SC-` item, id `<feature-slug>/<FR|SC>-nnn`. A binding with no such item, or a Target with neither, is refused. The record's `identities.sea_trials` hashes `SPECKIT.json` in that case. `SCORECARD.md` renders the same trials. Proof: `test_speckit_release_grades_the_bound_tree_obligations_without_sea_trials` (case `tests/fixtures/regressions/score/speckit-release-without-sea-trials/`).
+
 `2026-11-17` · `score ac` prints no live per-check progress line; each criterion appears once, on
 the final board, followed by the non-pass detail. `preview_checks` is no longer called by the CLI
 (still used by Refit scoring tests). Proof: `test_score_ac_lists_every_verdict_with_owner`.

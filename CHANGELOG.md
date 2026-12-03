@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: `drydock score release` grades a Spec Kit-bound Target (no `SEA_TRIALS.md`) against the pinned tree's `FR-` and `SC-` obligations, one required blocking trial each, and `SCORECARD.md` renders them. Previously it refused with `SEA_TRIALS.md not found`, so no Spec Kit Target could reach a release verdict and every `refit_from_baseline` Spec Kit kit ended degraded.
+
 - 2026-12-03: Model-authored acceptance passes through one delimiter intake, `acceptance.repair_acceptance_markers`, before parsing: `drydock speckit` (DATABASE.md and story companions), `drydock refit` change sets, and `drydock plan repair` / `drydock diagnose` AC-repair replies. An omitted `=== END AC <id> ===` or a fused boundary is repaired and reported instead of spending a retry or silently dropping the criterion. `drydock speckit` retries now include the rejected candidate and ask for it with only the named defects corrected, instead of regenerating it.
 
 - 2026-12-03: A `drydock uat --to-step <n>` replay records `stopped_at_step` in `result.json` and no longer reports `campaign requires completed scores and fresh release evidence` for a `refit_from_baseline` kit. The repair loop's step check now passes when step n exits 0. Previously a bounded replay always carried an `error` for its unreached stages, so the loop could not pass a step check short of the final stage and recorded a passing repair as a defect.

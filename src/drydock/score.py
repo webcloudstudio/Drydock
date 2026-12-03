@@ -65,7 +65,7 @@ from drydock.prompt_assembly import PromptAssembly
 from drydock.prompts import load_prompt
 from drydock.sea_trials import (
     SeaTrial,
-    load_sea_trials,
+    load_release_trials,
 )
 from drydock.source_roles import tampered_build_assets
 from drydock.standard_artifacts import (
@@ -953,9 +953,12 @@ def score_release(
     from drydock.technology_stack import require_database_connection
 
     require_database_connection(target_dir)
-    sea_path = target_dir / "SEA_TRIALS.md"
     blueprint_dir = target_dir / "blueprint"
-    document = load_sea_trials(sea_path)
+    document = load_release_trials(target_dir)
+    # The exam's identity: the authored file, or the Spec Kit binding whose pins it derives from.
+    sea_path = target_dir / "SEA_TRIALS.md"
+    if not sea_path.is_file():
+        sea_path = target_dir / "SPECKIT.json"
     build_dir = get_build_dir(target, target_dir)
     if not build_dir.is_dir():
         raise SpecificationError(f"build directory not found: {build_dir}")

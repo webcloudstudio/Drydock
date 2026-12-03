@@ -14,8 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from drydock.decisions import DECISIONS_FILENAME, load_decisions
+from drydock.errors import SpecificationError
 from drydock.project_status import latest_per_label, read_status
-from drydock.sea_trials import SeaTrial, load_sea_trials
+from drydock.sea_trials import SeaTrial, load_release_trials
 from drydock.standard_artifacts import (
     VERIFIED_FAIL,
     VERIFIED_PASS,
@@ -117,10 +118,12 @@ def _build_section(target: str, target_dir: Path) -> list[str]:
 
 
 def _trials_by_id(target_dir: Path) -> dict[str, SeaTrial]:
-    sea_path = target_dir / "SEA_TRIALS.md"
-    if not sea_path.is_file():
+    try:
+        document = load_release_trials(target_dir)
+    except SpecificationError:
+        if (target_dir / "SEA_TRIALS.md").is_file():
+            raise
         return {}
-    document = load_sea_trials(sea_path)
     return {trial.criterion_id: trial for trial in document.trials}
 
 

@@ -1530,6 +1530,41 @@ def speckit_root(target_dir: Path) -> Path | None:
     return Path(str(index["root"])) if index and index.get("root") else None
 
 
+def release_trials(target_dir: Path):
+    """Return the bound tree's release exam, or ``None`` for a Target with no binding.
+
+    A Spec Kit Target never runs ``analyze``, so no ``SEA_TRIALS.md`` exists. Its project-level
+    obligations are the ``FR-`` and ``SC-`` items of every bound ``spec.md``: each becomes one
+    required, blocking trial graded against the finished tree. The pinned tree is re-read so a
+    Refit-accepted edit is graded, and a drifted tree is refused rather than graded.
+    """
+    from drydock.sea_trials import SeaTrial, SeaTrialsDocument
+
+    root = speckit_root(target_dir)
+    if root is None:
+        return None
+    check_pins(target_dir)
+    tree = admit(root)
+    trials = tuple(
+        SeaTrial(
+            criterion_id=obligation.id,
+            title=f"{obligation.local_id} ({obligation.source})",
+            trial_type="outcome" if obligation.local_id.startswith("SC-") else "behavioral",
+            required=True,
+            criterion=obligation.text,
+            verification="evidence",
+            testability="judgeable",
+            consequence="blocks",
+        )
+        for feature in tree.features
+        for obligation in feature.obligations
+        if obligation.local_id.startswith(("FR-", "SC-"))
+    )
+    if not trials:
+        raise SpecificationError(f"Spec Kit binding has no FR- or SC- obligations to grade: {root}")
+    return SeaTrialsDocument(project=target_dir.name, trials=trials, questions=())
+
+
 class SpecKitDrift(SpecificationError):
     """The external tree or its binding changed during a pinned operation."""
 

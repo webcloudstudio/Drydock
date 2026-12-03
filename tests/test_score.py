@@ -923,3 +923,51 @@ def test_verify_acs_reports_the_spec_whose_acceptance_it_could_not_read(
     assert cli.cmd_score_ac("Demo") == 0
     out = capsys.readouterr().out
     assert "WARNING  FEATURES.md: acceptance criteria could not be read" in out
+
+
+def test_speckit_release_grades_the_bound_tree_obligations_without_sea_trials(tmp_path):
+    """A Spec Kit Target never runs analyze, so it has no SEA_TRIALS.md. Release grades it
+    against the bound tree's FR-/SC- obligations (WordCount_speckit 20261203.143120 step 16)."""
+    import shutil
+
+    from regression_cases import load_case
+
+    from drydock import speckit
+    from drydock.scorecard import write_scorecard
+
+    case = load_case("score", "speckit-release-without-sea-trials")
+    (reply,) = case.replies()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    target_dir = tmp_path / "targets" / "WordCount_speckit"
+    (target_dir / "blueprint").mkdir(parents=True)
+    speckit.integrate("WordCount_speckit", target_dir, root, runner=lambda *a, **k: FakeRun(reply))
+    build_dir = tmp_path / "build" / "WordCount_speckit"
+    build_dir.mkdir(parents=True)
+    (build_dir / "wordcount.py").write_text("print(0)\n", encoding="utf-8")
+    _git(build_dir, "init", "-q")
+    _git(build_dir, "add", "-A")
+    _git(build_dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    (target_dir / "METADATA.md").write_text(f"build_dir: {build_dir}\n", encoding="utf-8")
+    assert not (target_dir / "SEA_TRIALS.md").exists()
+
+    ids = [f"001-word-count/{local}" for local in ("FR-001", "FR-002", "FR-003", "FR-004")]
+    ids.append("001-word-count/SC-001")
+    calls: list = []
+    result = score_release(
+        "WordCount_speckit",
+        target_dir,
+        runner=_release_runner({key: MET for key in ids}, calls=calls),
+    )
+
+    facts = json.loads(
+        calls[0]["prompt"].split("## Evidence facts\n\n```json\n", 1)[1].rsplit("```", 1)[0]
+    )
+    trials = {item["criterion_id"]: item for item in facts["sea_trials"]}
+    assert sorted(trials) == sorted(ids)
+    assert all(item["required"] and item["consequence"] == "blocks" for item in trials.values())
+    assert "Any command-line argument exits 2" in trials["001-word-count/FR-004"]["criterion"]
+    assert result.verdict == PASSED
+    assert [c.criterion_id for c in result.criteria] == ids
+    scorecard = write_scorecard("WordCount_speckit", target_dir).read_text(encoding="utf-8")
+    assert "001-word-count/SC-001" in scorecard

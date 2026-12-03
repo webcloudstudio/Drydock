@@ -1,0 +1,8 @@
+{
+  "id": "score/speckit-release-without-sea-trials",
+  "stage": "drydock score release",
+  "origin": {"kit": "WordCount_speckit", "run": "20261203.143120", "step": "16-score-release", "commit": "62950366"},
+  "contract": "A Spec Kit-bound Target has no analyze-authored SEA_TRIALS.md; score release grades it against the bound tree's FR-/SC- obligations instead of refusing with 'SEA_TRIALS.md not found'.",
+  "expected": "score release reaches the grader with one blocking trial per FR-/SC- obligation (FR-001..FR-004, SC-001), returns PASSED for an all-MET grade, and SCORECARD.md renders the trials.",
+  "replies": ["reply.txt"]
+}

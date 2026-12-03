@@ -710,6 +710,19 @@ def load_sea_trials(path: Path) -> SeaTrialsDocument:
     return parse_sea_trials_text(path.read_text(encoding="utf-8"))
 
 
+def load_release_trials(target_dir: Path) -> SeaTrialsDocument:
+    """Return the exam ``score release`` grades: ``SEA_TRIALS.md``, else the Spec Kit binding's
+    obligations. A Target with neither is refused as before."""
+    path = target_dir / FILENAME
+    if not path.is_file():
+        from drydock.speckit import release_trials
+
+        bound = release_trials(target_dir)
+        if bound is not None:
+            return bound
+    return load_sea_trials(path)
+
+
 def project_questions(document: SeaTrialsDocument, path: Path) -> Path | None:
     """Sea Trials has no question projection; decisions are persisted in DECISIONS.json."""
     del document, path
