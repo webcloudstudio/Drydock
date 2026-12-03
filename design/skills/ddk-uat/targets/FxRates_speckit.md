@@ -46,7 +46,7 @@ Build and grade the dated-quote CLI from the native Spec Kit, then grade the R01
 
 The authored `001-dated-quotes-us1-invalid-calendar-date` check accepts status 2, empty stdout and any nonempty stderr. Python produces exactly those observations when it cannot open `fxrates.py`. Scratch execution of all nine preserved US1 criteria in a temporary directory without the CLI reproduced the false pass for that criterion alone. The receipt records one empty-tree `PREBUILD_PASSES` criterion (`f3e7967b-6f5b-56b8-a201-1ee404281486`). The postbuild 9/9 execution left that pinned verification intact. Build exited 1 at `initial-build-1`. Diagnosis reported the verification stop, UAT wrote `BLOCKERS.md`, and `abort_on_halt` exits before the outer repair session and ledger recording.
 
-Proposed correction in `prompts/speckit_accept.md`: require CLI error-path probes to establish that the application entry point exists before invocation, then assert source-defined output and exit behavior. An offline regression should prove that the recorded probe fails with the entry point absent and passes with a CLI that rejects the invalid date with the required diagnostic. Fresh baseline UAT is required to regenerate the governed criterion. Outcome: open.
+Proposed correction in `prompts/speckit_accept.md`: require CLI error-path probes to establish that the application entry point exists before invocation, then assert source-defined output and exit behavior. An offline regression should prove that the recorded probe fails with the entry point absent and passes with a CLI that rejects the invalid date with the required diagnostic. Fresh baseline UAT is required to regenerate the governed criterion. Commit `2904961b` corrects the publication gate for the observed halt. Build now reports and excludes this status from proof. Connected offline tests exercise both classifications with and without usable evidence. Full offline suite: 5323 passed, 2 skipped. Outcome: unverified in UAT.
 
 ## Decisions
 
@@ -58,7 +58,7 @@ Proposed correction in `prompts/speckit_accept.md`: require CLI error-path probe
 
 ## Actions
 
-- `2026-12-02` · FXS-001 remains open. Close with an offline regression and a fresh passing baseline using the revised criterion-authoring contract.
+- `2026-12-02` · FXS-001 publication fix is locally verified. Close with a fresh baseline showing US1 publishes with usable proof and the prepassed check receives zero credit.
 
 ## Working Notes
 
