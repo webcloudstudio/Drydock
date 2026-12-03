@@ -38,7 +38,10 @@ Three properties define done (UAT gate model, 2026-08-14):
 a fresh run. R01 starts from a passed receipt for that kit and input revision, in a distinct
 run directory. The original baseline remains available for retries. After an interrupted R01,
 repeat the campaign from the original baseline. After completed phases, resume the failed
-test or score stage. See the [operator packet](../plans/speckit/uat-handoff.md).
+test or score stage. A kit edit during execution degrades the verdict. Proof:
+`tests/test_uat_speckit.py` (two-run traces, receipt rejection, recovery, mid-run edit) and
+`design/plans/speckit/test_campaign_traces.py` (real kit oracles). See the
+[operator packet](../plans/speckit/uat-handoff.md).
 
 `2026-12-02` · **Spec Kit kits (SK-11).** `uat.json` `speckit` names a kit-relative root (`UATFixture.speckit`). Discovery requires a directory strictly inside the kit with `specs/`, no `uat.json`, and no file named by a `{kit}/…` or absolute kit path in `acceptance.full`, `test_command` or phase argv. `sources` becomes optional, defaults to every file in the root, must lie inside it, and skips the flattening check. `{kit}` expands at discovery in `acceptance.full` and `test_command` for every kit. `{speckit_root}` is a phase value only for Spec Kit kits and is refused at discovery otherwise. `run_fixture` copies the root to `<run>/speckit/` when `start <= import` (replacing any earlier copy) and refuses a later resume without it. Dispatch is `init` → `Lifecycle.speckit` (label `speckit`) → `after-speckit` snapshots → stopped check → `initial` build. Analyze, plan and verify are skipped. `speckit` and `after-speckit-*` resume at `import`. Resume at analyze/plan/verify is refused for Spec Kit kits, and a missing `MANIFEST.md` names `import` as producer. `--original-run` text relocation rewrites `SPECKIT.json` `root` to the copied run. Kit `bin/apply_change.py` accepts roots under `<kit>/runs/` and refuses the rest of the kit. Proof: `tests/test_uat_speckit.py` (fake runner: dispatch, copy isolation, validation, resume, labels, original-run rebind, native control, per-kit R01 schedule). Live receipts remain Ed's. Kits: [speckit topic](../topics/speckit.md#spec-kit-uat-kits-2026-12-02-plan-04-authoring).
 

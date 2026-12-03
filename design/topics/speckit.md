@@ -514,6 +514,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 
 ## Actions
 
+- `2026-12-02` · Plan 05 offline gate passed at `d82a2197`. Kit commits and the operator commands are in the [operator packet](../plans/speckit/uat-handoff.md). Live execution is pending. Close when Ed records five baseline and R01 run IDs with PASSED verdicts in the packet. Release readiness is a separate decision.
+
 - `2026-12-02` · Inherited suite failures BASE-01–BASE-04 and BASE-06 fixed. *Closed 2026-12-02*. Proof: [review register](../plans/speckit/review-results.md), full offline suite 5,300 passed, 0 failed.
 
 - `2026-12-02` · Plan 04 runner (SK-11) and R01 schedule checks are implemented and offline-tested. *Closed 2026-12-02*. Proof: `tests/test_uat_speckit.py`. Five live baseline and Refit receipts remain for Ed after plan 05.
