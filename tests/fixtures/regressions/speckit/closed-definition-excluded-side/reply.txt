@@ -1,0 +1,150 @@
+## Programmatic Acceptance
+
+### 001-word-count-us1-s1
+Intent: Measures scenario `001-word-count-us1-s1` and FR-001: empty input produces exactly `0\n` and exits successfully.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.stdout == b"0\n"
+assert result.returncode == 0
+```
+
+### 001-word-count-us1-s2
+Intent: Measures scenario `001-word-count-us1-s2` and FR-002: whitespace-only input produces exactly `0\n`.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b" \t\n\r\v\f",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.stdout == b"0\n"
+```
+
+### 001-word-count-us1-s3
+Intent: Measures scenario `001-word-count-us1-s3` and FR-001: multiple lines and repeated separators produce exactly `5\n`.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"one two\nthree  four\n\nfive\n",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.stdout == b"5\n"
+```
+
+### 001-word-count-us1-s4
+Intent: Measures scenario `001-word-count-us1-s4` and SC-001: input without a final newline produces exactly `2\n`, the same count as newline-terminated input.
+
+```python
+import subprocess
+import sys
+
+without_final_newline = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"alpha beta",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+with_final_newline = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"alpha beta\n",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert without_final_newline.stdout == b"2\n"
+assert with_final_newline.stdout == b"2\n"
+```
+
+### 001-word-count-us1-utf8
+Intent: Measures FR-002’s stated treatment of non-ASCII characters as part of words: `café naïve ☕` produces three words.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input="café naïve ☕".encode("utf-8"),
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.stdout == b"3\n"
+assert result.returncode == 0
+```
+
+### 001-word-count-us1-invalid-utf8
+Intent: Measures FR-003: invalid UTF-8 exits with status 3 and empty standard output.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"\xff",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.returncode == 3
+assert result.stdout == b""
+```
+
+### 001-word-count-us1-arguments
+Intent: Measures FR-004: an unexpected command-line argument exits with status 2, emits no standard output, and reports a diagnostic on standard error.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py", "unexpected"],
+    input=b"one",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.returncode == 2
+assert result.stdout == b""
+assert result.stderr != b""
+```
+
+### 001-word-count-us1-whitespace-boundary
+Intent: Measures FR-002’s explicit whitespace boundary: vertical tab and form feed separate words, so `left\vcenter\fright` produces three words.
+
+```python
+import subprocess
+import sys
+
+result = subprocess.run(
+    [sys.executable, "wordcount.py"],
+    input=b"left\vcenter\fright",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    check=False,
+)
+assert result.stdout == b"3\n"
+```

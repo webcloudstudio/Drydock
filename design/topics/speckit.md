@@ -40,6 +40,10 @@ friction within a declared compatibility scope.
 
 The external Spec Kit tree owns authored intent. The Manifest owns execution. Decisions 1–8 govern the target behavior. Initial intake prepares and activates one binding and refuses repeat integration. Build protects the binding through reset, execution and publication. Refit admits supported edits to the bound Python tree, preserves owner and evidence identity, and journals the affected revisions. Each copy advances its accepted semantic revision with passing publication. SQLite Refit supports behavior changes against a checkpointed, scored application-owned store. Source withdrawal and existing-store migration require review. The [gap register and offline regression baseline](../plans/speckit/review-results.md) define the proved scope. Ed owns live validation.
 
+### Acceptance authoring: closed definitions (2026-12-03)
+
+`prompts/speckit_accept.md` V3 requires a requirement defining a closed set to be measured on both sides: a listed member accepted, a plausible non-member excluded. Prompt-only rule; no deterministic validator can decide that an authored set covers a requirement's excluded side. Regression: `tests/fixtures/regressions/speckit/closed-definition-excluded-side/`, `test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition`.
+
 ### Execution plans (2026-12-01)
 
 Work on `speckit` in `/home/barlo/projects/drydock`. Merge `11db5345` established the common baseline. Execute one plan per session, in order.
@@ -513,6 +517,8 @@ The answer is written by the user into the Spec Kit sources and taken in by `ref
 - None.
 
 ## Actions
+
+- `2026-12-03` · Closed-definition acceptance rule (speckit_accept V3) unverified live. Closes when a WordCount_speckit run's companion carries a non-member whitespace criterion (e.g. U+00A0) and `16-score-release` reports FR-002 MET. Evidence: run 20261203.143120 `score-release.json`.
 
 - `2026-12-02` · Plan 05 offline gate passed at `d82a2197`. Kit commits and the operator commands are in the [operator packet](../plans/speckit/uat-handoff.md). Live execution is pending. Close when Ed records five baseline and R01 run IDs with PASSED verdicts in the packet. Release readiness is a separate decision.
 

@@ -106,6 +106,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-03: `drydock speckit` acceptance authoring (`prompts/speckit_accept.md` V3) measures both sides of a closed definition: a listed member is accepted and a plausible non-member is excluded. WordCount_speckit's FR-002 (whitespace is six ASCII characters) was tested only on listed members, so a `str.split()` build passed every criterion and failed the release exam on U+00A0.
+
 - 2026-12-03: Versioned `drydock build` reports `ALWAYS_PASSES` and `PREBUILD_PASSES` criteria by name and excludes them from publication proof. It publishes with usable passing evidence and reports when no criterion or independent governed gate supplies proof.
 
 - 2026-12-02: `drydock speckit` database normalization (`prompts/speckit_database.md` V3) now

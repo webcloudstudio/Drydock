@@ -2550,3 +2550,33 @@ def test_acceptance_retry_carries_the_rejected_candidate(tmp_path):
     assert len(retry) == 2
     assert '<rejected path="speckit/001-greeter-us1.md">' in retry[1]
     assert "### 001-greeter-us1-exists" in retry[1].split("<rejected")[1]
+
+
+# ── Frozen regression: speckit/closed-definition-excluded-side ─────────────────────
+
+
+def test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition(tmp_path):
+    """FR-002 defines whitespace as exactly six ASCII characters. The recorded reply tested only
+    listed members, so a str.split() build passed every criterion and the release exam failed it
+    on U+00A0 (WordCount_speckit 20261203.143120 step 16). The prompt must ask for the non-member."""
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "closed-definition-excluded-side")
+    (reply,) = case.replies()
+    assert "\\xa0" not in reply and "\\u00a0" not in reply
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    prompts: list[str] = []
+
+    def runner(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return _Result(reply)
+
+    speckit.integrate("WordCount_speckit", _target(tmp_path), root, runner=runner)
+
+    (prompt,) = prompts
+    assert "Whitespace is space, tab, line feed" in prompt
+    assert "closed set" in prompt
+    assert "outside the set" in prompt

@@ -1,0 +1,8 @@
+{
+  "id": "speckit/closed-definition-excluded-side",
+  "stage": "drydock speckit (acceptance authoring)",
+  "origin": {"kit": "WordCount_speckit", "run": "20261203.143120", "step": "16-score-release", "commit": "98155ad5"},
+  "contract": "A requirement that defines a closed set (FR-002: whitespace is exactly six ASCII characters) is measured on both sides: a listed member is accepted and a plausible non-member (U+00A0) is excluded. The recorded reply tested only listed members, so a str.split() build passed every criterion and failed the release exam on FR-002.",
+  "expected": "The speckit_accept prompt sent for this spec instructs the author to add a criterion proving a plausible value outside a closed definition is excluded.",
+  "replies": ["reply.txt"]
+}
