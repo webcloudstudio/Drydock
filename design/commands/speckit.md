@@ -143,7 +143,6 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 
 ## Actions
 
-- `2026-12-03` · Deferred: authoring-time empty-tree probe for companion criteria (reject a criterion that passes with no application before the retry is spent). Versioned Build already reports and excludes `PREBUILD_PASSES` criteria (`2904961b`); revisit if a story is left with no usable proof. Closes on Ed's decision or a recurrence.
 - `2026-11-05` · Decisions 5 and 6 (Refit re-entry) and slice 4 stay open for Ed after `refit`
   merges. Closure: Ed closes them.
 - `2026-11-05` · Live compatibility is unproved: no real Spec Kit project or live model has run
