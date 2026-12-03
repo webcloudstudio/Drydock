@@ -39,8 +39,20 @@ operation grammar in `prompts/BLUEPRINTS_CONTRACT.md` enforced by `database_cont
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261203.040659 (step check) | 8644ea59 | codex / gpt-6-luna | 6 (`02-speckit` rc=0: DATABASE.md accepted on call 1, 3 nodes, 2 companions) | none in product; loop read it as DEFECT | RLS-003 | loop defect fixed `1aa46e68` |
 | 20261203.040659 (resume) | 215fdb20 | codex / gpt-6-luna | 2 | 3 (database normalization) | RLS-002 | unverified |
 | 20261203.040659 | d351a99f | codex / gpt-6-luna | 2 | 4 (database owner) | RLS-001 | unverified |
+
+### RLS-003 — a passing bounded step check read as a campaign shortfall
+
+- Loop `logs/uat_loop/20261202.230331`, iteration 1 attempt 2: `--from-step 2 --to-step 2` passed
+  `02-speckit`, but `uat.py` appended `campaign requires completed scores and fresh release
+  evidence` (kit is `refit_from_baseline`). A bounded run also always carries `execution PASS,
+  acceptance NOT_RUN`, so `uat_ledger.py step-check` could never pass short of the final stage.
+- Fix `1aa46e68`: `result.json` records `stopped_at_step`; the campaign check skips bounded runs;
+  the step check judges step n by its exit code.
+- RLS-001 and RLS-002 are live-confirmed for `02-speckit` by this step check. Build not reached.
+- Outcome: unverified until a loop run passes a step check and proceeds.
 
 ### RLS-002 — final AC terminator omission spends the single database retry
 
@@ -86,7 +98,8 @@ operation grammar in `prompts/BLUEPRINTS_CONTRACT.md` enforced by `database_cont
 
 ## Actions
 
-- `2026-12-02` · RLS-001, RLS-002 unverified; close on a ReadingList_speckit run passing `02-speckit`.
+- `2026-12-02` · RLS-001, RLS-002: *Closed 2026-12-03*. Step check at `8644ea59` passed `02-speckit`.
+- `2026-12-03` · RLS-003 unverified. Closes when a loop step check passes and the loop moves on to a fresh run.
 - `2026-12-02` · A retry regenerates DATABASE.md from scratch without the rejected candidate, so it can regress correct parts (RLS-002 attempt 2). Not repaired; revisit if a non-terminator defect recurs.
 - `2026-12-02` · Replay reported 2 open Spec Kit questions and 1 unresolved obligation at
   intake; gate 6+ not reached in UAT, not investigated.
