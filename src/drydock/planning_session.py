@@ -30,13 +30,12 @@ from typing import Protocol, cast
 
 from drydock import technology_stack
 from drydock.acceptance import (
-    AC_BARE_END_RE,
     AC_END_RE,
     AC_OPEN_RE,
     MalformedAcceptance,
     ProgrammaticAcceptance,
     acceptance_checks_from_text,
-    body_is_a_complete_cut,
+    close_unterminated_acceptance_blocks,
     escape_defects,
     fenced_acceptance_defect,
     numbered_case_selection,
@@ -3069,44 +3068,12 @@ def _normalize_unterminated_acceptance_blocks(blocks: dict[str, str]) -> tuple[s
     for name in sorted(blocks):
         if name in _RESERVED_BLOCKS:
             continue
-        text = blocks[name]
-        markers = sorted(
-            [(match.start(), match.end(), "open", match) for match in AC_OPEN_RE.finditer(text)]
-            + [(match.start(), match.end(), "end", match) for match in AC_END_RE.finditer(text)]
-            # An id-less end marker is a terminator, not a missing one; the fused-boundary pass
-            # names it. Treating it as absent appended a terminator after the section's prose.
-            + [
-                (match.start(), match.end(), "end", match)
-                for match in AC_BARE_END_RE.finditer(text)
-            ],
-            key=lambda item: item[0],
+        blocks[name], closed = close_unterminated_acceptance_blocks(blocks[name])
+        normalized.extend(
+            f"{name} [{ident}]: missing '=== END AC {ident} ===' inserted; "
+            "the model omitted the terminator"
+            for ident in closed
         )
-        if not markers:
-            continue
-        # Walk backwards so each insertion offset stays valid against the original text.
-        repairs: list[tuple[int, str]] = []
-        for index, (start, end, kind, match) in enumerate(markers):
-            if kind != "open":
-                continue
-            following = markers[index + 1] if index + 1 < len(markers) else None
-            if following is not None and following[2] == "end":
-                continue
-            boundary = following[0] if following is not None else len(text)
-            body = text[end:boundary]
-            if not body_is_a_complete_cut(body):
-                continue
-            ident = match.group("id").strip()
-            terminator = f"=== END AC {ident} ===\n"
-            if not body.endswith("\n"):
-                terminator = "\n" + terminator
-            repairs.append((boundary, terminator))
-            normalized.append(
-                f"{name} [{ident}]: missing '=== END AC {ident} ===' inserted; "
-                "the model omitted the terminator"
-            )
-        for boundary, terminator in reversed(repairs):
-            text = text[:boundary] + terminator + text[boundary:]
-        blocks[name] = text
     return tuple(normalized)
 
 

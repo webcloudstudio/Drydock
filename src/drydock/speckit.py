@@ -27,6 +27,7 @@ from stat import S_IMODE
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import MappingProxyType
 
+from drydock.acceptance import close_unterminated_acceptance_blocks
 from drydock.errors import SpecificationError
 from drydock.speckit_revisions import (
     BINDING_REVISION,
@@ -1356,6 +1357,14 @@ def normalize_database(
         output = str(getattr(result, "text", "") or "").strip()
         start = output.find("# DATABASE")
         candidate = (output[start:] if start >= 0 else output) + "\n"
+        # A dropped final terminator has one possible boundary; repair it as plan output is
+        # rather than spend the single retry, whose fresh reply can regress elsewhere.
+        candidate, closed = close_unterminated_acceptance_blocks(candidate)
+        if closed and on_text is not None:
+            on_text(
+                "speckit: DATABASE.md missing terminator inserted for "
+                + ", ".join(f"AC {ident}" for ident in closed)
+            )
         defects = (
             database_defects(candidate)
             if getattr(result, "ok", True)

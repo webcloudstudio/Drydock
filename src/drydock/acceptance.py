@@ -1180,6 +1180,48 @@ def _markers_alternate(text: str) -> bool:
     return pending is None
 
 
+def close_unterminated_acceptance_blocks(text: str) -> tuple[str, tuple[str, ...]]:
+    """Close ``=== AC <id> ===`` blocks whose ``=== END AC <id> ===`` the model omitted.
+
+    Only the unambiguous shape is repaired: an open marker followed by another open marker, or a
+    trailing open marker at the end of the text, has exactly one possible boundary, and
+    :func:`body_is_a_complete_cut` confirms the boundary is where the marker is. A mismatched end
+    id, a stray end marker, and a duplicate id have no single answer and are left to the hard
+    error in :func:`parse_delimited_acceptance`. Text that already alternates is returned
+    unchanged. Returns ``(text, closed_ids)``.
+    """
+    markers = sorted(
+        [(match.start(), match.end(), "open", match) for match in AC_OPEN_RE.finditer(text)]
+        + [(match.start(), match.end(), "end", match) for match in AC_END_RE.finditer(text)]
+        # An id-less end marker is a terminator, not a missing one; the fused-boundary pass
+        # names it. Treating it as absent appended a terminator after the section's prose.
+        + [(match.start(), match.end(), "end", match) for match in AC_BARE_END_RE.finditer(text)],
+        key=lambda item: item[0],
+    )
+    repairs: list[tuple[int, str]] = []
+    closed: list[str] = []
+    for index, (_, end, kind, match) in enumerate(markers):
+        if kind != "open":
+            continue
+        following = markers[index + 1] if index + 1 < len(markers) else None
+        if following is not None and following[2] == "end":
+            continue
+        boundary = following[0] if following is not None else len(text)
+        body = text[end:boundary]
+        if not body_is_a_complete_cut(body):
+            continue
+        ident = match.group("id").strip()
+        terminator = f"=== END AC {ident} ===\n"
+        if not body.endswith("\n"):
+            terminator = "\n" + terminator
+        repairs.append((boundary, terminator))
+        closed.append(ident)
+    # Insert backwards so each offset stays valid against the original text.
+    for boundary, terminator in reversed(repairs):
+        text = text[:boundary] + terminator + text[boundary:]
+    return text, tuple(closed)
+
+
 def split_fused_acceptance_boundary(text: str) -> tuple[str, tuple[str, ...]] | None:
     """Split an ``=== AC <id> ===`` block whose closer names a different, never-opened id.
 

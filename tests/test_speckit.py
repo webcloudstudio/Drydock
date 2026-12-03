@@ -2502,3 +2502,27 @@ def test_database_mark_read_as_update_with_status_input_passes_owner(tmp_path):
 
     assert len(prompts) == 1
     assert speckit.database_defects(path.read_text()) == ()
+
+
+# ── Frozen regression: speckit/database-final-ac-unterminated ──────────────────────
+
+
+def test_database_final_ac_missing_terminator_is_repaired_not_retried(tmp_path):
+    from regression_cases import load_case
+
+    from drydock.acceptance import parse_programmatic_acceptance
+
+    reply = load_case("speckit", "database-final-ac-unterminated").replies()[0]
+    assert reply.rstrip().endswith('["Dune", "Beloved"]')
+    assert "=== END AC READING-003 ===" not in reply
+    _, prompts, normalize = _reading_list_database(tmp_path, [reply])
+
+    path = normalize()
+
+    assert len(prompts) == 1
+    text = path.read_text()
+    assert text.rstrip().endswith("=== END AC READING-003 ===")
+    assert speckit.database_defects(text) == ()
+    checks = parse_programmatic_acceptance(path)
+    assert [c.check_id for c in checks] == ["READING-001", "READING-002", "READING-003"]
+    assert "db.entries.list()" in checks[2].code

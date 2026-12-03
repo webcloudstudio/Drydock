@@ -1,0 +1,8 @@
+{
+  "id": "speckit/database-final-ac-unterminated",
+  "stage": "drydock speckit (database normalization)",
+  "origin": {"kit": "ReadingList_speckit", "run": "20261203.040659", "step": "02-speckit", "commit": "215fdb20"},
+  "contract": "A DATABASE.md candidate whose last acceptance block omits only its '=== END AC <id> ===' terminator is repaired deterministically, as plan output is, rather than spending the single retry on it.",
+  "expected": "The recorded reply is accepted on the first call with the READING-003 terminator inserted, and all three criteria parse and pass the database owner and acceptance readiness checks.",
+  "replies": ["reply.txt"]
+}

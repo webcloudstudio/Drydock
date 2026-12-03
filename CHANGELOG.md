@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-02: `drydock speckit` closes a `DATABASE.md` acceptance block whose only defect is an omitted `=== END AC <id> ===` terminator (one possible boundary, complete proof body) before validating the candidate, and reports the repair. Previously the defect spent the single normalization retry, whose fresh reply could fail on something else. The repair is shared with plan output as `acceptance.close_unterminated_acceptance_blocks`.
+
 - 2026-12-02: `scripts/uat_repair_loop.sh` pauses on a provider rate limit instead of aborting. It waits for Enter, or until the reset time the provider message states plus a minute, then resumes the recorded run at its failed stage with `drydock uat resume` (a step check repeats itself). Without a terminal it sleeps to the stated reset, or stops when none is stated. Rate-limited attempt logs are kept as `<n>-uat.ratelimit<k>.log`. Previously the rate-limit stop read as a declared halt and ended the loop.
 
 - 2026-12-02: `drydock import <Target> <dir>` recognizes a Spec Kit tree. A directory with both
