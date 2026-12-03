@@ -1,0 +1,8 @@
+{
+  "id": "speckit/scenario-cited-requirement",
+  "stage": "drydock speckit (coverage)",
+  "origin": {"kit": "CsvStat_speckit", "run": "20261203.181212", "step": "06-initial-ready", "commit": "1756d99b"},
+  "contract": "A scenario criterion <node>-sN realizes every FR-/SC- id its source scenario text cites. The recorded reply tests FR-003 byte for byte in 001-csv-profile-us1-s1 but its Intent cites no FR, so coverage raised a blocking uncovered-FR-003 Question and the run had no buildable frontier.",
+  "expected": "With the kit corpus citing FR-003 in US1-S1, FR-003 is automated by 001-csv-profile-us1#001-csv-profile-us1-s1 and no uncovered Question exists. Without the citation, FR-003 stays unresolved.",
+  "replies": ["reply.txt"]
+}

@@ -1427,6 +1427,23 @@ def coverage(
     rows: list[dict[str, object]] = []
     for feature in tree.features:
         feature_nodes = [n for n in nodes if n.feature == feature.slug]
+        # A scenario criterion <node>-sN also realizes every FR-/SC- id its source scenario cites.
+        scenario_text = {
+            (story.number, scenario.index): scenario.text
+            for story in feature.stories
+            for scenario in story.scenarios
+        }
+
+        def cited_by_scenario(node: Node, check_id: str, local_id: str) -> bool:
+            match = re.fullmatch(rf"{re.escape(node.node_id)}-s(\d+)", check_id)
+            if not match or node.kind != "story":
+                return False
+            story = node.story
+            if story is None and len(feature.stories) == 1:
+                story = feature.stories[0].number
+            text = scenario_text.get((story, int(match.group(1))), "")
+            return bool(re.search(rf"\b{re.escape(local_id)}\b", text))
+
         for obligation in feature.obligations:
             realized: list[str] = []
             scenario = re.match(r"US(\d+)-S(\d+)$", obligation.local_id)
@@ -1438,8 +1455,9 @@ def coverage(
                         and (node.story == int(scenario.group(1)))
                     ):
                         realized.append(f"{node.node_id}#{check_id}")
-                    elif not scenario and re.search(
-                        rf"\b{re.escape(obligation.local_id)}\b", intent
+                    elif not scenario and (
+                        re.search(rf"\b{re.escape(obligation.local_id)}\b", intent)
+                        or cited_by_scenario(node, check_id, obligation.local_id)
                     ):
                         realized.append(f"{node.node_id}#{check_id}")
             owners = obligation_owners(feature, feature_nodes, obligation)

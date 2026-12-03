@@ -40,6 +40,10 @@ friction within a declared compatibility scope.
 
 The external Spec Kit tree owns authored intent. The Manifest owns execution. Decisions 1–8 govern the target behavior. Initial intake prepares and activates one binding and refuses repeat integration. Build protects the binding through reset, execution and publication. Refit admits supported edits to the bound Python tree, preserves owner and evidence identity, and journals the affected revisions. Each copy advances its accepted semantic revision with passing publication. SQLite Refit supports behavior changes against a checkpointed, scored application-owned store. Source withdrawal and existing-store migration require review. The [gap register and offline regression baseline](../plans/speckit/review-results.md) define the proved scope. Ed owns live validation.
 
+### Coverage: scenario-cited requirements (2026-12-03)
+
+`speckit.py:coverage` marks an `FR-`/`SC-` obligation `automated` when a criterion's Intent cites its id, or when the criterion is a scenario criterion `<story>-sN` whose source acceptance scenario text cites it. A scenario criterion still realizes its own `USn-SN` obligation by id. An uncited scenario realizes no requirement. Regression: `tests/fixtures/regressions/speckit/scenario-cited-requirement/` (CsvStat_speckit 20261203.181212 reply), `test_scenario_criterion_realizes_the_requirements_its_scenario_cites`, `test_uncited_scenario_does_not_realize_the_requirement`.
+
 ### Acceptance authoring: closed definitions (2026-12-03)
 
 `prompts/speckit_accept.md` V3 requires a requirement defining a closed set to be measured on both sides: a listed member accepted, a plausible non-member excluded. Prompt-only rule; no deterministic validator can decide that an authored set covers a requirement's excluded side. Regression: `tests/fixtures/regressions/speckit/closed-definition-excluded-side/`, `test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition`.

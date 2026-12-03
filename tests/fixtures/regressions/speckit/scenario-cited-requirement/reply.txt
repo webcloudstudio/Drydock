@@ -1,0 +1,120 @@
+## Programmatic Acceptance
+
+### 001-csv-profile-us1-s1
+Verifies acceptance scenario 001-csv-profile-us1-s1: a three-row integer file produces the exact two-line profile on stdout (bytes, so line endings are compared exactly), empty stderr, and exit code 0.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / "in.csv"
+    p.write_bytes(b"value\n1\n2\n3\n")
+    r = subprocess.run([sys.executable, "csvstat.py", str(p)], capture_output=True)
+
+assert r.returncode == 0, r.returncode
+assert r.stderr == b"", r.stderr
+assert r.stdout == (
+    b"column,type,rows,nulls,distinct,min,max,sum,mean,median\n"
+    b"value,integer,3,0,3,1,3,6,2.00,2.00\n"
+), r.stdout
+```
+
+### 001-csv-profile-us1-rounding
+Checks FR-004 rounding: a mean of exactly 0.125 must render as 0.13 and -0.125 as -0.13, which measures half-away-from-zero rather than binankers or truncation.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+def mean_field(body):
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d) / "in.csv"
+        p.write_bytes(body)
+        r = subprocess.run([sys.executable, "csvstat.py", str(p)], capture_output=True)
+    assert r.returncode == 0, (r.returncode, r.stderr)
+    row = r.stdout.decode().splitlines()[1].split(",")
+    return row[8]
+
+assert mean_field(b"value\n1\n0\n0\n0\n0\n0\n0\n0\n") == "0.13"
+assert mean_field(b"value\n-1\n0\n0\n0\n0\n0\n0\n0\n") == "-0.13"
+```
+
+### 001-csv-profile-us1-line-endings
+Checks FR-004 output format: stdout uses LF only, contains no carriage return, and ends with a single LF.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / "in.csv"
+    p.write_bytes(b"value\n1\n2\n3\n")
+    r = subprocess.run([sys.executable, "csvstat.py", str(p)], capture_output=True)
+
+assert r.returncode == 0, r.returncode
+assert b"\r" not in r.stdout, r.stdout
+assert r.stdout.endswith(b"\n") and not r.stdout.endswith(b"\n\n"), r.stdout
+```
+
+### 001-csv-profile-us1-integer-members
+Checks FR-002 listed members: a file with `-5` and `0` is accepted and profiles to rows 2, distinct 2, min -5, max 0, and sum -5, which measures that the signed form `-?[0-9]+` is accepted.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / "in.csv"
+    p.write_bytes(b"value\n-5\n0\n")
+    r = subprocess.run([sys.executable, "csvstat.py", str(p)], capture_output=True)
+
+assert r.returncode == 0, (r.returncode, r.stderr)
+row = r.stdout.decode().splitlines()[1].split(",")
+assert row[:8] == ["value", "integer", "2", "0", "2", "-5", "0", "-5"], row
+```
+
+### 001-csv-profile-us1-integer-rejects
+Checks FR-002 closed set: values outside `-?[0-9]+` that Python's `int()` would accept (a leading plus, a non-ASCII digit) or that are not integers (a decimal point, an exponent, a hex form) are rejected with exit 3 and empty stdout.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+for bad in ["+1", "1.0", "\u0661", "1e3", "0x1"]:
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d) / "in.csv"
+        p.write_bytes(("value\n" + bad + "\n").encode("utf-8"))
+        r = subprocess.run([sys.executable, "csvstat.py", str(p)], capture_output=True)
+    assert r.returncode == 3, (bad, r.returncode)
+    assert r.stdout == b"", (bad, r.stdout)
+```
+
+### 001-csv-profile-us1-exit-codes
+Checks FR-001 and FR-005 error handling: missing or extra arguments exit 2, an unreadable file exits 1, and each invalid input (wrong header, no data records, extra fields, non-integer value) exits 3, with empty stdout and a non-empty stderr for every case. The invalid-CSV case is not exercised because the sources do not define a concrete malformation.
+
+```python
+import pathlib, subprocess, sys, tempfile
+
+def run(args):
+    return subprocess.run([sys.executable, "csvstat.py", *args], capture_output=True)
+
+with tempfile.TemporaryDirectory() as d:
+    root = pathlib.Path(d)
+
+    def f(name, body):
+        p = root / name
+        p.write_bytes(body)
+        return str(p)
+
+    good = f("good.csv", b"value\n1\n")
+    cases = [
+        ("no argument", [], 2),
+        ("extra argument", [good, good], 2),
+        ("unreadable file", [str(root / "missing.csv")], 1),
+        ("wrong header", [f("h.csv", b"amount\n1\n")], 3),
+        ("no data records", [f("n.csv", b"value\n")], 3),
+        ("extra fields", [f("e.csv", b"value\n1,2\n")], 3),
+        ("non-integer value", [f("t.csv", b"value\nabc\n")], 3),
+    ]
+    for label, args, code in cases:
+        r = run(args)
+        assert r.returncode == code, (label, r.returncode, r.stderr)
+        assert r.stdout == b"", (label, r.stdout)
+        assert r.stderr != b"", (label, "no diagnostic on stderr")
+```

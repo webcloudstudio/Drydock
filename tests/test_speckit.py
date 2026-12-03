@@ -2580,3 +2580,48 @@ def test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition(tmp
     assert "Whitespace is space, tab, line feed" in prompt
     assert "closed set" in prompt
     assert "outside the set" in prompt
+
+
+# ── Frozen regression: speckit/scenario-cited-requirement ──────────────────────────
+
+
+def _scenario_cited_case(tmp_path, *, cited: bool):
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "scenario-cited-requirement")
+    (reply,) = case.replies()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    spec = root / "specs/001-csv-profile/spec.md"
+    if not cited:
+        spec.write_text(spec.read_text().replace(", as FR-003 and FR-004 require:", ":"))
+    target = tmp_path / "targets" / "CsvStat_speckit"
+    (target / "blueprint").mkdir(parents=True)
+    speckit.integrate("CsvStat_speckit", target, root, runner=lambda *a, **k: _Result(reply))
+    index = json.loads((target / "SPECKIT.json").read_text())
+    rows = {r["obligation"]: r for r in index["obligations"]}
+    manifest = parse_build_plan(target / "MANIFEST.md").by_id()
+    return rows, index, manifest
+
+
+def test_scenario_criterion_realizes_the_requirements_its_scenario_cites(tmp_path):
+    """CsvStat_speckit 20261203.181212: the recorded s1 criterion checks the FR-003 header byte
+    for byte but its Intent cites no FR, so coverage blocked the only story on an uncovered-FR-003
+    Question. The corpus scenario cites FR-003, and that citation must bind the criterion."""
+    rows, index, manifest = _scenario_cited_case(tmp_path, cited=True)
+    s1 = "001-csv-profile-us1#001-csv-profile-us1-s1"
+    assert rows["001-csv-profile/FR-003"]["disposition"] == "automated"
+    assert rows["001-csv-profile/FR-003"]["criteria"] == [s1]
+    assert s1 in rows["001-csv-profile/FR-004"]["criteria"]
+    assert all(r["disposition"] == "automated" for r in rows.values())
+    assert not any("uncovered" in qid for qid in index["questions"])
+    assert manifest["001-csv-profile-us1"].state == "pending"
+
+
+def test_uncited_scenario_does_not_realize_the_requirement(tmp_path):
+    rows, index, manifest = _scenario_cited_case(tmp_path, cited=False)
+    assert rows["001-csv-profile/FR-003"]["disposition"] == "unresolved"
+    assert "speckit-001-csv-profile-us1-uncovered-fr-003" in index["questions"]
+    assert manifest["001-csv-profile-us1"].state == "blocked/questions"
