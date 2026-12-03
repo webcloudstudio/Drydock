@@ -2127,3 +2127,30 @@ def test_same_size_manifest_rewrite_with_preserved_mtime_is_read_again(tmp_path)
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
 
     assert _manifest_packages(tmp_path) == frozenset({"bbbb"})
+
+
+def test_repair_acceptance_markers_closes_an_omitted_final_terminator():
+    from drydock.acceptance import repair_acceptance_markers
+
+    text = (
+        "=== AC one ===\nIntent: a.\nassert 1\n=== END AC one ===\n"
+        "=== AC two ===\nIntent: b.\nassert 2\n"
+    )
+    repaired, messages = repair_acceptance_markers(text)
+    assert repaired.rstrip().endswith("=== END AC two ===")
+    assert messages == (
+        "[two]: missing '=== END AC two ===' inserted; the model omitted the terminator",
+    )
+    assert repair_acceptance_markers(repaired) == (repaired, ())
+
+
+def test_repair_acceptance_markers_splits_a_fused_boundary():
+    from drydock.acceptance import repair_acceptance_markers
+
+    text = (
+        "=== AC one ===\nIntent: a.\nassert 1\n=== END AC two ===\n"
+        "Intent: b.\nassert 2\n=== END AC two ===\n"
+    )
+    repaired, messages = repair_acceptance_markers(text)
+    assert "=== END AC one ===" in repaired and "=== AC two ===" in repaired
+    assert messages

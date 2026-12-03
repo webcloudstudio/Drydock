@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: Model-authored acceptance passes through one delimiter intake, `acceptance.repair_acceptance_markers`, before parsing: `drydock speckit` (DATABASE.md and story companions), `drydock refit` change sets, and `drydock plan repair` / `drydock diagnose` AC-repair replies. An omitted `=== END AC <id> ===` or a fused boundary is repaired and reported instead of spending a retry or silently dropping the criterion. `drydock speckit` retries now include the rejected candidate and ask for it with only the named defects corrected, instead of regenerating it.
+
 - 2026-12-03: A `drydock uat --to-step <n>` replay records `stopped_at_step` in `result.json` and no longer reports `campaign requires completed scores and fresh release evidence` for a `refit_from_baseline` kit. The repair loop's step check now passes when step n exits 0. Previously a bounded replay always carried an `error` for its unreached stages, so the loop could not pass a step check short of the final stage and recorded a passing repair as a defect.
 
 - 2026-12-02: `drydock speckit` closes a `DATABASE.md` acceptance block whose only defect is an omitted `=== END AC <id> ===` terminator (one possible boundary, complete proof body) before validating the candidate, and reports the repair. Previously the defect spent the single normalization retry, whose fresh reply could fail on something else. The repair is shared with plan output as `acceptance.close_unterminated_acceptance_blocks`.

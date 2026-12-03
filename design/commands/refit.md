@@ -44,6 +44,8 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-12-03` · Change-set replies pass through `acceptance.repair_acceptance_markers` before `_change_set_reply` parses them, so an omitted `=== END AC <id> ===` is closed instead of spending the retry. See [acceptance criteria](../topics/acceptance_criteria.md).
+
 `2026-12-03` · The private candidate publication gate excludes vacuous and prepassed criteria from governing proof and records their verification classifications. Passing publication still requires usable pinned evidence. See [Build](build.md#current-contract).
 
 `2026-12-02` · `drydock refit <Target>` captures the bound Spec Kit tree for versioned Python

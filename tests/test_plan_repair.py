@@ -1249,3 +1249,14 @@ def test_probe_repair_replaces_declarations_separated_by_blanks(tmp_path):
     assert after.probe == "--list"
     assert after.probe_count == "lines"
     assert path.read_text().count("Probe:") == 1
+
+
+def test_response_block_with_an_omitted_final_terminator_is_still_read():
+    """A dropped closer used to drop the repaired criterion silently."""
+    from drydock.plan_repair import _response_blocks
+
+    body = "Intent: Usage prints.\nassert True"
+    reply = _fixed_block("FEATURE_Cli.md", "usage", body).replace(
+        "=== END AC FEATURE_Cli.md :: usage ===\n", ""
+    )
+    assert _response_blocks(reply)[("FEATURE_Cli.md", "usage")].strip() == body

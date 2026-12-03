@@ -27,7 +27,7 @@ from stat import S_IMODE
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import MappingProxyType
 
-from drydock.acceptance import close_unterminated_acceptance_blocks
+from drydock.acceptance import repair_acceptance_markers
 from drydock.errors import SpecificationError
 from drydock.speckit_revisions import (
     BINDING_REVISION,
@@ -949,6 +949,11 @@ def _fenced(name: str, text: str) -> str:
     return f'<source path="{name}">\n{text.rstrip()}\n</source>'
 
 
+def _rejected(name: str, text: str) -> str:
+    """The candidate a retry corrects; marked apart from sources so it is never cited."""
+    return f'<rejected path="{name}">\n{text.rstrip()}\n</rejected>'
+
+
 def _scenarios_for(tree: SpecKitTree, node: Node) -> list[tuple[str, str]]:
     feature = next((f for f in tree.features if f.slug == node.feature), None)
     if feature is None:
@@ -1190,12 +1195,22 @@ def author_acceptance(
             defects = [f"acceptance authoring failed for {node.node_id}"]
             feedback = "The previous call failed. Return only the required sections."
             continue
+        output, repaired = repair_acceptance_markers(output)
+        if on_text is not None:
+            for message in repaired:
+                on_text(f"speckit: {node.node_id} {message}")
         companion = header + "\n" + _extract_acceptance(output)
         defects = acceptance_defects(tree, node, companion, path)
         path.write_text(companion, encoding="utf-8", newline="\n")
         if not defects:
             return path, []
-        feedback = "\n".join(f"  - {d}" for d in defects)
+        # The retry edits the rejected candidate: a fresh reply can regress what was correct.
+        feedback = (
+            "\n".join(f"  - {d}" for d in defects)
+            + "\n- Return the rejected acceptance below with only those defects corrected; keep "
+            "every other criterion unchanged.\n\n"
+            + _rejected(node.companion, _extract_acceptance(output))
+        )
     return path, defects
 
 
@@ -1357,14 +1372,11 @@ def normalize_database(
         output = str(getattr(result, "text", "") or "").strip()
         start = output.find("# DATABASE")
         candidate = (output[start:] if start >= 0 else output) + "\n"
-        # A dropped final terminator has one possible boundary; repair it as plan output is
-        # rather than spend the single retry, whose fresh reply can regress elsewhere.
-        candidate, closed = close_unterminated_acceptance_blocks(candidate)
-        if closed and on_text is not None:
-            on_text(
-                "speckit: DATABASE.md missing terminator inserted for "
-                + ", ".join(f"AC {ident}" for ident in closed)
-            )
+        # Unambiguous delimiter defects are repaired, not spent on the single retry.
+        candidate, repaired = repair_acceptance_markers(candidate)
+        if on_text is not None:
+            for message in repaired:
+                on_text(f"speckit: DATABASE.md {message}")
         defects = (
             database_defects(candidate)
             if getattr(result, "ok", True)
@@ -1376,9 +1388,20 @@ def normalize_database(
             if not defects:
                 return path
             path.unlink()
+        # The retry edits the rejected candidate: a fresh reply can regress what was correct.
         feedback = (
             "## Previous attempt rejected\n\nThe database owner rejected the last DATABASE.md. "
-            "Correct exactly these defects:\n" + "\n".join(f"- {d}" for d in defects) + "\n\n"
+            "Correct exactly these defects:\n"
+            + "\n".join(f"- {d}" for d in defects)
+            + "\n\n"
+            + (
+                "Return the rejected DATABASE.md below with only those defects corrected. "
+                "Keep every other table, operation and acceptance block unchanged.\n\n"
+                + _rejected("DATABASE.md", candidate)
+                + "\n\n"
+                if candidate.strip()
+                else ""
+            )
         )
     raise SpecificationError(
         "Spec Kit data models could not be normalized into DATABASE.md:\n  " + "\n  ".join(defects)

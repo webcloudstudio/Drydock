@@ -46,11 +46,13 @@ from typing import Protocol
 
 from drydock import technology_stack
 from drydock.acceptance import (
+    AC_OPEN_RE,
     ProgrammaticAcceptance,
     citation_defect,
     parse_programmatic_acceptance,
     parse_programmatic_acceptance_text,
     regex_defects,
+    repair_acceptance_markers,
     selection_probe_reason,
     selector_recognition,
     split_acceptance_declarations,
@@ -209,6 +211,10 @@ def _response_blocks(text: str) -> dict[tuple[str, str], str]:
     file once a single response can carry blocks from many files.
     """
     result: dict[tuple[str, str], str] = {}
+    # Every block in a repair reply carries a composite ``<file> :: <id>``; a bare opener is not
+    # a criterion the model was asked for, so delimiters are repaired only when none is present.
+    if all(" :: " in match.group("id") for match in AC_OPEN_RE.finditer(text)):
+        text, _repaired = repair_acceptance_markers(text)
     for match in _BLOCK_RE.finditer(text):
         key = _split_composite(match.group("id"))
         body = match.group("body")

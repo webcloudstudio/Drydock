@@ -31,6 +31,8 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-03` · Model replies for DATABASE.md and story companions pass through `acceptance.repair_acceptance_markers` before validation. The single retry for either now carries the rejected candidate in a `<rejected path="...">` block and asks for that candidate with only the named defects corrected. Cause: RLS-002 attempt 2 regenerated DATABASE.md and introduced a new defect. Proof: `tests/test_speckit.py::test_sqlite_normalization_refuses_unusable_or_unexercised_proof`, `test_acceptance_retry_carries_the_rejected_candidate`.
+
 `2026-12-02` · `drydock import <Target> <dir>` reaches the same intake when `<dir>` holds both
 `.specify/` and `specs/`. See [import](import.md). `drydock speckit` remains the explicit form,
 and the UAT runner still invokes it.
@@ -141,6 +143,7 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 
 ## Actions
 
+- `2026-12-03` · Deferred: authoring-time empty-tree probe for companion criteria (reject a criterion that passes with no application before the retry is spent). Versioned Build already reports and excludes `PREBUILD_PASSES` criteria (`2904961b`); revisit if a story is left with no usable proof. Closes on Ed's decision or a recurrence.
 - `2026-11-05` · Decisions 5 and 6 (Refit re-entry) and slice 4 stay open for Ed after `refit`
   merges. Closure: Ed closes them.
 - `2026-11-05` · Live compatibility is unproved: no real Spec Kit project or live model has run

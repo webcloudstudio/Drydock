@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
+from drydock.acceptance import repair_acceptance_markers
 from drydock.artifact_blocks import RESERVED_BLOCK_NAMESPACE
 from drydock.build_plan import (
     cascade_reset_from_ids,
@@ -777,7 +778,10 @@ def _author_change_sets(
                 if not result.ok or not result.text.strip():
                     defect = "empty output" if result.ok else "LLM execution failed"
                     break
-                sql, acceptance, defect = _change_set_reply(result.text, name=ticket.name)
+                reply, repaired = repair_acceptance_markers(result.text)
+                for message in repaired if on_text is not None else ():
+                    on_text(f"refit: {ticket.name} {message}")
+                sql, acceptance, defect = _change_set_reply(reply, name=ticket.name)
                 if not defect:
                     sections, changed, defect = _derived_change_set(
                         target_dir, blueprint_dir, ticket, sql, acceptance

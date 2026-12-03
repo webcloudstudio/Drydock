@@ -1222,6 +1222,28 @@ def close_unterminated_acceptance_blocks(text: str) -> tuple[str, tuple[str, ...
     return text, tuple(closed)
 
 
+def repair_acceptance_markers(text: str) -> tuple[str, tuple[str, ...]]:
+    """Apply every deterministic AC delimiter repair to model output, before anything parses it.
+
+    The single intake for model-authored ``=== AC <id> ===`` text: an omitted terminator is closed
+    (:func:`close_unterminated_acceptance_blocks`), then a fused boundary is split
+    (:func:`split_fused_acceptance_boundary`). Each repair touches only its unambiguous shape, so
+    text that already alternates is returned unchanged. Every producer that reads acceptance from
+    a model reply calls this first; a parser regex that requires the terminator otherwise drops
+    the criterion without a word. Returns ``(text, messages)``.
+    """
+    text, closed = close_unterminated_acceptance_blocks(text)
+    messages = [
+        f"[{ident}]: missing '=== END AC {ident} ===' inserted; the model omitted the terminator"
+        for ident in closed
+    ]
+    fused = split_fused_acceptance_boundary(text)
+    if fused is not None:
+        text, split = fused
+        messages.extend(split)
+    return text, tuple(messages)
+
+
 def split_fused_acceptance_boundary(text: str) -> tuple[str, tuple[str, ...]] | None:
     """Split an ``=== AC <id> ===`` block whose closer names a different, never-opened id.
 

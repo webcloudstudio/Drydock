@@ -26,6 +26,8 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-12-03` · **One AC delimiter intake.** `acceptance.repair_acceptance_markers` applies every deterministic delimiter repair (omitted terminator, then fused boundary) to model output before it is parsed. Callers: `speckit` DATABASE.md and companion acceptance, `refit` change-set replies, `plan_repair._response_blocks` (also used by `diagnose` AC repair). Plan output keeps its per-file normalizers over the same two functions. Before this, the terminator-requiring regexes in Refit and repair replies dropped an unterminated criterion silently. Proof: `tests/test_acceptance.py::test_repair_acceptance_markers_*`, `tests/test_refit.py::test_change_set_with_an_omitted_ac_terminator_is_repaired_not_retried`, `tests/test_plan_repair.py::test_response_block_with_an_omitted_final_terminator_is_still_read`.
+
 `2026-12-03` · Versioned Build reports and omits `ALWAYS_PASSES` and `PREBUILD_PASSES` criteria from candidate execution and publication proof. The pinned verification records retain both statuses. Publication checks usable criteria and independent governed gates.
 
 `2026-12-02` · Programmatic Acceptance uses a fresh bytecode cache prefix for each check and

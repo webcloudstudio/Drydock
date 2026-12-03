@@ -709,6 +709,9 @@ def test_sqlite_normalization_refuses_unusable_or_unexercised_proof(tmp_path, co
     assert len(prompts) == 2
     assert "Previous attempt rejected" in prompts[1]
     assert reason in prompts[1]
+    # The retry edits the rejected candidate rather than regenerating from scratch.
+    assert '<rejected path="DATABASE.md">' in prompts[1]
+    assert _DATABASE_TEXT.strip().splitlines()[0] in prompts[1].split("<rejected")[1]
     assert _tree_hash(source) == source_before
     assert _tree_hash(target) == target_before
     assert not (target / "blueprint/DATABASE.md").exists()
@@ -2526,3 +2529,24 @@ def test_database_final_ac_missing_terminator_is_repaired_not_retried(tmp_path):
     checks = parse_programmatic_acceptance(path)
     assert [c.check_id for c in checks] == ["READING-001", "READING-002", "READING-003"]
     assert "db.entries.list()" in checks[2].code
+
+
+def test_acceptance_retry_carries_the_rejected_candidate(tmp_path):
+    root = _tree(tmp_path / "sk", farewell=False)
+    prompts: dict[str, list[str]] = {}
+
+    def first_reply_drops_scenarios(prompt, working_directory, **kwargs):
+        node = kwargs["parameters"]["node"]
+        prompts.setdefault(node, []).append(prompt)
+        if node == "001-greeter-us1" and len(prompts[node]) == 1:
+            return _Result(
+                "## Programmatic Acceptance\n\n"
+                + _criterion(f"{node}-exists", "Entry point (FR-001).", "assert True")
+            )
+        return acceptance_runner(prompt, working_directory, **kwargs)
+
+    speckit.integrate("Demo", _target(tmp_path), root, runner=first_reply_drops_scenarios)
+    retry = prompts["001-greeter-us1"]
+    assert len(retry) == 2
+    assert '<rejected path="speckit/001-greeter-us1.md">' in retry[1]
+    assert "### 001-greeter-us1-exists" in retry[1].split("<rejected")[1]

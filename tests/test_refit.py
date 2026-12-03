@@ -1017,6 +1017,16 @@ def test_change_set_without_store_ac_is_retried_with_the_refusal(tmp_path, monke
     assert "Your previous reply was refused" in retry and "=== AC <label> ===" in retry
 
 
+def test_change_set_with_an_omitted_ac_terminator_is_repaired_not_retried(tmp_path, monkeypatch):
+    target = _db_target(tmp_path, monkeypatch)
+    unterminated = _STORE_AC.replace("=== END AC rates-source-default ===\n", "")
+    runner = _role_runner([_change_set_reply(GOOD_SQL, ac=unterminated)], _CONFORM)
+    result = refit_target(target, runner=runner, env=VERIFIED)
+    assert result.exit_code() == 0, result.items
+    assert [call[0] for call in runner.calls] == ["change-set", "conform"]
+    assert "=== END AC rates-source-default ===" in _ticket(target).read_text()
+
+
 def test_broken_change_set_sql_fails_after_one_retry_and_nothing_is_planned(tmp_path, monkeypatch):
     target = _db_target(tmp_path, monkeypatch)
     bad = _change_set_reply("ALTER TABLE rates ADD COLUMN source TEXT NOT NULL DEFAULT ECB x;")
