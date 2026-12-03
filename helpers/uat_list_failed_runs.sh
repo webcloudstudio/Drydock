@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only companion to delete_failed_uat_runs.sh.
+# Read-only companion to uat_delete_failed_runs.sh.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

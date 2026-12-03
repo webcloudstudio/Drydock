@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Alternate a UAT run with a headless Claude repair session until the kit passes.
 #
-# Usage: scripts/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N]
+# Usage: helpers/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N]
 #                                   <drydock uat arguments...>
-#   e.g. scripts/uat_repair_loop.sh FxRates_RefitSuite --uat-root "$PWD/uat" \
+#   e.g. helpers/uat_repair_loop.sh FxRates_RefitSuite --uat-root "$PWD/uat" \
 #            --original-run "$PWD/uat/FxRates/runs/20261105.034406"
 #   --max-iterations  fresh UAT runs (default 5)
 #   --max-turns       turn cap for each Claude session (default 80)
@@ -12,7 +12,7 @@
 #
 # Each iteration:
 #   1. Fresh run. PASSED ends the loop. A declared halt (BLOCKERS.md) ends it without repair.
-#   2. scripts/uat_ledger.py records the failing step, stage and signature in ledger.json/.md.
+#   2. helpers/uat_ledger.py records the failing step, stage and signature in ledger.json/.md.
 #      The loop stops when a fix left the signature unchanged, when a run fails at an earlier stage
 #      than the best so far (the previous iteration's commits are reverted), or after two runs
 #      without beating the best.
@@ -56,7 +56,7 @@ for arg in "${uat_args[@]}"; do
     esac
 done
 if [ -z "$target" ] || [[ "$target" = -* ]] || [[ ! "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || [ "$target" = ".." ]; then
-    echo "usage: scripts/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N] <drydock uat arguments...>" >&2
+    echo "usage: helpers/uat_repair_loop.sh [--max-iterations N] [--max-turns N] [--step-tries N] <drydock uat arguments...>" >&2
     exit 2
 fi
 
@@ -117,7 +117,7 @@ ledger="$log_dir/ledger.json"
 mkdir -p "$log_dir"
 loop_head="$(git -C "$repo" rev-parse HEAD)"
 
-ledger_cmd() { "$py" "$repo/scripts/uat_ledger.py" "$@"; }
+ledger_cmd() { "$py" "$repo/helpers/uat_ledger.py" "$@"; }
 
 # Commits a repair session made in one iteration, newest first, found by their trailer.
 iteration_commits() {
@@ -164,7 +164,7 @@ abort_on_halt() {
     echo
     echo "No repair session was started. The halt is part of that run's sealed evidence;"
     echo "do not delete it. Fix the cause, then start a new loop, which begins a fresh run:"
-    echo "  scripts/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
+    echo "  helpers/uat_repair_loop.sh --max-iterations $max_iterations ${uat_args[*]}"
     grep -m1 "^- Failure: " "$log"
     echo "Ledger: $log_dir/ledger.md"
     exit 1

@@ -19,10 +19,10 @@ Two audiences, two documents:
 | Version source of truth | `src/drydock/__init__.py` → `__version__` |
 | Git remote | `git@github.com:webcloudstudio/Drydock.git` (branch `main`) |
 | Versioning | Semantic Versioning; `0.x` = unstable command surface |
-| Publish script | `bin/publish_pypi.sh` (production PyPI) |
-| TestPyPI dry-run script | `bin/test_publish_pypi.sh` |
-| Wheel integrity check | `scripts/check_wheel_rigging.py` |
-| Video compression | `bin/ffmpeg.sh` |
+| Publish script | `helpers/pypi_publish.sh` (production PyPI) |
+| TestPyPI dry-run script | `helpers/pypi_publish_test.sh` |
+| Wheel integrity check | `helpers/pypi_check_wheel_rigging.py` |
+| Video compression | `helpers/docs_encode_video.sh` |
 
 Credentials live in `~/.pypirc` (never committed) with `[pypi]` and `[testpypi]`
 sections, each `username = __token__` and a scoped API token. Both publish scripts read
@@ -76,16 +76,16 @@ git commit -m "Release X.Y.Z"
 ```
 
 The tag is created by the publish script (A6), not here. Do not create the tag manually
-— `bin/publish_pypi.sh` refuses to publish if the tag already exists.
+— `helpers/pypi_publish.sh` refuses to publish if the tag already exists.
 
 ### A5. Dry-run to TestPyPI (recommended for major releases)
 
 ```bash
-bash bin/test_publish_pypi.sh
+bash helpers/pypi_publish_test.sh
 ```
 
 This builds the wheel and sdist, lists the wheel contents, runs
-`scripts/check_wheel_rigging.py`, and uploads to TestPyPI. Then install from TestPyPI
+`helpers/pypi_check_wheel_rigging.py`, and uploads to TestPyPI. Then install from TestPyPI
 into a throwaway environment and smoke-test the artifact a user actually receives:
 
 ```bash
@@ -99,14 +99,14 @@ drydock init Example      # against a temp $PROJECTS
 ### A6. Publish to production PyPI
 
 ```bash
-bash bin/publish_pypi.sh
+bash helpers/pypi_publish.sh
 ```
 
 The script, in order:
 1. Reads the version from `src/drydock/__init__.py` and derives tag `vX.Y.Z`.
 2. Aborts if `vX.Y.Z` already exists (forces a version bump for a re-publish).
 3. `rm -rf dist/`, then `uv build` (wheel + sdist).
-4. Lists wheel contents and runs `scripts/check_wheel_rigging.py` — this asserts the
+4. Lists wheel contents and runs `helpers/pypi_check_wheel_rigging.py` — this asserts the
    packaged `drydock/resources/Rigging/` is byte-for-byte identical to root `Rigging/`
    and that the canonical spec is embedded. Publish stops on drift.
 5. `uv publish` to PyPI.
@@ -125,7 +125,7 @@ drydock config show
 
 The wheel must contain `drydock/`, `drydock/resources/Rigging/`,
 `drydock/resources/prompts/`, `drydock/resources/QuarterDeck/`, and
-`drydock/resources/docs/Drydock_Specification.md`. `check_wheel_rigging.py` already
+`drydock/resources/docs/Drydock_Specification.md`. `helpers/pypi_check_wheel_rigging.py` already
 enforces this during publish; this step confirms the end-to-end install.
 
 ### A8. Cut the GitHub Release
@@ -189,7 +189,7 @@ Two separate Zenodo records, each with its own versioned DOI:
 | Paper — *Improving Step Accuracy in Specification-Driven Development* | `docs/papers/Improving_Step_Accuracy_in_SDD.pdf` | Publication / Preprint |
 | Drydock Specification | `docs/Drydock_Specification.pdf` | Publication / Technical note |
 
-Rebuild the PDFs with `bin/build_documentation.sh` (spec) and `drydock publish` (paper) before
+Rebuild the PDFs with `helpers/docs_build.sh` (spec) and `drydock publish` (paper) before
 upload. Keep the paper and the spec as **separate records** — the paper is the citable
 argument; the spec is the versioned reference document. On each release, publish a **new
 version** of the spec record (same concept DOI) rather than a new record. Cross-link the two
@@ -202,7 +202,7 @@ submission — plan lead time).
 Compress the raw recording before upload:
 
 ```bash
-bash bin/ffmpeg.sh   # docs/presentation/Drydock_Video.mp4 -> *.web.mp4
+bash helpers/docs_encode_video.sh   # docs/presentation/Drydock_Video.mp4 -> *.web.mp4
 ```
 
 Upload to YouTube **unlisted** first. Title:
@@ -273,7 +273,7 @@ Part A — packaging
 [ ] CHANGELOG.md updated (new version section; [Unreleased] reset)
 [ ] committed "Release X.Y.Z"
 [ ] TestPyPI dry-run installed and smoke-tested (major releases)
-[ ] bin/publish_pypi.sh succeeded (build + wheel check + publish + tag + push)
+[ ] helpers/pypi_publish.sh succeeded (build + wheel check + publish + tag + push)
 [ ] fresh `uv tool install drydock-sdd` smoke-tested
 [ ] GitHub Release cut with notes + spec PDF
 
@@ -281,7 +281,7 @@ Part B — major launch (one-off)
 [ ] README hub finalized; placeholders replaced
 [ ] GitHub Pages serving current spec HTML + deck
 [ ] White paper on Zenodo (DOI); mirrored on Pages; SSRN/arXiv if pursuing
-[ ] Video compressed (bin/ffmpeg.sh) and on YouTube (unlisted → public)
+[ ] Video compressed (helpers/docs_encode_video.sh) and on YouTube (unlisted → public)
 [ ] Product Hunt listing scheduled
 
 Part C — announce

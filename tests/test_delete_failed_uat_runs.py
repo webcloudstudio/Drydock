@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-HELPER = Path(__file__).resolve().parents[1] / "helpers" / "delete_failed_uat_runs.sh"
+HELPER = Path(__file__).resolve().parents[1] / "helpers" / "uat_delete_failed_runs.sh"
 
 
 def invoke(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

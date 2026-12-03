@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Convert a Markdown document to themed HTML and PDF via drydock publish.
-# Usage: bin/publish_pdf.sh <document.md> [theme]
+# Usage: helpers/docs_publish_pdf.sh <document.md> [theme]
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-  echo "Usage: bin/publish_pdf.sh <document.md> [theme]" >&2
+  echo "Usage: helpers/docs_publish_pdf.sh <document.md> [theme]" >&2
   exit 2
 fi
 

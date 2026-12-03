@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-HELPER = Path(__file__).resolve().parents[1] / "helpers" / "list_failed_uat_runs.sh"
+HELPER = Path(__file__).resolve().parents[1] / "helpers" / "uat_list_failed_runs.sh"
 
 
 def invoke(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

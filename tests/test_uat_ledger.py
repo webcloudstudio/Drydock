@@ -1,4 +1,4 @@
-"""Attempt ledger used by scripts/uat_repair_loop.sh."""
+"""Attempt ledger used by helpers/uat_repair_loop.sh."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 _SPEC = importlib.util.spec_from_file_location(
-    "uat_ledger", Path(__file__).resolve().parents[1] / "scripts" / "uat_ledger.py"
+    "uat_ledger", Path(__file__).resolve().parents[1] / "helpers" / "uat_ledger.py"
 )
 ledger_mod = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ledger_mod)

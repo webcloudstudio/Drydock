@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: Checkout helpers for PyPI, documentation, and UAT use workflow-prefixed names in a flat `helpers/` directory. CI, Nox, and the release and UAT operator instructions use the new paths.
+
 - 2026-12-03: `drydock score release` grades a Spec Kit-bound Target (no `SEA_TRIALS.md`) against the pinned tree's `FR-` and `SC-` obligations, one required blocking trial each, and `SCORECARD.md` renders them. Previously it refused with `SEA_TRIALS.md not found`, so no Spec Kit Target could reach a release verdict and every `refit_from_baseline` Spec Kit kit ended degraded.
 
 - 2026-12-03: Model-authored acceptance passes through one delimiter intake, `acceptance.repair_acceptance_markers`, before parsing: `drydock speckit` (DATABASE.md and story companions), `drydock refit` change sets, and `drydock plan repair` / `drydock diagnose` AC-repair replies. An omitted `=== END AC <id> ===` or a fused boundary is repaired and reported instead of spending a retry or silently dropping the criterion. `drydock speckit` retries now include the rejected candidate and ask for it with only the named defects corrected, instead of regenerating it.
@@ -18,7 +20,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 - 2026-12-02: `drydock speckit` closes a `DATABASE.md` acceptance block whose only defect is an omitted `=== END AC <id> ===` terminator (one possible boundary, complete proof body) before validating the candidate, and reports the repair. Previously the defect spent the single normalization retry, whose fresh reply could fail on something else. The repair is shared with plan output as `acceptance.close_unterminated_acceptance_blocks`.
 
-- 2026-12-02: `scripts/uat_repair_loop.sh` pauses on a provider rate limit instead of aborting. It waits for Enter, or until the reset time the provider message states plus a minute, then resumes the recorded run at its failed stage with `drydock uat resume` (a step check repeats itself). Without a terminal it sleeps to the stated reset, or stops when none is stated. Rate-limited attempt logs are kept as `<n>-uat.ratelimit<k>.log`. Previously the rate-limit stop read as a declared halt and ended the loop.
+- 2026-12-02: `helpers/uat_repair_loop.sh` pauses on a provider rate limit instead of aborting. It waits for Enter, or until the reset time the provider message states plus a minute, then resumes the recorded run at its failed stage with `drydock uat resume` (a step check repeats itself). Without a terminal it sleeps to the stated reset, or stops when none is stated. Rate-limited attempt logs are kept as `<n>-uat.ratelimit<k>.log`. Previously the rate-limit stop read as a declared halt and ended the loop.
 
 - 2026-12-02: `drydock import <Target> <dir>` recognizes a Spec Kit tree. A directory with both
   `.specify/` and `specs/` runs Spec Kit integration in place (the `drydock speckit` path), with
@@ -30,7 +32,7 @@ command surface and Typed Specification contract are unstable and may change bet
   command requires the passing baseline for the same kit and input revision. Operators can
   retry from that receipt and retain both sets of command logs.
 
-- 2026-12-02: `scripts/uat_repair_loop.sh` decides from each run's `result.json`, not console text. `scripts/uat_ledger.py` records every fresh run, repair attempt and step check in `logs/uat_loop/<stamp>/ledger.json` and `ledger.md` (failing step, stage, normalized failure signature, progress rank), and each repair prompt carries the ledger. The loop stops when a fix leaves the signature unchanged, when a run fails at an earlier stage than the best run (the previous iteration's commits are reverted), or after two runs without beating the best. Repair sessions fix one root cause, freeze the failure first as an offline regression case under `tests/fixtures/regressions/` (loader `tests/regression_cases.py`), and tag commits with a `Uat-Loop: <stamp>/<iteration>` trailer. Ruff and the full offline suite gate every repair, with one fix round before the iteration is reverted. A green suite is required before the loop starts. A fix is then checked against the failing step with `drydock uat --run <run> --from-step <n> --to-step <n>` (`--step-tries`, default 2) before the next fresh run, and only a fresh run ends the loop PASSED. One failure classed as model noise per loop gets a rerun without a commit. New options `--max-turns` (default 80) and `--step-tries`. Previously every check was a full fresh run and the loop stopped only on pass, halt, an empty repair or the iteration cap.
+- 2026-12-02: `helpers/uat_repair_loop.sh` decides from each run's `result.json`, not console text. `helpers/uat_ledger.py` records every fresh run, repair attempt and step check in `logs/uat_loop/<stamp>/ledger.json` and `ledger.md` (failing step, stage, normalized failure signature, progress rank), and each repair prompt carries the ledger. The loop stops when a fix leaves the signature unchanged, when a run fails at an earlier stage than the best run (the previous iteration's commits are reverted), or after two runs without beating the best. Repair sessions fix one root cause, freeze the failure first as an offline regression case under `tests/fixtures/regressions/` (loader `tests/regression_cases.py`), and tag commits with a `Uat-Loop: <stamp>/<iteration>` trailer. Ruff and the full offline suite gate every repair, with one fix round before the iteration is reverted. A green suite is required before the loop starts. A fix is then checked against the failing step with `drydock uat --run <run> --from-step <n> --to-step <n>` (`--step-tries`, default 2) before the next fresh run, and only a fresh run ends the loop PASSED. One failure classed as model noise per loop gets a rerun without a commit. New options `--max-turns` (default 80) and `--step-tries`. Previously every check was a full fresh run and the loop stopped only on pass, halt, an empty repair or the iteration cap.
 
 - 2026-11-24: `drydock report uat_summary` includes passed receipts of any age, so historical kit passes remain visible.
 
@@ -376,7 +378,7 @@ command surface and Typed Specification contract are unstable and may change bet
   code now directs the operator to rescore with `drydock score ac`. The FxRates Refit kit no
   longer rebuilds FxRates in F00 and no longer maintains cloned copies B/C or phase F13.
 
-- 2026-11-10: `scripts/uat_repair_loop.sh` clears the selected kit’s stored runs before each fresh attempt, including Refit kits supplied with `--original-run`; resume and explicit run selection are rejected.
+- 2026-11-10: `helpers/uat_repair_loop.sh` clears the selected kit’s stored runs before each fresh attempt, including Refit kits supplied with `--original-run`; resume and explicit run selection are rejected.
 - Documentation: the Refit methodology plan and release test plan are merged into the `refit` Memory File (`design/commands/refit.md`), which now holds the four refit entry paths, the methodology contracts and a tracked release test inventory; FxRates_RefitTest covers all but Go, and a CsvStat_RefitTest kit is planned for Go. The two plan files are retained as deprecated `_done.md` history.
 - 2026-11-05: The FxRates Refit UAT kit selects the History Blueprint from the supplied run,
   tests a direct edit and an unassigned change, and verifies criterion supersession with independent
@@ -406,7 +408,7 @@ command surface and Typed Specification contract are unstable and may change bet
   are classified as PRODUCT, BLUEPRINT, ENVIRONMENT, or DRYDOCK. The report is written to
   `targets/<Target>/diagnosis/<stamp>/DIAGNOSIS.md`.
 
-- 2026-11-03: `scripts/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>` passes
+- 2026-11-03: `helpers/uat_repair_loop.sh [--max-iterations N] <drydock uat arguments...>` passes
   its arguments to `drydock uat` verbatim each iteration, so `resume <Target> ... --run <id>` and
   provider or model overrides loop unchanged. The default Target and model are removed.
 
@@ -679,11 +681,11 @@ command surface and Typed Specification contract are unstable and may change bet
   question-blocked rows yellow with a warning mark, and failed or blocked rows red with a fail
   mark. Color remains terminal-only; recorded child stdout and stderr remain plain text.
 
-- 2026-10-24: `helpers/list_failed_uat_runs.sh` lists runs with exact `result.json` status
+- 2026-10-24: `helpers/uat_list_failed_runs.sh` lists runs with exact `result.json` status
   `failed` without changing evidence. It accepts `--uat-root`, prints sorted paths to stdout,
   and sends the count and unreadable-receipt warnings to stderr.
 
-- 2026-10-24: Operator helper `helpers/delete_failed_uat_runs.sh` previews failed-run cleanup
+- 2026-10-24: Operator helper `helpers/uat_delete_failed_runs.sh` previews failed-run cleanup
   from `uat/*/runs/*/result.json`; `--delete` removes only explicit `failed` runs.
   `--uat-root` selects another kit root. Passed, degraded, incomplete, and unreadable runs
   are retained. Kit indexes, checksums, pointers, and Git histories require operator reconciliation.
@@ -1551,7 +1553,7 @@ command surface and Typed Specification contract are unstable and may change bet
   `logs/blockers.md` and deletes it. An ordinary failure clears environmental blockers and writes
   `ERRORS.md`. `plan --override` now passes an `analyze` decision-only file, recording
   `analysis-blocker` waivers. `status --ready` prints `BLOCKED: <Target>`. The Chair stop view,
-  `drydock uat` halts (class `uat stage`), and `scripts/uat_repair_loop.sh` read `BLOCKERS.md`.
+  `drydock uat` halts (class `uat stage`), and `helpers/uat_repair_loop.sh` read `BLOCKERS.md`.
 
 - 2026-10-24: Repository pytest runs cap each invocation at eight workers, including
   `python -m pytest -n auto` and `bash bin/test.sh`, to bound concurrent test load.
@@ -1993,7 +1995,7 @@ command surface and Typed Specification contract are unstable and may change bet
   it describes. The runner sources it only when the Target has no imported sources, so a rerun or
   resume never re-imports; a missing script, an unset `SOURCE_DIR`, or a script that imports
   nothing each fail with a naming diagnostic. Each helper prints the exact `drydock import`
-  command before running it. `Import_Marina.sh` is the worked example and the template to copy.
+  command before running it. `helpers/marina_import_and_build.sh` is the worked example and the template to copy.
 
 - 2026-09-15: The two runner scripts move to the repository root as `drydock_runner.sh` and
   `drydock_build_loop.sh` (previously `helpers/drydock_runner.sh` and `helpers/build_loop.sh`).
@@ -3229,7 +3231,7 @@ command surface and Typed Specification contract are unstable and may change bet
   `drydock_runner.sh` is deprecated: it forwards `<target> <model>` to `drydock run builder` and
   refuses an import-script argument. Its fixed model list and its haiku-to-sonnet analyze and plan
   substitution are gone; model choice is `--model` and `--plan-override-model` through
-  `model_config`. `Import_Marina.sh` now builds `--infile` arguments and execs
+  `model_config`. `helpers/marina_import_and_build.sh` now builds `--infile` arguments and execs
   `drydock run builder`.
 
 - 2026-10-13: **`prompt_warn_tokens` and `prompt_error_tokens` configuration keys.** Their values

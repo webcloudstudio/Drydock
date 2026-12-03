@@ -47,8 +47,8 @@ Run `uv run pre-commit run --all-files` explicitly when needed.
 Every change must pass the same checks CI runs:
 
 ```bash
-uv run ruff check src/ tests/ scripts/
-uv run ruff format --check src/ tests/ scripts/
+uv run ruff check src/ tests/ helpers/
+uv run ruff format --check src/ tests/ helpers/
 uv run pytest --cov=drydock
 ```
 

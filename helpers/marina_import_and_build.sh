@@ -4,7 +4,7 @@
 #
 # Names the source material for one Target and starts or continues its build:
 #
-#   ./Import_Marina.sh --model sonnet
+#   bash helpers/marina_import_and_build.sh --model sonnet
 #
 # Each entry becomes one --infile argument to `drydock run builder`, which
 # imports them in order only while the Target has no imported sources, then
@@ -37,7 +37,7 @@ import_directory() { INPUTS+=(--indir "${2:-markdown}=$(source_path "$1")"); }
 import_code() { import_directory "$1" source; }
 
 # Relative to this script's directory.
-SOURCE_DIR=../Specifications/Marina
+SOURCE_DIR=../../Specifications/Marina
 
 # Intent first: it establishes the Target's COMPASS.md.
 import_compass INTENT.md

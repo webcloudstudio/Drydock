@@ -25,7 +25,7 @@ Build and grade the dated-quote CLI from the native Spec Kit, then grade the R01
 
 | # | Stage / gate | Owner | Consumes | Produces | Proof | Status |
 |---|---|---|---|---|---|---|
-| 1 | Offline preflight | `scripts/uat_repair_loop.sh` | Drydock checkout | Offline result | `logs/uat_loop/20261202.232026/0-gate.log` | passed |
+| 1 | Offline preflight | `helpers/uat_repair_loop.sh` | Drydock checkout | Offline result | `logs/uat_loop/20261202.232026/0-gate.log` | passed |
 | 2 | Init | `init_target.py` | Kit target | Workspace | Command receipt | passed 20261203.042313 |
 | 3 | Spec Kit integration | [speckit](../../../commands/speckit.md) | Run-local Spec Kit tree | Four Manifest nodes and acceptance companions | Command receipt | passed 20261203.042313 |
 | 4 | Initial Build readiness | `status.py` | Manifest | Ready frontier | Command receipt | passed 20261203.042313 |

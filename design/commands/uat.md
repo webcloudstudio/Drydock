@@ -34,6 +34,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 
 ### Current contract
 
+`2026-12-03` · Checkout operator scripts use flat `helpers/uat_*` paths. The repair loop calls its sibling ledger. The listing and cleanup helpers use the same failed-receipt selection, covered by temporary-fixture tests.
+
 `2026-12-03` · **Bounded runs.** A `--to-step` run records `stopped_at_step` in `result.json` and skips the `refit_from_baseline` campaign-evidence check, which a replay cannot satisfy. The repair loop's step check judges step n by its exit code. Cause: ReadingList_speckit step check at `8644ea59` passed `02-speckit` but read as DEFECT. Proof: `tests/test_uat_speckit.py::test_a_bounded_step_replay_of_a_campaign_kit_is_not_a_campaign_shortfall`, `tests/test_uat_ledger.py::test_step_check_judges_a_bounded_replay_by_the_replayed_steps_exit`.
 
 `2026-12-02` · A Spec Kit fixture declaring `refit_from_baseline: true` grades the baseline on
@@ -164,7 +166,7 @@ independent store. Missing or external source stores fail rather than creating a
 Kit commit `ef6d458`; private tests cover WAL contents, independence, missing source and a
 non-persistence clone. Live UAT remains unverified.
 
-`scripts/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
+`helpers/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
 arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
 selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Operator-supplied
 resume, `--run`, `--from-step` and `--to-step` are refused. This operator-controlled cleanup
@@ -174,7 +176,7 @@ removes published evidence; the operator must reconcile kit indexes, checksums, 
 runs `drydock uat` and Claude repair sessions never do. Per iteration: fresh run → PASSED exits 0,
 usage error exits 2, a console `: stopped at ` halt aborts without repair (unchanged).
 `2026-12-02` · **Provider rate limit pauses the loop.** `run_uat` wraps the fresh run and the step check. A nonzero, non-2 exit whose console shows `provider rate limit` is not a halt: the loop prints `PAUSED`, parses the stated reset (`try again at 9:56 PM`, `resets 10pm`; a time over an hour past is tomorrow, one just past resumes after 60 s) and waits for Enter on `/dev/tty` or the reset plus 60 s. Without a terminal it sleeps to the reset, or stops when no time is stated. A fresh run then resumes with `drydock uat resume <kit> <args minus --original-run>`; a step check repeats its own command. The iteration log holds only the last attempt, so `abort_on_halt` never sees the rate-limit stop; earlier attempts are kept as `<n>-uat.ratelimit<k>.log`. No ledger entry. Claude repair sessions are not covered. Proof: fake-`drydock` harness (fresh resume, step repeat, non-rate-limit passthrough, past-reset). Unverified: live `uat resume` after a `speckit`-stage rate limit.
-`scripts/uat_ledger.py record` reads the newest `runs/*/result.json`: failing step = the last
+`helpers/uat_ledger.py record` reads the newest `runs/*/result.json`: failing step = the last
 recorded command when `error` is set; stage = `stage_for_label`, or the nearest attributable stage
 before an unattributable kit step; signature = stage, label and error with paths and numbers
 normalized; rank = `[stage index, steps in that stage]`, or `[len(STAGES), assertions passed]` for
@@ -323,13 +325,13 @@ block-evidence regressions cover mixed failures/exclusions, all-unverified, and 
 cases. This corrects CsvStat `20261025.011759` reporting zero failed assertions despite one FAIL;
 it changes no published receipt or evidence and does not establish the failing criterion's validity.
 
-`2026-10-24` · Read-only companion `helpers/list_failed_uat_runs.sh` uses the cleanup helper's
+`2026-10-24` · Read-only companion `helpers/uat_list_failed_runs.sh` uses the cleanup helper's
 exact `status: "failed"` selection and symlink exclusions. It prints sorted absolute paths,
 one per line, to stdout; counts and unreadable-receipt warnings go to stderr. `--uat-root`
 overrides the repository-relative default. Requires Python 3; exit codes are 0 success,
 1 filesystem failure, 2 usage error. No deletion flag or writes. Tests use temporary kit trees.
 
-`2026-10-24` · Operator helper `helpers/delete_failed_uat_runs.sh` previews cleanup of
+`2026-10-24` · Operator helper `helpers/uat_delete_failed_runs.sh` previews cleanup of
 `uat/*/runs/*` using only `result.json` with exact `status: "failed"`; `--delete` removes
 those directories. `--uat-root <path>` overrides the repository-relative default. Passed,
 degraded, missing, malformed, and unknown receipts are retained; symlinked kit, runs, run,
@@ -517,7 +519,7 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
-- `2026-12-02` · Repair loop live proof pending: `scripts/uat_ledger.py`, `scripts/uat_repair_loop.sh`. Closes when one live loop shows a ledger row for each fresh run, repair attempt and step check, and a repair commit with the `Uat-Loop:` trailer adds a frozen case under `tests/fixtures/regressions/`. Unverified: whether a `--from-step`/`--to-step` resume over a Refit kit reproduces its step numbering when build passes vary.
+- `2026-12-02` · Repair loop live proof pending: `helpers/uat_ledger.py`, `helpers/uat_repair_loop.sh`. Closes when one live loop shows a ledger row for each fresh run, repair attempt and step check, and a repair commit with the `Uat-Loop:` trailer adds a frozen case under `tests/fixtures/regressions/`. Unverified: whether a `--from-step`/`--to-step` resume over a Refit kit reproduces its step numbering when build passes vary.
 - `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
   Target workspace (git history, Blueprints, Manifest, LINEAGE, refit state, managed SQLite store,
   built application) after each passing phase so a run can start at R(n). Ed doubts it is

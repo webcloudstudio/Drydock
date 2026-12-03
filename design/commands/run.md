@@ -60,7 +60,7 @@ repeat, accept a `<format>=` prefix (`compass=INTENT.md`), run in command-line o
 `drydock import` each, and apply only while the Target has no imported sources. A bad path is a
 usage error. `--diagnose-attempts` defaults to 3. `drydock_runner.sh` is a deprecated shim that
 forwards `<target> <model>`; `drydock_build_loop.sh` is removed, and `DRYDOCK_RUNNER_MAX_BUILDS`
-is no longer read. `Import_Marina.sh` is the import-list form: it builds `--infile` arguments and
+is no longer read. `helpers/marina_import_and_build.sh` is the import-list form: it builds `--infile` arguments and
 execs `drydock run builder Marina "$@"`. Cost when broken: two workflows that drift apart.
 
 `2026-10-19` · QuarterDeck renders max-one Rigging types as radios, including None for optional types, and excludes them from table choices. Draft saves return and display shared validation errors. Language or database changes clear approval; approval rejects invalid selections. Breaking this rule approves an incoherent stack.

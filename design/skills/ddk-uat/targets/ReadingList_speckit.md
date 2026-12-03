@@ -48,7 +48,7 @@ operation grammar in `prompts/BLUEPRINTS_CONTRACT.md` enforced by `database_cont
 - Loop `logs/uat_loop/20261202.230331`, iteration 1 attempt 2: `--from-step 2 --to-step 2` passed
   `02-speckit`, but `uat.py` appended `campaign requires completed scores and fresh release
   evidence` (kit is `refit_from_baseline`). A bounded run also always carries `execution PASS,
-  acceptance NOT_RUN`, so `uat_ledger.py step-check` could never pass short of the final stage.
+  acceptance NOT_RUN`, so `helpers/uat_ledger.py step-check` could never pass short of the final stage.
 - Fix `1aa46e68`: `result.json` records `stopped_at_step`; the campaign check skips bounded runs;
   the step check judges step n by its exit code.
 - RLS-001 and RLS-002 are live-confirmed for `02-speckit` by this step check. Build not reached.

@@ -17,7 +17,7 @@ nox.options.default_venv_backend = "uv"
 nox.options.sessions = ["lint", "tests"]
 
 PYTHONS = ["3.11", "3.12", "3.13"]
-LINT_PATHS = ["src/", "tests/", "scripts/", "noxfile.py"]
+LINT_PATHS = ["src/", "tests/", "helpers/", "noxfile.py"]
 
 
 @nox.session
@@ -40,4 +40,4 @@ def build(session: nox.Session) -> None:
     """Build the wheel and sdist, then verify the embedded Rigging copy."""
     session.install("hatchling", "build")
     session.run("python", "-m", "build")
-    session.run("python", "scripts/check_wheel_rigging.py")
+    session.run("python", "helpers/pypi_check_wheel_rigging.py")

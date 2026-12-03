@@ -1,5 +1,5 @@
-cd 
-~/projects/drydock/uat
+cd ~/projects/drydock/uat
+
 for d in */; do
 	cd ~/projects/drydock/uat/$d
 	git add --all 

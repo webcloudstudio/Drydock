@@ -5,7 +5,7 @@
 | Version | 2026-10-24 V4 |
 | Description | A provider failure that another call cannot fix ends the Target's LLM work and says so where every driver and operator looks. |
 | Route | process_stops |
-| Modules | `blockers.py`, `llm.py`, `cli.py`, `analyze.py`, `refit.py`, `planning_session.py`, `status.py`, `uat.py`, `quarterdeck_state.py`, `QuarterDeck/app.py`, `scripts/uat_repair_loop.sh` |
+| Modules | `blockers.py`, `llm.py`, `cli.py`, `analyze.py`, `refit.py`, `planning_session.py`, `status.py`, `uat.py`, `quarterdeck_state.py`, `QuarterDeck/app.py`, `helpers/uat_repair_loop.sh` |
 | Prompts | — |
 | Tests | `tests/test_process_stop.py` |
 | Governs | [run](commands/run.md), [build](commands/build.md), [status](commands/status.md), [uat](commands/uat.md), [diagnose](commands/diagnose.md), [plan](commands/plan.md), [analyze](commands/analyze.md), [refit](commands/refit.md) |
@@ -64,7 +64,7 @@ The CLI suppresses secondary generic and recorded-error reports when a fatal pro
 latched, skips standoff diagnosis, flushes stdout, and prints the provider cause last on stderr.
 Stage 2 exits before manufacturing a generation stall. UAT treats environmental blockers as
 fatal even for optional children and stops its kit sweep; its final blocker is printed after
-receipts, report links, and kit checkpoints. `scripts/uat_repair_loop.sh` repeats the recorded
+receipts, report links, and kit checkpoints. `helpers/uat_repair_loop.sh` repeats the recorded
 failure after its recovery instructions. Tests use fake providers and temporary fixture roots;
 no published UAT evidence is executed or modified.
 
@@ -167,7 +167,7 @@ STALLED`. Cost when broken: the Commander reads a healthy view of a Target every
 an environmental blocker is already recorded (the first one wins); a stage clears environmental
 blockers on entry, never decisions. A required child that fails over an environmental blocker
 raises `stopped at <stage>: <reason>`; a decision blocker is a failed stage, not a halt.
-`scripts/uat_repair_loop.sh` ends on `: stopped at `, prints the run's `BLOCKERS.md`, and starts no
+`helpers/uat_repair_loop.sh` ends on `: stopped at `, prints the run's `BLOCKERS.md`, and starts no
 repair session. *Broken:* FxRates `20261024.183153` stopped at `plan-repair` and the loop launched
 a repair session past the halt.
 
@@ -265,7 +265,7 @@ unchanged.
 `2026-10-24` · `spec:na` · `impl:implemented`
 
 - Move `status` (phase routing, `--ready`), the `plan` gate, the `uat` stop check,
-  `scripts/uat_repair_loop.sh` and the Commander's Chair stop view to `BLOCKERS.md`.
+  `helpers/uat_repair_loop.sh` and the Commander's Chair stop view to `BLOCKERS.md`.
 - Remove `STOP_NOW.md`, its `Clear this stop and continue? [y/N]` prompt, and
   `stop_condition.py`'s file contract. No compatibility shim.
 - A provider failure another call cannot fix writes an environmental blocker owned by the

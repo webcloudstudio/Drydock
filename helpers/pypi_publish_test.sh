@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BDIR=/home/barlo/projects/drydock
+BDIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 source "$BDIR/.venv/bin/activate"
 
@@ -23,5 +23,5 @@ cd "$BDIR"
 rm -rf dist/
 uv build
 unzip -l dist/drydock_sdd-*.whl
-python3 scripts/check_wheel_rigging.py
+python3 helpers/pypi_check_wheel_rigging.py
 uv publish --publish-url https://test.pypi.org/legacy/ --token "$TESTPYPI_TOKEN" dist/*

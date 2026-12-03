@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /home/barlo/projects/drydock/docs
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd -- "$repo_dir/docs"
 
 ffmpeg \
     -i ./presentation/Drydock_Video.mp4 \

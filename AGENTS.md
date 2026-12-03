@@ -56,6 +56,7 @@ Drydock/
   prompts/           Versioned LLM prompt contracts used by commands
   tests/             Pytest unit, CLI, and integration tests
   bin/               Source-tree launchers; no business logic
+  helpers/           Flat directory for checkout-only operator, release, and development scripts
   docs/              Authoritative specification and documentation
   logs/              Drydock logs, prompts, and full run history
   design/            Memory Files: per-command, per-skill, and per-topic project memory (see Memory Files)
@@ -303,7 +304,7 @@ updates, or implementation mechanics that do not change behavior.
 - Use Keep-a-Changelog headings (`Added`, `Changed`, `Fixed`, `Removed`) with no duplicates, newest
   first within a section. Unreleased work stays under `## [Unreleased]`; a release gets a version
   heading and date. Never leave a shipped release as `[Unreleased]` or describe unreleased work as
-  shipped. Releases are cut with `publish_pypi.sh` after the version is updated manually.
+  shipped. Releases are cut with `helpers/pypi_publish.sh` after the version is updated manually.
 
 ## Voice and Responses
 

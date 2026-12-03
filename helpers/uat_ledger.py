@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attempt ledger for scripts/uat_repair_loop.sh.
+"""Attempt ledger for helpers/uat_repair_loop.sh.
 
 Reads a UAT run's ``result.json`` and records what failed, where, and whether the loop is
 making progress, so the shell driver decides from structured evidence instead of console text.

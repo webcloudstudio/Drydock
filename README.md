@@ -65,11 +65,11 @@ appear in `#`-bordered boxes. After report links and checkpointing, each kit end
 recorded verdict, execution/acceptance states, and any blocked state, failed command, or error.
 The final verdict also appears with `--quiet`; a failed readiness probe is labelled `NOT READY`.
 
-Read-only listing: `bash helpers/list_failed_uat_runs.sh` prints failed-run paths, one per line.
+Read-only listing: `bash helpers/uat_list_failed_runs.sh` prints failed-run paths, one per line.
 Use `--uat-root <path>` for another kit root. Counts and unreadable-receipt warnings go to stderr.
 It uses the same exact `status: "failed"` selection as the cleanup helper below.
 
-Operator cleanup: `bash helpers/delete_failed_uat_runs.sh` previews runs whose `result.json`
+Operator cleanup: `bash helpers/uat_delete_failed_runs.sh` previews runs whose `result.json`
 records `status: "failed"`; add `--delete` to remove them, or `--uat-root <path>` to select
 another kit root. Requires Python 3. Stop UAT before deleting. Passed, degraded, incomplete,
 and unreadable runs are retained. Kit indexes, checksums, latest-run pointers, and Git histories
@@ -368,7 +368,7 @@ has no sources. After a failed build or an unfinished Target, `drydock diagnose 
 the work up to `--diagnose-attempts` times (default 3). The run ends with `BUILD COMPLETE` (exit
 0); scoring is separate. Each run is journaled to `<Target>/logs/runs/<run-id>/RUN.jsonl`, one
 record per step. `drydock_runner.sh` is a deprecated shim for `drydock run builder <target>
---model <model>`; `Import_Marina.sh` shows the import-list form.
+--model <model>`; `helpers/marina_import_and_build.sh` shows the import-list form.
 
 `<Target>/BLOCKERS.md` is the one file that blocks a Target. A rate or usage limit, expired
 login, timeout, outage, invalid model, or unrunnable provider CLI writes an environmental blocker
@@ -542,7 +542,7 @@ Help test Drydock on real projects. Open [issues](https://github.com/webcloudstu
 
 Release verification uses `uv build` to build the source distribution and then its wheel.
 Both distributions include the shipped `model_config.jsonl` seed. Run
-`python scripts/check_wheel_rigging.py` against the built wheel before publishing.
+`python helpers/pypi_check_wheel_rigging.py` against the built wheel before publishing.
 
 ## License (See LICENSE)
 
