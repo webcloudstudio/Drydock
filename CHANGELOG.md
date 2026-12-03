@@ -10,6 +10,7 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: `helpers/uat_push.sh` publishes every UAT kit. It exits 1 before committing anything when any `uat/<Kit>/` has no `origin` remote. It commits each kit through `drydock.uat_git.checkpoint_kit_repository`, so run directories holding nested `.git` stores are committed as files instead of empty gitlinks, then pushes each kit and stops on the first failure.
 - 2026-12-03: Checkout helpers for PyPI, documentation, and UAT use workflow-prefixed names in a flat `helpers/` directory. CI, Nox, and the release and UAT operator instructions use the new paths.
 
 - 2026-12-03: `drydock score release` grades a Spec Kit-bound Target (no `SEA_TRIALS.md`) against the pinned tree's `FR-` and `SC-` obligations, one required blocking trial each, and `SCORECARD.md` renders them. Previously it refused with `SEA_TRIALS.md not found`, so no Spec Kit Target could reach a release verdict and every `refit_from_baseline` Spec Kit kit ended degraded.
