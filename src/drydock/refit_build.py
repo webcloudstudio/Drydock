@@ -19,6 +19,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from drydock import build_git, target_git
+from drydock.acceptance_status import PREPASSED_STATUSES
 from drydock.build_lineage import now
 from drydock.criterion_history import reduce_criteria, verification_environment
 from drydock.errors import SpecificationError
@@ -1103,15 +1104,26 @@ class BuildPublication:
                 f"refit conflict review: {len(pairs)} pair(s), {len(self.provisional)} provisional retirement(s)"
             )
 
-    def passing_defects(self, results, gates):
+    def passing_defects(self, results, gates, *, on_excluded=None):
         """Explain every unmet publication precondition without changing its evidence."""
         by_id = {result.check_id: result for result in results}
         retired = {row["criterion_id"] for row in self.provisional}
         required = tuple(item for item in self.criteria if item.criterion_id not in retired)
         defects = [] if required else ["governing criterion set is empty"]
         history = reduce_criteria(read_records(self.target / "refit/criteria.jsonl"))
+        excluded = []
         for item in required:
             identity = item.criterion_id
+            status = history.verification.get(
+                (identity, item.revision_sha256, self.environment), {}
+            ).get("status")
+            unfixable = any(
+                key[:2] == (identity, item.revision_sha256) and row["status"] == "UNFIXABLE"
+                for key, row in history.verification.items()
+            )
+            if status in PREPASSED_STATUSES and not unfixable:
+                excluded.append(f"{item.local_id} ({identity}): {status}")
+                continue
             result = by_id.get(identity)
             if result is None:
                 defects.append(f"{identity}: execution missing")
@@ -1119,26 +1131,31 @@ class BuildPublication:
                 defects.append(
                     f"{identity}: execution {result.outcome}: {result.error or 'not passing'}"
                 )
-            status = history.verification.get(
-                (item.criterion_id, item.revision_sha256, self.environment), {}
-            ).get("status")
             if status != "VALID":
                 defects.append(
                     f"{identity}: verification {status or 'missing'} for pinned revision/environment"
                 )
-            if any(
-                key[:2] == (item.criterion_id, item.revision_sha256)
-                and row["status"] == "UNFIXABLE"
-                for key, row in history.verification.items()
-            ):
+            if unfixable:
                 defects.append(f"{identity}: verification UNFIXABLE for pinned revision")
+        if excluded and on_excluded is not None:
+            for criterion in excluded:
+                on_excluded(f"warning: {criterion}; excluded from publication proof")
+        if (
+            excluded
+            and len(excluded) == len(required)
+            and not any(gate.passed for gate in gates.values())
+        ):
+            defects.append(
+                "No usable publication proof: every criterion passed without proving behavior "
+                "and no independent governed gate passed. Excluded criteria: " + "; ".join(excluded)
+            )
         for identity, gate in gates.items():
             if not gate.passed:
                 defects.append(f"{identity}: governed gate not passing")
         return tuple(defects)
 
-    def passes(self, results, gates):
-        passing = not self.passing_defects(results, gates)
+    def passes(self, results, gates, *, on_excluded=None):
+        passing = not self.passing_defects(results, gates, on_excluded=on_excluded)
         if passing:
             self.last_gates = gates
             self.last_results = tuple(results)
@@ -1559,8 +1576,10 @@ class BuildPublication:
             # decisions are this tree's. Record them at the final commit without re-measuring.
             results, gates = self.last_results, self.last_gates
         else:
+            # Recheck the measured criteria. Excluded criteria remain diagnostic on this tree.
+            measured = {result.check_id for result in self.last_results or () if not result.skipped}
             results = run_programmatic_acceptance(
-                self.checks,
+                tuple(check for check in self.checks if check.check_id in measured),
                 build_dir=self.candidate,
                 target_dir=self.target,
                 blueprint_dir=self.target / "blueprint",
@@ -1579,9 +1598,11 @@ class BuildPublication:
         else:
             self.review(results, self.run_id, **self.review_options)
         if not self.passes(results, gates):
+            detail = "\n".join(self.passing_defects(results, gates))
             self.recover_candidate()
             raise SpecificationError(
-                "Final candidate failed independent governing verification; prior passing state preserved"
+                "Final candidate failed independent governing verification; "
+                f"prior passing state preserved.\n{detail}"
             )
         self.publish()
         self.pending_pass = False

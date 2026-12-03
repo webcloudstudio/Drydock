@@ -44,6 +44,8 @@ measured, reviewed and published conflict resolution (see Methodology).
 
 ### Current contract
 
+`2026-12-03` · The private candidate publication gate excludes vacuous and prepassed criteria from governing proof and records their verification classifications. Passing publication still requires usable pinned evidence. See [Build](build.md#current-contract).
+
 `2026-12-02` · `drydock refit <Target>` captures the bound Spec Kit tree for versioned Python
 Targets. Story edits, new features, task intent and edges, feature contracts and governing or
 clarification changes yield scoped Core revisions and Manifest resets. Refit preserves known

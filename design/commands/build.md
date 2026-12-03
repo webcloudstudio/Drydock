@@ -33,6 +33,8 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-12-03` · Versioned Build reports `ALWAYS_PASSES` and `PREBUILD_PASSES` by criterion and excludes them from publication proof. A step with only excluded criteria needs a passing independent governed gate. A usable criterion still requires valid pinned verification and a passing execution. A no-proof failure lists the excluded criteria.
+
 `2026-12-02` · Versioned Spec Kit SQLite Build uses an application-owned store and a private
 Refit candidate. The published store must be checkpointed at candidate preparation,
 publication and recovery. If user rows changed since the passing record, a passing `score ac`

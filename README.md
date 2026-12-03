@@ -675,7 +675,8 @@ journals are refused rather than migrated. No CLI syntax changes.
 
 Versioned Refit builds use private candidates and revision-pinned acceptance. Each application
 copy has independent `refit/builds/<build-id>.json` passing state; clones start unapplied.
-A failed or incomplete governing set cannot advance its baseline. Publication recovery checks
+Build reports vacuous and prepassed criteria as exclusions from publication proof. Publication
+requires usable passing evidence and still blocks on failures in required proof. Publication recovery checks
 application files, Git heads and Manifest images before completing. Changed managed SQLite data
 requires resource-owner recovery. `status` and `report build` show passing state separately from
 Manifest completion. Python criteria produce independent structural measurements under `refit/traces/`, including

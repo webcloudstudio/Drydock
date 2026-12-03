@@ -26,6 +26,8 @@ and measured something; everything else is reported, not charged.
 
 ### Current contract
 
+`2026-12-03` · Versioned Build reports and omits `ALWAYS_PASSES` and `PREBUILD_PASSES` criteria from candidate execution and publication proof. The pinned verification records retain both statuses. Publication checks usable criteria and independent governed gates.
+
 `2026-12-02` · Programmatic Acceptance uses a fresh bytecode cache prefix for each check and
 suppresses cache writes. Python children that inherit the check environment use the same prefix.
 The installed application and its existing caches remain available to the operator. Build and

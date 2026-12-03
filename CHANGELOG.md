@@ -100,6 +100,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Fixed
 
+- 2026-12-03: Versioned `drydock build` reports `ALWAYS_PASSES` and `PREBUILD_PASSES` criteria by name and excludes them from publication proof. It publishes with usable passing evidence and reports when no criterion or independent governed gate supplies proof.
+
 - 2026-12-02: `drydock speckit` database normalization (`prompts/speckit_database.md` V3) now
   states the repository-operation grammar the database owner enforces: `| Kind |` for a non-verb
   operation name, the per-Kind Match and Input rules (an `update` Input carries the columns it

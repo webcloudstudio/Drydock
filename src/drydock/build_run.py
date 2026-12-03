@@ -67,6 +67,7 @@ from drydock.acceptance_requirements import (
 from drydock.acceptance_status import (
     ERROR_VERDICT_CHANGED,
     OUTCOME_PASS,
+    PREPASSED_STATUSES,
     STATUS_FLAKY,
     CriterionStatus,
     acceptance_history,
@@ -3235,9 +3236,15 @@ def _build_target(
             acceptance_statuses,
             (check for check in checks if check.check_id in owned_check_ids),
         )
-        if _refit is not None:
-            prepassed_ids = frozenset()
         excluded = excluded_criteria(acceptance_statuses, checks)
+        if _refit is not None:
+            refit_prepasses = {
+                identity: entry
+                for identity, entry in baseline_statuses.items()
+                if entry.status in PREPASSED_STATUSES
+            }
+            prepassed_ids = frozenset(refit_prepasses)
+            excluded.update(refit_prepasses)
         if excluded:
             _emit(
                 on_text,
@@ -4440,7 +4447,10 @@ def _build_target(
 
         verify_sources()
         refit_passing = _refit is None or (
-            status not in {"failed", "blocked"} and _refit.passes(acceptance, gate_results)
+            status not in {"failed", "blocked"}
+            and _refit.passes(
+                acceptance, gate_results, on_excluded=lambda message: _emit(on_text, message)
+            )
         )
         if not refit_passing and status not in {"failed", "blocked"}:
             status, state = "failed", "closed/failed"
@@ -4448,6 +4458,7 @@ def _build_target(
             failure_detail = "\n".join(
                 _with_owning_story(_refit.passing_defects(acceptance, gate_results), story_by_check)
             )
+            _emit(on_text, failure_detail)
             if failure_detail and all(
                 "selector matched zero cases" in defect for defect in failure_detail.splitlines()
             ):
@@ -4457,7 +4468,11 @@ def _build_target(
         # carried in from an earlier block is already in the set.
         if status not in {"failed", "blocked"}:
             for result in acceptance:
-                if not result.passed or result.check_id not in owned_check_ids:
+                if (
+                    not result.passed
+                    or result.check_id not in owned_check_ids
+                    or (_refit is not None and result.check_id in prepassed_ids)
+                ):
                     continue
                 declared = next((item for item in checks if item.check_id == result.check_id), None)
                 if declared is None:

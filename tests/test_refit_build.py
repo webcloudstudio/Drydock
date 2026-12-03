@@ -27,9 +27,9 @@ state: pending
 """
 
 
-def setup(tmp_path):
+def setup(tmp_path, *, acceptance=AC):
     target, app = _setup(tmp_path, manifest=MANIFEST)
-    (target / "blueprint/SERVICE.md").write_text("# Product\n" + AC)
+    (target / "blueprint/SERVICE.md").write_text("# Product\n" + acceptance)
     git(target, "init", "-q")
     git(target, "config", "user.email", "t@example.com")
     git(target, "config", "user.name", "T")
@@ -382,6 +382,46 @@ def test_step_store_change_publishes(tmp_path):
     with sqlite3.connect(store) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
     assert "feature" in tables
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ("assert 1 == 1", "ALWAYS_PASSES"),
+        (
+            "import subprocess, sys\n"
+            "p = subprocess.run([sys.executable, 'fxrates.py'], capture_output=True)\n"
+            "assert p.returncode == 2\n"
+            "assert p.stdout == b''\n"
+            "assert p.stderr",
+            "PREBUILD_PASSES",
+        ),
+    ],
+)
+@pytest.mark.parametrize("has_proof", [True, False])
+def test_nonprobative_criterion_is_reported_and_cannot_supply_publication_proof(
+    tmp_path, body, status, has_proof
+):
+    check = f"=== AC weak ===\nIntent: Weak check\n{body}\n=== END AC weak ===\n"
+    target, app = setup(tmp_path, acceptance=(AC if has_proof else "") + check)
+    output = []
+
+    def implement(prompt, working_directory, **kwargs):
+        # The false prepass also goes red after Build. It still cannot decide publication.
+        (working_directory / "fxrates.py").write_text("print('product ran')\n")
+        return runner()(prompt, working_directory, **kwargs)
+
+    result = build_target(
+        "Demo", target, build_dir=app, runner=implement, repair_attempts=0, on_text=output.append
+    )
+    assert any(
+        "weak (" in message and f"{status}; excluded from publication proof" in message
+        for message in output
+    )
+    assert result.exit_code() == (0 if has_proof else 1)
+    assert (app / "product.py").exists() == has_proof
+    if not has_proof:
+        assert "No usable publication proof" in "\n".join(output)
 
 
 def test_required_zero_case_result_cannot_publish_a_baseline(tmp_path, monkeypatch):
