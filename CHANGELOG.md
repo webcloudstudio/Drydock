@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-02: The five Spec Kit UAT kits grade baseline and R01 in separate runs. The R01
+  command requires the passing baseline for the same kit and input revision. Operators can
+  retry from that receipt and retain both sets of command logs.
+
 - 2026-12-02: `scripts/uat_repair_loop.sh` decides from each run's `result.json`, not console text. `scripts/uat_ledger.py` records every fresh run, repair attempt and step check in `logs/uat_loop/<stamp>/ledger.json` and `ledger.md` (failing step, stage, normalized failure signature, progress rank), and each repair prompt carries the ledger. The loop stops when a fix leaves the signature unchanged, when a run fails at an earlier stage than the best run (the previous iteration's commits are reverted), or after two runs without beating the best. Repair sessions fix one root cause, freeze the failure first as an offline regression case under `tests/fixtures/regressions/` (loader `tests/regression_cases.py`), and tag commits with a `Uat-Loop: <stamp>/<iteration>` trailer. Ruff and the full offline suite gate every repair, with one fix round before the iteration is reverted. A green suite is required before the loop starts. A fix is then checked against the failing step with `drydock uat --run <run> --from-step <n> --to-step <n>` (`--step-tries`, default 2) before the next fresh run, and only a fresh run ends the loop PASSED. One failure classed as model noise per loop gets a rerun without a commit. New options `--max-turns` (default 80) and `--step-tries`. Previously every check was a full fresh run and the loop stopped only on pass, halt, an empty repair or the iteration cap.
 
 - 2026-11-24: `drydock report uat_summary` includes passed receipts of any age, so historical kit passes remain visible.

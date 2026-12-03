@@ -462,9 +462,12 @@ copies that tree to `runs/<run>/speckit/` and runs `init`, `drydock speckit <Tar
 whole tree. `{kit}` in `acceptance.full`, `test_command` and phase steps names the kit directory.
 `{speckit_root}` names the run-local copy, so a Refit phase edits the copy and never the kit.
 Discovery refuses a root outside the kit, without `specs/`, or holding a grader the kit runs.
-Resume after `import` keeps the bound copy. `analyze`, `plan` and `verify` are not resumable.
+The five portfolio kits set `refit_from_baseline: true`. A fresh run grades the baseline.
+Supply its absolute run directory to `--original-run` to run R01 in a new directory for the
+same kit and authored input revision. The [operator packet](design/plans/speckit/uat-handoff.md)
+gives the commands and receipt checks for each kit. Resume after `import` keeps the bound copy. `analyze`, `plan` and `verify` are not resumable.
 
-`drydock uat <Project> --original-run <run-directory>` copies a passing run into the selected
+For other Refit kits, `drydock uat <Project> --original-run <run-directory>` copies a passing run into the selected
 kit's `runs/` under its original directory name and starts that kit's Refit phases. The Target
 name remains unchanged. The source is read-only; an existing destination is refused. Copied
 receipt/evidence are archived under `original/`; `original_run.json` records provenance, and the

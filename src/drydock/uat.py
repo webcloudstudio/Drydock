@@ -163,6 +163,7 @@ class UATFixture:
     #: ``<run>/speckit/`` and binds that copy with ``drydock speckit`` in place of import,
     #: analyze, plan and verify. Refit phases edit the copy through ``{speckit_root}``.
     speckit: Path | None = None
+    refit_from_baseline: bool = False
 
 
 Runner = Callable[[Sequence[str], Path, dict[str, str], Path, str], CommandResult]
@@ -534,6 +535,13 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
         requires_original_run = config.get("requires_original_run", False)
         if type(requires_original_run) is not bool:
             raise SpecificationError(f"requires_original_run must be a boolean: {config_path}")
+        refit_from_baseline = config.get("refit_from_baseline", False)
+        if type(refit_from_baseline) is not bool or (
+            refit_from_baseline and (not raw_speckit or not refit_phases or requires_original_run)
+        ):
+            raise SpecificationError(
+                f"Invalid Spec Kit refit_from_baseline declaration: {config_path}"
+            )
         acceptance = contract_from_config(raw_acceptance, where=str(config_path))
         # ``{kit}`` names the kit's own directory, so a grader is never copied into build context.
         kit_values = {"kit": str(directory.resolve())}
@@ -632,6 +640,7 @@ def discover_fixtures(root: Path, selected: str | None = None) -> tuple[UATFixtu
                 refit_phases,
                 requires_original_run,
                 speckit_root,
+                refit_from_baseline,
             )
         )
     if not fixtures:
@@ -1457,6 +1466,29 @@ def run_fixture(
     started = time.monotonic()
     started_at = datetime.now(UTC)
     start = stage_index(start_stage)
+    campaign = (case_root / "original_run.json").is_file()
+    revision = ""
+    if fixture.refit_from_baseline:
+        from drydock.uat_original import campaign_revision
+
+        revision = campaign_revision(fixture.root)
+        pin = case_root / "inputs" / "kit_revision"
+        if start:
+            if not pin.is_file() or pin.read_text() != revision:
+                raise SpecificationError("Kit inputs changed; start a new baseline")
+        else:
+            pin.parent.mkdir(parents=True, exist_ok=True)
+            pin.write_text(revision)
+        if (
+            campaign
+            and start > stage_index("refit")
+            and not (case_root / "refit_complete").is_file()
+        ):
+            raise SpecificationError("Incomplete Refit campaign; retry from the original baseline")
+        if start == stage_index("score"):
+            prior, _ = _prior_run(case_root)
+            if not any(c.label.endswith("-test") and c.returncode == 0 for c in prior):
+                raise SpecificationError("Resume at test to establish the governed grader result")
     if start:
         verify_resume_prerequisite(fixture, case_root, start_stage)
     workspace = case_root / "workspace"
@@ -1817,7 +1849,11 @@ def run_fixture(
         # partial build measures nothing and costs a full LLM pass, and its own `import --update`
         # and `refit` steps are required steps — a failure there would raise and rewrite the run
         # as ``failed``, destroying the degraded verdict this stage exists to preserve.
-        if start <= stage_index("refit") and not degraded:
+        if (
+            start <= stage_index("refit")
+            and not degraded
+            and (not fixture.refit_from_baseline or campaign)
+        ):
             for phase in fixture.refit_phases:
                 if not phase.isolated:
                     if not run_refit_phase(phase):
@@ -1829,6 +1865,9 @@ def run_fixture(
                 ):
                     if not run_refit_phase(phase):
                         break
+            else:
+                if fixture.refit_from_baseline:
+                    (case_root / "refit_complete").write_text(revision)
         # A failed campaign check is the run's verdict. Final testing and scoring would grade
         # the application the failed step left behind and print a passing release over it, so
         # the run ends here.
@@ -1850,6 +1889,11 @@ def run_fixture(
             ("build-report", ("score", "build", fixture.target)),
             ("release", ("score", "release", fixture.target)),
         ):
+            if fixture.refit_from_baseline and name == "release":
+                release_record = (
+                    workspace / "targets" / fixture.target / "evidence/score-release.json"
+                )
+                release_record.unlink(missing_ok=True)
             result = execute(parts, f"score-{name}", required=False)
             scores[name] = result.returncode
     except _StepBoundReached:
@@ -1877,6 +1921,11 @@ def run_fixture(
     # Decisions this run recorded — including any Drydock made on the author's behalf —
     # become an input to the next run of this project.
     capture_decisions(fixture, workspace, case_root)
+    if fixture.refit_from_baseline and not campaign_stopped and status != "failed":
+        if scores != {"acceptance": 0, "build-report": 0, "release": 0} or not release_verdict:
+            degraded.append("campaign requires completed scores and fresh release evidence")
+        if campaign_revision(fixture.root) != revision:
+            degraded.append("kit inputs changed during execution")
     if release_verdict == "ERROR":
         degraded.append("score release could not grade the project")
     execution_status = "ERROR" if (status == "failed" or degraded) else "PASS"
@@ -1934,6 +1983,8 @@ def run_fixture(
     _collect_evidence(case_root, workspace, evidence_dir, commands)
     elapsed_ms = round((time.monotonic() - started) * 1000)
     environment = _environment(model, provider, effort)
+    if fixture.refit_from_baseline:
+        environment["kit_revision"] = revision
     environment["plan_model"] = plan_model or ""
     original = case_root / "original_run.json"
     if original.is_file():
@@ -2232,11 +2283,25 @@ def run_uat(
 
             if on_event:
                 on_event(f"{fixture.name}: copying original run {original_run}")
-            case_root = copy_original_run(original_run, fixture.root, fixture.target)
+            case_root = copy_original_run(
+                original_run,
+                fixture.root,
+                fixture.target,
+                campaign_id=run_id if fixture.refit_from_baseline else None,
+                speckit=fixture.speckit if fixture.refit_from_baseline else None,
+            )
             run_id = case_root.name
             fixture_stage = "refit"
         elif resuming:
             case_root = resolve_run_dir(fixture, run)
+            if (
+                fixture.refit_from_baseline
+                and (case_root / "original_run.json").exists()
+                and (stage_index(start_stage) <= stage_index("refit"))
+            ):
+                raise SpecificationError(
+                    "Retry the Refit campaign with --original-run and its passing baseline"
+                )
             run_id = case_root.name
         else:
             case_root = fixture.root / "runs" / run_id

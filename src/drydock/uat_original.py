@@ -11,7 +11,48 @@ from pathlib import Path
 from drydock.errors import SpecificationError
 
 
-def copy_original_run(source: Path, kit: Path, target: str) -> Path:
+def input_digest(files: list[tuple[str, Path]]) -> str:
+    digest = hashlib.sha256()
+    for name, path in sorted(files):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def tree_files(root: Path) -> list[tuple[str, Path]]:
+    return [
+        (p.relative_to(root).as_posix(), p)
+        for p in root.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    ]
+
+
+def campaign_revision(kit: Path) -> str:
+    """Hash authored kit inputs, excluding generated reports and run checkpoints."""
+    files = []
+    for entry in kit.iterdir():
+        if entry.name in {
+            "runs",
+            "view",
+            "assets",
+            "index.html",
+            "LATEST_RUN",
+        } or entry.name.startswith("."):
+            continue
+        if entry.is_file():
+            files.append((entry.name, entry))
+        else:
+            files.extend((f"{entry.name}/{name}", path) for name, path in tree_files(entry))
+    return input_digest(files)
+
+
+def copy_original_run(
+    source: Path,
+    kit: Path,
+    target: str,
+    *,
+    campaign_id: str | None = None,
+    speckit: Path | None = None,
+) -> Path:
     """Keep the original directory name; refuse replacement and nonportable Git stores.
 
     Historical evidence is archived unchanged. Active text paths and internal symlinks are
@@ -19,7 +60,7 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
     acceptance record, re-pointed at its new directory, so Refit patches it without a rebuild.
     """
     source = source.resolve()
-    destination = kit.resolve() / "runs" / source.name
+    destination = kit.resolve() / "runs" / (campaign_id or source.name)
     if destination.exists():
         raise SpecificationError(
             f"Destination run already exists: {destination}. Use drydock uat resume {kit.name}."
@@ -48,6 +89,24 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
         raise SpecificationError(
             f"Original run must have passed execution and acceptance: {source}"
         )
+    if speckit is not None:
+        if (
+            source.parent != kit.resolve() / "runs"
+            or receipt.get("fixture") != kit.name
+            or receipt.get("run_id") != source.name
+            or receipt.get("environment", {}).get("kit_revision") != campaign_revision(kit)
+            or input_digest(tree_files(source / "speckit")) != input_digest(tree_files(speckit))
+        ):
+            raise SpecificationError(
+                "Original run must match this kit, baseline revision and run ID"
+            )
+        binding = source / "workspace" / "targets" / target / "SPECKIT.json"
+        try:
+            bound = json.loads(binding.read_text())["root"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise SpecificationError("Original run has no valid Spec Kit binding") from exc
+        if bound != str(source / "speckit"):
+            raise SpecificationError("Original run must bind its own Spec Kit tree")
     for required in (
         f"workspace/targets/{target}/MANIFEST.md",
         f"build/{target}",
@@ -144,7 +203,7 @@ def copy_original_run(source: Path, kit: Path, target: str) -> Path:
                 "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
                 "relocated_files": sorted(relocated),
                 "passing_record": rebound,
-                "note": "Run directory name identifies the source; campaign times are in result.json.",
+                "note": "run_id identifies the source; campaign times are in result.json.",
             },
             indent=2,
         )

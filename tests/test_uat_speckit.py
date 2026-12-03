@@ -76,7 +76,7 @@ class _Runner:
     def __call__(self, argv, cwd, env, output_dir, label):
         self.calls.append((label, tuple(argv), Path(cwd)))
         output_dir.mkdir(parents=True, exist_ok=True)
-        out, err = output_dir / f"{label}.out", output_dir / f"{label}.err"
+        out, err = output_dir / f"{label}.stdout.log", output_dir / f"{label}.stderr.log"
         out.write_text("")
         err.write_text("")
         if argv[0] == "edit":
@@ -342,3 +342,191 @@ def test_kit_r01_overlay_schedules_its_declared_refit_set(tmp_path, name):
     required, optional = _declared_schedule(json.loads((kit / "uat.json").read_text()))
     assert required <= scheduled <= required | optional
     assert "database" not in scheduled
+
+
+class _CampaignRunner(_Runner):
+    """Record actual fixture dispatch; only the overlay is executed against its real inputs."""
+
+    def __init__(self, name, *, fail_label="", write_release=True):
+        super().__init__()
+        self.name = name
+        self.fail_label = fail_label
+        self.write_release = write_release
+        self.ready = [0, 1]
+
+    def __call__(self, argv, cwd, env, output_dir, label):
+        import subprocess
+        from dataclasses import replace
+
+        result = super().__call__(argv, cwd, env, output_dir, label)
+        target = Path(env["DRYDOCK_WORKSPACE"]) / "targets" / self.name
+        if label.endswith("-speckit"):
+            (target / "MANIFEST.md").write_text("# Controlled Manifest\n")
+            (target / "SPECKIT.json").write_text(json.dumps({"root": argv[-1]}))
+        if len(argv) > 1 and Path(argv[1]).name == "apply_change.py":
+            subprocess.run(argv, check=True, cwd=cwd, env=env, capture_output=True)
+        if label.endswith("-score-release") and self.write_release:
+            evidence = target / "evidence"
+            evidence.mkdir(exist_ok=True)
+            (evidence / "score-release.json").write_text('{"verdict":"PASSED"}')
+        return (
+            replace(result, returncode=1)
+            if self.fail_label and label.endswith(self.fail_label)
+            else result
+        )
+
+
+def _campaign_run(kit, runner, second, **kwargs):
+    return run_uat(
+        kit.parent.parent,
+        selected=kit.name,
+        uat_root=kit.parent,
+        model="fake",
+        provider="fake",
+        runner=runner,
+        now=datetime(2026, 12, 2, 0, 0, second, tzinfo=UTC),
+        **kwargs,
+    )[1][0]
+
+
+def _private_kit(tmp_path, name):
+    import shutil
+
+    source = REPO / "uat" / name
+    kit = tmp_path / "fx" / name
+    shutil.copytree(
+        source, kit, ignore=shutil.ignore_patterns(".git", "runs", "__pycache__", "view", "assets")
+    )
+    return kit
+
+
+@pytest.mark.parametrize("name", KITS)
+def test_published_two_run_campaign_trace(tmp_path, name):
+    kit = _private_kit(tmp_path, name)
+    before = _hash(kit / "speckit")
+    baseline = _CampaignRunner(name)
+    result = _campaign_run(kit, baseline, 1)
+    assert result.status == "passed" and result.release_verdict == "PASSED"
+    original = Path(result.output_dir)
+    assert _hash(original / "speckit") == before
+    baseline_steps = [label.split("-", 1)[1] for label in baseline.labels()]
+    scores = ["test", "score-acceptance", "score-build-report", "score-release"]
+    assert baseline_steps == [
+        "init",
+        "speckit",
+        "after-speckit-build-status",
+        "after-speckit-target-status",
+        "after-speckit-workspace-status",
+        "initial-ready",
+        "initial-build-1",
+        "initial-ready",
+        "initial-complete",
+        "after-initial-build-build-status",
+        "after-initial-build-target-status",
+        "after-initial-build-workspace-status",
+        *scores,
+    ]
+    campaign = _CampaignRunner(name)
+    result = _campaign_run(kit, campaign, 2, original_run=original)
+    assert result.status == "passed" and result.release_verdict == "PASSED"
+    run = Path(result.output_dir)
+    assert run != original
+    assert (run / "original/result.json").read_bytes() == (original / "result.json").read_bytes()
+    assert json.loads((run / "original_run.json").read_text())["source"] == str(original)
+    target = run / "workspace/targets" / name
+    assert json.loads((target / "SPECKIT.json").read_text())["root"] == str(run / "speckit")
+    assert _hash(run / "speckit") != before
+    assert _hash(original / "speckit") == _hash(kit / "speckit") == before
+    phase = json.loads((kit / "uat.json").read_text())["refit_phases"][0]
+    expected = []
+    for i, step in enumerate(phase["steps"], 1):
+        prefix = f"refit-R01-{i}"
+        if step.get("build"):
+            expected.extend([f"{prefix}-{s}" for s in ("ready", "build-1", "ready", "complete")])
+            expected.extend([
+                f"after-{prefix}-{s}-status" for s in ("build", "target", "workspace")
+            ])
+        elif "oracle" in step:
+            expected.append(prefix + "-oracle")
+        else:
+            expected.append(prefix + "-drydock")
+    assert [s.split("-", 1)[1] for s in campaign.labels()] == expected + scores
+    for label, argv, cwd in campaign.calls:
+        if label.endswith("-drydock"):
+            assert argv[-2:] == ("refit", name)
+        if label.endswith("-build-1"):
+            assert "build" in argv and name in argv
+        if label.endswith(("-oracle", "-test")):
+            assert cwd == run / "build" / name
+    assert (run / "index.html").is_file() and (run / "SHA256SUMS").is_file()
+
+
+def test_campaign_rejects_wrong_receipt_and_recovers_from_a_passed_phase(tmp_path):
+    kit = _private_kit(tmp_path, "WordCount_speckit")
+
+    def runner(**kwargs):
+        return _CampaignRunner(kit.name, **kwargs)
+
+    original = Path(_campaign_run(kit, runner(), 1).output_dir)
+    path = original / "result.json"
+    saved = path.read_bytes()
+    for override in (
+        {"fixture": "Other"},
+        {"run_id": "other"},
+        {"acceptance_status": "FAIL"},
+        {"environment": {}},
+    ):
+        path.write_text(json.dumps({**json.loads(saved), **override}))
+        with pytest.raises(SpecificationError):
+            _campaign_run(kit, runner(), 2, original_run=original)
+    path.write_bytes(saved)
+    assert not (kit / "runs/20261202.000002").exists()
+    with pytest.raises(SpecificationError):
+        _campaign_run(kit, runner(), 2, original_run=kit / "runs/missing")
+    result = _campaign_run(kit, runner(fail_label="-test"), 2, original_run=original)
+    assert result.acceptance_status == "FAIL"
+    run = Path(result.output_dir)
+    with pytest.raises(SpecificationError, match="Resume at test"):
+        _campaign_run(kit, runner(), 3, start_stage="score", run=run.name)
+    recovery = runner()
+    result = _campaign_run(kit, recovery, 3, start_stage="test", run=run.name)
+    assert result.status == "passed"
+    assert [s.split("-", 1)[1] for s in recovery.labels()] == [
+        "test",
+        "score-acceptance",
+        "score-build-report",
+        "score-release",
+    ]
+    assert any(
+        p.name.endswith("-test.stderr.log")
+        for p in (run / "evidence/commands/superseded").rglob("*")
+    )
+    fail = runner(fail_label="refit-R01-1-oracle")
+    result = _campaign_run(kit, fail, 4, original_run=original)
+    assert result.status == "failed" and result.acceptance_status == "FAIL"
+    assert not any("score" in label for label in fail.labels())
+    with pytest.raises(SpecificationError, match="Incomplete Refit"):
+        _campaign_run(kit, runner(), 5, start_stage="test", run=result.run_id)
+    with pytest.raises(SpecificationError, match="--original-run"):
+        _campaign_run(kit, runner(), 5, start_stage="refit", run=result.run_id)
+    result = _campaign_run(kit, runner(write_release=False), 6, original_run=original)
+    assert result.status != "passed" and not result.release_verdict
+    (kit / "grader/baseline.py").write_text("# revised grader")
+    with pytest.raises(SpecificationError, match="revision"):
+        _campaign_run(kit, runner(), 7, original_run=original)
+
+
+def test_campaign_degrades_when_kit_inputs_change_during_execution(tmp_path):
+    kit = _private_kit(tmp_path, "CsvStat_speckit")
+
+    class Editor(_CampaignRunner):
+        def __call__(self, argv, cwd, env, output_dir, label):
+            if label.endswith("-test"):
+                (kit / "grader/cases.py").write_text("# edited mid-run\n", encoding="utf-8")
+            return super().__call__(argv, cwd, env, output_dir, label)
+
+    result = _campaign_run(kit, Editor(kit.name), 1)
+    assert result.status != "passed"
+    receipt = json.loads((Path(result.output_dir) / "result.json").read_text())
+    assert receipt["execution_status"] == "ERROR"
+    assert "kit inputs changed during execution" in json.dumps(receipt)
