@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: `plan verify` and `drydock speckit` database normalization reject a `DATABASE.md` criterion that reads a returned row as a scalar or mapping (`row["id"]`, `isinstance(created, int)`, a row passed as `id=`), as defect `operation-row-shape`; the generated store returns each declared Output as a frozen dataclass read by attribute. Spec Kit normalization also rejects `CHECK` text in a column's Notes, since the `DATABASE.md` grammar has no CHECK constraint and the store never enforces it. `speckit_database` V4 and `BLUEPRINTS_CONTRACT` V47 state the return shapes, that the store writes Input values unchanged, and that value rules belong to the calling story. Previously such criteria passed intake and failed block 1 against the generated package (ReadingList_speckit 20261204.004437).
+
+- 2026-12-03: `drydock diagnose --apply` no longer offers `blueprint/DATABASE.md` as an amendable file on a Spec Kit-bound Target. Its amendment made the next `drydock build` refuse with `Spec Kit work owner changed outside Refit`.
+
 - 2026-12-03: `drydock speckit` no longer raises a blocking `speckit-<story>-uncovered-<fr>` Question on the first coverage gap. Each owning story gets one correction call naming the uncovered `FR-`/`SC-` ids, with its companion as the candidate to extend. A correction that introduces a defect is discarded. A companion reply whose final code fence is left open is closed at the reply end and reported, instead of silently dropping that criterion and its citations (CsvStat_speckit 20261204.004317).
 
 - 2026-12-03: A Spec Kit-bound Target (`SPECKIT.json`) validates without `README.md` and `blueprint/ARCHITECTURE.md` at the Implement phase, and `drydock speckit` intake fills an empty `METADATA.md` `short_description` from the features' `spec.md` titles. Previously `drydock status` reported `Blueprint ✗ 3 errors` after every Spec Kit build, for files intake never produces and an `ARCHITECTURE.md` it refuses as a conflicting owner (CsvStat_speckit 20261203.221107).

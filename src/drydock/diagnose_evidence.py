@@ -187,6 +187,9 @@ def failing_blueprints(
 
     blueprint_dir = blueprint_dir_for(target_dir)
     names: list[str] = []
+    # A Spec Kit binding pins its owners; build refuses one edited outside Refit. Companions sit
+    # under blueprint/speckit/ (excluded below); DATABASE.md is the one top-level owner.
+    pinned = {"DATABASE.md"} if (target_dir / "SPECKIT.json").is_file() else set()
     candidates = [
         str(row["blueprint"])
         for row in (open_decisions(target_dir) if decisions is None else decisions)
@@ -211,6 +214,7 @@ def failing_blueprints(
             "/" in source
             or "\\" in source
             or source in names
+            or source in pinned
             or not source.endswith(".md")
             or not (blueprint_dir / source).is_file()
             or (blueprint_dir / source).resolve().parent != blueprint_dir.resolve()

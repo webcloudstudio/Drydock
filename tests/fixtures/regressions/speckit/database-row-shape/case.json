@@ -1,0 +1,8 @@
+{
+  "id": "speckit/database-row-shape",
+  "stage": "drydock speckit (database normalization) → drydock build (database acceptance)",
+  "origin": {"kit": "ReadingList_speckit", "run": "20261204.004437", "step": "07-initial-build-1", "commit": "aea7b884"},
+  "contract": "A repository call returns its declared Output as a frozen dataclass read by attribute, a list a list of them (Rigging/stack/persistence.md). The recorded claude-haiku-5-5 DATABASE.md asserted isinstance(create(...), int), subscripted rows with \"id\", and passed a returned row as id=; intake accepted it and block-1 failed against EntryId(id=1).",
+  "expected": "inputs/DATABASE_amended.md is the run's diagnose amendment (Target commit dc96396) with FEATURE-ENTRY-003 passing an already stripped title, because the generated store writes values as given, and with the schema's `CHECK:` notes removed, because DATABASE.md declares no CHECK constraints. Intake rejects reply.txt naming FEATURE-ENTRY-001/002/003 with operation-row-shape reasons and the single retry carries them; the attribute-access correction (inputs/DATABASE_amended.md acceptance) is accepted and its criteria pass against the generated persistence package.",
+  "replies": ["reply.txt", "reply_us1.txt", "reply_us2.txt"]
+}

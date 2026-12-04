@@ -1,0 +1,184 @@
+# DATABASE: ReadingList
+
+## `entries`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | `INTEGER PRIMARY KEY AUTOINCREMENT`. Assigned ascending from 1 in insertion order. AUTOINCREMENT keeps ids from being reused. Never renumbered. |
+| title | TEXT NOT NULL | Required and nonempty: `CHECK (length(title) > 0)`. No tab or newline: `CHECK (instr(title, char(9)) = 0 AND instr(title, char(10)) = 0)`. The application strips whitespace before insert. The store saves the value exactly as given. |
+| status | TEXT NOT NULL DEFAULT 'unread' | `CHECK (status IN ('unread', 'read'))`. New entries are `unread` by default. |
+
+## Access Patterns
+
+### FEATURE-ENTRY-001 — Insert an entry and return its id
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.create` |
+| Compatibility | rebuild |
+
+Input: NewEntry
+
+| Field | Type | Required |
+|---|---|---|
+| title | TEXT | yes |
+
+Output: EntryId
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+
+### FEATURE-ENTRY-002 — Mark one entry read by id
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.mark_read` |
+| Kind | update |
+| Compatibility | rebuild |
+| Match | `id` |
+
+Input: MarkReadInput
+
+| Field | Type | Required |
+|---|---|---|
+| id | INTEGER | yes |
+| status | TEXT | yes |
+
+Output: Entry
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+### FEATURE-ENTRY-003 — List all entries ordered by id ascending
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | read |
+| Repository operation | `entries.list` |
+| Compatibility | rebuild |
+| Order | `id` asc |
+
+Input: EntryFilter
+
+| Field | Type | Required |
+|---|---|---|
+
+Output: Entry
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+## Programmatic Acceptance
+
+=== AC 001 ===
+Intent: entries.create returns the integer id of the inserted row, and the row reads back with the title unchanged and status unread.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="Dune")
+    assert isinstance(created.id, int)
+    rows = db.entries.list()
+    match = [e for e in rows if e.id == created.id]
+    assert len(match) == 1
+    assert match[0].title == "Dune"
+    assert match[0].status == "unread"
+=== END AC 001 ===
+
+=== AC 002 ===
+Intent: entries.mark_read sets status to read for the given id and returns the updated row.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="Emma")
+    updated = db.entries.mark_read(id=created.id, status="read")
+    assert updated.id == created.id
+    assert updated.title == "Emma"
+    assert updated.status == "read"
+=== END AC 002 ===
+
+=== AC 003 ===
+Intent: entries.list returns a list of rows ordered by id ascending, with later inserts receiving larger ids.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    first = db.entries.create(title="Alpha")
+    second = db.entries.create(title="Beta")
+    assert second.id > first.id
+    rows = db.entries.list()
+    assert isinstance(rows, list)
+    ids = [e.id for e in rows]
+    assert ids == sorted(ids)
+    assert ids.index(first.id) < ids.index(second.id)
+=== END AC 003 ===
+
+=== AC 004 ===
+Intent: The CHECK constraint rejects an empty title.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    rejected = False
+    try:
+        db.entries.create(title="")
+    except Exception:
+        rejected = True
+    assert rejected
+=== END AC 004 ===
+
+=== AC 005 ===
+Intent: The CHECK constraint rejects a title containing a tab.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    rejected = False
+    try:
+        db.entries.create(title="Dune\tPart")
+    except Exception:
+        rejected = True
+    assert rejected
+=== END AC 005 ===
+
+=== AC 006 ===
+Intent: The CHECK constraint rejects a title containing a newline.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    rejected = False
+    try:
+        db.entries.create(title="Dune\nPart")
+    except Exception:
+        rejected = True
+    assert rejected
+=== END AC 006 ===
+
+=== AC 007 ===
+Intent: The CHECK constraint rejects a status outside unread and read when entries.mark_read is called.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="Dyn")
+    rejected = False
+    try:
+        db.entries.mark_read(id=created.id, status="archived")
+    except Exception:
+        rejected = True
+    assert rejected
+=== END AC 007 ===

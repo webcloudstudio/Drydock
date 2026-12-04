@@ -1,7 +1,7 @@
 ---
 name: Blueprints Contract
 description: Contract governing the layout, file types, header format, and dependency conventions for Drydock Blueprint files.
-version: 20261117 V46
+version: 20261203 V47
 ---
 
 ## Overview
@@ -503,6 +503,10 @@ delete  → read back → assert absent
 
 The read-back is a *separate call through the public interface*, not an inspection of the object
 returned by the write. A write that returns a plausible object while persisting nothing must fail.
+A repository call returns its declared Output as a frozen dataclass read by attribute (`row.id`,
+never `row["id"]`), a `list` a list of them, a many-row write an `int` count; pass a field, never a
+row, as an argument. The generated store writes Input values exactly as given; a normalization such as
+stripping belongs to the calling story and its criteria, not to `DATABASE.md`.
 
 **2 — Exercise every callable workflow.** *Suite pattern.* One test per public entry point, per
 verb. Coverage is enumerated from the interface, not sampled: every HTTP route × every method it

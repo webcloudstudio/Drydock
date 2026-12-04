@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V3 |
+| Version | 2026-12-03 V4 |
 | Description | Integrate a Spec Kit tree in place as a Target's Blueprint: pin it, ask its clarifications, derive the Manifest and author acceptance. |
 | Route | speckit |
 | Modules | `speckit.py`, `speckit_revisions.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
@@ -30,6 +30,13 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 ## Details
 
 ### Current contract
+
+`2026-12-03` · Database normalization rejects a Notes cell stating a `CHECK` (the grammar has none)
+and, through `plan verify`, any criterion that misreads a returned row (`operation-row-shape`); the
+single retry carries both. `speckit_database.md` V4 states return shapes, that the store writes
+values as given, and that value rules belong to the calling story. Proof:
+`test_database_row_shape_is_retried_and_the_correction_passes_the_generated_store` (recorded
+replies through intake and the generated store), `test_database_notes_may_not_claim_check_constraints`.
 
 `2026-12-03` · A companion reply whose last code fence is open at its end is closed there and the
 repair reported (`close_final_fence`). Before an uncovered `FR-`/`SC-` obligation becomes a blocking

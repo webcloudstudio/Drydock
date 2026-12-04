@@ -1237,6 +1237,17 @@ def database_defects(text: str) -> tuple[str, ...]:
     from drydock.database_contract import database_contract_defects, validate_sqlite_schema
 
     defects = list(database_contract_defects(text))
+    schema = text.split("## Access Patterns", 1)[0]
+    if checks := sorted({
+        m.group(1) for m in re.finditer(r"^\|\s*([a-z_][a-z0-9_]*)\s*\|.*\bCHECK\b", schema, re.M)
+    }):
+        defects.append(
+            "DATABASE.md declares no CHECK constraints, but a Notes cell states one for "
+            + ", ".join(f"`{name}`" for name in checks)
+            + "; a column declares only its type, NOT NULL, PK, UNIQUE, REFERENCES and DEFAULT. "
+            "Remove the CHECK text and any criterion asserting the store rejects a value; the "
+            "calling story enforces value rules"
+        )
     if not defects:
         try:
             if not validate_sqlite_schema(text):

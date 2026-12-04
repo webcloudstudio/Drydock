@@ -2436,6 +2436,20 @@ def test_import_refuses_code_seed_for_a_plain_tree(tmp_path, monkeypatch):
 # ── Frozen regression: speckit/database-operation-grammar ──────────────────────────
 
 
+def _attribute_rows(reply: str, *, create_id: bool = False) -> str:
+    """These replies predate the row-shape rule (RLS-004): they read rows as ``row["id"]``,
+    or as an ``int`` id, which intake now rejects. Their cases measure other gates, so read
+    rows by attribute and, where a reply uses the bare result as an id, take ``create``'s ``.id``."""
+    from drydock.acceptance import acceptance_checks_from_text, close_unterminated_acceptance_blocks
+    from drydock.plan_verify import row_shape_misuse
+
+    closed, _ = close_unterminated_acceptance_blocks(reply)
+    checks = acceptance_checks_from_text(closed, source="DATABASE.md", defects=None)
+    assert any(row_shape_misuse(closed, check.code) for check in checks)
+    keyed = re.sub(r"(= db\.entries\.create\([^)]*\))", r"\1.id", reply) if create_id else reply
+    return re.sub(r'(\w+)\["(\w+)"\]', r"\1.\2", keyed)
+
+
 def _reading_list_database(tmp_path, replies):
     import shutil
 
@@ -2490,14 +2504,12 @@ def test_database_prompt_states_the_operation_grammar_the_owner_enforces(tmp_pat
 def test_database_mark_read_as_update_with_status_input_passes_owner(tmp_path):
     from regression_cases import load_case
 
-    reply = load_case("speckit", "database-operation-grammar").replies()[1]
+    reply = _attribute_rows(load_case("speckit", "database-operation-grammar").replies()[1])
     corrected = reply.replace(
         "Input: EntryId\n\n| Field | Type | Required |\n|---|---|---|\n| id | INTEGER | yes |\n",
         "Input: EntryStatus\n\n| Field | Type | Required |\n|---|---|---|\n"
         "| id | INTEGER | yes |\n| status | TEXT | yes |\n",
-    ).replace(
-        'db.entries.update(id=created["id"])', 'db.entries.update(id=created["id"], status="read")'
-    )
+    ).replace("db.entries.update(id=created.id)", 'db.entries.update(id=created.id, status="read")')
     assert corrected != reply
     _, prompts, normalize = _reading_list_database(tmp_path, [corrected])
 
@@ -2515,7 +2527,9 @@ def test_database_final_ac_missing_terminator_is_repaired_not_retried(tmp_path):
 
     from drydock.acceptance import parse_programmatic_acceptance
 
-    reply = load_case("speckit", "database-final-ac-unterminated").replies()[0]
+    reply = _attribute_rows(
+        load_case("speckit", "database-final-ac-unterminated").replies()[0], create_id=True
+    )
     assert reply.rstrip().endswith('["Dune", "Beloved"]')
     assert "=== END AC READING-003 ===" not in reply
     _, prompts, normalize = _reading_list_database(tmp_path, [reply])
@@ -2767,3 +2781,110 @@ def test_correction_without_the_criterion_keeps_the_companion_and_the_question(t
     ]
     assert manifest["001-csv-profile-us1"].state == "blocked/questions"
     assert "### 001-csv-profile-us1-invalid-value" in companion
+
+
+# ── Frozen regression: speckit/database-row-shape (RLS-004) ────────────────────────
+
+
+def _row_shape_case():
+    from regression_cases import load_case
+
+    case = load_case("speckit", "database-row-shape")
+    database, us1, us2 = case.replies()
+    amended = (case.dir / "inputs" / "DATABASE_amended.md").read_text(encoding="utf-8")
+    heading = "## Programmatic Acceptance"
+    # The correction also drops the schema's CHECK notes, which the store cannot enforce.
+    schema = re.sub(r"CHECK: [^|]*", "", database.split(heading, 1)[0])
+    corrected = schema + heading + amended.split(heading, 1)[1]
+    return case, database, corrected, {"001-reading-list-us1": us1, "001-reading-list-us2": us2}
+
+
+def test_recorded_database_acceptance_misreads_its_output_rows():
+    """ReadingList_speckit 20261204.004437: the criteria treated `EntryId`/`Entry` rows as an
+    int and as dicts, so block-1 failed against the generated package."""
+    from drydock.acceptance import acceptance_checks_from_text
+    from drydock.plan_verify import row_shape_misuse
+
+    _case, database, corrected, _ = _row_shape_case()
+    reasons = {
+        check.check_id: row_shape_misuse(database, check.code)
+        for check in acceptance_checks_from_text(database, source="DATABASE.md", defects=None)
+    }
+    assert any("isinstance(first, int)" in r for r in reasons["FEATURE-ENTRY-001"])
+    assert any("result['id']" in r for r in reasons["FEATURE-ENTRY-002"])
+    assert any("passes the row `entry_id` as `id=`" in r for r in reasons["FEATURE-ENTRY-002"])
+    assert any("row['title']" in r and "read `.title`" in r for r in reasons["FEATURE-ENTRY-003"])
+    assert all(
+        not row_shape_misuse(corrected, check.code)
+        for check in acceptance_checks_from_text(corrected, source="DATABASE.md", defects=None)
+    )
+
+
+def test_database_row_shape_is_retried_and_the_correction_passes_the_generated_store(
+    tmp_path, monkeypatch
+):
+    import shutil
+
+    _git_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    case, database, corrected, companions = _row_shape_case()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    database_prompts: list[str] = []
+
+    def runner(prompt, *_a, **kwargs):
+        node = kwargs["parameters"]["node"]
+        if node == "database":
+            database_prompts.append(prompt)
+            return _Result(database if len(database_prompts) == 1 else corrected)
+        if node in companions:
+            return _Result(companions[node])
+        raise AssertionError(f"unexpected model call for {node}")
+
+    target = tmp_path / "targets" / "ReadingList_speckit"
+    (target / "blueprint").mkdir(parents=True)
+    speckit.integrate("ReadingList_speckit", target, root, runner=runner)
+    assert len(database_prompts) == 2
+    assert "frozen dataclass read by attribute" in database_prompts[1]
+    assert "declares no CHECK constraints" in database_prompts[1]
+    accepted = (target / "blueprint/DATABASE.md").read_text()
+    assert "first.id" in accepted and 'row["id"]' not in accepted and "CHECK" not in accepted
+
+    def no_story_builds(*_a, **_k):
+        return _Result("", ok=False)  # stories stop; the database block needs no model
+
+    built = build_target(
+        "ReadingList_speckit",
+        target,
+        build_dir=tmp_path / "app",
+        runner=no_story_builds,
+        repair_attempts=0,
+    )
+    database_step = next(step for step in built.steps if step.block_id == "database")
+    assert database_step.owned_acceptance
+    failed = [
+        (c.check_id, getattr(c, "output", ""), getattr(c, "stderr", ""))
+        for c in database_step.owned_acceptance
+        if not c.passed
+    ]
+    assert not failed, failed
+
+
+# ── Frozen regression: speckit/database-check-notes (RLS-004) ──────────────────────
+
+
+def test_database_notes_may_not_claim_check_constraints():
+    from regression_cases import load_case
+
+    (reply,) = load_case("speckit", "database-check-notes").replies()
+    defects = speckit.database_defects(reply)
+    assert any("CHECK" in d and "`title`" in d and "`status`" in d for d in defects), defects
+
+    stripped = re.sub(r"\s*Required and nonempty: `CHECK[^|]*", " Required.", reply)
+    stripped = re.sub(r"`CHECK \(status[^`]*`\.", "", stripped)
+    stripped = re.sub(
+        r"\n=== AC 00[4-7] ===.*?=== END AC 00[4-7] ===\n", "\n", stripped, flags=re.S
+    )
+    assert "CHECK" not in stripped.split("## Access Patterns", 1)[0]
+    assert speckit.database_defects(stripped) == ()

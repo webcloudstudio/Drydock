@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-10-15 V1 |
+| Version | 2026-12-03 V2 |
 | Description | Turn imported sources into Blueprints and a Manifest Build can execute without further interpretation. |
 | Route | plan |
 | Modules | `planning_session.py`, `plan_verify.py`, `acceptance_scripts.py`, `plan_repair.py`, `acceptance_order.py`, `plan_graph.py`, `plan_topology.py`, `database_contract.py`, `manifest.py`, `lineage.py`, `acceptance_oracle.py`, `acceptance_requirements.py` |
@@ -26,6 +26,14 @@ written.
 ## Details
 
 ### Current contract
+
+`2026-12-03` · `plan verify` raises `operation-row-shape` for a criterion that reads a returned row
+as a scalar or mapping: a string subscript (`row["id"]`), `isinstance(<row>, int|str|dict|...)`,
+or a row passed as an operation keyword argument. Rows are names bound from a declared
+row-returning call (`ResolvedOperation.returns_row`), indexed or `next(...)` from a declared `list`,
+or loop targets over one (`plan_verify.row_shape_misuse`). `BLUEPRINTS_CONTRACT.md` V47 states the
+return shapes and that the store writes Input values as given. Proof:
+`test_recorded_database_acceptance_misreads_its_output_rows` (RLS-004).
 
 `2026-12-02` · Spec Kit Refit uses the native dependency order and retains established numeric
 block IDs for existing evidence. For the Spec Kit Manifest shape, block IDs form a contiguous set

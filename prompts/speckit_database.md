@@ -1,7 +1,7 @@
 ---
 name: speckit_database
 description: Normalize Spec Kit data models and contracts into Drydock's typed DATABASE.md for SQLite.
-version: 20261202 V3
+version: 20261203 V4
 intent: Preserve authored entities, fields, relationships, constraints and operations in the DATABASE.md form the existing database owner validates, without inventing decisions the sources leave open.
 command: drydock speckit
 output: blueprint/DATABASE.md (the module validates and writes it)
@@ -72,5 +72,18 @@ Add a `## Programmatic Acceptance` section. Start each criterion with `=== AC <i
 declared repository operation inside `with db_session() as db:` by calling
 `db.<table>.<verb>(...)` and asserting its declared Output or constraint. The store is provisioned
 by Drydock. Do not create or replace the schema or change the database configuration.
+
+A call returns its declared Output as a frozen dataclass read by attribute. `create`, `get`,
+`update`, `upsert` and `delete` return that one row (`get`, `update` and `delete` may return
+`None`); `list` returns a list of rows; an `update` or `delete` reaching many rows returns an `int`
+count. Read fields as `entry.id`, never `entry["id"]`; pass a field, never a row, as an argument
+(`mark_read(id=created.id)`); check a field's type, never the row's (`isinstance(created.id, int)`).
+The generated store writes each Input value exactly as given and never trims, cases or otherwise
+changes it; normalization the sources require (such as stripping a title) belongs to the story
+that calls the store. A column declares only its type, `NOT NULL`, `PK`, `UNIQUE`, `REFERENCES` and
+`DEFAULT`; there is no `CHECK` constraint, so never write one in a Notes cell and never assert that
+the store rejects a value. Value rules (nonempty, no tab, one of `read` or `unread`) belong to the
+story that calls the store. A criterion here passes values already in stored form and asserts that
+they read back unchanged.
 
 Return only the document.

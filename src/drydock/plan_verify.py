@@ -173,6 +173,10 @@ UNPROVIDED_SCRIPT = "unprovided-script"
 OPERATION_UNDECLARED = "operation-undeclared"
 
 
+#: Defect kind for a criterion reading a returned row as a scalar or a mapping.
+OPERATION_ROW_SHAPE = "operation-row-shape"
+
+
 # These faults need source-aware authoring or graph changes, outside mechanical AC repair.
 AUTHORING_DEFECTS = frozenset({
     "example-identity",
@@ -285,6 +289,133 @@ def undeclared_operation_calls(database_text: str, code: str) -> tuple[str, ...]
         )
         if reason not in reasons:
             reasons.append(reason)
+    return tuple(reasons)
+
+
+_NOT_A_ROW = frozenset({"int", "str", "dict", "float", "bool", "tuple", "list"})
+
+
+def row_shape_misuse(database_text: str, code: str) -> tuple[str, ...]:
+    """Each reason a criterion reads a returned row as a scalar or a mapping.
+
+    The generated package returns a row operation's declared Output as a frozen dataclass read by
+    attribute, and a ``list`` as a list of them (``Rigging/stack/persistence.md``). A string
+    subscript or an ``isinstance`` check against a scalar or ``dict`` type fails on every run
+    (ReadingList_speckit ``20261204.004437``: ``isinstance(first, int)`` on ``EntryId(id=1)``).
+    Only names bound from a declared row-returning call, or iterated from a declared list, are
+    judged. A contract or criterion that does not parse yields nothing.
+    """
+    import ast
+
+    from drydock.database_contract import resolved_operations
+
+    returning = {
+        (op.table, op.name or op.verb): op
+        for op in resolved_operations(database_text)
+        if op.returns_row
+    }
+    if not returning:
+        return ()
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ()
+
+    def call_operation(node: ast.AST):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Attribute)
+        ):
+            return returning.get((node.func.value.attr, node.func.attr))
+        return None
+
+    rows: dict[str, object] = {}
+    lists: dict[str, object] = {}
+
+    def iterated(node: ast.AST):
+        if isinstance(node, ast.Name) and node.id in lists:
+            return lists[node.id]
+        op = call_operation(node)
+        return op if op is not None and op.verb == "list" else None
+
+    def row_of(node: ast.AST):
+        """The operation whose row ``node`` evaluates to, when it is one."""
+        if isinstance(node, ast.Name):
+            return rows.get(node.id)
+        op = call_operation(node)
+        if op is not None and op.verb != "list":
+            return op
+        if isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice):
+            index = node.slice
+            if isinstance(index, ast.Constant) and isinstance(index.value, int):
+                return iterated(node.value)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "next"
+            and node.args
+            and isinstance(node.args[0], ast.GeneratorExp)
+        ):
+            return iterated(node.args[0].generators[0].iter)
+        return None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                if (op := iterated(node.value)) is not None:
+                    lists[target.id] = op
+                elif (op := row_of(node.value)) is not None:
+                    rows[target.id] = op
+        elif isinstance(node, (ast.For, ast.comprehension)):
+            if isinstance(node.target, ast.Name) and (op := iterated(node.iter)) is not None:
+                rows[node.target.id] = op
+
+    reasons: list[str] = []
+
+    def report(op, how: str, fix: str) -> None:
+        reason = (
+            f"{how}, but `{op.operation}` returns its `{op.output_name}` Output as a frozen "
+            f"dataclass read by attribute ({', '.join(op.outputs)}); {fix}"
+        )
+        if reason not in reasons:
+            reasons.append(reason)
+
+    for node in ast.walk(tree):
+        if call_operation(node) is not None:
+            for keyword in node.keywords:
+                if keyword.arg and (op := row_of(keyword.value)) is not None:
+                    value = ast.unparse(keyword.value)
+                    report(
+                        op,
+                        f"passes the row `{value}` as `{keyword.arg}=`",
+                        f"pass a field, such as `{keyword.arg}={value}.{keyword.arg}`"
+                        if keyword.arg in op.outputs
+                        else "pass one of its fields",
+                    )
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)
+            and (op := row_of(node.value)) is not None
+        ):
+            field = node.slice.value
+            report(op, f"reads `{ast.unparse(node)}`", f"read `.{field}` instead")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "isinstance"
+            and len(node.args) == 2
+            and (op := row_of(node.args[0])) is not None
+        ):
+            kinds = node.args[1].elts if isinstance(node.args[1], ast.Tuple) else [node.args[1]]
+            if any(isinstance(k, ast.Name) and k.id in _NOT_A_ROW for k in kinds):
+                report(
+                    op,
+                    f"asserts `{ast.unparse(node)}`",
+                    "assert on its fields, such as `isinstance(<row>.id, int)`",
+                )
     return tuple(reasons)
 
 
@@ -798,6 +929,11 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
             if database_text and (reasons := undeclared_operation_calls(database_text, check.code)):
                 defects.append(
                     Defect(path.name, check.check_id, OPERATION_UNDECLARED, "; ".join(reasons))
+                )
+                continue
+            if database_text and (reasons := row_shape_misuse(database_text, check.code)):
+                defects.append(
+                    Defect(path.name, check.check_id, OPERATION_ROW_SHAPE, "; ".join(reasons))
                 )
                 continue
             if defect := go_cli_defect(

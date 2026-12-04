@@ -1,0 +1,8 @@
+{
+  "id": "speckit/database-check-notes",
+  "stage": "drydock speckit (database normalization) → drydock build (database acceptance)",
+  "origin": {"kit": "ReadingList_speckit", "run": "scratch replay of 20261204.004437 on ad7ce1bb+RLS-004", "step": "02-speckit", "commit": "ad7ce1bb"},
+  "contract": "A DATABASE.md column declares only type, NOT NULL, PK, UNIQUE, REFERENCES and DEFAULT. The claude-haiku-5-5 reply wrote CHECK constraints in Notes cells for title and status and four criteria asserting the store rejects values; the generated store has no CHECK, so block-1 failed those four criteria.",
+  "expected": "database_defects names `title` and `status` as Notes cells stating a CHECK; the same reply with the CHECK text and its four rejection criteria removed has no defect.",
+  "replies": ["reply.txt"]
+}

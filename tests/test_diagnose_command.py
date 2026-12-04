@@ -693,6 +693,33 @@ def test_bundle_carries_only_the_failing_blocks_blueprints(repairable):
     assert "    2\tShows the list." in text
 
 
+def _failed_database_story(target: Path) -> None:
+    (target / "blueprint" / "DATABASE.md").write_text("# DATABASE: Demo\n", encoding="utf-8")
+    manifest = target / "MANIFEST.md"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + "\n## story 5: Database\nid: database\nimplements: DATABASE.md\nstate: closed/failed\n",
+        encoding="utf-8",
+    )
+
+
+def test_spec_kit_binding_keeps_its_database_owner_out_of_repairs(repairable):
+    """ReadingList_speckit 20261204.004437: diagnose amended the pinned DATABASE.md and the next
+    build refused `Spec Kit work owner changed outside Refit` (RLS-005)."""
+    target = repairable / "targets" / "Demo"
+    _failed_database_story(target)
+    (target / "SPECKIT.json").write_text("{}\n", encoding="utf-8")
+    bundle = collect("Demo", repairable, target)
+    assert "blueprint/DATABASE.md" not in [excerpt.name for excerpt in bundle.blueprints]
+
+
+def test_native_database_owner_stays_repairable(repairable):
+    target = repairable / "targets" / "Demo"
+    _failed_database_story(target)
+    bundle = collect("Demo", repairable, target)
+    assert "blueprint/DATABASE.md" in [excerpt.name for excerpt in bundle.blueprints]
+
+
 def test_blueprint_repairs_verify_and_sources_never_do(repairable):
     bundle = collect("Demo", repairable, repairable / "targets" / "Demo")
     diagnosis = verify(BLUEPRINT_ANSWER, bundle)

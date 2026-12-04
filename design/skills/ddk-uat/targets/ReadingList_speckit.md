@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V3 |
+| Version | 2026-12-03 V4 |
 | Description | Diagnosis memory for the ReadingList_speckit kit: Spec Kit intake with SQLite, build, then Refit R01. |
 | Target | ReadingList_speckit |
 | Evidence root | `uat/ReadingList_speckit/` |
@@ -29,20 +29,21 @@ operation grammar in `prompts/BLUEPRINTS_CONTRACT.md` enforced by `database_cont
 |---|---|---|---|---|---|---|
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261203.040659 |
 | 2 | speckit admission | `speckit.py:admit` | Spec Kit tree | `SpecKitTree` | `tests/test_speckit.py` | passed 20261203.040659 |
-| 3 | database normalization | `speckit.py:normalize_database`, `speckit_database.md`, `acceptance.py:close_unterminated_acceptance_blocks` | data-model.md | candidate DATABASE.md | `test_database_prompt_states_the_operation_grammar_the_owner_enforces`, `test_database_final_ac_missing_terminator_is_repaired_not_retried` | failing RLS-004 (20261204.004437) |
+| 3 | database normalization | `speckit.py:normalize_database`, `speckit_database.md`, `acceptance.py:close_unterminated_acceptance_blocks` | data-model.md | candidate DATABASE.md | `test_database_prompt_states_the_operation_grammar_the_owner_enforces`, `test_database_final_ac_missing_terminator_is_repaired_not_retried` | fixed-unverified RLS-004 |
 | 4 | database owner contract | `speckit.py:database_defects` → `database_contract.py` | candidate | accepted DATABASE.md | `test_database_mark_read_as_update_with_status_input_passes_owner` | fixed-unverified RLS-001 |
-| 5 | database acceptance readiness | `speckit.py:_database_acceptance_defects`, `plan_verify.verify` | DATABASE.md | — | same neighbor test | failing RLS-004 (no return-shape check) |
+| 5 | database acceptance readiness | `speckit.py:_database_acceptance_defects`, `plan_verify.verify` | DATABASE.md | — | `test_database_row_shape_is_retried_and_the_correction_passes_the_generated_store`, `test_database_notes_may_not_claim_check_constraints` | fixed-unverified RLS-004 |
 | 6 | acceptance authoring | `speckit.py:author_acceptance`, `speckit_accept.md` | stories | `blueprint/speckit/*.md` | replay below | passed 20261204.004437 |
-| 7 | build block-1 (database) acceptance | `build_run.py`, generated `persistence` | DATABASE.md ACs | block evidence | — | failing RLS-004 |
-| 8 | diagnose `--apply` Blueprint amendment | `diagnose_report.py:amendable` | diagnosis | amended Blueprint | — | failing RLS-005 |
+| 7 | build block-1 (database) acceptance | `build_run.py`, generated `persistence` | DATABASE.md ACs | block evidence | replay `/tmp/claude-1000/s/905253073326/scratchpad/tmp.3IowhDl1r5` | fixed-unverified RLS-004 |
+| 8 | diagnose `--apply` Blueprint amendment | `diagnose_report.py:amendable` | diagnosis | amended Blueprint | `test_spec_kit_binding_keeps_its_database_owner_out_of_repairs` | fixed-unverified RLS-005 |
 | 9 | build owner pin check | `speckit_revisions.py:verify_owner_artifacts` | Spec Kit owners | — | — | refused (consequence of RLS-005) |
-| 10 | baseline grader, R01 | `grader/` | app | — | — | not reached |
+| 10 | baseline grader | `grader/baseline.py` | app | rc | replay B01–B10 | not reached in UAT |
+| 11 | R01 | `refit.py`, `grader/delta.py` | overlay | app | — | not reached |
 
 ### Run history
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
-| 20261204.004437 | aea7b884 | claude / claude-haiku-5-5 | 6 acceptance authoring | 7 database ACs → 9 owner pin | RLS-004, RLS-005 | open |
+| 20261204.004437 | aea7b884 | claude / claude-haiku-5-5 | 6 acceptance authoring | 7 database ACs → 9 owner pin | RLS-004, RLS-005 | unverified |
 | 20261203.040659 (step check) | 8644ea59 | codex / gpt-6-luna | 6 (`02-speckit` rc=0: DATABASE.md accepted on call 1, 3 nodes, 2 companions) | none in product; loop read it as DEFECT | RLS-003 | loop defect fixed `1aa46e68` |
 | 20261203.040659 (resume) | 215fdb20 | codex / gpt-6-luna | 2 | 3 (database normalization) | RLS-002 | unverified |
 | 20261203.040659 | d351a99f | codex / gpt-6-luna | 2 | 4 (database owner) | RLS-001 | unverified |
@@ -129,20 +130,45 @@ operation grammar in `prompts/BLUEPRINTS_CONTRACT.md` enforced by `database_cont
   correction to the Spec Kit source/reconciliation instead of making the Target unbuildable.
   Regression: bound Target, amendment to DATABASE.md is unapplicable; native Target unchanged.
 
+### Repair 2026-12-03 (RLS-004, RLS-005) — implemented, locally verified
+
+- Ed authorized and directed: over-specify kit sources freely, keep kit variants in sync.
+- `plan_verify.row_shape_misuse` → `operation-row-shape` (string subscript, scalar `isinstance`,
+  row passed as an argument). Shared by native `plan verify` and Spec Kit intake.
+- The first replay (`/tmp/claude-1000/s/905253073326/scratchpad/tmp.cl2mQPjm3S`) passed row shapes but failed four criteria asserting CHECK
+  rejection: DATABASE.md has no CHECK grammar (`database_contract._parse_column`), so Notes
+  `CHECK (...)` text never reaches the store. Same finding (RLS-004 class: a criterion asserting
+  behaviour the generated store cannot have). Added `speckit.database_defects` CHECK-in-Notes guard.
+- Prompts: `speckit_database.md` V4 (return shapes, values stored as given, no CHECK, value rules
+  in the calling story); `BLUEPRINTS_CONTRACT.md` V47 (return shapes, values as given).
+- RLS-005: `diagnose_evidence.failing_blueprints` excludes `DATABASE.md` when `SPECKIT.json` exists.
+- Kit (ReadingList_speckit repo, "RLS-004"): `data-model.md` states the application strips and
+  validates titles and writes status; the store saves values as given with no CHECK. R01 overlays
+  only `spec.md`, so no overlay change. selftest 0 failed. Native `ReadingList` is a different
+  product (web app, title and author), nothing to mirror.
+- Older frozen replies (`database-operation-grammar`, `database-final-ac-unterminated`, runs
+  2026-12-02/03) show the same row misreads: the class recurred before; those tests now convert
+  the replies to attribute access and assert the raw replies are rejected.
+- Proof: frozen cases `database-row-shape` (recorded replies → retry → generated store passes),
+  `database-check-notes`; RLS-005 regression + native neighbor; all fail before the fix. Full suite
+  5352 passed. Replay `/tmp/claude-1000/s/905253073326/scratchpad/tmp.3IowhDl1r5` (claude-haiku-5-5, updated kit): DATABASE.md accepted on call 1,
+  no CHECK; build rc 0, all 3 blocks closed/verified; baseline B01–B10 pass. One replay: weak
+  evidence for the model-dependent part. Commit: see git log "RLS-004".
+
 ## Decisions
 
 - None.
 
 ## Questions
 
-- `2026-12-03` · RLS-004/RLS-005 repairs: proposed only, awaiting Ed's authorization.
+- `2026-12-03` · RLS-004/RLS-005 authorization *Closed 2026-12-03*: authorized and implemented.
 
 ## Actions
 
 - `2026-12-02` · RLS-001, RLS-002: *Closed 2026-12-03*. Step check at `8644ea59` passed `02-speckit`.
 - `2026-12-03` · RLS-003 unverified. Closes when a loop step check passes and the loop moves on to a fresh run.
-- `2026-12-03` · RLS-004 open: DATABASE.md ACs must use the declared Output row shape; closes on a run passing block-1.
-- `2026-12-03` · RLS-005 open: diagnose must not amend Spec Kit owners; closes with RLS-004's run or a bound diagnose regression.
+- `2026-12-03` · RLS-004 unverified: DATABASE.md ACs must use the declared Output row shape; closes on a run passing block-1.
+- `2026-12-03` · RLS-005 unverified: diagnose must not amend Spec Kit owners; closes with RLS-004's run or a bound diagnose regression.
 - `2026-12-02` · A retry regenerates DATABASE.md from scratch without the rejected candidate, so it can regress correct parts (RLS-002 attempt 2). Not repaired; revisit if a non-terminator defect recurs.
 - `2026-12-02` · Replay reported 2 open Spec Kit questions and 1 unresolved obligation at
   intake; gate 6+ not reached in UAT, not investigated.

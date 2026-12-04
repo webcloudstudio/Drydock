@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-11-20 V2 |
+| Version | 2026-12-03 V3 |
 | Description | Explain why the latest run stopped, separate a real defect from retry exhaustion, and hand back a repair-grade Incident Report plus applyable amendments. |
 | Route | diagnose |
 | Modules | `criterion_move.py`, `diagnose_command.py`, `diagnose.py`, `diagnose_evidence.py`, `diagnose_report.py`, `diagnose_apply.py`, `diagnose_repair.py`, `diagnose_ladder.py`, `diagnose_console.py`, `diagnose_html.py`, `ac_repair.py` |
@@ -26,6 +26,11 @@ post-failure diagnosis in `diagnose.py`.
 ## Details
 
 ### Current contract
+
+`2026-12-03` · On a Spec Kit-bound Target (`SPECKIT.json`) `failing_blueprints` never offers
+`blueprint/DATABASE.md` as an amendable file: the binding pins it and build refuses an owner
+changed outside Refit. Companions under `blueprint/speckit/` were already excluded. Proof:
+`test_spec_kit_binding_keeps_its_database_owner_out_of_repairs`, native neighbor (RLS-005).
 
 - 2026-11-20: Failure classes (`failure_class.py`). `classify_log` reads the harness's `values at failure` block and the traceback's last frame: an `assert <status> == <expected>` where the status name is code/rc/returncode/exit_code/status (or `result.returncode` from a `CompletedProcess` repr), expected resolves to 0, the status is a non-zero int, and an err/stderr value has a non-blank line is `refused` (detail = that line); any other assertion is `mismatch`; no log is `unknown`. `classify_criterion` maps a check to `evidence/repair/*/<criterion_id(drydock_blueprint_id, check_id)>.log` (newest). `criterion_move._require_refusal` refuses any move not recorded as `refused`. `diagnose_report.assemble` adds a deterministic "Failure classes" part for bundled Blueprints. Survey of all 41 recorded repair logs under `uat/`: 6 refused (all Toml block 2), 35 mismatch, none refused outside Toml. Proof: classifier and refusal-gate tests in `tests/test_criterion_move.py` (fixture logs copied from run 20261121.012912).
 
