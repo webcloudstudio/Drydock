@@ -1,7 +1,7 @@
 ---
 name: speckit_accept
 description: Author runnable acceptance criteria for one Manifest node derived from Spec Kit sources.
-version: 20261203 V5
+version: 20261204 V6
 intent: Preserve every supplied Given/When/Then scenario as a runnable criterion and add boundary, error, dependency and integration criteria, using only the Spec Kit sources and the interface ledger.
 command: drydock speckit
 output: blueprint/speckit/<node>.md (Programmatic Acceptance sections; the module writes the file)
@@ -47,6 +47,8 @@ not assume any behavior the sources do not state.
 - When `DATABASE.md` is supplied and this node reads or writes stored data, add a
   `## Database Interface` section citing the operations it uses, one line each:
   ``- `FEATURE-DOMAIN-001` — read: <operation> - supplies: `a`, `b` - returns: `c` ``.
+  Otherwise omit the section. A section that states no storage holds exactly one line,
+  ``- None — <why>.``, never prose.
 
 ## Output
 

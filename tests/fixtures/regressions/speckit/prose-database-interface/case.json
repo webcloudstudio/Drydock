@@ -1,0 +1,8 @@
+{
+  "id": "speckit/prose-database-interface",
+  "stage": "drydock speckit (acceptance authoring) → drydock build (consumption snapshot)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261204.143747", "step": "07-initial-build-1", "commit": "5e862fa3"},
+  "contract": "A speckit companion's `## Database Interface` section is accepted only when it parses: one cited operation per line, or `- None — <why>.`. The recorded codex/gpt-6-luna reply for a Storage: N/A feature added the section unasked in prose (`No database operations are required; ...`); speckit kept it unvalidated and `drydock build` rejected the Blueprint with `## Database Interface states no entry`.",
+  "expected": "speckit rejects the prose section and spends its one correction call naming the section grammar; the corrected companion parses with `parse_database_interface`, and a companion with no section is unchanged.",
+  "replies": ["reply.txt"]
+}

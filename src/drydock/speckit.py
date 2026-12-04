@@ -1097,9 +1097,16 @@ def acceptance_defects(tree: SpecKitTree, node: Node, companion_text: str, path:
         syntax_defect,
         uncalled_function_defect,
     )
+    from drydock.database_contract import parse_database_interface
     from drydock.proof_integrity import analyze_proof
 
     defects: list[str] = []
+    # The build reads this section from the committed companion; prose under it halts the
+    # build, so it is rejected here while one correction call can still repair it.
+    try:
+        parse_database_interface(companion_text, source=path.name)
+    except SpecificationError as exc:
+        defects.append(str(exc))
     checks = acceptance_checks_from_text(companion_text, source=path.name, defects=defects)
     if not checks:
         defects.append("no runnable `## Programmatic Acceptance` criteria were written")

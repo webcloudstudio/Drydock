@@ -31,6 +31,13 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-04` · `acceptance_defects` parses the companion's `## Database Interface` with
+`parse_database_interface`, the parser the build's `consumption_snapshot` uses; a malformed section
+(prose, no entry) is a defect that spends the single correction call. `speckit_accept` V6: omit the
+section when no stored data is used, else cite operations or write exactly ``- None — <why>.``.
+Proof: `test_prose_database_interface_is_corrected_before_build` (frozen case
+`speckit/prose-database-interface`, DupFind_speckit 20261204.143747, DFS-003).
+
 `2026-12-03` · Database normalization rejects a Notes cell stating a `CHECK` (the grammar has none)
 and, through `plan verify`, any criterion that misreads a returned row (`operation-row-shape`); the
 single retry carries both. `speckit_database.md` V4 states return shapes, that the store writes

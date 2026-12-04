@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-04: `drydock speckit` validates a companion's `## Database Interface` section during acceptance authoring, with the parser `drydock build` uses, and spends its correction call on a malformed one; `speckit_accept` (V6) says to omit the section or write exactly `- None — <why>.`. Previously a prose section ("No database operations are required") passed intake and `drydock build` exited 1 on `## Database Interface states no entry` before any work (DupFind_speckit 20261204.143747).
+
 - 2026-12-04: `drydock build` no longer replaces an application-authored `README.md` in its post-build epilogue. The generated README carries a `<!-- drydock: generated README -->` marker and is refreshed only when absent or marked; `drydock document assemble readme` still overwrites. Previously the epilogue replaced a Spec Kit T008 README, final governing verification failed its criteria and Build exited 1 (FxRates_speckit 20261204.033232).
 
 - 2026-12-03: `helpers/uat_repair_loop.sh` starts a repair session when a run halts with only a `uat stage` blocker (a build that spent its repair budget), instead of aborting the loop. Provider halts still abort. The loop now finds `BLOCKERS.md` through the console's `Blocker details:` line, so an abort prints the blockers it names (DupFind_speckit 20261204.032004).

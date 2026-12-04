@@ -2934,3 +2934,61 @@ def test_database_notes_may_not_claim_check_constraints():
     )
     assert "CHECK" not in stripped.split("## Access Patterns", 1)[0]
     assert speckit.database_defects(stripped) == ()
+
+
+# ── Frozen regression: speckit/prose-database-interface (DFS-003) ──────────────────
+
+
+def _prose_interface_case(tmp_path, reply_transform=lambda r: r):
+    import shutil
+
+    from regression_cases import load_case
+
+    from drydock.database_contract import parse_database_interface
+
+    case = load_case("speckit", "prose-database-interface")
+    (reply,) = case.replies()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    prompts: list[str] = []
+
+    def runner(prompt, *_a, **_k):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return _Result(reply_transform(reply))
+        rejected = prompt.split('<rejected path="speckit/001-duplicate-groups-us1.md">\n', 1)[1]
+        rejected = rejected.split("\n</rejected>", 1)[0]
+        return _Result(
+            rejected.replace(
+                "No database operations are required; the plan specifies `Storage: N/A`.",
+                "- None — the plan specifies `Storage: N/A`.",
+            )
+        )
+
+    target = tmp_path / "targets" / "DupFind_speckit"
+    (target / "blueprint").mkdir(parents=True)
+    speckit.integrate("DupFind_speckit", target, root, runner=runner)
+    companion = (target / "blueprint/speckit/001-duplicate-groups-us1.md").read_text()
+    # The build's consumption snapshot reads the committed companion with this parser.
+    uses = parse_database_interface(companion, source="001-duplicate-groups-us1.md")
+    return prompts, companion, uses
+
+
+def test_prose_database_interface_is_corrected_before_build(tmp_path):
+    """DupFind_speckit 20261204.143747: the reply described its storage in prose under
+    ``## Database Interface``; speckit kept it and ``drydock build`` rejected the Blueprint."""
+    prompts, companion, uses = _prose_interface_case(tmp_path)
+    assert len(prompts) == 2
+    correction = prompts[1].split("Previous attempt was rejected", 1)[1].split("<rejected", 1)[0]
+    assert "## Database Interface" in correction and "- None — <why>." in correction
+    assert uses == ()
+    assert "- None — the plan specifies `Storage: N/A`." in companion
+
+
+def test_companion_without_database_interface_needs_no_correction(tmp_path):
+    # The recorded reply ends with the section, so the text before it is the whole remainder.
+    prompts, companion, uses = _prose_interface_case(
+        tmp_path, lambda r: r.split("## Database Interface", 1)[0]
+    )
+    assert len(prompts) == 1
+    assert "## Database Interface" not in companion and uses == ()

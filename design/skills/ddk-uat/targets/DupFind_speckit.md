@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V3 |
+| Version | 2026-12-04 V4 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -31,10 +31,10 @@ directory", so criteria must change directory to a temporary tree.
 | # | Stage / gate | Owner (`file:function`, prompt) | Consumes | Produces | Proof | Status |
 |---|---|---|---|---|---|---|
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261204.032004 |
-| 2 | speckit acceptance authoring | `speckit.py`, `speckit_accept.md` V5 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory` | fixed-unverified DFS-001 |
+| 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V6 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build` | fixed-unverified DFS-001, DFS-003 |
 | 3 | speckit coverage | `speckit.py:coverage` | companions, obligations | `DECISIONS.json` | — | passed 20261204.032004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.032004 |
-| 5 | build + acceptance | `build_run.py:build_target` | Manifest, criteria | `dupfind.py` | — | failing DFS-001 (0/12) |
+| 5 | build + acceptance | `build_run.py:build_target`; `service_contracts.py:consumption_snapshot` parses `## Database Interface` | Manifest, criteria | `dupfind.py` | — | failing DFS-003 (20261204.143747, cause at 2); DFS-001 not reached |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | not reached |
 | 7 | score | `score.py` | evidence | report | — | not reached |
 | L | outer repair loop halt check | `helpers/uat_repair_loop.sh:abort_on_halt` | console log, `BLOCKERS.md` | abort or repair | `test_a_uat_stage_halt_goes_to_repair_instead_of_aborting_the_loop` | fixed-unverified DFS-002 |
@@ -44,6 +44,7 @@ directory", so criteria must change directory to a temporary tree.
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261204.143747 | 5e862fa3 | codex / gpt-6-luna | 4 ready | 5 build (Blueprint parse, cause at 2) | DFS-003 | unverified |
 | 20261204.032004 | cc117a9f | codex / gpt-6-luna | 4 ready | 5 build acceptance (cause at 2) | DFS-001, DFS-002 | unverified |
 
 ### Findings
@@ -91,6 +92,24 @@ directory", so criteria must change directory to a temporary tree.
    (DupFind) and `20261203.222939` (FxRates) → `going to repair`. No speckit intake replay was run
    (a real-model call would re-author criteria; proof is the next fresh run).
 
+4. **DFS-003 · Drydock · unverified.** Run 20261204.143747, kit 2775e7ff, Drydock 5e862fa3,
+   codex/gpt-6-luna, loop 20261204.093444 iteration 1. `07-initial-build-1` exited 1 before any
+   agent call: `Blueprint: ## Database Interface states no entry`. The single speckit reply
+   (`evidence/prompt_outputs/…_speckit_codex.output.txt:310`) appended, unasked (no `DATABASE.md`,
+   plan `Storage: N/A`), a `## Database Interface` whose body was prose: "No database operations
+   are required; …". `speckit.py:_extract_acceptance` keeps that section, but
+   `acceptance_defects` never parsed it, so speckit exited 0 and the build's
+   `consumption_snapshot` → `parse_database_interface` rejected the companion. Diagnose (08)
+   found nothing to repair (no live failure recorded). Cause: missing validation at the producing
+   gate. **Repair, implemented, locally verified:** `acceptance_defects` runs
+   `parse_database_interface` on the companion, so a malformed section spends the existing one
+   correction call naming the grammar; `speckit_accept` V6 says omit the section, or write
+   exactly ``- None — <why>.``. Frozen case
+   `tests/fixtures/regressions/speckit/prose-database-interface/` (recorded reply + kit Spec Kit
+   inputs); replay fails on 5e862fa3 with the build's exact error, passes after the fix; neighbor:
+   the reply without the section needs one call. Commit: `git log --grep DFS-003`. No real-model
+   replay (fresh run is the proof; criteria are frozen at speckit intake). Rerun: fresh run.
+
 ## Decisions
 
 - None.
@@ -101,6 +120,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
+- `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent).
 - `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.
 - `2026-12-03` · DFS-001 unverified: closes on a fresh run whose criteria use an absolute entry with
   `cwd=` and whose build acceptance reaches `dupfind.py`.
