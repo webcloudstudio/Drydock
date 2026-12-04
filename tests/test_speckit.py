@@ -3154,3 +3154,79 @@ def test_companion_without_database_interface_needs_no_correction(tmp_path):
     assert len(prompts) == 2
     assert "`drydock plan verify` rejected these criteria" in prompts[1]
     assert "## Database Interface" not in companion and uses == ()
+
+
+# ── Frozen regression: speckit/database-check-negation (RLS-006) ───────────────────
+
+
+def test_database_notes_denying_a_check_are_not_a_check_claim():
+    from regression_cases import load_case
+
+    first, second = load_case("speckit", "database-check-negation").replies()
+    assert "declares no CHECK constraint" in second
+    assert speckit.database_defects(second) == ()
+    defects = speckit.database_defects(first)
+    assert defects and all("Conflicting Python row class Entry" in d for d in defects), defects
+
+
+def test_database_check_negation_retry_is_accepted_and_passes_the_generated_store(
+    tmp_path, monkeypatch
+):
+    """ReadingList_speckit 20261204.214215: the retry fixed the Output-name conflict but kept the
+    kit's 'declares no CHECK constraint' sentence, which the CHECK guard rejected."""
+    import shutil
+
+    from regression_cases import load_case
+
+    _git_env(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    case = load_case("speckit", "database-check-negation")
+    replies = case.replies()
+    _row_case, _db, _corrected, recorded = _row_shape_case()
+    # The stories are unchanged since 20261204.004437; only this run's operation ids differ.
+    companions = {
+        node: text.replace("FEATURE-ENTRY-", "FEATURE-READING-").replace(
+            "entries.mark_read", "entries.update"
+        )
+        for node, text in recorded.items()
+    }
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    database_prompts: list[str] = []
+
+    def runner(prompt, *_a, **kwargs):
+        node = kwargs["parameters"]["node"]
+        if node == "database":
+            database_prompts.append(prompt)
+            return _Result(replies[len(database_prompts) - 1])
+        if node in companions:
+            return _Result(companions[node])
+        raise AssertionError(f"unexpected model call for {node}")
+
+    target = tmp_path / "targets" / "ReadingList_speckit"
+    (target / "blueprint").mkdir(parents=True)
+    speckit.integrate("ReadingList_speckit", target, root, runner=runner)
+    assert len(database_prompts) == 2
+    assert "declares no CHECK constraints, but" not in database_prompts[1]
+    accepted = (target / "blueprint/DATABASE.md").read_text()
+    assert "EntriesUpdateOutput" in accepted and "declares no CHECK constraint" in accepted
+
+    def no_story_builds(*_a, **_k):
+        return _Result("", ok=False)
+
+    built = build_target(
+        "ReadingList_speckit",
+        target,
+        build_dir=tmp_path / "app",
+        runner=no_story_builds,
+        repair_attempts=0,
+    )
+    database_step = next(step for step in built.steps if step.block_id == "database")
+    assert database_step.owned_acceptance
+    failed = [
+        (c.check_id, getattr(c, "output", ""), getattr(c, "stderr", ""))
+        for c in database_step.owned_acceptance
+        if not c.passed
+    ]
+    assert not failed, failed

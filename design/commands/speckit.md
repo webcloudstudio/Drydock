@@ -53,6 +53,12 @@ section when no stored data is used, else cite operations or write exactly ``- N
 Proof: `test_prose_database_interface_is_corrected_before_build` (frozen case
 `speckit/prose-database-interface`, DupFind_speckit 20261204.143747, DFS-003).
 
+`2026-12-04` · The CHECK-in-Notes guard matches only a stated constraint expression (`CHECK (`,
+`CHECK:`), not a sentence denying one. The ReadingList_speckit source dictates "declares no CHECK
+constraint", which the old `\bCHECK\b` match rejected on both calls. Proof:
+`test_database_check_negation_retry_is_accepted_and_passes_the_generated_store` (frozen case
+`speckit/database-check-negation`, 20261204.214215, RLS-006).
+
 `2026-12-03` · Database normalization rejects a Notes cell stating a `CHECK` (the grammar has none)
 and, through `plan verify`, any criterion that misreads a returned row (`operation-row-shape`); the
 single retry carries both. `speckit_database.md` V4 states return shapes, that the store writes

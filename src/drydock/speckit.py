@@ -1245,9 +1245,10 @@ def database_defects(text: str) -> tuple[str, ...]:
 
     defects = list(database_contract_defects(text))
     schema = text.split("## Access Patterns", 1)[0]
-    if checks := sorted({
-        m.group(1) for m in re.finditer(r"^\|\s*([a-z_][a-z0-9_]*)\s*\|.*\bCHECK\b", schema, re.M)
-    }):
+    # A stated constraint is an expression (`CHECK (...)`, `CHECK: ...`); a sentence denying
+    # one ("declares no CHECK constraint") is the very wording the guard asks for.
+    stated = r"^\|\s*([a-z_][a-z0-9_]*)\s*\|.*\bCHECK\s*[(:]"
+    if checks := sorted({m.group(1) for m in re.finditer(stated, schema, re.M)}):
         defects.append(
             "DATABASE.md declares no CHECK constraints, but a Notes cell states one for "
             + ", ".join(f"`{name}`" for name in checks)

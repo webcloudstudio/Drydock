@@ -1,0 +1,120 @@
+# DATABASE: Reading List
+
+## `entries`
+
+| Field | Type | Notes |
+|---|---|---|
+| id | INTEGER PK | Assigned ascending from 1 in insertion order; never reused or renumbered. |
+| title | TEXT NOT NULL | The application strips leading and trailing whitespace and rejects an empty title or one containing a tab or newline before insertion. The store saves the value exactly as given and declares no CHECK constraint. |
+| status | TEXT NOT NULL DEFAULT 'unread' | The application writes `unread` or `read`. The store declares no CHECK constraint. |
+
+## Access Patterns
+
+### FEATURE-READING-001 — Insert an entry
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.create` |
+| Compatibility | rebuild |
+
+Input: Entry
+
+| Field | Type | Required |
+|---|---|---|
+| title | TEXT | yes |
+
+Output: Entry
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+
+### FEATURE-READING-002 — Mark one entry read
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | write |
+| Repository operation | `entries.update` |
+| Compatibility | rebuild |
+| Match | `id` |
+
+Input: MarkEntryRead
+
+| Field | Type | Required |
+|---|---|---|
+| id | INTEGER | yes |
+| status | TEXT | yes |
+
+Output: EntriesUpdateOutput
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+### FEATURE-READING-003 — List entries by id
+
+| Field | Value |
+|---|---|
+| Owner | DATABASE.md |
+| Access | read |
+| Repository operation | `entries.list` |
+| Compatibility | rebuild |
+| Order | `id` asc |
+
+Input: EntryFilters
+
+| Field | Type | Required |
+|---|---|---|
+
+Output: EntriesListOutput
+
+| Field | Type |
+|---|---|
+| id | INTEGER |
+| title | TEXT |
+| status | TEXT |
+
+## Programmatic Acceptance
+
+=== AC READING-001 ===
+Intent: create an entry and return its generated id.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="The Left Hand of Darkness")
+    assert isinstance(created.id, int)
+
+=== END AC READING-001 ===
+
+=== AC READING-002 ===
+Intent: mark an entry read by id and verify the stored fields.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    created = db.entries.create(title="A Wizard of Earthsea")
+    updated = db.entries.update(id=created.id, status="read")
+    assert updated.id == created.id
+    assert updated.title == "A Wizard of Earthsea"
+    assert updated.status == "read"
+
+=== END AC READING-002 ===
+
+=== AC READING-003 ===
+Intent: list entries in ascending id order.
+
+from persistence.testing import db_session
+
+with db_session() as db:
+    first = db.entries.create(title="First")
+    second = db.entries.create(title="Second")
+    entries = db.entries.list()
+    ids = [entry.id for entry in entries]
+    assert ids.index(first.id) < ids.index(second.id)
+=== END AC READING-003 ===
