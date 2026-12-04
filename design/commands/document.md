@@ -78,6 +78,13 @@ empty site published as documentation.
 failures and returns nothing; `assemble readme` turns that into exit `1` with the reason. It
 requires the build directory to exist. Cost when broken: a README defect fails a successful build.
 
+`2026-12-04` · **Build never overwrites an application README.** The generated README starts
+with `<!-- drydock: generated README -->` (`readme_generate.GENERATED_MARKER`). The Build
+epilogue writes `README.md` only when it is absent or carries that marker. An unmarked README is
+a governed deliverable (Spec Kit T008) and is kept. `assemble readme` passes `replace=True` and
+always overwrites. Cost when broken: final governing verification fails the README criteria and
+Build exits 1 (FxRates_speckit FXS-002). Proof: `test_build_epilogue_keeps_governed_readme_and_publishes`.
+
 ### Mechanism
 
 1. **generate** — ensure config, assemble the prompt from Blueprint files and metadata, one

@@ -35,8 +35,8 @@ Build and grade the dated-quote CLI from the native Spec Kit, then grade the R01
 | 8 | US1 publication | `refit_build.py:passing_defects` | Execution and pinned verification | Block verdict | `evidence/block-2.md` | passed 20261204.033232 |
 | 9 | US2 publication | `refit_build.py` | US2 criteria | Presatisfied block | `evidence/block-3.md` | passed 20261204.033232 |
 | 10 | Polish execution | `build_run.py` | Model-authored `README.md` (T008) | 6/6 passing checks | `evidence/block-4.md` | passed 20261204.033232 |
-| 11 | README epilogue | `build_run.py` → `readme_generate.py:generate_readme` | Candidate tree | Generic `README.md` overwriting T008 | Scratch regeneration, FXS-002 | failing FXS-002 |
-| 12 | Final governing verification | `refit_build.py:RefitPublication.finish` | Epilogue-modified candidate | Published baseline | Build exit | failing FXS-002 |
+| 11 | README epilogue | `build_run.py` → `readme_generate.py:generate_readme` | Candidate tree | README only when absent or marker-bearing | `tests/test_refit_build.py::test_build_epilogue_keeps_governed_readme_and_publishes` | fixed-unverified FXS-002 |
+| 12 | Final governing verification | `refit_build.py:RefitPublication.finish` | Epilogue-modified candidate | Published baseline | Same connected test (finish publishes) | fixed-unverified FXS-002 |
 | 13 | Baseline acceptance and scoring | [UAT](../../../commands/uat.md) | Completed candidate | Passing baseline receipt | Kit receipt | not reached |
 | 14 | R01 campaign | [UAT](../../../commands/uat.md) | Passing baseline receipt | R01 verdict | Campaign receipt | not reached |
 
@@ -57,7 +57,11 @@ Proposed correction in `prompts/speckit_accept.md`: require CLI error-path probe
 
 Run 20261204.033232, Drydock `a13fcb02`, Claude `claude-haiku-5-5`, layer Drydock. Spec Kit task T008 makes `README.md` a governed deliverable, and polish criteria `82df4d02` (CLI form, DATE, CUR rule), `146669a3` (header, UTF-8) and `c66bab79` (exit codes 1–5) assert its content. Block 4 wrote it and passed 6/6. After the last step `build_run.py` calls `generate_readme`, which unconditionally writes a generic README (`readme_generate.py:381-382`). `RefitPublication.finish` (`refit_build.py:1566`) detects the changed tree, reruns the measured criteria, all three README checks fail, the candidate is recovered and Build exits 1. Diagnose then exits 1 as a consequence. Reproduction: `generate_readme` on a scratch copy of the run's target and build tree, then the three criterion bodies from `blueprint/speckit/001-dated-quotes-polish.md`: each fails (`CLI form not documented`, `header line not documented`, `exit code 1 ... not documented`). Prior commits `9e6f4a69`, `efebad42` introduced and refined the epilogue. No contract in [document](../../../commands/document.md) or [build](../../../commands/build.md) authorizes replacing an application-authored README.
 
-Proposed repair: `generate_readme` writes a provenance marker line and overwrites `README.md` only when it is absent or carries that marker. Explicit `drydock document assemble readme` keeps its current overwrite. Regression: build tree holding an authored README is unchanged after the Build epilogue and `finish` publishes; neighbor: an absent or marker-bearing README is regenerated. Rerun boundary: fresh baseline (or resume at `initial-build-1`; inputs unchanged). Outcome: open.
+Proposed repair: `generate_readme` writes a provenance marker line and overwrites `README.md` only when it is absent or carries that marker. Explicit `drydock document assemble readme` keeps its current overwrite. Regression: build tree holding an authored README is unchanged after the Build epilogue and `finish` publishes; neighbor: an absent or marker-bearing README is regenerated. Rerun boundary: fresh baseline (or resume at `initial-build-1`; inputs unchanged).
+
+Fix (2026-12-04): `GENERATED_MARKER` guard in `generate_readme`; `assemble readme` passes `replace=True`. The connected regression `test_build_epilogue_keeps_governed_readme_and_publishes` uses the run's real `readme-data-format` criterion. It fails on the old code with this run's `Final candidate failed independent governing verification`, and with the fix it publishes and keeps the README. Neighbor tests: an absent README is generated and published, and a marker-bearing one is refreshed. Scratch replay was not run: the failing argv is a full `drydock build` whose earlier blocks require model calls, and the deterministic epilogue path is fully covered by the connected test. Outcome: unverified.
+
+Why no self-repair: Build's six repair attempts never ran, because the failure comes after the last step in `finish`, and any retry would have been overwritten by the same epilogue. `diagnose --apply` amends only Target files and reported `no repair applied`. `helpers/uat_repair_loop.sh` at the run's time aborted on every declared halt. `2bd8ac28` (23:51, after this 22:29 loop) sends `uat stage` halts to a repair session.
 
 ## Decisions
 
@@ -70,7 +74,7 @@ Proposed repair: `generate_readme` writes a provenance marker line and overwrite
 ## Actions
 
 - `2026-12-02` · FXS-001 publication fix is locally verified. *Closed 2026-12-03*: run 20261204.033232 published US1 with three prepassed checks recorded as diagnostic (`evidence/block-2.md:100-108`). Prompt-side entry-existence change remains unverified for the absent-entry case, since the foundation stub existed.
-- `2026-12-03` · FXS-002 open. Close with the marker-guarded epilogue and a baseline whose final verification passes with the T008 README intact.
+- `2026-12-04` · FXS-002 fixed locally, unverified. Close with a baseline whose final verification passes with the T008 README intact.
 
 ## Working Notes
 

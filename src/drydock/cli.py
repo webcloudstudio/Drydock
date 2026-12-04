@@ -1953,7 +1953,7 @@ def cmd_document_assemble_readme(target: str) -> int:
         print("  Run drydock build first.", file=sys.stderr)
         return 1
 
-    readme_path = generate_readme(target_dir, build_dir)
+    readme_path = generate_readme(target_dir, build_dir, replace=True)
     if readme_path is None:
         print("Error: README generation failed.", file=sys.stderr)
         return 1

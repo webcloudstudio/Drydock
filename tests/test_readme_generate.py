@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from drydock.readme_generate import generate_readme
+from drydock.readme_generate import GENERATED_MARKER, generate_readme
 
 
 def _write_target(target_dir: Path, stack: str = "fastapi.md, python.md") -> None:
@@ -68,3 +68,28 @@ def test_generate_readme_uses_existing_env_when_no_example(tmp_path: Path):
     assert "python run.py" in text
     assert "python -m pytest" in text
     assert "Open `http://127.0.0.1" not in text
+
+
+def test_generate_readme_keeps_application_readme(tmp_path: Path):
+    target_dir = tmp_path / "target"
+    build_dir = tmp_path / "build"
+    _write_target(target_dir, stack="python.md")
+    build_dir.mkdir()
+    (build_dir / "README.md").write_text("# Governed\n", encoding="utf-8")
+
+    assert generate_readme(target_dir, build_dir) is None
+    assert (build_dir / "README.md").read_text(encoding="utf-8") == "# Governed\n"
+
+    assert generate_readme(target_dir, build_dir, replace=True) == build_dir / "README.md"
+    assert (build_dir / "README.md").read_text(encoding="utf-8").startswith(GENERATED_MARKER)
+
+
+def test_generate_readme_refreshes_its_own_readme(tmp_path: Path):
+    target_dir = tmp_path / "target"
+    build_dir = tmp_path / "build"
+    _write_target(target_dir, stack="python.md")
+    build_dir.mkdir()
+    (build_dir / "README.md").write_text(f"{GENERATED_MARKER}\n# Stale\n", encoding="utf-8")
+
+    assert generate_readme(target_dir, build_dir) == build_dir / "README.md"
+    assert "# Stale" not in (build_dir / "README.md").read_text(encoding="utf-8")

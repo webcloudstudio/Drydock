@@ -1065,3 +1065,57 @@ def test_unchanged_final_candidate_keeps_its_conflict_decision(tmp_path):
     assert result.exit_code() == 0
     assert len(reviews) == 1, "the unchanged final candidate is not reviewed again"
     assert len(published_supersessions(target)) == 1
+
+
+# FXS-002 (FxRates_speckit run 20261204.033232): the criterion body is the run's governed
+# `001-dated-quotes-polish-readme-data-format` check for the T008 README.
+README_AC = (
+    "=== AC readme ===\nIntent: README documents the data file\nimport os\n"
+    'assert os.path.isfile("README.md"), "README.md is missing"\n'
+    'text = open("README.md", encoding="utf-8").read()\n'
+    'assert "date,currency,rate" in text, "header line not documented"\n'
+    'assert "UTF-8" in text, "UTF-8 encoding not documented"\n'
+    "=== END AC readme ===\n"
+)
+GOVERNED_README = "# FxRates\n\nThe data file is UTF-8 with header `date,currency,rate`.\n"
+
+
+def readme_runner(readme):
+    def run(prompt, working_directory, **kwargs):
+        (working_directory / "product.py").write_text("def value():\n    return 1\n")
+        if readme is not None:
+            (working_directory / "README.md").write_text(readme, encoding="utf-8")
+        return FakeResult(text="RESULT: SUCCESS\nSUMMARY: Product implemented")
+
+    return run
+
+
+def readme_setup(tmp_path, acceptance=AC):
+    """``setup`` plus the METADATA.md that lets the Build epilogue generate a README."""
+    target, app = setup(tmp_path, acceptance=acceptance)
+    (target / "METADATA.md").write_text("name: Demo\ndisplay_name: Demo\nstack: python.md\n")
+    git(target, "add", "-A")
+    git(target, "commit", "-qm", "metadata")
+    return target, app
+
+
+def test_build_epilogue_keeps_governed_readme_and_publishes(tmp_path):
+    target, app = readme_setup(tmp_path, acceptance=AC + README_AC)
+    result = build_target(
+        "Demo", target, build_dir=app, runner=readme_runner(GOVERNED_README), repair_attempts=0
+    )
+    assert result.exit_code() == 0
+    assert result.readme_path is None
+    assert (app / "README.md").read_text(encoding="utf-8") == GOVERNED_README
+    assert _candidates(app) == []
+
+
+def test_build_epilogue_generates_readme_when_application_has_none(tmp_path):
+    from drydock.readme_generate import GENERATED_MARKER
+
+    target, app = readme_setup(tmp_path)
+    result = build_target(
+        "Demo", target, build_dir=app, runner=readme_runner(None), repair_attempts=0
+    )
+    assert result.exit_code() == 0
+    assert (app / "README.md").read_text(encoding="utf-8").startswith(GENERATED_MARKER)

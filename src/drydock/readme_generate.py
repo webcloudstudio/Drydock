@@ -229,7 +229,7 @@ def _render(
     test_cmd: str,
     next_steps: list[str],
 ) -> str:
-    lines: list[str] = []
+    lines: list[str] = [GENERATED_MARKER]
 
     def blank() -> None:
         lines.append("")
@@ -327,15 +327,27 @@ def _render(
 # ---------------------------------------------------------------------------
 
 
-def generate_readme(target_dir: Path, build_dir: Path) -> Path | None:
+GENERATED_MARKER = "<!-- drydock: generated README -->"
+
+
+def generate_readme(target_dir: Path, build_dir: Path, *, replace: bool = False) -> Path | None:
     """Write README.md to build_dir assembled from Blueprint spec files.
 
-    Returns the written path, or None when METADATA.md is absent or build_dir
-    does not exist.  Never raises — failures are swallowed so a README problem
-    does not abort a successful build.
+    An existing README.md without ``GENERATED_MARKER`` belongs to the application (a governed
+    deliverable such as a Spec Kit task) and is left untouched unless ``replace`` is set by an
+    explicit operator request. Returns the written path, or None when the README was kept,
+    METADATA.md is absent or build_dir does not exist. Never raises — failures are swallowed
+    so a README problem does not abort a successful build.
     """
     if not build_dir.exists():
         return None
+    existing = build_dir / "README.md"
+    if not replace and existing.is_file():
+        try:
+            if GENERATED_MARKER not in existing.read_text(encoding="utf-8"):
+                return None
+        except (OSError, UnicodeDecodeError):
+            return None
     meta_path = target_dir / "METADATA.md"
     if not meta_path.exists():
         return None
