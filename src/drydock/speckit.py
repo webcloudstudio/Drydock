@@ -1126,6 +1126,10 @@ def acceptance_defects(tree: SpecKitTree, node: Node, companion_text: str, path:
         if reason := syntax_defect(check.code):
             defects.append(f"`{check.check_id}`: {reason}")
             continue
+        # The rule `drydock plan verify` applies: a helper nothing calls is a defect here too.
+        if reason := uncalled_function_defect(check.code):
+            defects.append(f"`{check.check_id}`: {reason}")
+            continue
         syntax = ast.parse(check.code)
         proof = check.code
         if scenario_ids and not is_scenario:
@@ -1135,10 +1139,6 @@ def acceptance_defects(tree: SpecKitTree, node: Node, companion_text: str, path:
                 if isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant):
                     statement.test = ast.Constant(value=True)
             excluded = (ast.Import, ast.ImportFrom)
-            if uncalled_function_defect(check.code):
-                # A leftover helper may coexist with a valid top-level check. Its
-                # assertions cannot be the reason the supplemental proof qualifies.
-                excluded += (ast.FunctionDef, ast.AsyncFunctionDef)
             proof = ast.unparse(
                 ast.Module(
                     body=[stmt for stmt in syntax.body if not isinstance(stmt, excluded)],
@@ -1769,6 +1769,52 @@ def _cover_obligations(
     return changed
 
 
+def _verify_companions(
+    target: str,
+    target_dir: Path,
+    tree: SpecKitTree,
+    nodes: Sequence[Node],
+    blueprint_dir: Path,
+    acceptance_issues: dict[str, list[str]],
+    **authoring: Any,
+) -> None:
+    """Hold every companion to ``drydock plan verify``; one correction call per defective owner.
+
+    The correction edits the rejected companion. A correction that still fails verification, or
+    that introduces an authoring defect, restores the prior companion and records the verify
+    defects in ``acceptance_issues``, which become a blocking Question."""
+    from drydock.plan_verify import verify
+
+    def companion_defects() -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for defect in verify(target, target_dir).defects:
+            found.setdefault(defect.filename, []).append(defect.rendered)
+        return found
+
+    found = companion_defects()
+    for node in nodes:
+        if node.kind == "database" or node.node_id in acceptance_issues:
+            continue
+        defects = found.get(node.companion)
+        path = blueprint_dir / node.companion
+        if not defects or not path.is_file():
+            continue
+        prior = path.read_bytes()
+        feedback = (
+            "\n".join(f"  - {d}" for d in defects)
+            + "\n- `drydock plan verify` rejected these criteria. Return the acceptance below with "
+            "only those defects corrected; keep every other criterion unchanged.\n\n"
+            + _rejected(node.companion, _extract_acceptance(prior.decode("utf-8")))
+        )
+        _path, authoring_defects = author_acceptance(
+            target, tree, node, blueprint_dir, feedback=feedback, **authoring
+        )
+        residual = authoring_defects or companion_defects().get(node.companion, [])
+        if residual:
+            path.write_bytes(prior)
+            acceptance_issues[node.node_id] = defects
+
+
 def prepare_integration(
     target: str,
     target_dir: Path,
@@ -1863,6 +1909,23 @@ def prepare_integration(
         if defects:
             acceptance_issues[node.node_id] = defects
 
+    # Verification reads the Manifest's stories and the Technology Stack written above.
+    (target_dir / "MANIFEST.md").write_text(manifest_text, encoding="utf-8", newline="\n")
+    _verify_companions(
+        target,
+        target_dir,
+        tree,
+        nodes,
+        blueprint_dir,
+        acceptance_issues,
+        ledger=ledger,
+        database_text=database_text,
+        runner=run,
+        llm_provider=llm_provider,
+        model=model,
+        log_dir=log_dir,
+        on_text=on_text,
+    )
     rows = coverage(tree, nodes, blueprint_dir, blocked)
     if _cover_obligations(
         target,

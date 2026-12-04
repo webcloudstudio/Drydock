@@ -55,7 +55,12 @@ from drydock.acceptance_oracle import (
     process_readiness_defect,
 )
 from drydock.acceptance_requirements import transport_conflicts
-from drydock.acceptance_scripts import declared_text, staged_runners, unprovided_script_reasons
+from drydock.acceptance_scripts import (
+    declared_text,
+    relative_argument_cwd_reasons,
+    staged_runners,
+    unprovided_script_reasons,
+)
 from drydock.acceptance_store import store_setup_defects
 from drydock.database_contract import (
     database_contract_defects,
@@ -171,6 +176,10 @@ UNPROVIDED_SCRIPT = "unprovided-script"
 
 #: Defect kind for a criterion calling a repository operation ``DATABASE.md`` does not declare.
 OPERATION_UNDECLARED = "operation-undeclared"
+
+
+#: Defect kind for a relative process argument created outside the process's ``cwd=``.
+RELATIVE_ARGUMENT_CWD = "relative-argument-cwd"
 
 
 #: Defect kind for a criterion reading a returned row as a scalar or a mapping.
@@ -804,7 +813,9 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
     defects: list[Defect] = []
     warnings: list[str] = []
     checked_criteria = 0
-    files = _blueprint_files(blueprint_dir)
+    # Spec Kit companions under ``blueprint/speckit/`` carry criteria a story implements; they are
+    # judged by the same rules and addressed by their path relative to ``blueprint/``.
+    files = [*_blueprint_files(blueprint_dir), *sorted((blueprint_dir / "speckit").glob("*.md"))]
     harness = load_harness(blueprint_dir / "sources")
     database = blueprint_dir / "DATABASE.md"
     database_text = database.read_text(encoding="utf-8") if database.is_file() else ""
@@ -814,24 +825,25 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
     criteria: dict[str, int | None] = {}
     every_check: list[ProgrammaticAcceptance] = []
     for path in files:
+        name = path.relative_to(blueprint_dir).as_posix()
         try:
             checks = parse_programmatic_acceptance(path)
         except ValueError as exc:
             # The container is malformed, so no criterion in this file is readable. Reported
             # against the file rather than a criterion, because there is no criterion to name.
-            defects.append(Defect(path.name, "", "bad-container", str(exc)))
-            criteria[path.name] = None
+            defects.append(Defect(name, "", "bad-container", str(exc)))
+            criteria[name] = None
             continue
-        criteria[path.name] = len(checks)
+        criteria[name] = len(checks)
         every_check.extend(checks)
         for check in checks:
             checked_criteria += 1
             for reason in ordered_expectation_defects(check, database_text):
-                defects.append(Defect(path.name, check.check_id, "ordered-oracle", reason))
+                defects.append(Defect(name, check.check_id, "ordered-oracle", reason))
             if (reason := process_readiness_defect(check.code)) is not None:
-                defects.append(Defect(path.name, check.check_id, "process-readiness", reason))
+                defects.append(Defect(name, check.check_id, "process-readiness", reason))
             for reason in store_setup_defects(check.code):
-                defects.append(Defect(path.name, check.check_id, "acceptance-store", reason))
+                defects.append(Defect(name, check.check_id, "acceptance-store", reason))
             if captures_without_reporting(check.code):
                 # Advisory for the same reason as a re-typed expectation: the criterion runs and
                 # judges correctly, so refusing the Blueprint over it would be wrong. What it
@@ -840,24 +852,24 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                 # defect checks short-circuit, because a criterion can carry both faults and a
                 # repair pass should be told about both in the one call it is paid for.
                 warnings.append(
-                    f"{path.name} [{check.check_id}]: captures a program's output and prints "
+                    f"{name} [{check.check_id}]: captures a program's output and prints "
                     "none of it; print its pass/fail counts before asserting so repair can see "
                     "progress"
                 )
             # Order matters: a snippet that does not compile has no meaningful name analysis, so
             # reporting both would name the same fault twice and give repair two things to fix.
             if (reason := syntax_defect(check.code)) is not None:
-                defects.append(Defect(path.name, check.check_id, "syntax", reason))
+                defects.append(Defect(name, check.check_id, "syntax", reason))
                 continue
             if (reason := uncalled_function_defect(check.code)) is not None:
-                defects.append(Defect(path.name, check.check_id, UNCALLED_FUNCTION, reason))
+                defects.append(Defect(name, check.check_id, UNCALLED_FUNCTION, reason))
                 continue
             if reasons := blueprint_read_defects(check.code, blueprint_dir):
                 # Raised before the content checks: a criterion reading its own specification
                 # cannot run at all, so its regexes and expectations are not yet worth judging.
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "blueprint-read",
                         "; ".join(reasons),
@@ -871,7 +883,7 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                 # a Technology Stack exists — without one there is nothing to judge against.
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "unknown-package",
                         "; ".join(reasons),
@@ -881,14 +893,19 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
             if reasons := unprovided_script_reasons(check.code, blueprint_dir, declared, runners):
                 # A script nothing provides exits before the product runs, and Build may not
                 # author staged assets, so every repair scores the same (Toml TOML-03).
+                defects.append(Defect(name, check.check_id, UNPROVIDED_SCRIPT, "; ".join(reasons)))
+                continue
+            if reasons := relative_argument_cwd_reasons(check.code):
+                # The program receives a path that does not exist where it runs, so a correct
+                # program fails the criterion (DupFind_speckit DFS-004).
                 defects.append(
-                    Defect(path.name, check.check_id, UNPROVIDED_SCRIPT, "; ".join(reasons))
+                    Defect(name, check.check_id, RELATIVE_ARGUMENT_CWD, "; ".join(reasons))
                 )
                 continue
             if reasons := regex_defects(check.code):
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "invalid-regex",
                         "; ".join(reasons),
@@ -898,7 +915,7 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
             if reasons := staged_regex_defects(check.code, blueprint_dir):
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "invalid-staged-regex",
                         "; ".join(reasons),
@@ -907,18 +924,18 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                 continue
             if (probe := selection_probe_reason(check, blueprint_dir=blueprint_dir)) is not None:
                 kind, reason = probe
-                defects.append(Defect(path.name, check.check_id, kind, reason))
+                defects.append(Defect(name, check.check_id, kind, reason))
                 continue
             if (reason := citation_defect(check, blueprint_dir)) is not None:
                 # A citation exists to make a literal derived. One that names nothing, or names
                 # lines that do not state the expectation, would launder a re-typed value.
-                defects.append(Defect(path.name, check.check_id, "bad-citation", reason))
+                defects.append(Defect(name, check.check_id, "bad-citation", reason))
                 continue
             if names := unresolved_globals(check.code):
                 rendered = ", ".join(f"`{name}`" for name in sorted(names))
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "unresolved-global",
                         f"reads undefined global name(s): {rendered}; import or assign each "
@@ -928,24 +945,24 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                 continue
             if database_text and (reasons := undeclared_operation_calls(database_text, check.code)):
                 defects.append(
-                    Defect(path.name, check.check_id, OPERATION_UNDECLARED, "; ".join(reasons))
+                    Defect(name, check.check_id, OPERATION_UNDECLARED, "; ".join(reasons))
                 )
                 continue
             if database_text and (reasons := row_shape_misuse(database_text, check.code)):
                 defects.append(
-                    Defect(path.name, check.check_id, OPERATION_ROW_SHAPE, "; ".join(reasons))
+                    Defect(name, check.check_id, OPERATION_ROW_SHAPE, "; ".join(reasons))
                 )
                 continue
             if defect := go_cli_defect(
                 check.code, go=any(Path(name).name == "go.md" for name in selected)
             ):
                 kind, reason = defect
-                defects.append(Defect(path.name, check.check_id, kind, reason))
+                defects.append(Defect(name, check.check_id, kind, reason))
                 continue
             if found := contradictions(check.code, harness):
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "harness-exit",
                         "; ".join(
@@ -963,7 +980,7 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
                 # not exist, and the product is charged for it (LayersTesting 20261021.195808).
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "unchecked-call",
                         "calls `cli_runner` at line(s) "
@@ -976,7 +993,7 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
             if found_values := unloaded_staged_values(check.code, harness):
                 defects.append(
                     Defect(
-                        path.name,
+                        name,
                         check.check_id,
                         "staged-value",
                         "; ".join(
@@ -993,14 +1010,14 @@ def verify(target: str, target_dir: Path) -> VerifyResult:
             ) is not None:
                 # Advisory, not gating: the selector is real but not statically recoverable, so
                 # no probe can be constructed. build_run's zero-case handling still guards it.
-                warnings.append(f"{path.name} [{check.check_id}]: {advisory}")
+                warnings.append(f"{name} [{check.check_id}]: {advisory}")
             for literal in check.retyped_expectations:
                 # Advisory, deliberately not a defect. A re-typed expectation is an authoring
                 # smell with a real false-positive rate, and gating on it would refuse correct
                 # specifications. Repair is told about it and may act; verification does not
                 # fail on it.
                 warnings.append(
-                    f"{path.name} [{check.check_id}]: expects {literal!r}, a value re-typed "
+                    f"{name} [{check.check_id}]: expects {literal!r}, a value re-typed "
                     "rather than derived from the input or read back from the system"
                 )
 

@@ -26,7 +26,7 @@ A user greets someone by name.
 
 **Acceptance Scenarios**:
 
-1. **Given** the name Bob, **When** the user runs greet, **Then** it prints `Hello, Bob`.
+1. **Given** the name Bob, **When** the user runs greet (`python app.py Bob`), **Then** it prints `Hello, Bob`.
 
 ### User Story 2 - Greet loudly (Priority: P2)
 
@@ -34,7 +34,7 @@ A user greets someone loudly.
 
 **Acceptance Scenarios**:
 
-1. **Given** the name Bob and --loud, **When** the user runs greet, **Then** it prints `HELLO, BOB`.
+1. **Given** the name Bob and --loud, **When** the user runs greet (`python app.py Bob --loud`), **Then** it prints `HELLO, BOB`.
 
 ## Requirements
 
@@ -56,7 +56,7 @@ _FAREWELL_SPEC = """# Feature Specification: Farewell
 
 **Acceptance Scenarios**:
 
-1. **Given** the name Ann, **When** the user runs farewell, **Then** it prints `Bye, Ann`.
+1. **Given** the name Ann, **When** the user runs farewell (`python app.py bye Ann`), **Then** it prints `Bye, Ann`.
 
 ## Requirements
 
@@ -153,11 +153,8 @@ def acceptance_runner(prompt: str, working_directory, **kwargs):
     for check_id in scenario_ids:
         parts.append(_criterion(check_id, "Scenario (FR-001).", _expected(node, check_id)))
     parts.append(
-        _criterion(
-            f"{node}-exists",
-            "The application entry point exists (FR-001).",
-            "from pathlib import Path\nassert Path('app.py').is_file()",
-        )
+        f"### {node}-exists\nThe application entry point exists (FR-001).\n\n```python\n"
+        "from pathlib import Path\nassert Path('app.py').is_file()\n```\n"
     )
     return _Result("\n".join(parts))
 
@@ -2156,13 +2153,11 @@ def test_source_scenario_and_supplemental_boundary_measure_different_behavior(
         return _Result(
             realization
             + "\n"
-            + _criterion(
-                f"{node}-empty-name",
-                "Reject an empty name (FR-002).",
-                "result = subprocess.run([sys.executable, 'app.py', ''], capture_output=True)\n"
-                "assert result.returncode == 2\n"
-                "assert result.stderr.strip() == b'empty name'",
-            )
+            + f"### {node}-empty-name\nReject an empty name (FR-002).\n\n```python\n"
+            "import subprocess, sys\n"
+            "result = subprocess.run([sys.executable, 'app.py', ''], capture_output=True)\n"
+            "assert result.returncode == 2\n"
+            "assert result.stderr.strip() == b'empty name'\n```\n"
         )
 
     target = _target(tmp_path)
@@ -2792,6 +2787,125 @@ def test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_th
     assert _run_criterion(app, fixed).returncode == 0
 
 
+def test_plan_verify_judges_speckit_companions_and_flags_arguments_outside_cwd(tmp_path):
+    """DFS-004: verify read only ``blueprint/*.md``; the recorded companion's six cwd faults."""
+    from regression_cases import load_case
+
+    from drydock.plan_verify import RELATIVE_ARGUMENT_CWD, verify
+
+    case = load_case("speckit", "relative-args-outside-cwd")
+    target = tmp_path / "Demo"
+    (target / "blueprint" / "speckit").mkdir(parents=True)
+    companion = (case.dir / "inputs" / "companion.md").read_text(encoding="utf-8")
+    path = target / "blueprint" / "speckit" / "001-duplicate-groups-us1.md"
+    path.write_text(companion, encoding="utf-8")
+    result = verify("Demo", target)
+    flagged = {d.check_id for d in result.defects if d.kind == RELATIVE_ARGUMENT_CWD}
+    assert result.checked_criteria == 11
+    assert all(d.filename == "speckit/001-duplicate-groups-us1.md" for d in result.defects)
+    assert flagged == {
+        "001-duplicate-groups-us1-s1",
+        "001-duplicate-groups-us1-s2",
+        "001-duplicate-groups-us1-s3",
+        "001-duplicate-groups-us1-s4",
+        "001-duplicate-groups-us1-fr002-nested-and-symlinks",
+        "001-duplicate-groups-us1-fr005-fr006-order-and-format",
+    }
+    # Neighbor: the same companion started where its fixtures live passes the rule; the
+    # header's scenario text declares `dupfind.py`, so no unprovided-script fault appears.
+    path.write_text(companion.replace("cwd=parent,", "cwd=root,"), encoding="utf-8")
+    assert verify("Demo", target).ok
+
+
+def test_relative_argument_rule_ignores_absolute_and_unrelated_arguments():
+    from drydock.acceptance_scripts import relative_argument_cwd_reasons
+
+    absolute = (
+        "import os, subprocess, sys, tempfile\n"
+        "with tempfile.TemporaryDirectory() as root:\n"
+        "    os.mkdir(os.path.join(root, 'a'))\n"
+        "    subprocess.run([sys.executable, 'x.py', os.path.join(root, 'a')], cwd=root)\n"
+    )
+    assert relative_argument_cwd_reasons(absolute) == []
+    nested = absolute.replace(
+        "os.path.join(root, 'a')], cwd=root", "'a', '--min-size', '4'], cwd=str(tmp)"
+    ).replace("as root:", "as tmp:\n    root = os.path.join(tmp, 'w')")
+    assert relative_argument_cwd_reasons(nested) == [
+        "passes relative `a` to a process started in `cwd=tmp`, but creates them under "
+        "`root`; start the process in `root` so the paths exist"
+    ]
+
+
+_OUTSIDE_CWD = (
+    "### {node}-directory\nA named directory is read (FR-001).\n\n```python\n"
+    "import os, subprocess, sys, tempfile\n"
+    "entry = os.path.abspath('app.py')\n"
+    "with tempfile.TemporaryDirectory() as root:\n"
+    "    parent = os.path.dirname(root)\n"
+    "    os.mkdir(os.path.join(root, 'a'))\n"
+    "    result = subprocess.run([sys.executable, entry, 'a'], cwd={cwd}, capture_output=True)\n"
+    "    assert result.returncode == 0\n```\n"
+)
+
+
+def _cwd_author(fixed_on_retry: bool, prompts: list[str]):
+    def author(prompt, working_directory, **kwargs):
+        reply = acceptance_runner(prompt, working_directory, **kwargs)
+        node = kwargs["parameters"]["node"]
+        if node != "001-greeter-us1":
+            return reply
+        prompts.append(prompt)
+        cwd = "root" if fixed_on_retry and len(prompts) > 1 else "parent"
+        return _Result(reply.text + "\n" + _OUTSIDE_CWD.format(node=node, cwd=cwd))
+
+    return author
+
+
+def test_speckit_corrects_a_companion_plan_verify_rejects(tmp_path, monkeypatch):
+    _git_env(monkeypatch)
+    prompts: list[str] = []
+    target = _target(tmp_path)
+    result = speckit.integrate(
+        "Demo", target, _tree(tmp_path / "sk", farewell=False), runner=_cwd_author(True, prompts)
+    )
+    companion = (target / "blueprint/speckit/001-greeter-us1.md").read_text()
+    assert len(prompts) == 2
+    assert "`drydock plan verify` rejected these criteria" in prompts[1]
+    assert "cwd=parent" in prompts[1] and "start the process in `root`" in prompts[1]
+    assert "cwd=root" in companion and "cwd=parent" not in companion
+    assert result.questions == 0
+
+
+def test_speckit_blocks_a_companion_plan_verify_still_rejects(tmp_path, monkeypatch):
+    _git_env(monkeypatch)
+    prompts: list[str] = []
+    target = _target(tmp_path)
+    result = speckit.integrate(
+        "Demo", target, _tree(tmp_path / "sk", farewell=False), runner=_cwd_author(False, prompts)
+    )
+    questions = json.loads((target / "DECISIONS.json").read_text())
+    blocking = [q for q in questions if isinstance(q, dict)]
+    assert len(prompts) == 2
+    assert result.questions >= 1
+    assert any(
+        q.get("id") == "speckit-001-greeter-us1-acceptance"
+        and "relative `a`" in q.get("description", "")
+        for q in blocking
+    )
+
+
+def test_speckit_rejects_an_uncalled_helper_like_plan_verify(tmp_path):
+    tree = speckit.admit(_tree(tmp_path / "sk", farewell=False))
+    node = next(
+        n for n in speckit.derive_nodes(tree, database=False) if n.node_id == "001-greeter-us1"
+    )
+    companion = "## Programmatic Acceptance\n\n" + _criterion(
+        "001-greeter-us1-exists", "Entry exists (FR-001).", "assert True"
+    )
+    defects = speckit.acceptance_defects(tree, node, companion, tmp_path / "c.md")
+    assert any("never calls" in d for d in defects)
+
+
 # ── Frozen regression: speckit/unterminated-final-criterion (CSS-004) ──────────────
 
 
@@ -2997,6 +3111,10 @@ def _prose_interface_case(tmp_path, reply_transform=lambda r: r):
             return _Result(reply_transform(reply))
         rejected = prompt.split('<rejected path="speckit/001-duplicate-groups-us1.md">\n', 1)[1]
         rejected = rejected.split("\n</rejected>", 1)[0]
+        # The recorded reply also starts its directory criteria in the temporary root's parent
+        # (DFS-004); a correction fixes only what its prompt names.
+        if "`drydock plan verify` rejected these criteria" in prompt:
+            return _Result(rejected.replace("cwd=parent,", "cwd=root,"))
         return _Result(
             rejected.replace(
                 "No database operations are required; the plan specifies `Storage: N/A`.",
@@ -3017,7 +3135,10 @@ def test_prose_database_interface_is_corrected_before_build(tmp_path):
     """DupFind_speckit 20261204.143747: the reply described its storage in prose under
     ``## Database Interface``; speckit kept it and ``drydock build`` rejected the Blueprint."""
     prompts, companion, uses = _prose_interface_case(tmp_path)
-    assert len(prompts) == 2
+    # Author, Database Interface correction, then the plan verify correction for DFS-004.
+    assert len(prompts) == 3
+    assert "`drydock plan verify` rejected these criteria" in prompts[2]
+    assert "cwd=parent" not in companion
     correction = prompts[1].split("Previous attempt was rejected", 1)[1].split("<rejected", 1)[0]
     assert "## Database Interface" in correction and "- None — <why>." in correction
     assert uses == ()
@@ -3029,5 +3150,7 @@ def test_companion_without_database_interface_needs_no_correction(tmp_path):
     prompts, companion, uses = _prose_interface_case(
         tmp_path, lambda r: r.split("## Database Interface", 1)[0]
     )
-    assert len(prompts) == 1
+    # No Database Interface correction; only the plan verify correction for DFS-004.
+    assert len(prompts) == 2
+    assert "`drydock plan verify` rejected these criteria" in prompts[1]
     assert "## Database Interface" not in companion and uses == ()

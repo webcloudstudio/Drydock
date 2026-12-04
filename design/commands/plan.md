@@ -27,6 +27,14 @@ written.
 
 ### Current contract
 
+`2026-12-04` · `plan verify` judges Spec Kit companions (`blueprint/speckit/*.md`) with the same
+rules, addressed as `speckit/<node>.md`; `declared_text` reads companion prose (its Source Scenarios
+name the entry file). New defect `relative-argument-cwd` (`acceptance_scripts.relative_argument_cwd_reasons`):
+a literal relative process argument created as `join(R, ...)`/`R / ...`/`Path(R, ...)` while `cwd=`
+names another variable. Repairable by `plan repair`. Proof:
+`test_plan_verify_judges_speckit_companions_and_flags_arguments_outside_cwd` (recorded DupFind_speckit
+companion: 6 flagged; `cwd=root` passes), `test_relative_argument_rule_ignores_absolute_and_unrelated_arguments`.
+
 `2026-12-03` · `plan verify` raises `operation-row-shape` for a criterion that reads a returned row
 as a scalar or mapping: a string subscript (`row["id"]`), `isinstance(<row>, int|str|dict|...)`,
 or a row passed as an operation keyword argument. Rows are names bound from a declared

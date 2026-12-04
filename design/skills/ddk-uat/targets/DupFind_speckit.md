@@ -149,12 +149,17 @@ directory", so criteria must change directory to a temporary tree.
    intake). Escalation (decision): second consecutive companion-criterion defect in this kit
    (DFS-001, DFS-004) where the build agent diagnosed it exactly and nothing could act —
    `build.md` deferred Action `2026-10-20` (`AC_BROKEN` on a binding criterion has no repair
-   route). Missing enforcement: no deterministic check that relative fixture args resolve under `cwd`.
+   route). Enforcement: `plan verify` `relative-argument-cwd` (repair 2 below).
    **Repair 2026-12-04, implemented, locally verified:** kit spec.md (both copies) states the
    working directory for every scenario; DupFind `sources/INSTRUCTIONS.md` rule 4 states how a
    relative `<directory>` resolves (matches `bin/run.sh`). `speckit_accept` V7 cwd rule. Frozen case
    `speckit/relative-args-outside-cwd`: recorded s1 fails a directory-checking stub, `cwd=root`
    passes. Commit: `git log --grep DFS-004`. No real-model speckit replay.
+   **Repair 2026-12-04 (2), implemented, locally verified:** speckit runs `plan verify` on
+   companions with one correction call; new verify rule `relative-argument-cwd` flags the 6 failing
+   criteria of the recorded companion and passes them with `cwd=root`. The recorded reply now takes
+   3 intake calls (author, Database Interface correction, verify correction). Commit:
+   `git log --grep 'relative-argument-cwd'`. No real-model speckit replay.
 
 ## Decisions
 

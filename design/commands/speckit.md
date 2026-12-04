@@ -31,6 +31,16 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-04` · After authoring, `_verify_companions` runs `plan verify` over the staged Target
+(Manifest written first) and sends each defective companion one correction call naming the verify
+defects with the companion as `<rejected>`. A correction that still fails, or adds an authoring
+defect, restores the prior companion and becomes the blocking `speckit-<node>-acceptance` Question.
+`acceptance_defects` now rejects an uncalled helper (`uncalled_function_defect`), as verify does.
+Proof: `test_speckit_corrects_a_companion_plan_verify_rejects`,
+`test_speckit_blocks_a_companion_plan_verify_still_rejects`,
+`test_speckit_rejects_an_uncalled_helper_like_plan_verify`, recorded DupFind reply through
+`test_prose_database_interface_is_corrected_before_build` (3 calls).
+
 `2026-12-04` · `speckit_accept` V7: relative path arguments name paths created directly in the
 `cwd=` directory; never start the process in a parent of the fixture root. Prompt rule only, no
 deterministic check. Proof: `test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them`
@@ -174,7 +184,6 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 
 ## Questions
 
-- `2026-12-04` · Ed approved running `plan verify` on speckit companions (DFS-004 follow-up). `plan_verify.verify` globs only `blueprint/*.md`, so it checks 0 companions today. Wiring it in (patch kept out of tree) fails 58 speckit tests on two rule conflicts: `unprovided-script` — companions run an entry (`app.py`) that `declared_text` cannot find, because it reads neither companion prose nor the Spec Kit source; `uncalled-function` — speckit tolerates a leftover helper beside a top-level check (`acceptance_defects`), verify rejects it. Decide: speckit-specific declared text and tolerance, or one shared rule set. Note: current verify passes the DFS-004 criteria (no cwd rule).
 
 ## Actions
 
