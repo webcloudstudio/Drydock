@@ -83,7 +83,7 @@ newest dated entry describe the implemented behavior. See [stabilization](../top
 - [jq](ddk-uat/targets/jq.md) — scoped corpus probe declaration failure.
 
 - [FxRates](ddk-uat/targets/FxRates.md) — grader provisioning, init source fidelity and managed-state alert.
-- [FxRates_speckit](ddk-uat/targets/FxRates_speckit.md) — invalid-date acceptance matched a missing CLI (FXS-001).
+- [FxRates_speckit](ddk-uat/targets/FxRates_speckit.md) — invalid-date acceptance matched a missing CLI (FXS-001); Build README epilogue overwrote the governed README (FXS-002).
 - [WordCount_speckit](ddk-uat/targets/WordCount_speckit.md) — score release refused a Spec Kit Target with no SEA_TRIALS.md (WCS-001).
 - [CsvStat_speckit](ddk-uat/targets/CsvStat_speckit.md) — FR-003 exercised only by an uncited scenario blocked readiness on a Question (CSS-001).
 - [DupFind_speckit](ddk-uat/targets/DupFind_speckit.md) — criteria ran a relative `dupfind.py` with `cwd=tmp` (DFS-001).
