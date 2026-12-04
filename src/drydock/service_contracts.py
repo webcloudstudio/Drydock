@@ -226,9 +226,13 @@ def consumption_snapshot(target, registry, identity, versions):
         parse_database_operation_fingerprints,
     )
 
-    uses = parse_database_interface(committed_source(target, consumer))
+    database_id = registry.id_at_path("blueprint/DATABASE.md")
+    # With no declared repository nothing is consumable, so a prose-only section pins nothing;
+    # a malformed bullet still fails, and planning and speckit keep the strict authoring form.
+    uses = parse_database_interface(
+        committed_source(target, consumer), require_entry=database_id is not None
+    )
     if uses:
-        database_id = registry.id_at_path("blueprint/DATABASE.md")
         if database_id is None or database_id not in versions:
             raise SpecificationError("Consumed DATABASE has no applied/selected revision")
         database = revision_at(registry, database_id, versions[database_id])

@@ -1852,12 +1852,16 @@ def operation_surface(text: str, *, source: str = "DATABASE.md") -> str:
     return "\n".join(lines) + "\n"
 
 
-def parse_database_interface(text: str, *, source: str = "Blueprint") -> tuple[DatabaseUse, ...]:
+def parse_database_interface(
+    text: str, *, source: str = "Blueprint", require_entry: bool = True
+) -> tuple[DatabaseUse, ...]:
     """Read a Blueprint's database-interface declaration.
 
     Every bullet in the section is an entry, and every entry must parse. Reading only the
     lines that happened to match let a Blueprint describe its persistence in prose beside one
     well-formed citation and pass, which is the failure this section exists to catch.
+    ``require_entry=False`` reads a prose-only section as citing nothing; only a caller in a
+    Target that declares no repository, where nothing can be cited, may pass it.
     """
     section = _section(text, "Database Interface")
     if not section.strip():
@@ -1889,7 +1893,7 @@ def parse_database_interface(text: str, *, source: str = "Blueprint") -> tuple[D
             f"{source}: ## Database Interface declares None and also cites "
             f"{len(uses)} access pattern(s); it reaches a repository or it does not"
         )
-    if not declared_none and not uses:
+    if not declared_none and not uses and require_entry:
         raise SpecificationError(
             f"{source}: ## Database Interface states no entry — {_INTERFACE_FORM}"
         )

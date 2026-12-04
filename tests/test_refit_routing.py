@@ -866,3 +866,51 @@ def test_unrelated_multi_specification_story_is_still_refused():
         "changes/TICKET-002-X-A.md",
         "changes/TICKET-003-X-B.md",
     ])
+
+
+# ── Frozen regression: build/prose-database-interface-no-repository (DFS-003) ──────
+
+
+def _companion_target(tmp_path, *, database: bool, transform=lambda text: text):
+    from regression_cases import load_case
+
+    case = load_case("build", "prose-database-interface-no-repository")
+    target = make_target(tmp_path)
+    if not database:
+        (target / "blueprint/DATABASE.md").unlink()
+    # The registry admits Manifest-implemented Blueprints; the parse is path-independent.
+    companion = target / "blueprint/SCREEN-HOME.md"
+    companion.write_text(transform((case.dir / "inputs/001-duplicate-groups-us1.md").read_text()))
+    sync(target)
+    registry = Registry.load(target)
+    identity = registry.id_at_path("blueprint/SCREEN-HOME.md")
+    versions = {key: rows[-1]["revision"] for key, rows in registry.revisions.items()}
+    return target, registry, identity, versions
+
+
+def test_prose_database_interface_pins_nothing_without_a_repository(tmp_path):
+    """DupFind_speckit 20261204.143747: the committed companion says in prose that no database is
+    used; the Target declares no DATABASE.md, and build halted before its first agent call."""
+    target, registry, identity, versions = _companion_target(tmp_path, database=False)
+    snapshot = consumption_snapshot(target, registry, identity, versions)
+    assert snapshot == []
+    # The next consumer of the pin, the revision selector, accepts it.
+    assert not consumer_owed(target, registry, identity, versions, {identity: snapshot})
+
+
+def test_prose_database_interface_still_rejected_with_a_repository(tmp_path):
+    target, registry, identity, versions = _companion_target(tmp_path, database=True)
+    with pytest.raises(SpecificationError, match="states no entry"):
+        consumption_snapshot(target, registry, identity, versions)
+
+
+def test_malformed_database_interface_entry_rejected_without_a_repository(tmp_path):
+    target, registry, identity, versions = _companion_target(
+        tmp_path,
+        database=False,
+        transform=lambda text: text.replace(
+            "No database operations are required;", "- reads files only;"
+        ),
+    )
+    with pytest.raises(SpecificationError, match="malformed"):
+        consumption_snapshot(target, registry, identity, versions)
