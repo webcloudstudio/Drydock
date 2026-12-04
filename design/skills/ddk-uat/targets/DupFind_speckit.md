@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-04 V4 |
+| Version | 2026-12-04 V5 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -34,7 +34,7 @@ directory", so criteria must change directory to a temporary tree.
 | 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V6 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build` | fixed-unverified DFS-001, DFS-003 |
 | 3 | speckit coverage | `speckit.py:coverage` | companions, obligations | `DECISIONS.json` | — | passed 20261204.032004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.032004 |
-| 5 | build + acceptance | `build_run.py:build_target`; `service_contracts.py:consumption_snapshot` parses `## Database Interface` | Manifest, criteria | `dupfind.py` | — | failing DFS-003 (20261204.143747, cause at 2); DFS-001 not reached |
+| 5 | build + acceptance | `build_run.py:build_target`; `service_contracts.py:consumption_snapshot` parses `## Database Interface` | Manifest, criteria | `dupfind.py` | `test_prose_database_interface_pins_nothing_without_a_repository`; replay of the pin on the run Target at `f0ba878` → `[]` | fixed-unverified DFS-003 (build side); DFS-001 not reached |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | not reached |
 | 7 | score | `score.py` | evidence | report | — | not reached |
 | L | outer repair loop halt check | `helpers/uat_repair_loop.sh:abort_on_halt` | console log, `BLOCKERS.md` | abort or repair | `test_a_uat_stage_halt_goes_to_repair_instead_of_aborting_the_loop` | fixed-unverified DFS-002 |
@@ -44,6 +44,7 @@ directory", so criteria must change directory to a temporary tree.
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261204.143747 (loop resume, step 9) | 214a93e8 | — (no agent call) | 4 ready | 5 build consumption pin | DFS-003 | recurred → build-side fix, unverified |
 | 20261204.143747 | 5e862fa3 | codex / gpt-6-luna | 4 ready | 5 build (Blueprint parse, cause at 2) | DFS-003 | unverified |
 | 20261204.032004 | cc117a9f | codex / gpt-6-luna | 4 ready | 5 build acceptance (cause at 2) | DFS-001, DFS-002 | unverified |
 
@@ -110,6 +111,23 @@ directory", so criteria must change directory to a temporary tree.
    the reply without the section needs one call. Commit: `git log --grep DFS-003`. No real-model
    replay (fresh run is the proof; criteria are frozen at speckit intake). Rerun: fresh run.
 
+5. **DFS-003 recurrence · Drydock · unverified.** Loop 20261204.093444 iteration 1 resumed step 9
+   after 214a93e8 and failed with the same signature. 214a93e8 fixes intake only. The resumed
+   build reads the companion speckit committed before that fix, so no intake change can reach
+   it. Second cause, at the consumer: `consumption_snapshot` demanded an entry in a Target with
+   no `DATABASE.md`, where nothing can be cited (any citation would fail
+   `Consumed DATABASE has no applied/selected revision`). **Repair, implemented, locally
+   verified:** `parse_database_interface(require_entry=...)`; the pin passes
+   `require_entry=database_id is not None`. Malformed bullets still raise, and a Target with
+   `DATABASE.md` still requires an entry. Frozen case
+   `tests/fixtures/regressions/build/prose-database-interface-no-repository/` (committed companion,
+   identity stamp stripped); replay fails on 214a93e8 with the build's exact error, passes after;
+   neighbors: with-repository rejection, malformed bullet rejection; downstream `consumer_owed`
+   accepts the pin. No other build-path reader of the section (grep of `build*`, `refit_build`,
+   `acceptance*`). Deterministic replay: `/tmp/dfs003-replay.qvGt` (run Target checked out at
+   `f0ba878`, pre-build) → pin `[]`. No real-model build replay. Commit: `git log --grep 'DFS-003 recurrence'`.
+   `.gitignore`'s `build/` hid `tests/fixtures/regressions/build/`; now excepted.
+
 ## Decisions
 
 - None.
@@ -120,7 +138,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
-- `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent).
+- `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent), and when the loop's resumed step 9 on 20261204.143747 passes the consumption pin (build-side fix).
 - `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.
 - `2026-12-03` · DFS-001 unverified: closes on a fresh run whose criteria use an absolute entry with
   `cwd=` and whose build acceptance reaches `dupfind.py`.

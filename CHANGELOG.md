@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-04: `drydock build`'s consumption pin reads a `## Database Interface` section that holds prose and no entry as citing nothing when the Target declares no `blueprint/DATABASE.md`, since no operation can be cited there. A malformed bullet still fails, a Target with `DATABASE.md` still requires an entry, and `drydock plan` and `drydock speckit` keep the strict authoring form. Previously a speckit companion committed before speckit validated the section halted `drydock build` before its first agent call, and resuming the build could not recover (DupFind_speckit 20261204.143747).
+
 - 2026-12-04: `drydock speckit` validates a companion's `## Database Interface` section during acceptance authoring, with the parser `drydock build` uses, and spends its correction call on a malformed one; `speckit_accept` (V6) says to omit the section or write exactly `- None — <why>.`. Previously a prose section ("No database operations are required") passed intake and `drydock build` exited 1 on `## Database Interface states no entry` before any work (DupFind_speckit 20261204.143747).
 
 - 2026-12-04: `drydock build` no longer replaces an application-authored `README.md` in its post-build epilogue. The generated README carries a `<!-- drydock: generated README -->` marker and is refreshed only when absent or marked; `drydock document assemble readme` still overwrites. Previously the epilogue replaced a Spec Kit T008 README, final governing verification failed its criteria and Build exited 1 (FxRates_speckit 20261204.033232).

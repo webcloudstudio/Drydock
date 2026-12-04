@@ -10,6 +10,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+!tests/fixtures/regressions/build/
 .eggs/
 *.whl
 MANIFEST

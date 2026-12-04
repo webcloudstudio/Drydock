@@ -1,0 +1,7 @@
+{
+  "id": "build/prose-database-interface-no-repository",
+  "stage": "drydock build (consumption snapshot before the first agent call)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261204.143747", "step": "07-initial-build-1", "commit": "214a93e8"},
+  "contract": "Build's consumption pin reads which repository operations an implementation owner consumes. In a Target that declares no `blueprint/DATABASE.md` nothing can be cited, so a `## Database Interface` section holding prose and no entry pins no consumption instead of halting the build; the companion committed by `drydock speckit` (codex/gpt-6-luna, plan `Storage: N/A`) holds exactly that section.",
+  "expected": "consumption_snapshot returns no database consumption for the committed companion when the Target has no DATABASE.md; the same section still raises `states no entry` when DATABASE.md is declared, and a malformed bullet still raises without one."
+}

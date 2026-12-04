@@ -33,6 +33,13 @@ spends a bounded repair budget on model signal and hands the verdict to independ
 
 ### Current contract
 
+`2026-12-04` · `service_contracts.consumption_snapshot` parses the executed owner's
+`## Database Interface` with `require_entry` only when `blueprint/DATABASE.md` is registered. Without a
+repository a prose-only section pins no database consumption. Malformed bullets still stop the step.
+Authoring gates (`drydock plan`, `drydock speckit`) stay strict. Proof:
+`test_prose_database_interface_pins_nothing_without_a_repository` (frozen case
+`tests/fixtures/regressions/build/prose-database-interface-no-repository/`) and its two neighbors (DFS-003).
+
 `2026-12-03` · Versioned Build reports `ALWAYS_PASSES` and `PREBUILD_PASSES` by criterion and excludes them from publication proof. A step with only excluded criteria needs a passing independent governed gate. A usable criterion still requires valid pinned verification and a passing execution. A no-proof failure lists the excluded criteria.
 
 `2026-12-02` · Versioned Spec Kit SQLite Build uses an application-owned store and a private
