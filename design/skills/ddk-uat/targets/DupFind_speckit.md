@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V1 |
+| Version | 2026-12-03 V2 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -70,6 +70,17 @@ directory", so criteria must change directory to a temporary tree.
    Missing enforcement (note, not repair): no deterministic check rejects a relative entry with
    `cwd=`; prompt rule only.
 
+2. **DFS-002 · Drydock helper · open.** Run 20261204.032004 ran under
+   `helpers/uat_repair_loop.sh` (loop `logs/uat_loop/20261203.221715/`, no ledger written). The loop
+   exited at `abort_on_halt` with no repair session. Cause: `uat.py` `halt()`→`declare_stop`
+   records every exhausted build as an *environmental* `uat stage` blocker, so the error reads
+   `stopped at initial-build-2`. `abort_on_halt` greps `": stopped at "` and treats it as a declared
+   halt that a repair session must not judge. That rule was meant for provider halts. Result: the
+   loop never repairs a build that exhausted its repair budget, the most common failure.
+   Proposed: `abort_on_halt` aborts only when `BLOCKERS.md` holds an environmental blocker whose
+   class is not `uat stage` (provider/auth/rate limit); a `uat stage`-only halt goes to the ledger
+   and repair. Regression: a shell test feeding the loop a log and BLOCKERS.md of each class.
+
 ## Decisions
 
 - None.
@@ -80,6 +91,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
+- `2026-12-03` · DFS-002 open: `uat_repair_loop.sh:abort_on_halt` treats a `uat stage` build halt as a provider halt; closes when the loop starts a repair session on such a run.
 - `2026-12-03` · DFS-001 open: implement `speckit_accept.md` V5 absolute-entry rule; closes on a
   fresh run whose build acceptance invokes `dupfind.py` successfully.
 
