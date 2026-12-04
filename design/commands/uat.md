@@ -5,7 +5,7 @@
 | Version | 2026-11-02 V3 |
 | Description | Make a release decision trustworthy: build known fixtures unattended, end every run in a verdict about the product, and separate a defect in the product from a defect in Drydock's own checkers. |
 | Route | uat |
-| Modules | `uat.py`, `uat_original.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `blockers.py`, `sea_trials.py` |
+| Modules | `uat.py`, `uat_original.py`, `uat_phases.py`, `uat_git.py`, `uat_report.py`, `uat_console.py`, `uat_transcript.py`, `blockers.py`, `sea_trials.py` |
 | Prompts | `uat_diagnostic.md` (via `/ddk-uat`) |
 | Tests | `tests/test_uat*.py` |
 | Topics | [acceptance_criteria](../topics/acceptance_criteria.md) |
@@ -33,6 +33,8 @@ Three properties define done (UAT gate model, 2026-08-14):
 `2026-11-20` · Ed (2026-11-20): the `build || diagnose --apply` loop runs in UAT. `run_fixture` passes `diagnose_attempts=DEFAULT_DIAGNOSE_ATTEMPTS` (3) in its `Policy`; a failed build runs `<stage>-diagnose-<n>` and rebuilds, halting only when diagnosis fails or the budget is spent. Supersedes the 2026-10-25 `diagnose_attempts=0` entry below. Tests: `test_a_failed_build_is_diagnosed_and_rebuilt_before_the_run_stops`; stop-path tests now fail their fake diagnosis too. A `diagnose --apply` child is still subject to the BLOCKERS.md gate (`cli._stop_target_dir`); UAT writes its own blocker only after the lifecycle halts.
 
 ### Current contract
+
+`2026-12-03` · **Console log evidence.** Ed (2026-12-03): the coloured interactive console is the run's primary log and is shown prominently on the run page. `cmd_uat` wraps `run_uat` in `uat_transcript.install()`, which tees `sys.stdout`/`sys.stderr` into a `Recorder`. Both streams report `force_color`, which `console.color_enabled` honours, so the StepConsole and boxes always paint; `TeeStream` strips ANSI for a terminal that is not colour-capable (pipe, `NO_COLOR`, dumb). `run_fixture` opens `<run>/evidence/console.log` after creating its directories (append with a `== resumed <time> ==` marker when `start > 0`, otherwise truncate), appends `render_result(result)` after `result.json`, and closes it before `build_case_kit`, so the log is inventoried in Evidence and hashed. Output printed after closing (sealing notice, sweep totals, the terminal's own final box) is not in the log. Children still stream plain through the pipe, exactly as on the terminal. `uat_report._console_block` renders it with `report_render.ansi_to_html` (SGR colour/bold/dim only; a carriage return keeps the terminal's surviving segment) as `pre.console.tail` beneath the project summary, scrolled to the end; the generated viewer renders any ANSI-bearing text file as `pre.console.full`. Runs without the log omit the section. Proof: `tests/test_uat_transcript.py`, `tests/test_uat.py::test_the_coloured_console_is_recorded_into_evidence_and_shown_on_the_run_page`. Unverified: first live run's page.
 
 `2026-12-03` · The checkout launchers for FxRates Refit runs live at `helpers/uat_refit_run.sh`, `helpers/uat_refit_suite.sh`, and `helpers/uat_test.sh`. The two Refit launchers clear their respective run directories before starting a fresh run.
 
@@ -521,6 +523,7 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-12-03` · Console log evidence live proof pending (`uat_transcript.py`, `uat_report._console_block`). Closes when the next live run's `index.html` shows the coloured console panel ending in the verdict box and `sha256sum -c SHA256SUMS` passes with `evidence/console.log` listed.
 - `2026-12-02` · Repair loop live proof pending: `helpers/uat_ledger.py`, `helpers/uat_repair_loop.sh`. Closes when one live loop shows a ledger row for each fresh run, repair attempt and step check, and a repair commit with the `Uat-Loop:` trailer adds a frozen case under `tests/fixtures/regressions/`. Unverified: whether a `--from-step`/`--to-step` resume over a Refit kit reproduces its step numbering when build passes vary.
 - `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
   Target workspace (git history, Blueprints, Manifest, LINEAGE, refit state, managed SQLite store,

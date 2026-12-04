@@ -21,7 +21,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import IO
 
-from drydock import __version__, sea_trials, technology_stack
+from drydock import __version__, sea_trials, technology_stack, uat_transcript
 from drydock.acceptance_contract import AcceptanceContract, contract_from_config, write_contract
 from drydock.blockers import (
     UAT_STAGE,
@@ -49,7 +49,7 @@ from drydock.lifecycle import STAGES as LIFECYCLE_STAGES
 from drydock.llm_usage import executed_models, normalize_tokens, read_records
 from drydock.metadata import METADATA_NAME, parse_metadata
 from drydock.story_guidance import StoryGuidance, guidance_from_config, write_guidance
-from drydock.uat_console import StepSink
+from drydock.uat_console import StepSink, render_result
 from drydock.uat_phases import (
     RefitPhase,
     apply_copy,
@@ -1515,6 +1515,7 @@ def run_fixture(
         command_logs,
     ):
         path.mkdir(parents=True, exist_ok=True)
+    uat_transcript.begin(case_root, resumed=bool(start))
     # Resuming past `import` must not restore the base sources: an update already applied to the
     # bundle is part of the state the resumed stage is expected to see.
     # A Spec Kit kit binds a private copy of its tree. Refit edits apply to the copy only, and a
@@ -2033,6 +2034,11 @@ def run_fixture(
         json.dumps(result.to_dict(case_root), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     record_latest_run(fixture, case_root.name)
+    # The console transcript closes on the verdict box the terminal prints after checkpointing,
+    # so it is complete before sealing hashes it.
+    if (transcript := uat_transcript.recorder()) is not None:
+        transcript.write("\n" + render_result(result, stream=transcript) + "\n")
+    uat_transcript.end()
     # build_case_kit writes README.md and index.html from result.json, so `drydock uat report`
     # reproduces byte-identical reports for a run it did not execute.
     # Sealing (inventory, SHA256SUMS, receipt) attests a completed lifecycle, whatever its

@@ -645,6 +645,7 @@ def _uat_resume_selection(args: argparse.Namespace, uat_root: Path) -> tuple[str
 
 def cmd_uat(args: argparse.Namespace) -> int:
     """Run known project fixtures through an isolated unattended lifecycle."""
+    from drydock import uat_transcript
     from drydock.config import get_effort, get_model, get_workspace
     from drydock.uat import make_streaming_runner, run_uat
     from drydock.uat_console import StepConsole, render_result
@@ -702,24 +703,26 @@ def cmd_uat(args: argparse.Namespace) -> int:
         args.run, start_stage = _uat_resume_selection(args, uat_root)
         _apply_bound_overrides(args)
         repair_attempts = _resolved_repair_attempts(args)
-        step_console = StepConsole(sys.stdout, quiet=args.quiet)
-        _, results = run_uat(
-            workspace,
-            selected=args.Project,
-            uat_root=uat_root,
-            model=get_model(getattr(args, "model", None)),
-            provider=_llm_provider(args),
-            effort=get_effort(getattr(args, "effort", None)),
-            plan_model=args.plan_override_model,
-            max_build_passes=args.max_build_passes,
-            repair_attempts=repair_attempts,
-            runner=make_streaming_runner(step_console),
-            on_event=step_console.event,
-            start_stage=start_stage,
-            run=args.run,
-            to_step=args.to_step,
-            original_run=original_run,
-        )
+        # Every kit's console, colours intact, is recorded into its run's evidence.
+        with uat_transcript.install():
+            step_console = StepConsole(sys.stdout, quiet=args.quiet)
+            _, results = run_uat(
+                workspace,
+                selected=args.Project,
+                uat_root=uat_root,
+                model=get_model(getattr(args, "model", None)),
+                provider=_llm_provider(args),
+                effort=get_effort(getattr(args, "effort", None)),
+                plan_model=args.plan_override_model,
+                max_build_passes=args.max_build_passes,
+                repair_attempts=repair_attempts,
+                runner=make_streaming_runner(step_console),
+                on_event=step_console.event,
+                start_stage=start_stage,
+                run=args.run,
+                to_step=args.to_step,
+                original_run=original_run,
+            )
         if not args.quiet:
             print()
             for result in results:

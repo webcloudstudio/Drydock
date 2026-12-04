@@ -64,6 +64,7 @@ from drydock.report_render import (
     _viewers,
     _write_sums,
     _write_viewers,
+    ansi_to_html,
     inventory_panels,
     prune_generated,
     recorded_status_headline,
@@ -870,6 +871,27 @@ def _decisions_block(case_root: Path) -> str:
     )
 
 
+_CONSOLE_LOG = "evidence/console.log"
+
+
+def _console_block(case_root: Path) -> str:
+    """The run's console exactly as the operator's terminal showed it, colours included."""
+    path = case_root / _CONSOLE_LOG
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if not text.strip():
+        return ""
+    return (
+        "<h2>Console log</h2>"
+        f'<div class="consolenav">{_anchor(_CONSOLE_LOG, "Full screen")}'
+        f'<a href="{html.escape(_CONSOLE_LOG)}" target="_blank" rel="noopener">Raw file</a>'
+        "</div>"
+        f'<pre class="console tail">{ansi_to_html(text)}</pre>'
+    )
+
+
 def _render_case(
     case_root: Path,
     result: dict,
@@ -1053,6 +1075,7 @@ def _render_case(
                 project_status,
             ),
             _project_summary(case_root, result),
+            _console_block(case_root),
             _receipt(case_root, result),
             meta,
             "<h2>Run detail</h2>",

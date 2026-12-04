@@ -16,6 +16,7 @@ import base64
 import hashlib
 import html
 import json
+import re
 import shutil
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -364,6 +365,24 @@ p.note { color: var(--muted); margin: .2rem 0 .8rem; font-size: .82rem; }
 /* ── incident report ────────────────────────────────────────── */
 section.block { margin: 0 0 1.5rem; }
 section.block h3 { font-size: .84rem; margin: 1.2rem 0 .4rem; text-transform: uppercase; letter-spacing: .1em; }
+pre.console {
+  background: #0d1117; color: #d0d7de; border: 1px solid #30363d; border-radius: 6px;
+  padding: .9rem 1rem; font-size: .8rem; line-height: 1.4; white-space: pre; word-break: normal;
+  overflow: auto; max-height: 75vh;
+}
+pre.console.full { max-height: none; }
+pre.console .b { font-weight: 700; }
+pre.console .d { opacity: .6; }
+pre.console .c31, pre.console .c91 { color: #ff7b72; }
+pre.console .c32, pre.console .c92 { color: #3fb950; }
+pre.console .c33, pre.console .c93 { color: #d29922; }
+pre.console .c34, pre.console .c94 { color: #58a6ff; }
+pre.console .c35, pre.console .c95 { color: #bc8cff; }
+pre.console .c36, pre.console .c96 { color: #39c5cf; }
+pre.console .c30, pre.console .c90 { color: #8b949e; }
+pre.console .c37, pre.console .c97 { color: #f0f6fc; }
+.consolenav { font-size: .82rem; margin: -.2rem 0 .5rem; }
+.consolenav a { margin-right: 1rem; }
 pre.diff { line-height: 1.5; }
 pre.diff .add { display: block; background: #eaf5ee; color: var(--pass); }
 pre.diff .del { display: block; background: #fbecea; color: var(--fail); }
@@ -483,7 +502,80 @@ document.addEventListener('click', function (event) {
     if (mine(panel)) panel.classList.toggle('active', panel.id === 'panel-' + tab.dataset.panel);
   });
 });
+// A console log reads from its verdict box upward: open it scrolled to the end.
+document.querySelectorAll('pre.console.tail').forEach(function (log) {
+  log.scrollTop = log.scrollHeight;
+});
 """
+
+
+_ANSI_SEQUENCE = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
+
+
+def _terminal_lines(text: str) -> list[str]:
+    """Lines as a terminal leaves them: a carriage return overwrites the line it ends."""
+    lines = []
+    for line in text.split("\n"):
+        if "\r" in line:
+            *overwritten, last = line.split("\r")
+            while not last and overwritten:
+                last = overwritten.pop()
+            # Colour set on an overwritten segment still applies to what replaced it.
+            line = "".join(
+                m.group(0) for part in overwritten for m in _ANSI_SEQUENCE.finditer(part)
+            )
+            line += last
+        lines.append(line)
+    return lines
+
+
+def ansi_to_html(text: str) -> str:
+    """Render ANSI-coloured console text as escaped HTML spans for ``pre.console``.
+
+    Only SGR colour and intensity are kept; every other control sequence is dropped.
+    """
+    bold = dim = False
+    color = ""
+    out: list[str] = []
+    open_span = False
+
+    def restyle() -> None:
+        nonlocal open_span
+        if open_span:
+            out.append("</span>")
+            open_span = False
+        classes = " ".join(c for c in ("b" if bold else "", "d" if dim else "", color) if c)
+        if classes:
+            out.append(f'<span class="{classes}">')
+            open_span = True
+
+    body = "\n".join(_terminal_lines(text))
+    position = 0
+    for match in _ANSI_SEQUENCE.finditer(body):
+        out.append(html.escape(body[position : match.start()]))
+        position = match.end()
+        if match.group(3) != "m":
+            continue
+        for code in (match.group(1) or "0").split(";"):
+            value = int(code) if code.isdigit() else 0
+            if value == 0:
+                bold = dim = False
+                color = ""
+            elif value == 1:
+                bold = True
+            elif value == 2:
+                dim = True
+            elif value == 22:
+                bold = dim = False
+            elif 30 <= value <= 37 or 90 <= value <= 97:
+                color = f"c{value}"
+            elif value == 39:
+                color = ""
+        restyle()
+    out.append(html.escape(body[position:]))
+    if open_span:
+        out.append("</span>")
+    return "".join(out)
 
 
 @lru_cache(maxsize=1)
@@ -605,7 +697,12 @@ def _viewer_page(base: Path, relative: str, kind: str, home: str) -> str:
     depth = relative.count("/") + 1  # the viewer itself lives one level down, under view/
     up = "../" * depth
     markdown = Path(relative).suffix.lower() in _MARKDOWN_SUFFIXES
-    body = render_markdown(text) if markdown else f"<pre>{html.escape(text)}</pre>"
+    if markdown:
+        body = render_markdown(text)
+    elif "\x1b[" in text:
+        body = f'<pre class="console full">{ansi_to_html(text)}</pre>'
+    else:
+        body = f"<pre>{html.escape(text)}</pre>"
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
         '<meta charset="utf-8">\n'

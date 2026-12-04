@@ -2521,3 +2521,52 @@ def test_application_environment_uses_windows_venv_layout(tmp_path: Path) -> Non
     env = _application_environment(tmp_path, {"PATH": "system-path"})
     assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
     assert env["PATH"].split(os.pathsep)[1] == "system-path"
+
+
+def test_the_coloured_console_is_recorded_into_evidence_and_shown_on_the_run_page(
+    tmp_path: Path,
+) -> None:
+    from drydock import uat_transcript
+
+    fixtures_root = tmp_path / "fixtures"
+    _fixture(fixtures_root, updated=False)
+
+    ready_calls = 0
+
+    def fake_runner(argv, cwd, env, output_dir, label):
+        nonlocal ready_calls
+        del env
+        returncode = 0
+        if tuple(argv[3:5]) == ("status", "ReadingList") and "--ready" in argv:
+            ready_calls += 1
+            returncode = 0 if ready_calls == 1 else 1
+        print(f"\x1b[34m── {label} <step> ──\x1b[0m", flush=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stdout = output_dir / f"{label}.stdout.log"
+        stderr = output_dir / f"{label}.stderr.log"
+        stdout.write_text("", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        return CommandResult(tuple(argv), returncode, 10, str(stdout), str(stderr), label, str(cwd))
+
+    with uat_transcript.install():
+        run_id, results = run_uat(
+            tmp_path,
+            selected=None,
+            uat_root=fixtures_root,
+            model="test-model",
+            provider="codex",
+            runner=fake_runner,
+            now=datetime(2026, 8, 7, tzinfo=UTC),
+        )
+
+    case_root = fixtures_root / "ReadingList" / "runs" / run_id
+    log = (case_root / "evidence" / "console.log").read_text(encoding="utf-8")
+    assert "\x1b[34m── 01-init <step> ──\x1b[0m" in log
+    # The verdict box the terminal prints after checkpointing closes the recorded log.
+    assert f"UAT {results[0].status.upper()}: ReadingList" in log[log.rindex("── 0") :]
+    assert "evidence/console.log" in (case_root / "SHA256SUMS").read_text(encoding="utf-8")
+    page = (case_root / "index.html").read_text(encoding="utf-8")
+    assert '<pre class="console tail">' in page
+    assert '<span class="c34">── 01-init &lt;step&gt; ──</span>' in page
+    viewer = (case_root / "view" / "evidence" / "console.log.html").read_text(encoding="utf-8")
+    assert '<pre class="console full">' in viewer

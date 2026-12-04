@@ -68,6 +68,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Added
 
+- 2026-12-03: `drydock uat` records each kit run's console, ANSI colours included, to `<run>/evidence/console.log`, whatever the terminal supports; a redirected or `NO_COLOR` terminal still receives plain text. The log ends with the recorded verdict box, is closed before sealing, and is hashed into `SHA256SUMS`. A resumed run appends after a `== resumed <time> ==` marker. The run's `index.html` shows the log as a terminal panel directly beneath the project summary, scrolled to its end, with a full-screen coloured viewer and the raw file one click away.
+
 - 2026-12-02: `drydock uat` runs Spec Kit kits. A `speckit` root in `uat.json` makes the run copy
   that tree to `runs/<run>/speckit/` and dispatch `init` → `drydock speckit` → `build`, skipping
   import, analyze, plan and verify. `{kit}` expands in `acceptance.full` and `test_command`, and

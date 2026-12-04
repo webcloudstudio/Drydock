@@ -556,6 +556,9 @@ def color_enabled(stream: TextIO | None = None) -> bool:
     """
     if stream is None:
         stream = getattr(sys, "stdout", None)
+    # A recording stream keeps colour for its evidence copy and strips it for the terminal.
+    if getattr(stream, "force_color", False) is True:
+        return True
     if stream is None or os.environ.get("NO_COLOR"):
         return False
     if not _isatty(stream):
