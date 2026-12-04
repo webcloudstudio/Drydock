@@ -10,6 +10,10 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-03: `helpers/uat_repair_loop.sh` starts a repair session when a run halts with only a `uat stage` blocker (a build that spent its repair budget), instead of aborting the loop. Provider halts still abort. The loop now finds `BLOCKERS.md` through the console's `Blocker details:` line, so an abort prints the blockers it names (DupFind_speckit 20261204.032004).
+
+- 2026-12-03: `speckit_accept` (V5) requires a criterion that runs the application in another working directory to pass the entry file's absolute path. Relative `python dupfind.py` with `cwd=` a temporary tree failed all 12 criteria against a correct build, which build and diagnose cannot amend (DupFind_speckit 20261204.032004).
+
 - 2026-12-03: `plan verify` and `drydock speckit` database normalization reject a `DATABASE.md` criterion that reads a returned row as a scalar or mapping (`row["id"]`, `isinstance(created, int)`, a row passed as `id=`), as defect `operation-row-shape`; the generated store returns each declared Output as a frozen dataclass read by attribute. Spec Kit normalization also rejects `CHECK` text in a column's Notes, since the `DATABASE.md` grammar has no CHECK constraint and the store never enforces it. `speckit_database` V4 and `BLUEPRINTS_CONTRACT` V47 state the return shapes, that the store writes Input values unchanged, and that value rules belong to the calling story. Previously such criteria passed intake and failed block 1 against the generated package (ReadingList_speckit 20261204.004437).
 
 - 2026-12-03: `drydock diagnose --apply` no longer offers `blueprint/DATABASE.md` as an amendable file on a Spec Kit-bound Target. Its amendment made the next `drydock build` refuse with `Spec Kit work owner changed outside Refit`.

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V2 |
+| Version | 2026-12-03 V3 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -31,23 +31,24 @@ directory", so criteria must change directory to a temporary tree.
 | # | Stage / gate | Owner (`file:function`, prompt) | Consumes | Produces | Proof | Status |
 |---|---|---|---|---|---|---|
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261204.032004 |
-| 2 | speckit acceptance authoring | `speckit.py`, `speckit_accept.md` V4 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | — | failing DFS-001 |
+| 2 | speckit acceptance authoring | `speckit.py`, `speckit_accept.md` V5 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory` | fixed-unverified DFS-001 |
 | 3 | speckit coverage | `speckit.py:coverage` | companions, obligations | `DECISIONS.json` | — | passed 20261204.032004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.032004 |
 | 5 | build + acceptance | `build_run.py:build_target` | Manifest, criteria | `dupfind.py` | — | failing DFS-001 (0/12) |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | not reached |
 | 7 | score | `score.py` | evidence | report | — | not reached |
+| L | outer repair loop halt check | `helpers/uat_repair_loop.sh:abort_on_halt` | console log, `BLOCKERS.md` | abort or repair | `test_a_uat_stage_halt_goes_to_repair_instead_of_aborting_the_loop` | fixed-unverified DFS-002 |
 | 8 | Refit R01 | `refit.py`, `grader/baseline.py` | R01 overlay | app | — | not reached |
 
 ### Run history
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
-| 20261204.032004 | cc117a9f | codex / gpt-6-luna | 4 ready | 5 build acceptance (cause at 2) | DFS-001 | open |
+| 20261204.032004 | cc117a9f | codex / gpt-6-luna | 4 ready | 5 build acceptance (cause at 2) | DFS-001, DFS-002 | unverified |
 
 ### Findings
 
-1. **DFS-001 · Drydock prompt · open.** Run 20261204.032004, kit revision 2775e7ff, Drydock
+1. **DFS-001 · Drydock prompt · unverified.** Run 20261204.032004, kit revision 2775e7ff, Drydock
    cc117a9f, codex/gpt-6-luna. Both builds failed 12/12 criteria; diagnose ×2 could not repair
    (criteria file not amendable). Every criterion in
    `workspace/targets/DupFind_speckit/blueprint/speckit/001-duplicate-groups-us1.md` sets
@@ -70,7 +71,7 @@ directory", so criteria must change directory to a temporary tree.
    Missing enforcement (note, not repair): no deterministic check rejects a relative entry with
    `cwd=`; prompt rule only.
 
-2. **DFS-002 · Drydock helper · open.** Run 20261204.032004 ran under
+2. **DFS-002 · Drydock helper · unverified.** Run 20261204.032004 ran under
    `helpers/uat_repair_loop.sh` (loop `logs/uat_loop/20261203.221715/`, no ledger written). The loop
    exited at `abort_on_halt` with no repair session. Cause: `uat.py` `halt()`→`declare_stop`
    records every exhausted build as an *environmental* `uat stage` blocker, so the error reads
@@ -80,6 +81,15 @@ directory", so criteria must change directory to a temporary tree.
    Proposed: `abort_on_halt` aborts only when `BLOCKERS.md` holds an environmental blocker whose
    class is not `uat stage` (provider/auth/rate limit); a `uat stage`-only halt goes to the ledger
    and repair. Regression: a shell test feeding the loop a log and BLOCKERS.md of each class.
+
+3. **Repair 2026-12-03 (DFS-001, DFS-002), implemented, locally verified.** Commit: see
+   `git log --grep DFS-001`. `speckit_accept` V5 absolute-entry rule; frozen case
+   `tests/fixtures/regressions/speckit/relative-entry-with-cwd/` (recorded s1 criterion fails a
+   correct stub, the `abspath` variant passes). `abort_on_halt` reads `BLOCKERS.md` from the
+   console's `Blocker details:` line and repairs a `uat stage`-only halt; the old `- Build target:`
+   lookup never matched a console log. Replay of `abort_on_halt` on loop logs `20261203.221715`
+   (DupFind) and `20261203.222939` (FxRates) → `going to repair`. No speckit intake replay was run
+   (a real-model call would re-author criteria; proof is the next fresh run).
 
 ## Decisions
 
@@ -91,9 +101,9 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
-- `2026-12-03` · DFS-002 open: `uat_repair_loop.sh:abort_on_halt` treats a `uat stage` build halt as a provider halt; closes when the loop starts a repair session on such a run.
-- `2026-12-03` · DFS-001 open: implement `speckit_accept.md` V5 absolute-entry rule; closes on a
-  fresh run whose build acceptance invokes `dupfind.py` successfully.
+- `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.
+- `2026-12-03` · DFS-001 unverified: closes on a fresh run whose criteria use an absolute entry with
+  `cwd=` and whose build acceptance reaches `dupfind.py`.
 
 ## Working Notes
 

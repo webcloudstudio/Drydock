@@ -150,3 +150,74 @@ def test_repair_rows_record_each_attempt(tmp_path, capsys):
         ("repair", "none", ""),
     ]
     assert "| attempt 2 |" in (tmp_path / "ledger.md").read_text(encoding="utf-8")
+
+
+_LOOP = Path(__file__).resolve().parents[1] / "helpers" / "uat_repair_loop.sh"
+
+# Trimmed from uat/DupFind_speckit/runs/20261204.032004 (BLOCKERS.md and loop console).
+_UAT_STAGE_BLOCKER = """# Blockers: Uat Stage
+- target: DupFind_speckit
+- source: drydock uat DupFind_speckit
+
+## blocker-001: initial-build-2
+- kind: environmental
+- class: uat stage
+- auto-continue: no
+
+### Error
+
+drydock build DupFind_speckit exited 1.
+"""
+
+
+def _abort_on_halt(tmp_path: Path, blockers: str | None) -> tuple[int, str]:
+    """Run the loop's own ``abort_on_halt`` against a console log naming ``BLOCKERS.md``."""
+    import subprocess
+
+    stop = tmp_path / "workspace" / "targets" / "DupFind_speckit" / "BLOCKERS.md"
+    stop.parent.mkdir(parents=True)
+    if blockers is not None:
+        stop.write_text(blockers, encoding="utf-8")
+    log = tmp_path / "1-uat.log"
+    log.write_text(
+        f" ! Blocker details: {stop}\n"
+        "│ Error: DupFind_speckit: stopped at initial-build-2: drydock build exited 1. │\n",
+        encoding="utf-8",
+    )
+    script = (
+        'source <(sed -n "/^abort_on_halt()/,/^}/p" "$1")\n'
+        'target=DupFind_speckit max_iterations=5 uat_args=(DupFind_speckit) log_dir="$3"\n'
+        'abort_on_halt "$2" 1\necho CONTINUED\n'
+    )
+    result = subprocess.run(
+        ["bash", "-c", script, "loop", str(_LOOP), str(log), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, result.stdout
+
+
+def test_a_uat_stage_halt_goes_to_repair_instead_of_aborting_the_loop(tmp_path):
+    code, out = _abort_on_halt(tmp_path, _UAT_STAGE_BLOCKER)
+    assert code == 0
+    assert "uat stage halt; going to repair" in out
+    assert "CONTINUED" in out and "LOOP ABORTED" not in out
+
+
+@pytest.mark.parametrize(
+    "blockers",
+    [
+        _UAT_STAGE_BLOCKER.replace("class: uat stage", "class: provider rate limit"),
+        _UAT_STAGE_BLOCKER
+        + "\n## blocker-002: x\n- kind: environmental\n- class: provider outage\n",
+        None,
+    ],
+    ids=["provider", "provider-beside-uat-stage", "no-blockers-file"],
+)
+def test_a_provider_or_unclassified_halt_still_aborts_and_prints_the_blockers(tmp_path, blockers):
+    code, out = _abort_on_halt(tmp_path, blockers)
+    assert code == 1
+    assert "LOOP ABORTED" in out and "CONTINUED" not in out
+    if blockers is not None:
+        assert "Contents of " in out and "provider" in out

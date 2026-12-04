@@ -144,18 +144,32 @@ gate() {
 }
 
 # A run that declared a halt ends the loop: its BLOCKERS.md names a cause a repair session is
-# not asked to judge. The file sits in the run's sealed workspace and never gates a new run.
+# not asked to judge, such as a provider failure. A halt whose only environmental class is
+# `uat stage` is UAT's own record of a stage that failed (a build that spent its repair budget);
+# that is a defect to diagnose, so it goes on to the ledger and a repair session.
+# The file sits in the run's sealed workspace and never gates a new run.
 abort_on_halt() {
-    local log="$1" iteration="$2" build_target stop_file
+    local log="$1" iteration="$2" build_target="" stop_file classes
     grep -q ": stopped at " "$log" || return 0
-    build_target="$(sed -n 's/^- Build target: `\(.*\)`$/\1/p' "$log" | tail -1)"
-    stop_file="$build_target/BLOCKERS.md"
+    # The console names the file as "Blocker details: <path>"; a Markdown report as "Build target".
+    stop_file="$(sed -n 's/^.*Blocker details: \(.*BLOCKERS\.md\) *$/\1/p' "$log" | tail -1)"
+    if [ -z "$stop_file" ]; then
+        build_target="$(sed -n 's/^- Build target: `\(.*\)`$/\1/p' "$log" | tail -1)"
+        [ -n "$build_target" ] && stop_file="$build_target/BLOCKERS.md"
+    fi
+    if [ -n "$stop_file" ] && [ -f "$stop_file" ]; then
+        classes="$(sed -n 's/^- class: //p' "$stop_file")"
+        if [ -n "$classes" ] && ! grep -qvx 'uat stage' <<<"$classes"; then
+            echo "=== iteration $iteration: uat stage halt; going to repair ==="
+            return 0
+        fi
+    fi
     echo
     echo "========================================================================"
     echo "LOOP ABORTED: drydock uat $target declared a halt on iteration $iteration"
     echo "========================================================================"
     grep -m1 "^- Failure: " "$log"
-    if [ -n "$build_target" ] && [ -f "$stop_file" ]; then
+    if [ -n "$stop_file" ] && [ -f "$stop_file" ]; then
         echo
         echo "Contents of $stop_file:"
         echo

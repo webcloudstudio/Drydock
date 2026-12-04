@@ -2707,6 +2707,52 @@ def test_acceptance_prompt_requires_the_entry_file_before_an_exit_status(tmp_pat
     assert 'assert os.path.isfile("<entry file>")' in prompt
 
 
+# ── Frozen regression: speckit/relative-entry-with-cwd (DFS-001) ──────────────
+
+
+_DUPFIND_STUB = """import os, sys
+print("a/x")
+print("b/y")
+"""
+
+
+def _run_criterion(app: Path, code: str):
+    import subprocess
+
+    return subprocess.run(
+        [sys.executable, "-c", code], cwd=app, capture_output=True, text=True, check=False
+    )
+
+
+def test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory(tmp_path):
+    """DupFind_speckit 20261204.032004: `python dupfind.py` with `cwd=tmp` cannot open the file."""
+    from regression_cases import load_case
+
+    from drydock.prompts import load_prompt
+
+    case = load_case("speckit", "relative-entry-with-cwd")
+    tree = speckit.admit(_tree(tmp_path / "sk"))
+    node = next(
+        n for n in speckit.derive_nodes(tree, database=False) if n.node_id == "001-greeter-us1"
+    )
+    prompt = speckit.assemble_acceptance_prompt(
+        load_prompt("speckit_accept").body, tree, node, ledger={}, database_text=None, feedback=None
+    )
+    assert 'entry = os.path.abspath("<entry file>")' in prompt
+    assert "cwd=" in prompt
+
+    # The rule is the discriminating one: the recorded criterion fails a correct program,
+    # the same criterion with the absolute entry passes it.
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "dupfind.py").write_text(_DUPFIND_STUB, encoding="utf-8")
+    recorded = (case.dir / "inputs" / "criterion_s1.py").read_text(encoding="utf-8")
+    failed = _run_criterion(app, recorded)
+    assert failed.returncode != 0 and "AssertionError" in failed.stderr
+    fixed = recorded.replace('entry = "dupfind.py"', 'entry = os.path.abspath("dupfind.py")')
+    assert _run_criterion(app, fixed).returncode == 0
+
+
 # ── Frozen regression: speckit/unterminated-final-criterion (CSS-004) ──────────────
 
 

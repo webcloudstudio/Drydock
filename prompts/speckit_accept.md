@@ -1,7 +1,7 @@
 ---
 name: speckit_accept
 description: Author runnable acceptance criteria for one Manifest node derived from Spec Kit sources.
-version: 20261203 V4
+version: 20261203 V5
 intent: Preserve every supplied Given/When/Then scenario as a runnable criterion and add boundary, error, dependency and integration criteria, using only the Spec Kit sources and the interface ledger.
 command: drydock speckit
 output: blueprint/speckit/<node>.md (Programmatic Acceptance sections; the module writes the file)
@@ -39,6 +39,11 @@ not assume any behavior the sources do not state.
   missing does not show the behavior. Python exits 2 with empty standard output when it cannot
   open its script, which matches a usage-error exit 2. A criterion that runs an entry file first
   asserts that file exists (`assert os.path.isfile("<entry file>")`), then asserts the exit status.
+- A criterion that starts a process in another working directory (`cwd=` a temporary tree)
+  resolves the entry file at the application root first and passes that absolute path:
+  `entry = os.path.abspath("<entry file>")`, `assert os.path.isfile(entry)`, then
+  `subprocess.run([sys.executable, entry, ...], cwd=tmp)`. A relative application path resolves
+  inside the new directory, where the file does not exist.
 - When `DATABASE.md` is supplied and this node reads or writes stored data, add a
   `## Database Interface` section citing the operations it uses, one line each:
   ``- `FEATURE-DOMAIN-001` — read: <operation> - supplies: `a`, `b` - returns: `c` ``.

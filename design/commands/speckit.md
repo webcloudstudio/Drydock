@@ -52,6 +52,8 @@ criterion that runs an entry file to assert the file exists before its exit stat
 exits 2 with empty stdout for a missing script. Proof: `test_bound_target_validates_without_native_deliverables`,
 `test_bound_intake_keeps_an_existing_description`, `test_acceptance_prompt_requires_the_entry_file_before_an_exit_status`.
 
+`2026-12-03` · `speckit_accept` V5: a criterion that starts the application with `cwd=` another directory resolves `entry = os.path.abspath("<entry file>")` at the application root first. Prompt-only; no validator rejects a relative entry with `cwd=`. Cause: DupFind_speckit 20261204.032004, all 12 criteria ran `python dupfind.py` in a temp tree and failed a correct build; build and diagnose cannot amend companions. Proof: `tests/fixtures/regressions/speckit/relative-entry-with-cwd/`, `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory` (recorded criterion fails a stub, absolute variant passes).
+
 `2026-12-03` · Model replies for DATABASE.md and story companions pass through `acceptance.repair_acceptance_markers` before validation. The single retry for either now carries the rejected candidate in a `<rejected path="...">` block and asks for that candidate with only the named defects corrected. Cause: RLS-002 attempt 2 regenerated DATABASE.md and introduced a new defect. Proof: `tests/test_speckit.py::test_sqlite_normalization_refuses_unusable_or_unexercised_proof`, `test_acceptance_retry_carries_the_rejected_candidate`.
 
 `2026-12-02` · `drydock import <Target> <dir>` reaches the same intake when `<dir>` holds both

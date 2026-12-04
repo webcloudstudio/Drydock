@@ -1,0 +1,8 @@
+{
+  "id": "speckit/relative-entry-with-cwd",
+  "stage": "drydock speckit (acceptance authoring) → drydock build (programmatic acceptance)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261204.032004", "step": "10-initial-build-2", "commit": "cc117a9f"},
+  "contract": "A criterion that runs the application in another working directory passes the entry file's absolute path. The recorded criterion asserted `dupfind.py` exists at the application root, then ran `python dupfind.py` with `cwd=tmp`; Python could not open `/tmp/<tmp>/dupfind.py`, so all 12 criteria failed against a correct build.",
+  "expected": "The speckit_accept prompt instructs `entry = os.path.abspath(\"<entry file>\")` before a `cwd=` change. The recorded criterion fails against a correct stub; the same criterion with the absolute entry passes.",
+  "replies": []
+}
