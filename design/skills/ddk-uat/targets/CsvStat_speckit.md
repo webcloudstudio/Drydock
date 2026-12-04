@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V5 |
+| Version | 2026-12-03 V6 |
 | Description | Diagnosis memory for the CsvStat_speckit kit: Spec Kit intake (spec + plan), build, baseline grader, then Refit R01 (`--range`). |
 | Target | CsvStat_speckit |
 | Evidence root | `uat/CsvStat_speckit/` |
@@ -34,8 +34,8 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261203.181212 |
 | 2 | speckit acceptance authoring | `speckit.py:author_acceptance`, `speckit_accept.md` | Spec Kit tree | companion criteria | — | passed 20261203.181212 |
 | 2a | Blueprint validation | `validate_specification.py:validate_specification` (via `status`) | Target files | Blueprint findings | `test_bound_target_validates_without_native_deliverables`, replay | fixed-unverified CSS-002 |
-| 3 | speckit coverage | `speckit.py:coverage`, `ungated_owners`, `close_final_fence`, `_cover_obligations` | companions, obligations | `DECISIONS.json` Questions | `test_unterminated_final_criterion_is_kept_and_uncited_obligation_is_asked_once`, replay | fixed-unverified CSS-004 |
-| 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261203.221107 |
+| 3 | speckit coverage | `speckit.py:coverage`, `ungated_owners`, `close_final_fence`, `_cover_obligations` | companions, obligations | `DECISIONS.json` Questions | `test_unterminated_final_criterion_is_kept_and_uncited_obligation_is_asked_once`, replay | passed 20261204.030654 (CSS-004 fixed) |
+| 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.030654 |
 | 5 | build | `build_run.py:build_target` | Manifest | `csvstat.py` | replay: 10 PASS, 0 PREPASSED | fixed-unverified CSS-003 |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | passed 20261203.221107 (B01–B06) |
 | 7 | score | `score.py` | evidence | report | — | passed 20261203.221107 |
@@ -45,6 +45,7 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261204.030654 | dd28c2b5 | codex / gpt-6-luna | 4 ready | pending (build running at diagnosis) | CSS-004 | CSS-004 fixed |
 | 20261204.004317 | aea7b884 | codex / gpt-6-luna | 2 speckit authoring | 3 coverage → 4 ready | CSS-004 | unverified |
 | 20261203.221107 | fdd2e46 | claude / claude-haiku-5-5 | 7 score | — (passed, not clean) | CSS-001, CSS-002, CSS-003 | CSS-001 fixed; CSS-002/003 unverified |
 | 20261203.181212 | 1756d99 | claude / claude-haiku-5-5 | 2 speckit authoring | 3 coverage → 4 ready | CSS-001 | unverified |
@@ -119,6 +120,10 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
    automated, no Questions. One model replay is weak evidence for the correction path.
    Fresh UAT required (kit source changed). Other CsvStat* kits: only native `CsvStat` exists; it
    has no Spec Kit coverage gate, no change.
+   **Fixed 2026-12-03** by run 20261204.030654 (Drydock dd28c2b5, kit d930258, codex/gpt-6-luna):
+   one speckit call, no fence repair, no correction call; `SPECKIT_COVERAGE.md` shows all 8
+   obligations automated, `DECISIONS.json` empty, `status --ready` READY. The report Ed pasted on
+   2026-12-03 is run 004317's `08-initial-diagnose-1` output (kit commit 0f42974), not this run.
 
 ## Decisions
 
@@ -134,7 +139,8 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 - `2026-12-03` · CSS-002 unverified: binding-aware Required files / METADATA checks; closes on a run whose
   post-build status shows no Blueprint errors.
 - `2026-12-03` · CSS-003 unverified: discriminating usage-error criteria; closes on a run with 0 PREPASSED.
-- `2026-12-03` · CSS-004 unverified: closes on a fresh run with no uncovered Question.
+- `2026-12-03` · CSS-004 *Closed 2026-12-03* (run 20261204.030654).
+- `2026-12-03` · Run 20261204.030654 still building at diagnosis: diagnose gates 5–8 (CSS-002/003 proof) once `result.json` exists.
 - `2026-12-03` · Gate 8 (Refit R01) not yet reached by any run.
 
 ## Working Notes
