@@ -166,7 +166,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
-- `2026-12-04` · DFS-004 unverified (kit wording + `speckit_accept` V7 implemented); closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. Decision pending: route for a correct `AC_BROKEN` on a non-amendable speckit criterion.
+- `2026-12-04` · DFS-004 unverified (kit wording + `speckit_accept` V7 implemented); closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. `2026-12-04` Ed: no `AC_BROKEN` routing change; prevent at authoring. Speckit shares diagnose's `ac_repair`, which selects only `malformed` or non-binding `DISPUTED` criteria; these were binding (expected values cited from spec.md) and VALID baseline-red, so nothing was selected.
 - `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent), and when the loop's resumed step 9 on 20261204.143747 passes the consumption pin (build-side fix).
 - `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.
 - `2026-12-03` · DFS-001 *Closed 2026-12-04*: run 20261204.143747 criteria use `os.path.abspath` entry; acceptance reached `dupfind.py`.
