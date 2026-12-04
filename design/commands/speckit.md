@@ -174,7 +174,7 @@ drydock speckit <Target> <speckit-root> [--code <app-dir>] [--model <m>] [--llm-
 
 ## Questions
 
-- None.
+- `2026-12-04` · Ed approved running `plan verify` on speckit companions (DFS-004 follow-up). `plan_verify.verify` globs only `blueprint/*.md`, so it checks 0 companions today. Wiring it in (patch kept out of tree) fails 58 speckit tests on two rule conflicts: `unprovided-script` — companions run an entry (`app.py`) that `declared_text` cannot find, because it reads neither companion prose nor the Spec Kit source; `uncalled-function` — speckit tolerates a leftover helper beside a top-level check (`acceptance_defects`), verify rejects it. Decide: speckit-specific declared text and tolerance, or one shared rule set. Note: current verify passes the DFS-004 criteria (no cwd rule).
 
 ## Actions
 
