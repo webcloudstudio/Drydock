@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V2 |
+| Version | 2026-12-03 V3 |
 | Description | Integrate a Spec Kit tree in place as a Target's Blueprint: pin it, ask its clarifications, derive the Manifest and author acceptance. |
 | Route | speckit |
 | Modules | `speckit.py`, `speckit_revisions.py`, `build.py` (`StepRoots.speckit_dir`), `build_run.py` (pin check) |
@@ -30,6 +30,13 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 ## Details
 
 ### Current contract
+
+`2026-12-03` · A companion reply whose last code fence is open at its end is closed there and the
+repair reported (`close_final_fence`). Before an uncovered `FR-`/`SC-` obligation becomes a blocking
+Question, `_cover_obligations` sends each ungated owner one correction call naming the uncovered ids
+with its current companion as `<rejected>`; a correction with defects is discarded and the prior
+companion and Question stand. Proof: `test_unterminated_final_criterion_is_kept_and_uncited_obligation_is_asked_once`,
+`test_correction_without_the_criterion_keeps_the_companion_and_the_question` (CSS-004).
 
 `2026-12-03` · Intake fills an empty `METADATA.md` `short_description` with the features' `spec.md`
 titles (`project_description`, `; `-joined, `Feature Specification:` stripped); a set value is kept.

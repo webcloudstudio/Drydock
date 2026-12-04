@@ -1,0 +1,8 @@
+{
+  "id": "speckit/unterminated-final-criterion",
+  "stage": "drydock speckit (acceptance authoring, coverage)",
+  "origin": {"kit": "CsvStat_speckit", "run": "20261204.004317", "step": "02-speckit", "commit": "aea7b884"},
+  "contract": "A companion reply whose last ```python fence runs to the end of the reply is closed at that end, the only possible boundary, and an obligation no criterion cites gets one correction call to its owner before a blocking coverage Question. The recorded codex/gpt-6-luna reply left 001-csv-profile-us1-invalid-value unterminated, so its FR-005 citation was dropped silently, and no criterion cited FR-001; both became blocking uncovered Questions with no buildable story.",
+  "expected": "001-csv-profile-us1-invalid-value is parsed and automates FR-005; FR-001 is named in one correction call; when that call adds a criterion citing FR-001 no uncovered Question exists and the story is pending; when it does not, only FR-001's Question remains and the prior companion is kept.",
+  "replies": ["reply.txt"]
+}

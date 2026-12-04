@@ -26,6 +26,7 @@ from pathlib import Path
 from stat import S_IMODE
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import MappingProxyType
+from typing import Any
 
 from drydock.acceptance import repair_acceptance_markers
 from drydock.errors import SpecificationError
@@ -1041,6 +1042,17 @@ def _companion_header(tree: SpecKitTree, node: Node) -> str:
     return "\n".join(lines) + "\n"
 
 
+def close_final_fence(text: str) -> tuple[str, list[str]]:
+    """Close a code fence the reply left open at its end; the end is its only possible boundary."""
+    open_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            open_fence = not open_fence
+    if not open_fence:
+        return text, []
+    return text.rstrip("\n") + "\n```\n", ["closed an unterminated final code fence"]
+
+
 def _extract_acceptance(text: str) -> str:
     """Keep the model's ``## Programmatic Acceptance`` (and ``## Database Interface``) sections."""
     keep: list[str] = []
@@ -1164,15 +1176,17 @@ def author_acceptance(
     model: str | None,
     log_dir: Path | None,
     on_text: Callable[[str], None] | None,
+    feedback: str | None = None,
 ) -> tuple[Path, list[str]]:
-    """Write one companion. One retry carries the defects; residual defects are returned."""
+    """Write one companion. One retry carries the defects; residual defects are returned.
+
+    ``feedback`` starts the first call as a correction of an existing companion."""
     from drydock.prompts import load_prompt
 
     prompt = load_prompt("speckit_accept")
     path = blueprint_dir / node.companion
     path.parent.mkdir(parents=True, exist_ok=True)
     header = _companion_header(tree, node)
-    feedback: str | None = None
     defects: list[str] = []
     for _attempt in range(2):
         text = assemble_acceptance_prompt(
@@ -1196,6 +1210,8 @@ def author_acceptance(
             feedback = "The previous call failed. Return only the required sections."
             continue
         output, repaired = repair_acceptance_markers(output)
+        output, closed = close_final_fence(output)
+        repaired = [*repaired, *closed]
         if on_text is not None:
             for message in repaired:
                 on_text(f"speckit: {node.node_id} {message}")
@@ -1688,6 +1704,53 @@ def binding_inventory(tree: SpecKitTree, nodes: Sequence[Node]) -> dict[str, obj
     }
 
 
+def _cover_obligations(
+    target: str,
+    tree: SpecKitTree,
+    nodes: Sequence[Node],
+    blueprint_dir: Path,
+    rows: Sequence[Mapping[str, object]],
+    blocked: Mapping[str, list[str]],
+    acceptance_issues: Mapping[str, list[str]],
+    **authoring: Any,
+) -> bool:
+    """Ask each owner once for criteria citing its uncovered obligations before any Question.
+
+    A correction that introduces a defect is discarded; the prior companion and the coverage
+    Question stand. Returns whether any companion changed."""
+    missing: dict[str, list[Mapping[str, object]]] = {}
+    for row in rows:
+        for node_id in ungated_owners(row, blocked):
+            missing.setdefault(node_id, []).append(row)
+    changed = False
+    for node in nodes:
+        if node.node_id not in missing or node.node_id in acceptance_issues:
+            continue
+        path = blueprint_dir / node.companion
+        if not path.is_file():
+            continue
+        prior = path.read_bytes()
+        cited = "\n".join(
+            f"  - `{str(row['obligation']).split('/')[-1]}`: {row['text']}"
+            for row in missing[node.node_id]
+        )
+        feedback = (
+            "  - These feature obligations have no criterion that cites them:\n"
+            + cited
+            + "\n- Add one runnable criterion for each, citing its id in the Intent. Return the "
+            "acceptance below with those criteria added; keep every other criterion unchanged.\n\n"
+            + _rejected(node.companion, _extract_acceptance(prior.decode("utf-8")))
+        )
+        _path, defects = author_acceptance(
+            target, tree, node, blueprint_dir, feedback=feedback, **authoring
+        )
+        if defects:
+            path.write_bytes(prior)
+            continue
+        changed = True
+    return changed
+
+
 def prepare_integration(
     target: str,
     target_dir: Path,
@@ -1783,6 +1846,23 @@ def prepare_integration(
             acceptance_issues[node.node_id] = defects
 
     rows = coverage(tree, nodes, blueprint_dir, blocked)
+    if _cover_obligations(
+        target,
+        tree,
+        nodes,
+        blueprint_dir,
+        rows,
+        blocked,
+        acceptance_issues,
+        ledger=ledger,
+        database_text=database_text,
+        runner=run,
+        llm_provider=llm_provider,
+        model=model,
+        log_dir=log_dir,
+        on_text=on_text,
+    ):
+        rows = coverage(tree, nodes, blueprint_dir, blocked)
     unresolved = tuple(str(r["obligation"]) for r in rows if r["disposition"] != "automated")
     # Required unresolved obligations block readiness of the nodes that own them.
     for row in rows:

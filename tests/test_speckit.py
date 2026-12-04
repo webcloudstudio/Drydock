@@ -2691,3 +2691,79 @@ def test_acceptance_prompt_requires_the_entry_file_before_an_exit_status(tmp_pat
 
     assert "Python exits 2 with empty standard output when it cannot" in prompt
     assert 'assert os.path.isfile("<entry file>")' in prompt
+
+
+# ── Frozen regression: speckit/unterminated-final-criterion (CSS-004) ──────────────
+
+
+_FR001_CRITERION = """
+### 001-csv-profile-us1-extra-argument
+Intent: Measures `FR-001` and `FR-005`: two positional arguments exit 2 with empty standard output.
+
+```python
+import os
+import subprocess
+import sys
+
+assert os.path.isfile("csvstat.py")
+result = subprocess.run([sys.executable, "csvstat.py", "a.csv", "b.csv"], capture_output=True)
+assert result.returncode == 2
+assert result.stdout == b""
+```
+"""
+
+
+def _unterminated_case(tmp_path, *, adds_fr001: bool):
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "unterminated-final-criterion")
+    (reply,) = case.replies()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    prompts: list[str] = []
+
+    def runner(prompt, *_a, **_k):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return _Result(reply)
+        rejected = prompt.split('<rejected path="speckit/001-csv-profile-us1.md">\n', 1)[1]
+        rejected = rejected.split("\n</rejected>", 1)[0]
+        return _Result(rejected + ("\n" + _FR001_CRITERION if adds_fr001 else ""))
+
+    target = tmp_path / "targets" / "CsvStat_speckit"
+    (target / "blueprint").mkdir(parents=True)
+    speckit.integrate("CsvStat_speckit", target, root, runner=runner)
+    index = json.loads((target / "SPECKIT.json").read_text())
+    rows = {r["obligation"]: r for r in index["obligations"]}
+    manifest = parse_build_plan(target / "MANIFEST.md").by_id()
+    companion = (target / "blueprint/speckit/001-csv-profile-us1.md").read_text()
+    return rows, index, manifest, companion, prompts
+
+
+def test_unterminated_final_criterion_is_kept_and_uncited_obligation_is_asked_once(tmp_path):
+    """CsvStat_speckit 20261204.004317: the recorded reply's last criterion had no closing fence,
+    so its FR-005 citation vanished, and no criterion cited FR-001. Both blocked the only story."""
+    rows, index, manifest, companion, prompts = _unterminated_case(tmp_path, adds_fr001=True)
+    invalid = "001-csv-profile-us1#001-csv-profile-us1-invalid-value"
+    assert invalid in rows["001-csv-profile/FR-005"]["criteria"]
+    assert len(prompts) == 2
+    correction = prompts[1].split("Previous attempt was rejected", 1)[1].split("<rejected", 1)[0]
+    assert "`FR-001`" in correction and "`FR-005`" not in correction
+    assert all(r["disposition"] == "automated" for r in rows.values())
+    assert not any("uncovered" in qid for qid in index["questions"])
+    assert manifest["001-csv-profile-us1"].state == "pending"
+    assert companion.count("```python") == companion.count("\n```\n")
+
+
+def test_correction_without_the_criterion_keeps_the_companion_and_the_question(tmp_path):
+    rows, index, manifest, companion, prompts = _unterminated_case(tmp_path, adds_fr001=False)
+    assert len(prompts) == 2
+    assert rows["001-csv-profile/FR-001"]["disposition"] == "unresolved"
+    assert rows["001-csv-profile/FR-005"]["disposition"] == "automated"
+    assert [q for q in index["questions"] if "uncovered" in q] == [
+        "speckit-001-csv-profile-us1-uncovered-fr-001"
+    ]
+    assert manifest["001-csv-profile-us1"].state == "blocked/questions"
+    assert "### 001-csv-profile-us1-invalid-value" in companion

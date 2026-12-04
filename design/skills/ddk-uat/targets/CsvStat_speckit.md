@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-03 V4 |
+| Version | 2026-12-03 V5 |
 | Description | Diagnosis memory for the CsvStat_speckit kit: Spec Kit intake (spec + plan), build, baseline grader, then Refit R01 (`--range`). |
 | Target | CsvStat_speckit |
 | Evidence root | `uat/CsvStat_speckit/` |
@@ -34,7 +34,7 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261203.181212 |
 | 2 | speckit acceptance authoring | `speckit.py:author_acceptance`, `speckit_accept.md` | Spec Kit tree | companion criteria | — | passed 20261203.181212 |
 | 2a | Blueprint validation | `validate_specification.py:validate_specification` (via `status`) | Target files | Blueprint findings | `test_bound_target_validates_without_native_deliverables`, replay | fixed-unverified CSS-002 |
-| 3 | speckit coverage | `speckit.py:coverage`, `ungated_owners` | companions, obligations | `DECISIONS.json` Questions | `test_scenario_criterion_realizes_the_requirements_its_scenario_cites` (recorded reply) | passed 20261203.221107 |
+| 3 | speckit coverage | `speckit.py:coverage`, `ungated_owners`, `close_final_fence`, `_cover_obligations` | companions, obligations | `DECISIONS.json` Questions | `test_unterminated_final_criterion_is_kept_and_uncited_obligation_is_asked_once`, replay | fixed-unverified CSS-004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261203.221107 |
 | 5 | build | `build_run.py:build_target` | Manifest | `csvstat.py` | replay: 10 PASS, 0 PREPASSED | fixed-unverified CSS-003 |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | passed 20261203.221107 (B01–B06) |
@@ -45,6 +45,7 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261204.004317 | aea7b884 | codex / gpt-6-luna | 2 speckit authoring | 3 coverage → 4 ready | CSS-004 | unverified |
 | 20261203.221107 | fdd2e46 | claude / claude-haiku-5-5 | 7 score | — (passed, not clean) | CSS-001, CSS-002, CSS-003 | CSS-001 fixed; CSS-002/003 unverified |
 | 20261203.181212 | 1756d99 | claude / claude-haiku-5-5 | 2 speckit authoring | 3 coverage → 4 ready | CSS-001 | unverified |
 
@@ -97,6 +98,28 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
    `os.path.isfile("csvstat.py")`, build rc 0, `score ac` PASS 10, 0 PREPASSED, baseline 6/0.
    One replay of a model step is weak evidence for CSS-003. Commit: see git log ("CSS-002, CSS-003").
 
+5. **CSS-004 · Drydock + kit source · unverified.** Run 20261204.004317 (codex/gpt-6-luna, Drydock
+   aea7b884). Blocking Questions `uncovered-fr-001`, `uncovered-fr-005`; run stopped `initial:
+   diagnosis did not restore progress`. Causes (proved from the recorded reply and raw transcript,
+   633 output tokens, normal turn end): (a) the reply's last criterion
+   `001-csv-profile-us1-invalid-value` (cites FR-005) had no closing fence; `acceptance_checks_from_text`
+   dropped it with no defect, so FR-005 lost its only criterion. (b) No criterion cited FR-001, and
+   a coverage gap never reached the retry: it became a Question at once. No UAT answer mechanism
+   exists; `diagnose --apply` cannot answer a source-coverage Question.
+   Fix (Drydock, see git log "CSS-004"): `speckit.close_final_fence` closes a fence left open at the
+   reply end (reported); `_cover_obligations` gives each owner one correction call naming its
+   uncovered ids with the current companion as `<rejected>`; a correction with defects is discarded
+   and the Question stands. Kit (CsvStat_speckit repo, "CSS-004"): US1-S2 (no argument, exit 2, as
+   FR-001 and FR-005 require), US1-S3 (`1.5`, exit 3, as FR-002 and FR-005 require) in `speckit/`
+   and `changes/R01/`; R01 US2-S4 (`--range` alone, exit 2, as FR-007 requires). Inputs differ from
+   hidden grader cases except the inherent no-argument case. selftest 0 failed.
+   Proof: frozen case `tests/fixtures/regressions/speckit/unterminated-final-criterion` (recorded
+   reply) and neighbor; both fail before the fix. Full suite 5345 passed. Replay `/tmp/claude-1000/s/905253073326/scratchpad/tmp.viciddJSK3` with
+   the run's original corpus, codex/gpt-6-luna: fence repair fired again, all 6 obligations
+   automated, no Questions. One model replay is weak evidence for the correction path.
+   Fresh UAT required (kit source changed). Other CsvStat* kits: only native `CsvStat` exists; it
+   has no Spec Kit coverage gate, no change.
+
 ## Decisions
 
 - None.
@@ -111,6 +134,7 @@ An unresolved obligation becomes a blocking `speckit-<node>-uncovered-<fr>` Ques
 - `2026-12-03` · CSS-002 unverified: binding-aware Required files / METADATA checks; closes on a run whose
   post-build status shows no Blueprint errors.
 - `2026-12-03` · CSS-003 unverified: discriminating usage-error criteria; closes on a run with 0 PREPASSED.
+- `2026-12-03` · CSS-004 unverified: closes on a fresh run with no uncovered Question.
 - `2026-12-03` · Gate 8 (Refit R01) not yet reached by any run.
 
 ## Working Notes
