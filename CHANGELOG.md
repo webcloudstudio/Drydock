@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-04: `speckit_accept` (V7) requires a criterion that passes relative path arguments to start the process in the directory that directly holds those paths. The DupFind_speckit criteria created `root/a` and `root/b` but ran `dupfind.py a b` from `os.path.dirname(root)`, so all 6 failed against a correct build that build and diagnose cannot amend. The DupFind_speckit scenarios now name the working directory explicitly, and the DupFind kit states how a relative `<directory>` resolves (DupFind_speckit 20261204.143747).
+
 - 2026-12-04: `drydock build`'s consumption pin reads a `## Database Interface` section that holds prose and no entry as citing nothing when the Target declares no `blueprint/DATABASE.md`, since no operation can be cited there. A malformed bullet still fails, a Target with `DATABASE.md` still requires an entry, and `drydock plan` and `drydock speckit` keep the strict authoring form. Previously a speckit companion committed before speckit validated the section halted `drydock build` before its first agent call, and resuming the build could not recover (DupFind_speckit 20261204.143747).
 
 - 2026-12-04: `drydock speckit` validates a companion's `## Database Interface` section during acceptance authoring, with the parser `drydock build` uses, and spends its correction call on a malformed one; `speckit_accept` (V6) says to omit the section or write exactly `- None — <why>.`. Previously a prose section ("No database operations are required") passed intake and `drydock build` exited 1 on `## Database Interface states no entry` before any work (DupFind_speckit 20261204.143747).

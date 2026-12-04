@@ -2753,6 +2753,45 @@ def test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory(
     assert _run_criterion(app, fixed).returncode == 0
 
 
+_DUPFIND_DIR_STUB = """import os, sys
+args = sys.argv[1:]
+if not args or not all(os.path.isdir(a) for a in args):
+    print("error: not a directory", file=sys.stderr)
+    sys.exit(1)
+print("a/x")
+print("b/y")
+"""
+
+
+def test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them(tmp_path):
+    """DupFind_speckit 20261204.143747: fixtures under `root`, `cwd=dirname(root)` → not a directory."""
+    from regression_cases import load_case
+
+    from drydock.prompts import load_prompt
+
+    case = load_case("speckit", "relative-args-outside-cwd")
+    tree = speckit.admit(_tree(tmp_path / "sk"))
+    node = next(
+        n for n in speckit.derive_nodes(tree, database=False) if n.node_id == "001-greeter-us1"
+    )
+    prompt = speckit.assemble_acceptance_prompt(
+        load_prompt("speckit_accept").body, tree, node, ledger={}, database_text=None, feedback=None
+    )
+    assert "Relative path arguments resolve against the process's working directory" in prompt
+    assert "os.path.dirname(root)" in prompt
+
+    # Discriminating: the recorded criterion fails a correct program; with `cwd=root` it passes.
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "dupfind.py").write_text(_DUPFIND_DIR_STUB, encoding="utf-8")
+    recorded = (case.dir / "inputs" / "criterion_s1.py").read_text(encoding="utf-8")
+    assert "cwd=parent," in recorded
+    failed = _run_criterion(app, recorded)
+    assert failed.returncode != 0 and "AssertionError" in failed.stderr
+    fixed = recorded.replace("cwd=parent,", "cwd=root,")
+    assert _run_criterion(app, fixed).returncode == 0
+
+
 # ── Frozen regression: speckit/unterminated-final-criterion (CSS-004) ──────────────
 
 

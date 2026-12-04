@@ -31,7 +31,7 @@ directory", so criteria must change directory to a temporary tree.
 | # | Stage / gate | Owner (`file:function`, prompt) | Consumes | Produces | Proof | Status |
 |---|---|---|---|---|---|---|
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261204.032004 |
-| 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V6 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build` | failing DFS-004; DFS-001 fixed 20261204.143747; DFS-003 intake unverified |
+| 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V7 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build`, `test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them` | fixed-unverified DFS-004; DFS-001 fixed 20261204.143747; DFS-003 intake unverified |
 | 3 | speckit coverage | `speckit.py:coverage` | companions, obligations | `DECISIONS.json` | — | passed 20261204.032004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.032004 |
 | 5 | build + acceptance | `build_run.py:build_target`; `service_contracts.py:consumption_snapshot` parses `## Database Interface` | Manifest, criteria | `dupfind.py` | `test_prose_database_interface_pins_nothing_without_a_repository`; replay of the pin on the run Target at `f0ba878` → `[]` | consumption pin passed loop step check 20261204.143747 (DFS-003 build side); acceptance failing DFS-004 (cause at 2) |
@@ -129,7 +129,7 @@ directory", so criteria must change directory to a temporary tree.
    `f0ba878`, pre-build) → pin `[]`. No real-model build replay. Commit: `git log --grep 'DFS-003 recurrence'`.
    `.gitignore`'s `build/` hid `tests/fixtures/regressions/build/`; now excepted.
 
-6. **DFS-004 · Drydock prompt (contributing: kit wording) · open.** Loop 20261204.093444 step
+6. **DFS-004 · Drydock prompt (contributing: kit wording) · unverified.** Loop 20261204.093444 step
    check 2, run 20261204.143747, kit 2775e7ff, Drydock 476f667c, codex/gpt-6-luna. The pin now
    passes; build reached `dupfind.py` and failed 6/6 programmatic criteria twice (no progress →
    stop), diagnose could not amend `speckit/001-duplicate-groups-us1.md`; loop exited at
@@ -150,6 +150,11 @@ directory", so criteria must change directory to a temporary tree.
    (DFS-001, DFS-004) where the build agent diagnosed it exactly and nothing could act —
    `build.md` deferred Action `2026-10-20` (`AC_BROKEN` on a binding criterion has no repair
    route). Missing enforcement: no deterministic check that relative fixture args resolve under `cwd`.
+   **Repair 2026-12-04, implemented, locally verified:** kit spec.md (both copies) states the
+   working directory for every scenario; DupFind `sources/INSTRUCTIONS.md` rule 4 states how a
+   relative `<directory>` resolves (matches `bin/run.sh`). `speckit_accept` V7 cwd rule. Frozen case
+   `speckit/relative-args-outside-cwd`: recorded s1 fails a directory-checking stub, `cwd=root`
+   passes. Commit: `git log --grep DFS-004`. No real-model speckit replay.
 
 ## Decisions
 
@@ -161,7 +166,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
-- `2026-12-04` · DFS-004 open: kit wording + `speckit_accept` V7 cwd rule; closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. Decision pending: route for a correct `AC_BROKEN` on a non-amendable speckit criterion.
+- `2026-12-04` · DFS-004 unverified (kit wording + `speckit_accept` V7 implemented); closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. Decision pending: route for a correct `AC_BROKEN` on a non-amendable speckit criterion.
 - `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent), and when the loop's resumed step 9 on 20261204.143747 passes the consumption pin (build-side fix).
 - `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.
 - `2026-12-03` · DFS-001 *Closed 2026-12-04*: run 20261204.143747 criteria use `os.path.abspath` entry; acceptance reached `dupfind.py`.

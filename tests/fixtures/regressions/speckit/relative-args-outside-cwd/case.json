@@ -1,0 +1,8 @@
+{
+  "id": "speckit/relative-args-outside-cwd",
+  "stage": "drydock speckit (acceptance authoring) → drydock build (programmatic acceptance)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261204.143747", "step": "09-after-initial-build-build-status (loop 20261204.093444 step check 2)", "commit": "476f667c"},
+  "contract": "A criterion that passes relative path arguments starts the process in the directory that directly holds those paths. The recorded criterion created `root/a` and `root/b`, then ran `dupfind.py a b` with `cwd=os.path.dirname(root)`; the program correctly reported `error: not a directory`, so 6/6 criteria failed against a correct build.",
+  "expected": "The speckit_accept prompt requires fixture paths to be created directly in the `cwd` directory and forbids a parent of the fixture root. The recorded criterion fails against a correct stub; the same criterion with `cwd=root` passes.",
+  "replies": []
+}

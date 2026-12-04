@@ -1,7 +1,7 @@
 ---
 name: speckit_accept
 description: Author runnable acceptance criteria for one Manifest node derived from Spec Kit sources.
-version: 20261204 V6
+version: 20261204 V7
 intent: Preserve every supplied Given/When/Then scenario as a runnable criterion and add boundary, error, dependency and integration criteria, using only the Spec Kit sources and the interface ledger.
 command: drydock speckit
 output: blueprint/speckit/<node>.md (Programmatic Acceptance sections; the module writes the file)
@@ -44,6 +44,12 @@ not assume any behavior the sources do not state.
   `entry = os.path.abspath("<entry file>")`, `assert os.path.isfile(entry)`, then
   `subprocess.run([sys.executable, entry, ...], cwd=tmp)`. A relative application path resolves
   inside the new directory, where the file does not exist.
+- Relative path arguments resolve against the process's working directory. Create the paths a
+  scenario names directly inside the directory passed as `cwd=`, and pass them by those relative
+  names: create `root/a` and `root/b`, then `subprocess.run([sys.executable, entry, "a", "b"],
+  cwd=root)`. Never start the process in a parent of that directory (`os.path.dirname(root)`) or
+  any other directory where the named paths do not exist. A scenario that runs "from the
+  directory that contains `a` and `b`" means `cwd=` that directory.
 - When `DATABASE.md` is supplied and this node reads or writes stored data, add a
   `## Database Interface` section citing the operations it uses, one line each:
   ``- `FEATURE-DOMAIN-001` — read: <operation> - supplies: `a`, `b` - returns: `c` ``.

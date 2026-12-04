@@ -31,6 +31,11 @@ Kit tree is the source of truth; the Manifest is the sole executable task list.
 
 ### Current contract
 
+`2026-12-04` · `speckit_accept` V7: relative path arguments name paths created directly in the
+`cwd=` directory; never start the process in a parent of the fixture root. Prompt rule only, no
+deterministic check. Proof: `test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them`
+(frozen case `speckit/relative-args-outside-cwd`, DupFind_speckit 20261204.143747, DFS-004).
+
 `2026-12-04` · `acceptance_defects` parses the companion's `## Database Interface` with
 `parse_database_interface`, the parser the build's `consumption_snapshot` uses; a malformed section
 (prose, no entry) is a defect that spends the single correction call. `speckit_accept` V6: omit the
