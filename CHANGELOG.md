@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-04: `speckit_accept` (V8) requires a requirement that guarantees an outcome in every case of a condition ("exit 0 whenever all arguments are directories") to be measured on an input that meets the condition and triggers an error or diagnostic the sources mention or imply, such as an unreadable file. Previously the DupFind_speckit FR-007 criterion used only a clean tree, so a build that exits 1 on an unreadable file passed 16/16 criteria and `drydock score release` failed it on FR-007 (DupFind_speckit 20261204.225414).
+
 - 2026-12-04: `drydock speckit` database normalization rejects only a stated CHECK constraint (`CHECK (...)` or `CHECK: ...`) in a column's Notes. A sentence such as "the store declares no CHECK constraint" is accepted. Previously the guard matched the word itself, so a reply that copied the source's own wording failed both calls and intake exited 1 (ReadingList_speckit 20261204.214215).
 
 - 2026-12-04: `drydock plan verify` judges Spec Kit companions (`blueprint/speckit/*.md`) and has a new defect, `relative-argument-cwd`: a criterion that creates `root/a` but starts the process with another `cwd=` and passes `a` by relative name. `drydock speckit` now runs `plan verify` after authoring and spends one correction call per defective companion; a companion still defective after it becomes a blocking Question. Speckit also rejects an uncalled helper function, matching `plan verify`. Previously speckit companions were never verified, and the DupFind_speckit criteria that ran `dupfind.py a b` from `os.path.dirname(root)` reached `drydock build` and failed 6/6 against a correct program (DupFind_speckit 20261204.143747).

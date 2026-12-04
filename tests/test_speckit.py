@@ -2591,6 +2591,41 @@ def test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition(tmp
     assert "outside the set" in prompt
 
 
+# ── Frozen regression: speckit/universal-guarantee-error-path ──────────────────────
+
+
+def test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path(tmp_path):
+    """FR-007 guarantees exit 0 whenever all arguments are directories and sends diagnostics to
+    standard error. The recorded reply measured it only on a clean tree, so a build exiting 1 on an
+    unreadable file passed 16/16 criteria and the release exam failed it (DupFind_speckit
+    20261204.225414 step 16). The prompt must ask for the diagnostic case."""
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "universal-guarantee-error-path")
+    (reply,) = case.replies()
+    assert "chmod" not in reply and "unreadable" not in reply
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    prompts: list[str] = []
+
+    def runner(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return _Result(reply)
+
+    target = _target(tmp_path)
+    speckit.integrate("DupFind_speckit", target, root, runner=runner)
+
+    (prompt,) = prompts
+    assert "The exit code is 0 whenever all arguments are directories" in prompt
+    assert "every case of a condition" in prompt
+    assert "triggers an error, warning or diagnostic" in prompt
+    index = json.loads((target / "SPECKIT.json").read_text())
+    rows = {r["obligation"]: r for r in index["obligations"]}
+    assert rows["001-duplicate-groups/FR-007"]["disposition"] == "automated"
+
+
 # ── Frozen regression: speckit/scenario-cited-requirement ──────────────────────────
 
 

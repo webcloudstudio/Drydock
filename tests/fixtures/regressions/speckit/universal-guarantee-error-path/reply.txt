@@ -1,0 +1,362 @@
+## Programmatic Acceptance
+
+### 001-duplicate-groups-us1-s1
+Scenario 1 (`001-duplicate-groups-us1-s1`): two duplicate files across `a` and `b` produce exactly `a/x` and `b/y` with exit 0, using `a` and `b` as working-directory-relative arguments.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"dup")
+    with open(os.path.join(root, "b", "y"), "wb") as f:
+        f.write(b"dup")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/x\nb/y\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-s2
+Scenario 2 (`001-duplicate-groups-us1-s2`): files with different contents (`abc` and `abd`) produce empty standard output with exit 0.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"abc")
+    with open(os.path.join(root, "b", "y"), "wb") as f:
+        f.write(b"abd")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-s3
+Scenario 3 (`001-duplicate-groups-us1-s3`): two empty files `a/e1` and `b/e2` are reported as one group.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    open(os.path.join(root, "a", "e1"), "wb").close()
+    open(os.path.join(root, "b", "e2"), "wb").close()
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/e1\nb/e2\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-s4
+Scenario 4 (`001-duplicate-groups-us1-s4`): only the group `a/x`, `a/y` is reported; the unique file `b/z` is omitted.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"one")
+    with open(os.path.join(root, "a", "y"), "wb") as f:
+        f.write(b"one")
+    with open(os.path.join(root, "b", "z"), "wb") as f:
+        f.write(b"lonely")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/x\na/y\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-s5
+Scenario 5 (`001-duplicate-groups-us1-s5`): naming a directory that does not exist yields exit 1 and empty standard output.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    assert not os.path.exists(os.path.join(root, "missing"))
+    p = subprocess.run([sys.executable, "-I", entry, "a", "missing"], cwd=root, capture_output=True)
+    assert p.returncode == 1, p.returncode
+    assert p.stdout == b"", p.stdout
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-no-args-exit-2
+Intent: FR-001 requires that running with no directory arguments exits 2 with empty standard output.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    p = subprocess.run([sys.executable, "-I", entry], cwd=root, capture_output=True)
+    assert p.returncode == 2, p.returncode
+    assert p.stdout == b"", p.stdout
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-file-argument-exit-1
+Intent: FR-001 requires that an argument which exists but is not a directory exits 1 with empty standard output.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    with open(os.path.join(root, "f"), "wb") as f:
+        f.write(b"dup")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "f"], cwd=root, capture_output=True)
+    assert p.returncode == 1, p.returncode
+    assert p.stdout == b"", p.stdout
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-nested-relative-paths
+Intent: FR-002 and FR-004 require files at any depth to be candidates and printed with their full relative path under the argument.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a", "sub", "deep"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "sub", "deep", "f"), "wb") as f:
+        f.write(b"nest")
+    with open(os.path.join(root, "b", "g"), "wb") as f:
+        f.write(b"nest")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/sub/deep/f\nb/g\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-symlink-excluded
+Intent: FR-002 requires symbolic links to be neither followed nor reported, so a link to a duplicate file must not appear in the output.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"dup")
+    with open(os.path.join(root, "b", "y"), "wb") as f:
+        f.write(b"dup")
+    os.symlink("x", os.path.join(root, "a", "link"))
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/x\nb/y\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-equal-size-different-content
+Intent: FR-003 requires that equal-size files with different contents are not grouped, while a true duplicate in the same run is still reported.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"abc")
+    with open(os.path.join(root, "a", "z"), "wb") as f:
+        f.write(b"abc")
+    with open(os.path.join(root, "b", "y"), "wb") as f:
+        f.write(b"abd")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/x\na/z\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-group-order-by-size
+Intent: FR-005 and FR-006 require groups sorted by ascending file size and separated by exactly one empty line, with no leading or trailing blank line.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "p"), "wb") as f:
+        f.write(b"aaa")
+    with open(os.path.join(root, "b", "q"), "wb") as f:
+        f.write(b"aaa")
+    with open(os.path.join(root, "a", "m"), "wb") as f:
+        f.write(b"z")
+    with open(os.path.join(root, "a", "n"), "wb") as f:
+        f.write(b"z")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/m\na/n\n\na/p\nb/q\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-same-size-groups-by-first-path
+Intent: FR-005 and the edge case "Two groups of the same size are ordered by their first path" require the group whose first path sorts lower to come first.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    for rel, data in [("b/k1", b"ww"), ("b/k2", b"ww"), ("a/z1", b"vv"), ("a/z2", b"vv")]:
+        with open(os.path.join(root, *rel.split("/")), "wb") as f:
+            f.write(data)
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/z1\na/z2\n\nb/k1\nb/k2\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-case-sensitive-byte-order
+Intent: The edge case "Paths that differ only in letter case are distinct and sort by byte value" requires `a/B` to precede `a/b` within a group.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    with open(os.path.join(root, "a", "b"), "wb") as f:
+        f.write(b"same")
+    with open(os.path.join(root, "a", "B"), "wb") as f:
+        f.write(b"same")
+    p = subprocess.run([sys.executable, "-I", entry, "a"], cwd=root, capture_output=True)
+    assert p.stdout == b"a/B\na/b\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-argument-printed-as-given
+Intent: FR-004 requires the directory argument to be printed exactly as given, so a trailing slash in `a/` yields `a//x` under the stated `directory`, `/`, relative-path rule.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "x"), "wb") as f:
+        f.write(b"dup")
+    with open(os.path.join(root, "b", "y"), "wb") as f:
+        f.write(b"dup")
+    p = subprocess.run([sys.executable, "-I", entry, "a/", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"a//x\nb/y\n", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-deterministic-output
+Intent: SC-001 requires two runs over an unchanged tree with several groups to produce byte-identical output.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a"))
+    os.makedirs(os.path.join(root, "b"))
+    for rel, data in [("a/p1", b"1"), ("b/p2", b"1"), ("a/q1", b"22"), ("b/q2", b"22")]:
+        with open(os.path.join(root, *rel.split("/")), "wb") as f:
+            f.write(data)
+    first = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    second = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert first.stdout != b"", "expected duplicate groups in output"
+    assert first.stdout == second.stdout, (first.stdout, second.stdout)
+    assert first.returncode == 0 and second.returncode == 0
+finally:
+    shutil.rmtree(root)
+```
+
+### 001-duplicate-groups-us1-all-directories-exit-0
+Intent: FR-007 requires exit 0 whenever all arguments are directories, here with no duplicate groups present anywhere in the trees.
+
+```python
+import os, shutil, subprocess, sys, tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry), "dupfind.py is missing at the application root"
+root = tempfile.mkdtemp()
+try:
+    os.makedirs(os.path.join(root, "a", "sub"))
+    os.makedirs(os.path.join(root, "b"))
+    with open(os.path.join(root, "a", "solo"), "wb") as f:
+        f.write(b"solo")
+    with open(os.path.join(root, "b", "other"), "wb") as f:
+        f.write(b"other")
+    p = subprocess.run([sys.executable, "-I", entry, "a", "b"], cwd=root, capture_output=True)
+    assert p.stdout == b"", p.stdout
+    assert p.returncode == 0, p.returncode
+finally:
+    shutil.rmtree(root)
+```

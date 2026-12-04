@@ -48,6 +48,10 @@ The external Spec Kit tree owns authored intent. The Manifest owns execution. De
 
 `prompts/speckit_accept.md` V3 requires a requirement defining a closed set to be measured on both sides: a listed member accepted, a plausible non-member excluded. Prompt-only rule; no deterministic validator can decide that an authored set covers a requirement's excluded side. Regression: `tests/fixtures/regressions/speckit/closed-definition-excluded-side/`, `test_acceptance_prompt_requires_the_excluded_side_of_a_closed_definition`.
 
+### Acceptance authoring: universal guarantees (2026-12-04)
+
+`prompts/speckit_accept.md` V8 requires a requirement that guarantees an outcome in every case of a condition to be measured on an input that meets the condition and triggers an error or diagnostic the sources mention or imply. Prompt-only rule. No deterministic validator can decide which inputs a guarantee covers. The release exam is the backstop. Regression: `tests/fixtures/regressions/speckit/universal-guarantee-error-path/`, `test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path`.
+
 ### Execution plans (2026-12-01)
 
 Work on `speckit` in `/home/barlo/projects/drydock`. Merge `11db5345` established the common baseline. Execute one plan per session, in order.

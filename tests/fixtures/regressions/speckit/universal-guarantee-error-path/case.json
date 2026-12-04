@@ -1,0 +1,8 @@
+{
+  "id": "speckit/universal-guarantee-error-path",
+  "stage": "drydock speckit (acceptance authoring)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261204.225414", "step": "16-score-release", "commit": "4be84009"},
+  "contract": "A requirement that guarantees an outcome in every case of a condition (FR-007: exit 0 whenever all arguments are directories, diagnostics to standard error) is measured on a case that meets the condition and raises a diagnostic. The recorded reply measured FR-007 only on a clean tree, so a build that exits 1 on an unreadable file passed all 16 criteria and failed the release exam on FR-007.",
+  "expected": "The speckit_accept prompt sent for this spec instructs the author to measure a universal guarantee on an input that meets its condition and triggers an error or diagnostic the sources mention.",
+  "replies": ["reply.txt"]
+}
