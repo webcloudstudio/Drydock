@@ -221,3 +221,23 @@ def test_a_provider_or_unclassified_halt_still_aborts_and_prints_the_blockers(tm
     assert "LOOP ABORTED" in out and "CONTINUED" not in out
     if blockers is not None:
         assert "Contents of " in out and "provider" in out
+
+
+def test_record_since_ignores_runs_kept_from_before_the_iteration(tmp_path, capsys):
+    """The loop keeps every prior run; a fresh run that wrote no result.json is unobserved."""
+    ledger, kit = tmp_path / "ledger.json", tmp_path / "kit"
+    _run(kit, "old", labels=["init"], error="stopped at init: boom", mtime=100)
+    started = tmp_path / "1-started"
+    started.write_text("")
+    os.utime(started, (200, 200))
+    args = ["record", str(ledger), str(kit), "1", str(started)]
+    assert ledger_mod.main(args) == 0
+    assert "observed=0" in capsys.readouterr().out
+    _run(kit, "new", labels=["init", "plan"], mtime=300)
+    assert ledger_mod.main(args) == 0
+    assert "run_id=new" in capsys.readouterr().out
+
+
+def test_loop_keeps_prior_runs():
+    script = _LOOP.read_text(encoding="utf-8")
+    assert "rm -rf" not in script and 'record "$ledger" "$kit" "$iteration" "$started"' in script

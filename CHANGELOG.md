@@ -10,6 +10,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ### Changed
 
+- 2026-12-04: `helpers/uat_repair_loop.sh` no longer deletes a kit's stored runs before each fresh attempt; every run is kept as its own evidence and cleaning old runs is a separate operator step. The ledger records only the run written during the current iteration (`uat_ledger.py record LEDGER KIT ITERATION [SINCE]`). Previously kits driven through the loop kept only their latest run, so `drydock report uat_summary` showed a single provider for kits that had passed on both.
+
 - 2026-12-04: `speckit_accept` (V9) states that a requirement excluding one kind of item ("symbolic links are neither followed nor reported") removes only that item. Every other qualifying item the fixture creates, including the regular file a link points to, belongs in the expected output. Previously the DupFind_speckit FR-002 criterion omitted an identical regular file because a link pointed at it, so the build skipped every symlink target, passed 12/12 criteria and `drydock score release` failed it on FR-002 (DupFind_speckit 20261205.015717).
 
 - 2026-12-04: `speckit_accept` (V8) requires a requirement that guarantees an outcome in every case of a condition ("exit 0 whenever all arguments are directories") to be measured on an input that meets the condition and triggers an error or diagnostic the sources mention or imply, such as an unreadable file. Previously the DupFind_speckit FR-007 criterion used only a clean tree, so a build that exits 1 on an unreadable file passed 16/16 criteria and `drydock score release` failed it on FR-007 (DupFind_speckit 20261204.225414).

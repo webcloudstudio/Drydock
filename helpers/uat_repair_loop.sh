@@ -309,10 +309,8 @@ fi
 noise_used=0
 last_committed=0
 for iteration in $(seq 1 "$max_iterations"); do
-    if [ -d "$kit/runs" ]; then
-        echo "=== removing stored runs from $kit/runs ==="
-        find "$kit/runs" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1
-    fi
+    started="$log_dir/$iteration-started"
+    : > "$started"
     echo "=== iteration $iteration/$max_iterations: drydock uat ${uat_args[*]} ==="
     run_uat "$log_dir/$iteration-uat.log" fresh "${uat_args[@]}"
     echo "=== iteration $iteration: drydock uat exited $uat_exit ==="
@@ -328,7 +326,7 @@ for iteration in $(seq 1 "$max_iterations"); do
     abort_on_halt "$log_dir/$iteration-uat.log" "$iteration"
 
     observed=0 run_id="" step=0 outcome="" stall=0 signature=""
-    eval "$(ledger_cmd record "$ledger" "$kit" "$iteration")"
+    eval "$(ledger_cmd record "$ledger" "$kit" "$iteration" "$started")"
     if [ "$observed" != 1 ]; then
         echo "STOPPED: the run left no result.json to diagnose"
         exit 1

@@ -4,7 +4,7 @@
 Reads a UAT run's ``result.json`` and records what failed, where, and whether the loop is
 making progress, so the shell driver decides from structured evidence instead of console text.
 
-  record     LEDGER KIT ITERATION              observe the newest run, print shell assignments
+  record     LEDGER KIT ITERATION [SINCE]      observe the newest run (written after SINCE), print shell assignments
   step-check LEDGER KIT RUN STEP ITERATION     judge a ``--from-step``/``--to-step`` resume
   repair     LEDGER ITERATION ATTEMPT VERDICT COMMITS   record one repair session
   note       LEDGER ITERATION KEY VALUE        attach a fact to the iteration's last entry
@@ -32,8 +32,14 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:160]
 
 
-def newest_run(kit: Path) -> Path | None:
-    runs = [path for path in (kit / "runs").glob("*/result.json") if path.is_file()]
+def newest_run(kit: Path, since: Path | None = None) -> Path | None:
+    """The run whose result.json changed last; with ``since``, only one written after it."""
+    floor = since.stat().st_mtime if since is not None else float("-inf")
+    runs = [
+        path
+        for path in (kit / "runs").glob("*/result.json")
+        if path.is_file() and path.stat().st_mtime > floor
+    ]
     return max(runs, key=lambda path: path.stat().st_mtime).parent if runs else None
 
 
@@ -100,8 +106,8 @@ def emit(**values: object) -> None:
         print(f"{key}={shlex.quote(str(value))}")
 
 
-def cmd_record(ledger: Path, kit: Path, iteration: int) -> int:
-    case_root = newest_run(kit)
+def cmd_record(ledger: Path, kit: Path, iteration: int, since: Path | None = None) -> int:
+    case_root = newest_run(kit, since)
     if case_root is None:
         emit(observed=0)
         return 0
@@ -207,8 +213,9 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     verb, ledger, rest = argv[0], Path(argv[1]), argv[2:]
-    if verb == "record" and len(rest) == 2:
-        return cmd_record(ledger, Path(rest[0]), int(rest[1]))
+    if verb == "record" and len(rest) in (2, 3):
+        since = Path(rest[2]) if len(rest) == 3 else None
+        return cmd_record(ledger, Path(rest[0]), int(rest[1]), since)
     if verb == "step-check" and len(rest) == 4:
         return cmd_step_check(ledger, Path(rest[0]), rest[1], int(rest[2]), int(rest[3]))
     if verb == "repair" and len(rest) == 4:

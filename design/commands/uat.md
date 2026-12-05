@@ -173,10 +173,12 @@ Kit commit `ef6d458`; private tests cover WAL contents, independence, missing so
 non-persistence clone. Live UAT remains unverified.
 
 `helpers/uat_repair_loop.sh` accepts a kit name, including Refit kits, and forwards UAT
-arguments such as `--original-run`. Before each fresh attempt it removes all entries in the
-selected kit’s `runs/`; diagnosis and repair run before the next cleanup. Operator-supplied
-resume, `--run`, `--from-step` and `--to-step` are refused. This operator-controlled cleanup
-removes published evidence; the operator must reconcile kit indexes, checksums, and Git history.
+arguments such as `--original-run`. `2026-12-04` (Ed): every run is separate; the loop never
+deletes prior runs, and cleaning old runs is a separate operator step. Each iteration touches
+`<log_dir>/<n>-started`; `uat_ledger.py record ... <started>` observes only a `result.json` written
+after it, so a kept older run is never recorded for a fresh attempt. Operator-supplied resume,
+`--run`, `--from-step` and `--to-step` are refused. Proof:
+`test_record_since_ignores_runs_kept_from_before_the_iteration`, `test_loop_keeps_prior_runs`.
 
 `2026-12-02` · **Repair loop contract (Ed directive).** Authority: Ed starts the loop; the script
 runs `drydock uat` and Claude repair sessions never do. Per iteration: fresh run → PASSED exits 0,
