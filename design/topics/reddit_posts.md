@@ -59,7 +59,7 @@ Ed published the Codex post and moved it to `docs/posts/20261029.codex.md`. The 
 
 ### 1.0 release preview
 
-`docs/posts/Release_01_Announcment.md` is the short cross-community Reddit draft. It shows the first build and Refit paths, distinguishes tickets from direct Blueprint revisions, and uses the five-project Spec Kit and twelve-case FxRates results reported in the earlier release posts. The 1.0 wording is prospective.
+`docs/posts/Release_01_Announcment.md` is the short cross-community Reddit draft. It shows the first build and Refit paths, distinguishes tickets from direct Blueprint revisions, and uses the five-project Spec Kit and twelve-case FxRates results reported in the earlier release posts. Ed requested a fuller first-person post in the style of the earlier announcements. The draft now includes a Spec Kit CLI example, the currency-service change example, and the matching Reddit upload image `docs/posts/Release_01_Workflow.png`.
 
 ## Decisions
 
