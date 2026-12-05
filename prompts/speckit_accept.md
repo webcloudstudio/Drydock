@@ -1,7 +1,7 @@
 ---
 name: speckit_accept
 description: Author runnable acceptance criteria for one Manifest node derived from Spec Kit sources.
-version: 20261204 V8
+version: 20261204 V9
 intent: Preserve every supplied Given/When/Then scenario as a runnable criterion and add boundary, error, dependency and integration criteria, using only the Spec Kit sources and the interface ledger.
 command: drydock speckit
 output: blueprint/speckit/<node>.md (Programmatic Acceptance sections; the module writes the file)
@@ -35,6 +35,11 @@ not assume any behavior the sources do not state.
   unreadable file under a directory argument, a malformed line), and assert the guaranteed
   outcome still holds. Measuring only the ordinary path passes an implementation that breaks the
   guarantee at its first diagnostic.
+- When a requirement excludes one kind of item ("symbolic links are neither followed nor
+  reported", "hidden files are skipped"), the exclusion removes only that item. Every other item
+  the fixture creates that the requirements make a candidate, including the regular file a link
+  points to, still appears in the expected output. Derive each expected value from every
+  qualifying item the fixture creates, not only from the items the criterion set out to test.
 - Take every interface name (command, option, route, module, function, table) from the interface
   ledger or the sources. When neither names it, state that in the Intent and assert observable
   behavior only.

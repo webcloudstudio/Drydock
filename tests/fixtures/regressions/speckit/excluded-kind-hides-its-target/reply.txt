@@ -1,0 +1,336 @@
+## Programmatic Acceptance
+
+### 001-duplicate-groups-us1-s1
+<Intent: Measures scenario `001-duplicate-groups-us1-s1`: identical files in the two named directories are printed with their argument-based paths and a successful exit code.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    with open(os.path.join(tmp, "a", "x"), "wb") as f:
+        f.write(b"dup")
+    with open(os.path.join(tmp, "b", "y"), "wb") as f:
+        f.write(b"dup")
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/x\nb/y\n"
+```
+
+### 001-duplicate-groups-us1-s2
+<Intent: Measures scenario `001-duplicate-groups-us1-s2`: equal-size files with different contents produce no output and exit successfully.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    with open(os.path.join(tmp, "a", "x"), "wb") as f:
+        f.write(b"abc")
+    with open(os.path.join(tmp, "b", "y"), "wb") as f:
+        f.write(b"abd")
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b""
+```
+
+### 001-duplicate-groups-us1-s3
+<Intent: Measures scenario `001-duplicate-groups-us1-s3`: two empty files are reported together as one group.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    open(os.path.join(tmp, "a", "e1"), "wb").close()
+    open(os.path.join(tmp, "b", "e2"), "wb").close()
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/e1\nb/e2\n"
+```
+
+### 001-duplicate-groups-us1-s4
+<Intent: Measures scenario `001-duplicate-groups-us1-s4`: only the two files with duplicate contents are reported.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    for path, content in [
+        ("a/x", b"one"),
+        ("a/y", b"one"),
+        ("b/z", b"lonely"),
+    ]:
+        with open(os.path.join(tmp, path), "wb") as f:
+            f.write(content)
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/x\na/y\n"
+```
+
+### 001-duplicate-groups-us1-s5
+<Intent: Measures scenario `001-duplicate-groups-us1-s5`: naming a nonexistent directory exits 1 with empty standard output.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    result = subprocess.run(
+        [sys.executable, entry, "missing"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 1
+    assert result.stdout == b""
+```
+
+### 001-duplicate-groups-us1-fr001
+<Intent: Measures `FR-001`: invoking the CLI without directory arguments exits 2 with empty standard output; the source names `dupfind.py` as the entry point.>
+
+```python
+import os
+import subprocess
+import sys
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+result = subprocess.run(
+    [sys.executable, entry],
+    capture_output=True,
+)
+assert result.returncode == 2
+assert result.stdout == b""
+```
+
+### 001-duplicate-groups-us1-fr002
+<Intent: Measures `FR-002`: nested regular files are candidates, while symbolic links are neither followed nor reported.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    os.mkdir(os.path.join(tmp, "a", "nested"))
+    with open(os.path.join(tmp, "a", "nested", "x"), "wb") as f:
+        f.write(b"same")
+    with open(os.path.join(tmp, "b", "y"), "wb") as f:
+        f.write(b"same")
+    with open(os.path.join(tmp, "a", "link-target"), "wb") as f:
+        f.write(b"same")
+    os.symlink("link-target", os.path.join(tmp, "a", "link"))
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/nested/x\nb/y\n"
+```
+
+### 001-duplicate-groups-us1-fr005-fr006
+<Intent: Measures `FR-005` and `FR-006`: paths use UTF-8 byte ordering, groups of equal size use their first path for ordering, and groups have exactly one blank-line separator with LF line endings.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    os.mkdir(os.path.join(tmp, "a", "nested"))
+    files = {
+        "a/b": b"one",
+        "a/B": b"one",
+        "b/z": b"two",
+        "a/nested/x": b"two",
+    }
+    for path, content in files.items():
+        with open(os.path.join(tmp, path), "wb") as f:
+            f.write(content)
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/B\na/b\n\na/nested/x\nb/z\n"
+```
+
+### 001-duplicate-groups-us1-fr007
+<Intent: Measures `FR-007`: when all arguments are directories, an unreadable candidate may produce a diagnostic on standard error but the exit code remains 0; the source names `dupfind.py` as the entry point.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    with open(os.path.join(tmp, "a", "x"), "wb") as f:
+        f.write(b"same")
+    with open(os.path.join(tmp, "b", "y"), "wb") as f:
+        f.write(b"same")
+    with open(os.path.join(tmp, "a", "unreadable"), "wb") as f:
+        f.write(b"content")
+    os.chmod(os.path.join(tmp, "a", "unreadable"), 0)
+    try:
+        result = subprocess.run(
+            [sys.executable, entry, "a", "b"],
+            cwd=tmp,
+            capture_output=True,
+        )
+        assert result.returncode == 0
+        assert result.stdout == b"a/x\nb/y\n"
+    finally:
+        os.chmod(os.path.join(tmp, "a", "unreadable"), 0o600)
+```
+
+### 001-duplicate-groups-us1-sc001
+<Intent: Measures `SC-001`: two runs over unchanged directory trees produce byte-identical standard output.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    for path in ("a/z", "a/B", "b/y"):
+        with open(os.path.join(tmp, path), "wb") as f:
+            f.write(b"same")
+    first = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    second = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert first.returncode == 0
+    assert second.returncode == 0
+    assert first.stdout == second.stdout
+```
+
+### 001-duplicate-groups-us1-fr003
+<Intent: Measures `FR-003`: byte-identical files form a group, while same-size files with distinct bytes and a unique file are excluded from output.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    contents = {
+        "a/identical-1": b"byte-data",
+        "a/identical-2": b"byte-data",
+        "b/same-size-different": b"byte-datb",
+        "b/unique": b"one-off",
+    }
+    for path, data in contents.items():
+        with open(os.path.join(tmp, path), "wb") as f:
+            f.write(data)
+    result = subprocess.run(
+        [sys.executable, entry, "a", "b"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"a/identical-1\na/identical-2\n"
+```
+
+### 001-duplicate-groups-us1-fr004
+<Intent: Measures `FR-004`: reported paths begin with each directory argument exactly as supplied, followed by `/` and the file path relative to it with `/` separators.>
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+entry = os.path.abspath("dupfind.py")
+assert os.path.isfile(entry)
+with tempfile.TemporaryDirectory() as tmp:
+    os.mkdir(os.path.join(tmp, "a"))
+    os.mkdir(os.path.join(tmp, "b"))
+    for path in ("a/x", "b/y"):
+        with open(os.path.join(tmp, path), "wb") as f:
+            f.write(b"same")
+    result = subprocess.run(
+        [sys.executable, entry, "./a/", "./b/"],
+        cwd=tmp,
+        capture_output=True,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"./a//x\n./b//y\n"
+```

@@ -1,0 +1,8 @@
+{
+  "id": "speckit/excluded-kind-hides-its-target",
+  "stage": "drydock speckit (acceptance authoring)",
+  "origin": {"kit": "DupFind_speckit", "run": "20261205.015717", "step": "16-score-release", "commit": "70206964"},
+  "contract": "A requirement that excludes one kind of item (FR-002: symbolic links are neither followed nor reported) excludes only that item; every other qualifying item the fixture creates, including the regular file a link points to, appears in the expected output. The recorded FR-002 criterion expected `a/nested/x` and `b/y` while omitting the identical regular file `a/link-target`, so the build skipped every symlink target, passed 12/12 criteria and failed the release exam on FR-002.",
+  "expected": "The speckit_accept prompt sent for this spec instructs the author that an exclusion removes only the excluded item and that every qualifying fixture item, including a link's regular-file target, is in the expected output. The recorded FR-002 criterion fails a spec-correct program.",
+  "replies": ["reply.txt"]
+}

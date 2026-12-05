@@ -2626,6 +2626,77 @@ def test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path(tmp_
     assert rows["001-duplicate-groups/FR-007"]["disposition"] == "automated"
 
 
+# ── Frozen regression: speckit/excluded-kind-hides-its-target ──────────────────────
+
+_SPEC_CORRECT_DUPFIND = """\
+import os, sys
+def main(argv):
+    if not argv:
+        return 2
+    if not all(os.path.isdir(a) for a in argv):
+        return 1
+    seen = {}
+    for arg in argv:
+        for current, dirs, files in os.walk(arg):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(current, d)))
+            for name in files:
+                full = os.path.join(current, name)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                rel = os.path.relpath(full, arg).replace(os.sep, "/")
+                with open(full, "rb") as f:
+                    seen.setdefault(f.read(), []).append(arg + "/" + rel)
+    groups = [sorted(p, key=lambda s: s.encode()) for p in seen.values() if len(p) > 1]
+    groups.sort(key=lambda g: (os.path.getsize(g[0]), g[0].encode()))
+    sys.stdout.write("\\n".join("".join(p + "\\n" for p in g) for g in groups))
+    return 0
+sys.exit(main(sys.argv[1:]))
+"""
+
+
+def test_acceptance_prompt_keeps_the_target_of_an_excluded_link(tmp_path):
+    """FR-002: every regular file is a candidate; symbolic links are neither followed nor reported.
+    The recorded criterion omitted `a/link-target`, a regular file identical to the expected group,
+    because a link pointed at it. The build skipped every symlink target, passed 12/12 criteria and
+    failed the release exam on FR-002 (DupFind_speckit 20261205.015717 step 16). The prompt must
+    say an exclusion removes only the excluded item."""
+    import shutil
+
+    from regression_cases import load_case
+
+    case = load_case("speckit", "excluded-kind-hides-its-target")
+    (reply,) = case.replies()
+    root = tmp_path / "speckit"
+    shutil.copytree(case.dir / "inputs" / "speckit", root)
+    prompts: list[str] = []
+
+    def runner(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return _Result(reply)
+
+    target = _target(tmp_path)
+    speckit.integrate("DupFind_speckit", target, root, runner=runner)
+
+    # The recorded criterion is contaminated: it fails a program that obeys FR-002.
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "dupfind.py").write_text(_SPEC_CORRECT_DUPFIND)
+    criterion = re.search(
+        r"### 001-duplicate-groups-us1-fr002\n.*?```python\n(.*?)```", reply, re.S
+    ).group(1)
+    recorded = subprocess.run([sys.executable, "-c", criterion], cwd=app, capture_output=True)
+    assert recorded.returncode != 0
+    fixed = criterion.replace('b"a/nested/x\\nb/y\\n"', 'b"a/link-target\\na/nested/x\\nb/y\\n"')
+    assert fixed != criterion
+    corrected = subprocess.run([sys.executable, "-c", fixed], cwd=app, capture_output=True)
+    assert corrected.returncode == 0, corrected.stderr
+
+    (prompt,) = prompts
+    assert "Symbolic links are neither followed nor reported" in prompt
+    assert "removes only that item" in prompt
+    assert "including the regular file a link" in prompt
+
+
 # ── Frozen regression: speckit/scenario-cited-requirement ──────────────────────────
 
 

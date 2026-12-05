@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-04 V6 |
+| Version | 2026-12-04 V7 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -31,12 +31,12 @@ directory", so criteria must change directory to a temporary tree.
 | # | Stage / gate | Owner (`file:function`, prompt) | Consumes | Produces | Proof | Status |
 |---|---|---|---|---|---|---|
 | 1 | init | `init_target.py` | Target name | Target dir | — | passed 20261204.032004 |
-| 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V8 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build`, `test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them`, `test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path` | passed 20261204.225414 (DFS-004 criteria ran); fixed-unverified DFS-005; DFS-001 fixed 20261204.143747; DFS-003 intake unverified |
+| 2 | speckit acceptance authoring | `speckit.py:acceptance_defects`, `speckit_accept.md` V8 | Spec Kit tree | `blueprint/speckit/001-duplicate-groups-us1.md` | `test_acceptance_prompt_requires_an_absolute_entry_before_changing_directory`, `test_prose_database_interface_is_corrected_before_build`, `test_acceptance_prompt_starts_relative_arguments_in_the_directory_holding_them`, `test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path`, `test_acceptance_prompt_keeps_the_target_of_an_excluded_link` | passed 20261205.015717 (12/12 ran); fixed-unverified DFS-005, DFS-006; DFS-001 fixed 20261204.143747; DFS-003 intake unverified |
 | 3 | speckit coverage | `speckit.py:coverage` | companions, obligations | `DECISIONS.json` | — | passed 20261204.032004 |
 | 4 | ready frontier | `status --ready` | Manifest | buildable stories | — | passed 20261204.032004 |
 | 5 | build + acceptance | `build_run.py:build_target`; `service_contracts.py:consumption_snapshot` parses `## Database Interface` | Manifest, criteria | `dupfind.py` | `test_prose_database_interface_pins_nothing_without_a_repository`; replay of the pin on the run Target at `f0ba878` → `[]` | consumption pin passed loop step check 20261204.143747 (DFS-003 build side); acceptance failing DFS-004 (cause at 2) |
 | 6 | baseline grader | `grader/baseline.py` | app | rc | — | passed 20261204.225414 |
-| 7 | score release | `score.py`, release judge | evidence, spec | `score-release.json` | — | failing DFS-005 (cause at 2) |
+| 7 | score release | `score.py`, release judge | evidence, spec | `score-release.json` | — | failing DFS-006 20261205.015717 (cause at 2); DFS-005 FR-007 MET 20261205.015717 |
 | L | outer repair loop halt check | `helpers/uat_repair_loop.sh:abort_on_halt` | console log, `BLOCKERS.md` | abort or repair | `test_a_uat_stage_halt_goes_to_repair_instead_of_aborting_the_loop` | fixed-unverified DFS-002 |
 | 8 | Refit R01 | `refit.py`, `grader/baseline.py` | R01 overlay | app | — | not reached |
 
@@ -44,6 +44,7 @@ directory", so criteria must change directory to a temporary tree.
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261205.015717 (loop 20261204.205337 iter 1) | 70206964 | codex / gpt-6-luna | 6 baseline grader (build 12/12) | 7 score release FR-002 NOT MET (cause at 2) | DFS-006 | unverified |
 | 20261204.225414 (loop 20261204.175034 iter 1) | 4be84009 | claude / haiku-5-5 | 6 baseline grader (build 16/16) | 7 score release FR-007 NOT MET (cause at 2) | DFS-005 | unverified |
 | 20261204.143747 (loop 20261204.093444 step check 2) | 476f667c | codex / gpt-6-luna | 5 consumption pin | 5 build acceptance 0/6 (cause at 2) | DFS-004 | open; loop stopped at --step-tries 2 |
 | 20261204.143747 (loop resume, step 9) | 214a93e8 | — (no agent call) | 4 ready | 5 build consumption pin | DFS-003 | recurred → build-side fix, unverified |
@@ -179,6 +180,25 @@ directory", so criteria must change directory to a temporary tree.
    The proof is a fresh run (criteria are frozen at intake). Missing enforcement (note): prompt-only.
    Build-agent Blueprint decisions that contradict a source requirement are not checked.
 
+8. **DFS-006 · Drydock prompt · unverified.** Run 20261205.015717, kit 4f3479c2, Drydock 70206964,
+   codex/gpt-6-luna. Gate 7 of 8. Build passed 12/12 criteria, baseline grader passed, FR-007 MET
+   (DFS-005 rule held). `score release` failed 7 of 8: FR-002 NOT MET. The judge made `a/link` point
+   to `a/z`, and `dupfind.py` omitted both `a/z` and its identical `a/sub/a`. Cause: the authored
+   criterion `001-duplicate-groups-us1-fr002` (`blueprint/speckit/001-duplicate-groups-us1.md:180-206`)
+   creates the regular file `a/link-target` with the same bytes as `a/nested/x` and `b/y`, links
+   `a/link` to it, and expects only `a/nested/x\nb/y\n`. FR-002 makes every regular file a
+   candidate, so the correct output includes `a/link-target`. The criterion is specification
+   contamination: the build agent implemented `symlink_targets` to satisfy it (`dupfind.py:21-41`).
+   Not recovered: the speckit retry (FR-003/FR-004 uncited) kept the criterion unchanged.
+   `status --check` rc 1 at step 9 is the expected awaiting-oracle state (`lifecycle.py` `_awaiting_oracle`).
+   **Repair, implemented, locally verified:** `speckit_accept` V9 exclusion rule. Frozen case
+   `speckit/excluded-kind-hides-its-target` (accepted reply + kit Spec Kit inputs). The replay fails
+   on 70206964 and passes after. The test also runs the recorded criterion against a spec-correct stub
+   (fails) and with `a/link-target` added (passes). Commit: `git log --grep DFS-006`. No real-model
+   speckit replay. Proof is a fresh run (criteria frozen at intake). Missing enforcement (note):
+   prompt-only. Second companion-criterion defect in this kit caught only by
+   the release exam (DFS-005, DFS-006). Nothing checks authored expected values against the sources.
+
 ## Decisions
 
 - None.
@@ -189,7 +209,8 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
-- `2026-12-04` · DFS-005 unverified (`speckit_accept` V8). Closes when a fresh run's companion measures FR-007 on an unreadable-file tree and `score release` marks FR-007 MET.
+- `2026-12-04` · DFS-006 unverified (`speckit_accept` V9). Closes when a fresh run's FR-002 criterion expects a link's regular-file target and `score release` marks FR-002 MET.
+- `2026-12-04` · DFS-005 *Closed 2026-12-04*: run 20261205.015717 `score release` marked FR-007 MET.
 - `2026-12-04` · DFS-004 unverified (kit wording + `speckit_accept` V7 implemented); closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. `2026-12-04` Ed: no `AC_BROKEN` routing change; prevent at authoring. Speckit shares diagnose's `ac_repair`, which selects only `malformed` or non-binding `DISPUTED` criteria; these were binding (expected values cited from spec.md) and VALID baseline-red, so nothing was selected.
 - `2026-12-04` · DFS-003 unverified: closes when a fresh run's speckit companion passes `drydock build`'s Blueprint parse (prose `## Database Interface` corrected or absent), and when the loop's resumed step 9 on 20261204.143747 passes the consumption pin (build-side fix).
 - `2026-12-03` · DFS-002 unverified: closes when a live loop starts a repair session after a `uat stage` halt.

@@ -52,6 +52,10 @@ The external Spec Kit tree owns authored intent. The Manifest owns execution. De
 
 `prompts/speckit_accept.md` V8 requires a requirement that guarantees an outcome in every case of a condition to be measured on an input that meets the condition and triggers an error or diagnostic the sources mention or imply. Prompt-only rule. No deterministic validator can decide which inputs a guarantee covers. The release exam is the backstop. Regression: `tests/fixtures/regressions/speckit/universal-guarantee-error-path/`, `test_acceptance_prompt_measures_a_universal_guarantee_on_its_error_path`.
 
+### Acceptance authoring: an exclusion keeps its target (2026-12-04)
+
+`prompts/speckit_accept.md` V9 says a requirement that excludes one kind of item removes only that item. Every other qualifying item the fixture creates, including a link's regular-file target, belongs in the expected value. Prompt-only rule. No deterministic validator can derive the correct expected output of an authored fixture. The release exam is the backstop. Regression: `tests/fixtures/regressions/speckit/excluded-kind-hides-its-target/`, `test_acceptance_prompt_keeps_the_target_of_an_excluded_link` (also proves the recorded criterion fails a spec-correct program).
+
 ### Execution plans (2026-12-01)
 
 Work on `speckit` in `/home/barlo/projects/drydock`. Merge `11db5345` established the common baseline. Execute one plan per session, in order.
