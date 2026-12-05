@@ -59,7 +59,7 @@ Ed published the Codex post and moved it to `docs/posts/20261029.codex.md`. The 
 
 ### 1.0 GA announcement
 
-Ed wants `docs/posts/Release_01_Announcment.md` to announce general availability and lead with low-end models. The four release bullets cover full change management, GitHub Spec Kit compatibility, Agile, and Test Driven Development. Keep the first-build and Refit picture (`docs/posts/Release_01_Workflow.png`). Source the Luna builds from the README, the ten-project matrix and two Sonnet planning overrides from the 0.8 post, and the twelve Refit cases from the 0.9 post. Attribute the matrix to its original release.
+Ed wants `docs/posts/Release_01_Announcment.md` to announce general availability and lead with low-end models. The four release bullets cover full change management, GitHub Spec Kit compatibility, Agile, and Test Driven Development. Keep the first-build and Refit picture (`docs/posts/Release_01_Workflow.png`). Source the Luna builds from the README, the ten-project matrix and two Sonnet planning overrides from the 0.8 post, and the twelve Refit cases from the 0.9 post. Attribute the matrix to its original release. The README, Quick Start, and Improving Step Accuracy paper supply the product framing: lead with published Luna builds and explain graph-selected contracts and executable story gates. Preserve Ed’s voice by avoiding invented first-person motivation or lessons. The Quick Start shows a historical `refit --sources` example. The GA post describes submitting changes from revised notes as change requests, consistent with current ticket intake.
 
 ## Decisions
 
