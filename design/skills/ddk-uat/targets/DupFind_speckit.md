@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | 2026-12-04 V7 |
+| Version | 2026-12-04 V8 |
 | Description | Diagnosis memory for the DupFind_speckit kit: Spec Kit intake (constitution, spec, plan), build of `dupfind.py`, baseline grader, then Refit R01 (inclusive `--min-size`). |
 | Target | DupFind_speckit |
 | Evidence root | `uat/DupFind_speckit/` |
@@ -44,6 +44,7 @@ directory", so criteria must change directory to a temporary tree.
 
 | Run | Drydock rev | Provider / model | Furthest gate passed | Failing gate | Finding | Outcome |
 |---|---|---|---|---|---|---|
+| 20261205.015717 (loop 20261204.205337 iter 1 step check, step 16) | 84f85e4d | codex / gpt-6-luna | 6 baseline grader (frozen build) | 7 score release FR-002 NOT MET (cause at 2, frozen) | DFS-006 | unverifiable by step check; verdict NONE |
 | 20261205.015717 (loop 20261204.205337 iter 1) | 70206964 | codex / gpt-6-luna | 6 baseline grader (build 12/12) | 7 score release FR-002 NOT MET (cause at 2) | DFS-006 | unverified |
 | 20261204.225414 (loop 20261204.175034 iter 1) | 4be84009 | claude / haiku-5-5 | 6 baseline grader (build 16/16) | 7 score release FR-007 NOT MET (cause at 2) | DFS-005 | unverified |
 | 20261204.143747 (loop 20261204.093444 step check 2) | 476f667c | codex / gpt-6-luna | 5 consumption pin | 5 build acceptance 0/6 (cause at 2) | DFS-004 | open; loop stopped at --step-tries 2 |
@@ -198,6 +199,11 @@ directory", so criteria must change directory to a temporary tree.
    speckit replay. Proof is a fresh run (criteria frozen at intake). Missing enforcement (note):
    prompt-only. Second companion-criterion defect in this kit caught only by
    the release exam (DFS-005, DFS-006). Nothing checks authored expected values against the sources.
+   **Step check 2026-12-04 (loop 20261204.205337 iter 1, Drydock 84f85e4d):** step 16 re-scored the
+   same `dupfind.py` and failed FR-002 identically (judge probe: symlink-targeted regular file
+   omitted). Not a recurrence of the cause: the companion criteria were authored at step 2 and the
+   step check replays only step 16, so the V9 intake rule cannot reach it. No new Drydock defect in
+   `src/drydock/` or `prompts/`; verdict NONE. Loop defect recorded under Actions.
 
 ## Decisions
 
@@ -209,6 +215,7 @@ directory", so criteria must change directory to a temporary tree.
 
 ## Actions
 
+- `2026-12-04` · Repair-loop step check cannot observe an upstream-stage fix: `helpers/uat_repair_loop.sh` step check replays only the failing step (16) on frozen artifacts from the cause stage (2), so an intake fix (84f85e4d) always reads as "step failed" and the loop stops after `--step-tries`. Evidence: `logs/uat_loop/20261204.205337/1.1-step.log`. Not fixed in-loop (the running bash script must not be edited, and the session scope was `src/drydock/`/`prompts/`). Proposed: the repair session names the cause step; the loop step-checks from that step or goes to a fresh run. Closes when a loop with an intake fix reaches a fresh run.
 - `2026-12-04` · DFS-006 unverified (`speckit_accept` V9). Closes when a fresh run's FR-002 criterion expects a link's regular-file target and `score release` marks FR-002 MET.
 - `2026-12-04` · DFS-005 *Closed 2026-12-04*: run 20261205.015717 `score release` marked FR-007 MET.
 - `2026-12-04` · DFS-004 unverified (kit wording + `speckit_accept` V7 implemented); closes when a fresh run's directory criteria run with `cwd` equal to the fixture root and build acceptance passes s1-s4. `2026-12-04` Ed: no `AC_BROKEN` routing change; prevent at authoring. Speckit shares diagnose's `ac_repair`, which selects only `malformed` or non-binding `DISPUTED` criteria; these were binding (expected values cited from spec.md) and VALID baseline-red, so nothing was selected.

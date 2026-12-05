@@ -526,6 +526,7 @@ authoring contract, and (b) a warning that may cost marks, never a hard gate.
 
 ## Actions
 
+- `2026-12-04` · Repair-loop step check replays only the failing step, so a fix to an earlier stage whose artifacts that step consumes frozen (Spec Kit companion criteria, step 2 → `score release`, step 16) can never pass it and the loop stops after `--step-tries`. Evidence: loop `logs/uat_loop/20261204.205337/1.1-step.log`, DupFind_speckit DFS-006. Proposed: the repair session names the cause step; the loop replays from it or goes to a fresh run. Closes when a loop with an intake fix reaches a fresh run.
 - `2026-12-03` · Console log evidence live proof pending (`uat_transcript.py`, `uat_report._console_block`). Closes when the next live run's `index.html` shows the coloured console panel ending in the verdict box and `sha256sum -c SHA256SUMS` passes with `evidence/console.log` listed.
 - `2026-12-02` · Repair loop live proof pending: `helpers/uat_ledger.py`, `helpers/uat_repair_loop.sh`. Closes when one live loop shows a ledger row for each fresh run, repair attempt and step check, and a repair commit with the `Uat-Loop:` trailer adds a frozen case under `tests/fixtures/regressions/`. Unverified: whether a `--from-step`/`--to-step` resume over a Refit kit reproduces its step numbering when build passes vary.
 - `2026-11-17` · Future, not scheduled: checkpointed FxRates_RefitSuite phases. Snapshot the whole
