@@ -1,26 +1,18 @@
-# Drydock 1.0 — Build software from GitHub Spec Kit or raw notes, then change it with Refit
+# Drydock 1.0 is generally available — build and maintain software with low-end models
 
-I built Drydock to turn specifications and design notes into working software using Agile and test-driven development. The part I wanted to get right for 1.0 was the **second build**. Once an application passes its tests, I want to be able to change a requirement, see which parts of the application owe me work, and run the same Builder again.
+I’m releasing Drydock 1.0, an open-source software builder that runs on your existing Codex or Claude subscription. I built it to answer a practical question: how much software can I build with Luna or Haiku if I give the model one buildable story at a time, the interfaces it depends on, and a test that tells it when it’s done?
 
-![Drydock build and change workflows. Raw notes or GitHub Spec Kit feed Blueprints. Change requests and source edits go through Refit as tickets or Blueprint revisions. Both paths use the same Builder to produce tested software.](Release_01_Workflow.png)
+Drydock 1.0 brings the first build and the changes that follow into one workflow:
 
-**The first build.** If I start with raw notes, Drydock analyzes them into stories, flags questions I need to answer, and plans the stories into Blueprints. Each Blueprint describes a piece of the software and carries executable acceptance criteria. The Builder works through them in dependency order, tests the code, and uses failed checks to guide repairs.
+- **Full change management.** Start from a passing application. Submit a change request, revise your original notes, or edit a Blueprint directly. Refit routes requests to the Blueprints that own the behavior and records direct edits as new Blueprint versions. Drydock tests the change against the existing application, rebuilds affected steps, and checks for regressions. Once the change passes, you can fold its tickets and tests back into the Blueprint and keep the history.
+- **GitHub Spec Kit compatibility.** Point `drydock import` at your Spec Kit directory. Drydock reads your specs, plan, and tasks in place and turns your Given/When/Then scenarios into executable acceptance tests. When you edit a story later, Refit picks up the change from the same tree.
+- **Agile.** If you start with raw notes or design documents, Drydock breaks them into user stories and brings unresolved questions to the product owner in QuarterDeck, its local web console. Each buildable story gets a Blueprint. Their dependencies determine build order and which context the model gets at each step.
+- **Test Driven Development.** Each Blueprint carries acceptance criteria written before implementation. Drydock pretests the criteria, runs them against the delivered software, and feeds failures back to the Builder for repair. A downstream story can then build on behavior the upstream story has demonstrated.
 
-If I already have a **GitHub Spec Kit** project, I can start here:
+![Raw notes or Spec Kit feed Blueprints. Change requests, revised notes and Blueprint edits go through Refit. Both paths feed the same Builder.](Release_01_Workflow.png)
 
-    drydock init MyApp
-    drydock import MyApp ./my-speckit-project
-    drydock build MyApp
-    drydock score ac MyApp
+**How far did the low-end models get?** The published 0.8 release test matrix recorded passes on ten projects with both Codex Luna and Claude Haiku. Two Haiku runs used Sonnet for planning. On a Codex subscription, Luna built jq, CommonMark, TOML, and a SQLite reading-list app. You can inspect the applications and their build evidence. [jq](https://webcloudstudio.github.io/drydock-example-jq/) · [CommonMark](https://webcloudstudio.github.io/drydock-example-commonmark/) · [TOML](https://webcloudstudio.github.io/drydock-example-toml/) · [Reading List](https://webcloudstudio.github.io/drydock-example-readinglist/)
 
-Drydock reads the Spec Kit files in place. It takes the build order from the plan and tasks, turns Given/When/Then scenarios into runnable checks, and adds checks for requirements the scenarios miss. If a requirement still needs clarification, I get a question before the build starts.
+I also tested what happens *after* a build passes. On a working currency-rate service, Luna passed a 12-case Refit suite covering changes that cross Blueprint boundaries, requirements that replace earlier ones, and database changes. One distinction matters in practice: changing how rates are stored can leave callers alone. Changing what a rate lookup returns requires rebuilding the callers that consume it.
 
-**Changing working software.** I can file a change ticket, edit a Blueprint directly, or revise the original notes. Refit starts from a passing build, identifies the affected Blueprints, and pretests the new criteria against the existing application. A check that already passes tells the Builder which behavior is already there.
-
-For example, if I change how the currency service stores rates, the database step can change while its callers keep their passing results. If I change what a rate lookup returns, the callers that depend on that result have work to do too. Once the change passes, I can fold its tickets and checks back into the Blueprint. The next change starts from that version.
-
-**What I tested.** Five Python Spec Kit projects passed independent black-box graders under both Codex Luna and Claude Haiku, from a word counter and duplicate-file finder to a SQLite reading list. I also ran a 12-case Refit suite against a working currency service with Luna. It covered requests spanning multiple Blueprints, conflicting requirements, database changes, and three changes applied together.
-
-**Try Drydock:** `uv tool install drydock-sdd`
-
-[Source on GitHub (MIT)](https://github.com/webcloudstudio/Drydock) · [WebCloudStudio quick start](https://webcloudstudio.com/project-docs/drydock/QUICK_START.html) · [Published example builds](https://webcloudstudio.github.io/drydock-example-readinglist/)
+Install with `uv tool install drydock-sdd`. [GitHub repository (MIT)](https://github.com/webcloudstudio/Drydock) · [WebCloudStudio quick start](https://webcloudstudio.com/project-docs/drydock/QUICK_START.html)

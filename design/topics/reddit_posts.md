@@ -57,9 +57,9 @@ Ed published the Codex post and moved it to `docs/posts/20261029.codex.md`. The 
 
 `2026-11-17` · `docs/posts/20261117.release09.md` announces 0.9 as Refit: changing working software in spec driven development. Assistant draft from Ed's request; Ed edits. Structure follows the published Codex post: one-line product intro, Problem Statement (the three poor choices from `../patents/patent_refit.md` §1), Goal, Change Paths (Blueprint edit, ticket, free-form with split/route/stop, database change set), What Build Does (passing baseline via `drydock score ac`, pretest existing behavior, owed work only, SUPERSEDED via traced overlap plus LLM decision, `refit integrate`), a syntax-checked workflow block using `Rates` and `"$TICKET_ID"`, one FxRates_RefitSuite line (run `20261105.034406`, R01–R12, Codex `gpt-5.6-luna`), three lessons from `design/commands/refit.md` FxRates_RefitSuite lessons, install and links. Patent text is background only, never quoted as a claim. Unconfirmed: destination subreddit and whether Ed keeps the install line.
 
-### 1.0 release preview
+### 1.0 GA announcement
 
-`docs/posts/Release_01_Announcment.md` is the short cross-community Reddit draft. It shows the first build and Refit paths, distinguishes tickets from direct Blueprint revisions, and uses the five-project Spec Kit and twelve-case FxRates results reported in the earlier release posts. Ed requested a fuller first-person post in the style of the earlier announcements. The draft now includes a Spec Kit CLI example, the currency-service change example, and the matching Reddit upload image `docs/posts/Release_01_Workflow.png`.
+Ed wants `docs/posts/Release_01_Announcment.md` to announce general availability and lead with low-end models. The four release bullets cover full change management, GitHub Spec Kit compatibility, Agile, and Test Driven Development. Keep the first-build and Refit picture (`docs/posts/Release_01_Workflow.png`). Source the Luna builds from the README, the ten-project matrix and two Sonnet planning overrides from the 0.8 post, and the twelve Refit cases from the 0.9 post. Attribute the matrix to its original release.
 
 ## Decisions
 
