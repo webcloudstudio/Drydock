@@ -300,7 +300,7 @@ drydock run quarterdeck [<Target>] [--host HOST] [--port PORT]
 ### Analyze Commands
 
 ```text
-drydock import <Target> <Source> --format <auto|markdown|source|speckit|compass> [--force]
+drydock import <Target> <Source> --format <auto|markdown|source|compass> [--force]
 drydock score spec <Target>
 drydock analyze <Target>
 drydock run quarterdeck [<Target>] [--host HOST] [--port PORT]
@@ -336,12 +336,12 @@ flowchart LR
 
 ### drydock import
 
-`drydock import <Target> <Source> --format <auto|markdown|source|speckit|compass>` copies your source material into the **Target** workspace. Your guidance and intent is set with --compass which writes `COMPASS.md`.
+`drydock import <Target> <Source> --format <auto|markdown|source|compass>` copies your source material into the **Target** workspace. Your guidance and intent is set with --compass which writes `COMPASS.md`.
 
 ```text
 drydock import <Target> <Source File> --format markdown
 drydock import <Target> <Directory> --format markdown
-drydock import <Target> <Source> --format <source|speckit>
+drydock import <Target> <Source> --format source
 drydock import <Target> <Source> --format compass [--force]   # --force replaces COMPASS.md
 drydock import <Target> --update
 ```
@@ -349,6 +349,26 @@ drydock import <Target> --update
 `--update` refreshes the imported snapshot from the recorded source root and records a new source version
 
 Imported source files must be UTF-8. a file that fails UTF-8 decoding is not analyzed.
+
+#### Importing a Spec Kit Project
+
+```text
+drydock import <Target> <speckit-root> [--code <app-dir>]
+drydock speckit <Target> <speckit-root> [--code <app-dir>]
+```
+
+A directory holding both `.specify/` and `specs/` is a Spec Kit tree. `drydock import` integrates it in place and copies nothing into `blueprint/sources/`. `--format` is refused for a Spec Kit tree. A directory holding only one of `.specify/` or `specs/` is a usage error.
+
+- Each `specs/<feature>/` holding `spec.md` is a feature. Its `spec.md`, `plan.md`, `tasks.md`, `research.md`, `data-model.md`, `quickstart.md` and `contracts/` files are pinned by SHA-256 in `SPECKIT.json`. Drydock never writes to the Spec Kit tree. `drydock build` refuses a Target whose pinned files changed.
+- The language comes from `plan.md` `**Language/Version**`, else the constitution. Python is supported, with no database or SQLite.
+- `tasks.md` Setup and Foundational tasks form one foundation step per feature. Each user story forms one step. `MANIFEST.md` holds the steps. `drydock build` follows directly.
+- Each acceptance scenario becomes a criterion in `blueprint/speckit/<step>.md`. Drydock adds criteria for `FR-` and `SC-` requirements. `SPECKIT_COVERAGE.md` records coverage.
+- Each `[NEEDS CLARIFICATION]` marker, and each requirement without a runnable criterion, becomes a blocking Question.
+- A SQLite `data-model.md` produces `blueprint/DATABASE.md`.
+- `--code <app-dir>` seeds an empty build directory with an existing application.
+- A Target binds one Spec Kit tree. A second import is refused. `drydock refit <Target>` applies changes to the tree.
+
+Exit codes: `0` integrated. `1` admission failure, unsupported language or database, or rejected acceptance. `2` usage error.
 
 ### drydock score spec
 
