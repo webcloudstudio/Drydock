@@ -1427,6 +1427,39 @@ def _raw_url(item_id: str, variant: str, path: Path) -> str:
     return f"/raw/{item_id}?variant={variant}&target={quote(target, safe='')}&v={revision}"
 
 
+def render_command_document(item: dict[str, Any]) -> str:
+    iid = quote(item["id"], safe="")
+    target = quote(_current_active_target(), safe="")
+    view = quote(item.get("active_view", ""), safe="")
+    return (f"<iframe class='doc-frame' title='{html.escape(_item_label(item))}' "
+            f"src='/command-document/{iid}?target={target}&amp;view={view}'></iframe>")
+
+
+@app.api_route("/command-document/{item_id}", methods=["GET", "POST"], response_class=HTMLResponse)
+async def command_document(item_id: str, request: Request):
+    from starlette.concurrency import run_in_threadpool
+
+    with _request_context(request):
+        item = with_view(find_item(item_id), request.query_params.get("view"))
+        if item.get("type") != "command_document":
+            raise HTTPException(status_code=404, detail="Unknown command document")
+        mode = item.get("active_view", "")
+        form = ""
+        if request.method == "POST":
+            if not item.get("allow_save") or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:
+                raise HTTPException(status_code=403, detail="Save unavailable")
+            form = (await request.body()).decode("utf-8")
+        result = await run_in_threadpool(
+            subprocess.run, [*shlex.split(item["command"]), mode, request.method],
+            cwd=resolve_path(item.get("cwd", "..")),
+            input=json.dumps({"query": dict(request.query_params), "form": form}),
+            capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode:
+            raise HTTPException(status_code=400, detail=result.stderr.strip()[-800:])
+        return HTMLResponse(result.stdout, headers={"Cache-Control": "no-store"})
+
+
 def render_document_item(item: dict[str, Any]) -> str:
     """Render a document using priority: html > pdf > md (single format, no tabs)."""
     label = item.get("label", "Document")
@@ -3967,6 +4000,7 @@ class TypeDef:
 
 TYPES: dict[str, TypeDef] = {
     "markdown": TypeDef(("path",), render_markdown_item),
+    "command_document": TypeDef(("command",), render_command_document),
     "document": TypeDef((), render_document_item),
     "editable_markdown": TypeDef(("path",), render_editable_markdown),
     "story_thread": TypeDef(("path", "story", "scenes_dir"), render_story_thread),
