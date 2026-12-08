@@ -2,7 +2,7 @@
 
 Drydock 1.0 is now generally available.  Drydock is a best-practices-based MIT-licensed software builder that turns specifications into tested software. Input specifications can be in any form from notes/images to speckit projects. 
 
-*  **Agile Decomposition** 
+*  **Agile Process** 
 *  **Test Driven Design**
 *  **Build using low end models**
 *  **Graph Build Database**
@@ -10,8 +10,9 @@ Drydock 1.0 is now generally available.  Drydock is a best-practices-based MIT-l
 *  **Context Optimization**
 *  **Full Customized User Interface**
 *  **Spec Kit Compatible**
-*  **Enterprise Rules and Branding**
+*  **Enterprise Technology Rules and Branding**
 *  **Best of Breed Software Maintenance Process**
+*  **Audit Trail/Resumable Builds**
 
 Drydock is designed for large specifications. Builds are tested with Haiku and Luna.  Drydock supports Product Owners with a step by step web interface governing builds.  
 
@@ -30,8 +31,7 @@ Drydock is designed for large specifications. Builds are tested with Haiku and L
       Diagnose Errors and Repair
     Verify Build
 
-
-Driver:  `helpers/build_runner.sh` 
+The below script can be run as individual commands or with the command:  `drydock run builder MyApp --model haiku --indir "$INPUT_DIR"`
 
     drydock init MyApp                      
     drydock import MyApp "$INPUT_DIR"       # load specs, notes, images
@@ -59,11 +59,18 @@ Driver:  `helpers/build_runner.sh`
 
 ## V1.0 Feature: Spec Kit Compatibility
 
-Full tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.
+Regression tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.
 
 ## V0.9 Feature: Software Maintenance
 
 Edit the raw specs you input or the created blueprints. Add changes via tickets or raw text. Refit will correctly maintain your software using the minimum build.  Designed for quick iteration of new software.
+
+## V0.8 Feature: Acceptance Criteria Self-Repair, Build Self-Repair
+
+Patent Pending: **Verification, Repair, and Ledger Tracking of Acceptance Criteria for Staged Software Construction**
+
+Patent Pending: **Acceptance Criteria Conflict Detection, Specification Versioning, and Impact Tracking for Maintaining Specification-Built Software**
+
 
 ## V0.4 Feature: Encapsulated Persistence Layer
 
@@ -75,7 +82,7 @@ AC are recorded, categorized, and corrected before each build step so we can cor
 
 ## V0.3 Feature: Self-Improving Builds
 
-*drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails -- picked up by *drydock diagnose* to identify root cause and propose/implement corrections.
+*drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails.  Errors are picked up by *drydock diagnose* to identify root cause and propose/implement corrections.
 
 ## V0.2 UAT Testing 
 
@@ -86,7 +93,7 @@ The Drydock Release Test Suite is now 17 projects which provide deterministic bu
 * Builds tested using Haiku and Luna 
   * Haiku 5.5 Builds with 100K-token escalation respected 
 * Token cost optimization by effort / model 
-* `BUILD_LINEAGE.jsonl` traces specifications to code.
+* `BUILD_LINEAGE.jsonl` traces lineage - specs to code to specs.
 * `drydock report` provides a core reporting suite
 * `drydock uat` runs full build test suite and publishes output which can be found on webcloudstudio.com
 * blueprint types: Foundational, Persistence, Core Services, Web services/API, UX screens.
@@ -96,6 +103,6 @@ The Drydock Release Test Suite is now 17 projects which provide deterministic bu
     uv tool install drydock-sdd
 
 * **Code Repository** (MIT)**:** [https://github.com/webcloudstudio/Drydock](https://github.com/webcloudstudio/Drydock)
-* **Documentation:** [https://webcloudstudio.com](https://webcloudstudio.com)
+* **Documentation/Home Page:** [https://webcloudstudio.com](https://webcloudstudio.com)
 
 Please like/star the repository if Drydock is useful to you!
