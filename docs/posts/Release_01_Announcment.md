@@ -1,32 +1,101 @@
-# Drydock 1.0 GA — Build working software from specs with Codex Luna or Claude Haiku
+# Drydock 1.0 GA Release — A Spec to Software Builder (MIT). 
 
-Drydock 1.0 is generally available. Drydock is an MIT-licensed builder for turning specifications and rough design notes into tested Python or Go software. It runs on your existing Codex or Claude subscription. The flagship build is **jq, built from specification with Codex Luna**. The same setup built CommonMark, TOML, and a SQLite web app. The projects and their build evidence are public. [jq](https://webcloudstudio.github.io/drydock-example-jq/) · [CommonMark](https://webcloudstudio.github.io/drydock-example-commonmark/) · [TOML](https://webcloudstudio.github.io/drydock-example-toml/) · [Reading List](https://webcloudstudio.github.io/drydock-example-readinglist/)
+Drydock 1.0 is now generally available.  Drydock is an best practices based MIT-licensed software builder that turns specifications into tested software. Input specifications can be in any form from notes/images to speckit projects. 
 
-On a large build, a mistake in an early story can become an assumption in every story downstream. Drydock uses Agile decomposition to keep each assignment small, a dependency graph to give the model the contracts it needs, and executable tests to decide when dependent work can start. A screen that calls a web service needs the routes and response shapes. The story implementing the service gets the full specification.
+*  **Agile Decomposition** 
+*  **Test Driven Design**
+*  **Build using low end models**
+*  **Graph Build Database**
+*  **Self Repair Builds and Plans**
+*  **Context Optimization**
+*  **Full Customized User Interface**
+*  **Spec Kit Compatible**
+*  **Enterprise Rules and Branding**
+*  **Best of Breed Software Maintence Process**
 
-![The first build turns notes or a Spec Kit project into Blueprints. Later changes go through Refit as tickets or Blueprint revisions. Both paths use the same Builder and executable acceptance checks.](Release_01_Workflow.png)
+Drydock is designed large specifications. Builds are tested with Haiku and Luna.  Drydock supports Product Owners with a step by step web interface governing builds.  
 
-- **Full change management with Refit.** Start from a passing application. File a change ticket, submit a change from revised notes, or edit the owning Blueprint. Refit routes requests to the affected Blueprints and records direct edits as new revisions. Drydock pretests the new criteria against the existing application, rebuilds the affected steps, and verifies the result. Once the change passes, integrate its tickets and tests into the Blueprint with their history.
+## Updated Drydock Workflow
 
-- **Import specifications as raw text or GitHub Spec Kit.** Both use `drydock import`. Give it a text file and Drydock stages the source for Agile decomposition and planning. Give it a directory containing `.specify/` and `specs/` and Drydock reads the Spec Kit project in place, derives build steps from its stories and tasks, and turns its Given/When/Then scenarios into runnable checks. It adds checks for requirements the scenarios leave uncovered. Refit can pick up later story edits from the same tree. Spec Kit intake supports Python projects with SQLite or without a database.
+    Data Collection
+    Agile Decomposition
+      Questionaires for refinement. Identify Blockers.
+    Feature and Story Planning
+      Create Layered Blueprints
+      Add AC For All Stories (Test Driven Development)
+      Pretest/Repair AC
+    Story Estimattion
+    Build Optimization
+    Iterative Build 
+      Diagnose Errors and Repair
+    Verify Build
 
-      drydock import MyApp ./requirements.txt
-      drydock import MyApp ./my-speckit-project
 
-- **Agile planning.** The raw-text path takes an epic or a set of design notes through decomposition, product-owner review, and story planning.
+Driver:  `helpers/build_runner.sh` 
 
-  - `drydock analyze` — **Decomposition.** Break the source into features and buildable stories. Surface missing decisions as questions and blockers.
-  - `drydock run quarterdeck` — **Product-owner review.** Answer blocking questions, approve the technology stack, and inspect stories, the Kanban board, and build progress in the local web console.
-  - `drydock plan` — **Feature and story planning.** Write Blueprints with scope, interfaces, and acceptance criteria. Record their dependencies in the Manifest so the Builder knows what can run and which contracts belong in each step.
+    drydock init MyApp                      
+    drydock import MyApp "$INPUT_DIR"       # load specs, notes, images
+    drydock analyze MyApp                   # stories, questions, blockers
+    drydock plan MyApp                      # Blueprints, Manifest
 
-- **Test Driven Development.** Each story carries executable acceptance criteria before implementation. Drydock checks the tests, builds the story, and uses measured failures to drive repairs.
+    # verify and repair acceptance criteria
+    drydock plan verify MyApp || drydock plan repair MyApp  
+    
+    # self-repairing build loop
+    n=1; max=3
+    while drydock status MyApp --ready
+    do
+        if [ "$n" -gt "$max" ]; then
+            echo "hit $max build attempts - aborting"
+            exit 1
+        fi
+        echo "*** BUILD ATTEMPT $n ***"
+        drydock build MyApp || drydock diagnose MyApp --apply
+        n=$((n+1))
+    done
+    
+    drydock status MyApp --check            
+    drydock score release MyApp             # LLM 
 
-  - `drydock plan verify` and `drydock plan repair` — **Check the criteria before building.** Find defects that prevent a check from exercising the intended behavior and repair supported test defects.
-  - `drydock build` — **Implement, test, and repair.** Pretest the criteria to detect checks that pass on an empty application or behavior already present in the code. Execute the tests outside the model and feed failures back into a bounded repair loop. Passing acceptance gates unlock dependent work.
-  - `drydock score ac` — **Verify the built application.** Run the story acceptance criteria against the application. A passing run on a clean, committed build can record the baseline for the next Refit.
+## V1.0 Feature: Spec Kit Compatibility
 
-- **Database encapsulation.** `DATABASE.md` defines named operations and their input and output contracts. Applications call those operations through the persistence library for SQLite or PostgreSQL. A SQL or index change can stay inside the database layer when operation contracts still match. If a currency-rate lookup changes what it returns, Refit schedules the Blueprints that consume that operation.
+Full tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.
 
-The published 0.8 test matrix records passes across ten projects with Luna and Haiku, with Sonnet used for planning on two of the Haiku builds. The Refit suite separately exercised 12 changes to a working currency-rate service with Luna, including multi-Blueprint requests, conflicting requirements, and changes to database contracts.
+## V0.9 Feature: Software Maintanance
 
-Install with `uv tool install drydock-sdd`. [GitHub](https://github.com/webcloudstudio/Drydock) · [Web Cloud Studio Quick Start](https://webcloudstudio.com/project-docs/drydock/QUICK_START.html) · [Drydock overview](https://webcloudstudio.com/drydock/)
+Edit the raw specs you input or the created blueprints. Add changes via tickets or raw text. Refit will correctly maintain your software using the minimum build.  Designed for quick iteration of new software.
+
+## V0.4 Feature: Encapsulated Persistence Layer
+
+`DATABASE.md` encapsulates db access using pre-built native persistence libraries based on "named" SQL operations.  This minimizes change impact radius so most database changes will NOT require downstream blueprint rebuilds. 
+
+## V0.3 Feature: self-correcting acceptance criteria.  
+
+AC are recorded, categorized, and corrected before each build step so we can correct measure "done" and code impact.  
+
+## V0.3 Feature: Self-Improving Builds
+
+*drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails -- picked up by *drydock diagnose* to identify root cause and propose/implement corrections.
+
+## V0.2 Uat Testing 
+
+The Drydock Release Test Suite tests is now 10 projects under both Haiku and Luna.  2 projects on haiku 5.5 required *--plan-override-model sonnet* as planning includes the test kit which is large and the model output quality became poor. Gemini was tested for two builds. 
+
+## Other Major Release Notes
+
+* Builds tested using Haiku and Luna 
+  * Haiku 5.5 Builds with 100K-token escallation respected 
+* Token cost optimization by effort / model 
+* `BUILD_LINEAGE.jsonl` traces specifications to code.
+* `drydock report` provides a core reporting suite
+* `drydock uat` runs full build test suite and publishes output which can be found on webcloudstudio.com
+* blueprint types: Foundational, Persistence, Core Services, Web services/API, UX screens.
+
+# Try Drydock
+
+    uv tool install drydock-sdd
+
+* **Code Repository** (MIT)**:** [https://github.com/webcloudstudio/Drydock](https://github.com/webcloudstudio/Drydock)
+* **Documentation:** [https://webcloudstudio.com](https://webcloudstudio.com)
+
+Please like/star to the repository if Drydock is useful to you!
