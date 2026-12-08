@@ -18,20 +18,19 @@ Drydock is designed for large specifications. Builds are tested with Haiku and L
 
 ## Updated Drydock Workflow
 
-    Data Collection
+    Project Design / Specification Collection
     Agile Decomposition
       Questionnaires for refinement. Identify Blockers.
     Feature and Story Planning
-      Create Layered Blueprints
-      Add AC For All Stories (Test Driven Development)
-      Pretest/Repair AC
-    Story Estimation
+      Layered Blueprints
+      Test Driven AC Added To Stories 
+      AC is Pretested and Repaired
     Build Optimization
     Iterative Build 
       Diagnose Errors and Repair
     Verify Build
 
-The below script can be run as individual commands or with the command:  `drydock run builder MyApp --model haiku --indir "$INPUT_DIR"`
+The below workflow can be run with:  `drydock run builder MyApp --model haiku --indir "$INPUT_DIR"`
 
     drydock init MyApp                      
     drydock import MyApp "$INPUT_DIR"       # load specs, notes, images
@@ -54,39 +53,40 @@ The below script can be run as individual commands or with the command:  `drydoc
         n=$((n+1))
     done
     
-    drydock status MyApp --check            
-    drydock score release MyApp             # LLM 
+    drydock status MyApp --check            # Deterministic
+    drydock score release MyApp             # LLM Analysis
 
 ## V1.0 Feature: Spec Kit Compatibility
 
-Regression tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.
+Regression tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.  
 
-## V0.9 Feature: Software Maintenance
+## V0.9 Feature: Refits / Software Maintenance
 
 Edit the raw specs you input or the created blueprints. Add changes via tickets or raw text. Refit will correctly maintain your software using the minimum build.  Designed for quick iteration of new software.
 
-## V0.8 Feature: Acceptance Criteria Self-Repair, Build Self-Repair
+## V0.8 Feature: Specification Versioning, Impact Tracking
 
-Patent Pending: **Verification, Repair, and Ledger Tracking of Acceptance Criteria for Staged Software Construction**
+Lineage is discovered and maintained.  Blueprint Versioning combines specifications and change tickets into an managed update.
 
 Patent Pending: **Acceptance Criteria Conflict Detection, Specification Versioning, and Impact Tracking for Maintaining Specification-Built Software**
 
-
 ## V0.4 Feature: Encapsulated Persistence Layer
 
-`DATABASE.md` encapsulates db access using pre-built native persistence libraries based on "named" SQL operations.  This minimizes change impact radius so most database changes will NOT require downstream blueprint rebuilds. 
+`DATABASE.md` encapsulates db access using pre-built native persistence libraries based on "named" SQL operations.  This minimizes change impact radius so most database changes will NOT require downstream blueprint rebuilds and enables database portability and versioning. 
 
 ## V0.3 Feature: self-correcting acceptance criteria.  
 
 AC are recorded, categorized, and corrected before each build step so we can correctly measure "done" and code impact.  
 
+Patent Pending: **Verification, Repair, and Ledger Tracking of Acceptance Criteria for Staged Software Construction**
+
 ## V0.3 Feature: Self-Improving Builds
 
-*drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails.  Errors are picked up by *drydock diagnose* to identify root cause and propose/implement corrections.
+*drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails.  Errors are picked up by *drydock diagnose* to identify root cause and propose/implement corrections.  
 
 ## V0.2 UAT Testing 
 
-The Drydock Release Test Suite is now 17 projects which provide deterministic builds under both Haiku and Luna.  I had some trouble with larger corpus (test kit driven) projects which required *--plan-override-model sonnet* as planning failed on haiku (but not luna). Gemini was spot tested.
+Automated Drydock Release Test Suite contains various projects of deterministic builds and is run under both Haiku and Luna with evidence maintained and published.  I had some trouble with larger corpus (test kit driven) projects which required *--plan-override-model sonnet* as planning failed on haiku (but not luna). Gemini was spot tested.
 
 ## Other Major Release Notes
 

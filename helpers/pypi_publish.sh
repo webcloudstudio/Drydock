@@ -42,6 +42,6 @@ python3 helpers/pypi_check_wheel_rigging.py
 uv publish  --token "$PYPI_TOKEN" dist/*
 #uv publish --skip-existing --token "$PYPI_TOKEN" dist/*
 
-git tag -a "$TAG" -m "Drydock $VERSION beta"
+git tag -a "$TAG" -m "Drydock $VERSION"
 git push origin main
 git push origin "$TAG"
