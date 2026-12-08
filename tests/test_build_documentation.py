@@ -355,7 +355,7 @@ def test_canonical_specification_documents_current_command_surface():
         "drydock init <Target>",
         "drydock status [<Target>]",
         "drydock run quarterdeck [<Target>] [--host HOST] [--port PORT]",
-        "drydock import <Target> <Source> --format <auto|markdown|source|speckit|compass>",
+        "drydock import <Target> <Source> --format <auto|markdown|source|compass>",
         "drydock analyze <Target>",
         "drydock plan [--overwrite] [--no-conform] <Target>",
         "drydock build <Target>",

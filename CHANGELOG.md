@@ -3,8 +3,7 @@
 All notable changes to Drydock are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Drydock follows
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version remains `0.x`, the
-command surface and Typed Specification contract are unstable and may change between releases.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 

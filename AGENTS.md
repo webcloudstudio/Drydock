@@ -4,7 +4,7 @@ Drydock is a specification-driven software design and delivery methodology imple
 installable Python CLI. It plans, builds, tests, reviews, and evolves software from specifications
 expressed with typed front matter known as Blueprints.
 
-Beta software: no legacy contract. Changes need not be backwards compatible.
+This software is now released.  Identify changes that break backwards compatibility.
 
 ## `docs/Drydock_Specification.md` — Master User-Facing Documentation
 
