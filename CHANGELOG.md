@@ -8,6 +8,8 @@ command surface and Typed Specification contract are unstable and may change bet
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-07
+
 ### Changed
 
 - 2026-12-04: `helpers/uat_repair_loop.sh` no longer deletes a kit's stored runs before each fresh attempt; every run is kept as its own evidence and cleaning old runs is a separate operator step. The ledger records only the run written during the current iteration (`uat_ledger.py record LEDGER KIT ITERATION [SINCE]`). Previously kits driven through the loop kept only their latest run, so `drydock report uat_summary` showed a single provider for kits that had passed on both.
