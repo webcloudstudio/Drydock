@@ -1,6 +1,6 @@
 # Drydock 1.0 GA Release — A Spec to Software Builder (MIT). 
 
-Drydock 1.0 is now generally available.  Drydock is an best practices based MIT-licensed software builder that turns specifications into tested software. Input specifications can be in any form from notes/images to speckit projects. 
+Drydock 1.0 is now generally available.  Drydock is a best-practices-based MIT-licensed software builder that turns specifications into tested software. Input specifications can be in any form from notes/images to speckit projects. 
 
 *  **Agile Decomposition** 
 *  **Test Driven Design**
@@ -11,20 +11,20 @@ Drydock 1.0 is now generally available.  Drydock is an best practices based MIT-
 *  **Full Customized User Interface**
 *  **Spec Kit Compatible**
 *  **Enterprise Rules and Branding**
-*  **Best of Breed Software Maintence Process**
+*  **Best of Breed Software Maintenance Process**
 
-Drydock is designed large specifications. Builds are tested with Haiku and Luna.  Drydock supports Product Owners with a step by step web interface governing builds.  
+Drydock is designed for large specifications. Builds are tested with Haiku and Luna.  Drydock supports Product Owners with a step by step web interface governing builds.  
 
 ## Updated Drydock Workflow
 
     Data Collection
     Agile Decomposition
-      Questionaires for refinement. Identify Blockers.
+      Questionnaires for refinement. Identify Blockers.
     Feature and Story Planning
       Create Layered Blueprints
       Add AC For All Stories (Test Driven Development)
       Pretest/Repair AC
-    Story Estimattion
+    Story Estimation
     Build Optimization
     Iterative Build 
       Diagnose Errors and Repair
@@ -61,7 +61,7 @@ Driver:  `helpers/build_runner.sh`
 
 Full tested spec kit compatibility.  Drydock will read any specifications and will use all information provided in the process.
 
-## V0.9 Feature: Software Maintanance
+## V0.9 Feature: Software Maintenance
 
 Edit the raw specs you input or the created blueprints. Add changes via tickets or raw text. Refit will correctly maintain your software using the minimum build.  Designed for quick iteration of new software.
 
@@ -71,20 +71,20 @@ Edit the raw specs you input or the created blueprints. Add changes via tickets 
 
 ## V0.3 Feature: self-correcting acceptance criteria.  
 
-AC are recorded, categorized, and corrected before each build step so we can correct measure "done" and code impact.  
+AC are recorded, categorized, and corrected before each build step so we can correctly measure "done" and code impact.  
 
 ## V0.3 Feature: Self-Improving Builds
 
 *drydock build* iterates until all Acceptance Criteria succeed, no progress is detected, or it fails -- picked up by *drydock diagnose* to identify root cause and propose/implement corrections.
 
-## V0.2 Uat Testing 
+## V0.2 UAT Testing 
 
-The Drydock Release Test Suite tests is now 10 projects under both Haiku and Luna.  2 projects on haiku 5.5 required *--plan-override-model sonnet* as planning includes the test kit which is large and the model output quality became poor. Gemini was tested for two builds. 
+The Drydock Release Test Suite is now 17 projects which provide deterministic builds under both Haiku and Luna.  I had some trouble with larger corpus (test kit driven) projects which required *--plan-override-model sonnet* as planning failed on haiku (but not luna). Gemini was spot tested.
 
 ## Other Major Release Notes
 
 * Builds tested using Haiku and Luna 
-  * Haiku 5.5 Builds with 100K-token escallation respected 
+  * Haiku 5.5 Builds with 100K-token escalation respected 
 * Token cost optimization by effort / model 
 * `BUILD_LINEAGE.jsonl` traces specifications to code.
 * `drydock report` provides a core reporting suite
@@ -98,4 +98,4 @@ The Drydock Release Test Suite tests is now 10 projects under both Haiku and Lun
 * **Code Repository** (MIT)**:** [https://github.com/webcloudstudio/Drydock](https://github.com/webcloudstudio/Drydock)
 * **Documentation:** [https://webcloudstudio.com](https://webcloudstudio.com)
 
-Please like/star to the repository if Drydock is useful to you!
+Please like/star the repository if Drydock is useful to you!
